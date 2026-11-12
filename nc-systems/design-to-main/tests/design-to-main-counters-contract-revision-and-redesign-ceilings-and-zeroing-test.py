@@ -8,7 +8,7 @@ The counters cases are split over two files,
 design-to-main-counters-*-test.py, so that the suite runner runs them at
 the same time.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-counters-contract-revision-and-redesign-ceilings-and-zeroing-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-counters-contract-revision-and-redesign-ceilings-and-zeroing-test.py
 """
 
 import importlib.util

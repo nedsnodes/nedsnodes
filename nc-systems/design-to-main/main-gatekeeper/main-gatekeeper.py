@@ -29,7 +29,7 @@ ISSUE_NUMBER = re.compile(r"^[1-9][0-9]*$")
 UNSAFE_PATH_MARKER = "->"
 
 # The deployed gate updates itself from main; its own source must receive independent review by pull request.
-GATEKEEPER_SOURCE_PATH = "nc-systems/main-gatekeeper/main-gatekeeper.py"
+GATEKEEPER_SOURCE_PATH = "nc-systems/design-to-main/main-gatekeeper/main-gatekeeper.py"
 
 MAX_INTEGRATION_ROUNDS = 5
 
@@ -1298,7 +1298,7 @@ class TeachingArgumentParser(argparse.ArgumentParser):
         raise Refusal(
             "malformed-field", f"the command line is malformed: {message}",
             "Resubmit with a corrected invocation; the request grammar is in the "
-            "specification (nc-systems/main-gatekeeper/main-gatekeeper-design.md). "
+            "specification (nc-systems/design-to-main/main-gatekeeper/docs/main-gatekeeper-design.md). "
             "(--help is deliberately not cited here: it prints usage text, "
             "not the JSON every other invocation returns.)",
         )

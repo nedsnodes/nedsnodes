@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two copies of main-gatekeeper-test.py run at once give the same case results as one run alone.
 
-Run: python3 nc-systems/main-gatekeeper/tests/main-gatekeeper-suite-paired-overlap-test.py
+Run: python3 nc-systems/design-to-main/main-gatekeeper/tests/main-gatekeeper-suite-paired-overlap-test.py
 
 The suite is run once alone, then twice at the same time. Both copies are
 held at a barrier in front of the pid-1 cancel case, so its cancels overlap

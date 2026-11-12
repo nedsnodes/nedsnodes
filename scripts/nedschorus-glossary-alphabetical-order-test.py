@@ -29,7 +29,7 @@ puts `walked-approval` first; the user rejected that, for three reasons.
     letter-by-letter reading. Before that pull request the pair stood in
     word-by-word order, so of the two pairs it moved only `SDLC-term` /
     `seat-branch` was a real drift under the ruled convention.
-  - docs/design-to-main/design-to-main-glossary.md, which no one told how to
+  - nc-systems/design-to-main/docs/design-to-main-glossary.md, which no one told how to
     sort, has 0 faults word by word and 2 letter by letter
     (`gate-rejection` / `gatekeeper-refusal`, `test-write` / `tests-begun`).
 Measured 2026-09-21, counting pairs of adjacent entries out of order. The

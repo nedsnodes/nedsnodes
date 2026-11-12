@@ -172,7 +172,7 @@ appears nowhere in this repository. Seen failing two ways: a thin brief
 this over: not yet, and the rule stands.** The gatekeeper writes a five-line
 trailer at check-in — `Gatekeeper-origin` (the session id from
 `CLAUDE_CODE_SESSION_ID`), agent, digest, import, issue — in
-`nc-systems/main-gatekeeper/main-gatekeeper.py`. It never writes the
+`nc-systems/design-to-main/main-gatekeeper/main-gatekeeper.py`. It never writes the
 `Co-Authored-By` model line, it stamps only at check-in rather than on every
 commit and pull request description, and `CLAUDE.md` still routes merges
 through the merge-lane seat "until the gatekeeper activates". The single

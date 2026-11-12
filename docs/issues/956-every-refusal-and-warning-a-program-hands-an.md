@@ -559,7 +559,7 @@ The audit found gaps in four more groups, and left out of its scope three progra
 - `scripts/merge-gate.sh`, 20 of 27; only the merge-lane runs this program, so this document recommends that the merge-lane's agent-seat draft that part;
 - the test suites that enforce a repository-wide rule, 20 of 38, each named in the audit;
 - three programs run by hand, `scripts/dangling-path-citation-check.py`, `scripts/stale-code-citation-check.py` and `scripts/md-drift-lint.py`, 19 of 21;
-- the three the audit did not read: the create-GHI and edit-GHI refusals of `scripts/ghi-issue-write.py`, `nc-systems/main-gatekeeper/main-gatekeeper.py`, and the lock and directory refusals of `scripts/run-all-test-suites.py`.
+- the three the audit did not read: the create-GHI and edit-GHI refusals of `scripts/ghi-issue-write.py`, `nc-systems/design-to-main/main-gatekeeper/main-gatekeeper.py`, and the lock and directory refusals of `scripts/run-all-test-suites.py`.
 
 ## Provisional additions (not yet vetted by the user)
 

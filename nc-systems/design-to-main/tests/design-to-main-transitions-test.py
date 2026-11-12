@@ -6,7 +6,7 @@ Each case builds a run-state, a state-exit, and names the row it expects;
 the last test asserts that the cases hit every row of the design's table.
 A few cases assert what the table forbids.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-transitions-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-transitions-test.py
 """
 
 import importlib.util

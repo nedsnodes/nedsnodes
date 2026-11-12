@@ -61,7 +61,7 @@ itself, so adding rather than replacing may be right.
 
 ## Precedent
 
-`nc-systems/main-gatekeeper/main-gatekeeper.py` — "the single program through which every change
+`nc-systems/design-to-main/main-gatekeeper/main-gatekeeper.py` — "the single program through which every change
 reaches main" — checks the content pushed rather than how it was authored.
 `scripts/checkout-freshness-catch-up.py` is an existing Stop hook already doing
 git work at every turn end.

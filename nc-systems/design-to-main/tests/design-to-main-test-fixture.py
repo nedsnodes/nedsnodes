@@ -22,7 +22,7 @@ MACHINE_DIR = pathlib.Path(__file__).resolve().parent.parent
 # variable names.
 _git_environment_fixture_spec = importlib.util.spec_from_file_location(
     "git_redirecting_environment_removal_test_fixture",
-    MACHINE_DIR.parent / "git-redirecting-environment-removal-test-fixture.py")
+    MACHINE_DIR.parent.parent / "scripts" / "git-redirecting-environment-removal-test-fixture.py")
 _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()

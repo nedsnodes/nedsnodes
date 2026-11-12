@@ -8,7 +8,7 @@ issue: "[A test-design for the design-to-main state machine, and a review of its
 
 design-to-main is the planned pipeline that takes a design to merged code through fixed states, each run by an agent, with the user ruling where the design says so. Its design is `docs/design-to-main/design-to-main-state-machine-design.md`; its build is GHI [Build the design-to-main state machine: the Python machine, its per-state agent-instructions, and the nine items the design defers to the build](https://github.com/nedschorus/nedschorus/issues/282). Meanwhile work reaches main by a simpler path: a GHI-MD, then pull requests that merge-lane-2 reviews and merges. That path has handled many cases, and each problem it met left a fix: a hook, a test-runner rule, a reviewer instruction, a merge-lane rule. The user directed (2026-10-14, approval-walk prime-intellect-open-decisions-for-the-user-2026-10-13, item 16) that design-to-main learn from that path: start a test-design for design-to-main from what the path taught, and review design-to-main's design with it. Its outcome is changes the user approves to the design, not code.
 
-The design has a test-design for each component that design-to-main builds, but none for the machine itself: twelve test files under `scripts/design-to-main/tests/` check its transitions, counters and recovery, every run with a scripted launcher and no real agent, and the design does not say how the machine or its per-state agent-instructions are tested.
+The design has a test-design for each component that design-to-main builds, but none for the machine itself: twelve test files under `nc-systems/design-to-main/tests/` check its transitions, counters and recovery, every run with a scripted launcher and no real agent, and the design does not say how the machine or its per-state agent-instructions are tested.
 
 ## What the work produces
 
@@ -21,7 +21,7 @@ The design has a test-design for each component that design-to-main builds, but 
 ## Decided elsewhere
 
 - Sorting every deferred-decisions line at the start of each coding run, the markers `#not_in_this_run`, `#rejected`, `#revisit_before` and `#revisit_after`, and splitting the design's §11 "Not decided here" into "Deferred-decisions" and "Decided elsewhere": ruled by the user in approval-walk design-to-main-deferred-decisions-proposal-two-buckets-2026-10-15, landing by a pull request under GHI 282 that prime-intellect opens after that walk closes. This review reads the design after that pull request merges; if it is closed unmerged, the review reads the design as main has it then.
-- Three questions about the machine's code, which cold-read-research handed over on 2026-10-17 and which prime-intellect is adding to GHI 282's GHI-MD as provisional additions: whether design-to-main's four upstream entry reasons become one, whether rulings the machine does not recognise stay recorded as free text, and whether `scripts/design-to-main/tests/design-to-main-counters-write-and-ruling-ceilings-test.py` splits into one file per counter. GHI 282's GHI-MD owns them.
+- Three questions about the machine's code, which cold-read-research handed over on 2026-10-17 and which prime-intellect is adding to GHI 282's GHI-MD as provisional additions: whether design-to-main's four upstream entry reasons become one, whether rulings the machine does not recognise stay recorded as free text, and whether `nc-systems/design-to-main/tests/design-to-main-counters-write-and-ruling-ceilings-test.py` splits into one file per counter. GHI 282's GHI-MD owns them.
 
 ## Next action
 

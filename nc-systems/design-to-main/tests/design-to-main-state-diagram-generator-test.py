@@ -14,7 +14,7 @@ fails on a row with no view or an unknown one; a row entered from many
 states is drawn once, from a box around them. An agent that changes a row
 runs the script before committing:
 
-    python3 scripts/design-to-main/design-to-main-state-diagram-generator.py
+    python3 nc-systems/design-to-main/design-to-main-state-diagram-generator.py
 
 It reads the design from the checkout it runs in. It checks the diagram
 against the table, not the table against the prose: that is the pairing
@@ -22,7 +22,7 @@ test's (design-to-main-design-rows-pair-with-state-tables-test.py), and
 neither catches a mechanism described in prose with no row behind it, nor
 a section 7 ceiling number that disagrees with COUNTER_TABLE.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-state-diagram-generator-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-state-diagram-generator-test.py
 """
 
 import dataclasses

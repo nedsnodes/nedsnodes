@@ -9,7 +9,7 @@ design-reviewing after tests began re-reviews the test-design; a step the
 machine refuses before the topic branch is cut ends the trace in the
 machine's words; a malformed scenario is refused with its line.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-scenario-runner-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-scenario-runner-test.py
 """
 
 import importlib.util
@@ -21,7 +21,7 @@ import unittest
 
 TESTS_DIR = pathlib.Path(__file__).resolve().parent
 RUNNER_PATH = TESTS_DIR.parent / "design-to-main-scenario-runner.py"
-SCENARIOS_DIR = TESTS_DIR.parent / "scenarios"
+SCENARIOS_DIR = TESTS_DIR / "scenarios"
 
 _runner_spec = importlib.util.spec_from_file_location("design_to_main_scenario_runner", RUNNER_PATH)
 runner = importlib.util.module_from_spec(_runner_spec)

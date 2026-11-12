@@ -7,7 +7,7 @@ cold-read-fast-read.py, through
 cold_read_fast_read_scratch_repository_whose_stub_agy_answers_in_chat. Its name ends `-test-fixture.py` rather than `-test.py` so
 scripts/run-all-test-suites.py, which finds suites with
 `git ls-files -- '*-test.py'`, does not run it as a suite of its own — it
-has no cases. The same ending keeps scripts/design-to-main/tests/
+has no cases. The same ending keeps nc-systems/design-to-main/tests/
 design-to-main-test-fixture.py out of that list.
 
 WHY A COPY OF nc-systems/cold-read/ RATHER THAN AN IMPORT. The cold-read cells derive

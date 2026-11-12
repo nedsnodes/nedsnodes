@@ -14,11 +14,11 @@ exactly one, a row entered from many states drawn once, from a box around
 them.
 
 Usage:
-  python3 scripts/design-to-main/design-to-main-state-diagram-generator.py
+  python3 nc-systems/design-to-main/design-to-main-state-diagram-generator.py
       rewrites, under each view's subheading in "### 3.3 The diagram", the
       block between the ```mermaid fence and its closing fence, and nothing
       else in the design.
-  python3 scripts/design-to-main/design-to-main-state-diagram-generator.py --check
+  python3 nc-systems/design-to-main/design-to-main-state-diagram-generator.py --check
       writes nothing; exits 1, printing the difference, when any view's
       block is not what it would write, and 0 when none differs.
   --design-file PATH   another copy of the design (default: this checkout's).

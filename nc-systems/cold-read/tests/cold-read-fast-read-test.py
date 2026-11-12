@@ -1956,7 +1956,7 @@ check("so is one in its queue, which becomes such a file",
 check("a wiki file is in the class",
       class_of(root / "docs/nedschorus-wiki/nedschorus-glossary.md") == "a wiki file")
 check("a design is recognised by its name, wherever it sits",
-      class_of(root / "nc-systems/main-gatekeeper/main-gatekeeper-design.md") == "a design"
+      class_of(root / "nc-systems/design-to-main/main-gatekeeper/docs/main-gatekeeper-design.md") == "a design"
       and class_of(root / "docs/issues/46-ghi-guide-agent-design.md") == "a design")
 check("a test design and a design-contract have their own names",
       class_of(root / "docs/issues/x-test-design.md") == "a test design"
@@ -1968,7 +1968,7 @@ check("a design in docs/design-to-main/ is a design, by its name",
       class_of(root / "docs/design-to-main/design-to-main-state-machine-design.md")
       == "a design")
 check("a design's glossary is not in step 2's list, so it is not called a design",
-      class_of(root / "docs/design-to-main/design-to-main-glossary.md") is None)
+      class_of(root / "nc-systems/design-to-main/docs/design-to-main-glossary.md") is None)
 check("notes about a design are not the design",
       class_of(root / "docs/issues/142-draft-md-skill-design-notes.md") is None)
 check("CLAUDE.md is recognised by its name, wherever it sits",

@@ -17,7 +17,7 @@ The walk-minutes record no change to the user-ruling of 2026-09-21 that code wri
 
 A reference from one file to another can be written in three forms.
 
-1. **A whole path from the repository root, as one string literal.** `GATEKEEPER_SOURCE_PATH = "nc-systems/main-gatekeeper/main-gatekeeper.py"`, in `main-gatekeeper.py`. A search for the path finds it.
+1. **A whole path from the repository root, as one string literal.** `GATEKEEPER_SOURCE_PATH = "nc-systems/design-to-main/main-gatekeeper/main-gatekeeper.py"`, in `main-gatekeeper.py`. A search for the path finds it.
 2. **A directory value joined to a literal basename.** `EXTRACTOR_PATH = SCRIPTS_DIRECTORY / "handoff-extract-conversation.py"`, in `handoff-supervisor.py`; or `Path(__file__).with_name("handoff-supervisor.py")`, which means "the file of that basename beside me". The basename is written out; the whole path never appears as one string, so a search for the path does not find it, and a search for the basename does.
 3. **A computed basename.** `f"{agent}{SUPERVISOR_STATE_FILE_SUFFIX}"`, in `handoff-supervisor.py`, where the constant holds `"-supervisor-state.json"`. A search finds the constant and the line that joins it. No search of the source finds the concrete name of any one agent-seat's file, because that name exists only once the program runs.
 

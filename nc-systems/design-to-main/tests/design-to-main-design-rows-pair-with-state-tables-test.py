@@ -33,7 +33,7 @@ What it does not check:
 - a mechanism described in prose with no row behind it, in either copy.
 - a section 7 ceiling number that disagrees with COUNTER_TABLE.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-design-rows-pair-with-state-tables-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-design-rows-pair-with-state-tables-test.py
 """
 
 import dataclasses
@@ -46,7 +46,7 @@ MACHINE_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent
 REPOSITORY_ROOT = MACHINE_DIRECTORY.parent.parent
 DESIGN_RELATIVE_PATH = "docs/design-to-main/design-to-main-state-machine-design.md"
 DESIGN_PATH = REPOSITORY_ROOT / DESIGN_RELATIVE_PATH
-STATE_TABLES_RELATIVE_PATH = "scripts/design-to-main/design-to-main-state-tables-common.py"
+STATE_TABLES_RELATIVE_PATH = "nc-systems/design-to-main/design-to-main-state-tables-common.py"
 
 _rule_failure_lines_spec = importlib.util.spec_from_file_location(
     "rule_enforcing_nc_test_suite_failure_message_closing_lines_text_common",
@@ -614,7 +614,7 @@ class EachFailureMessageNamesTheRuleAndOneFixPerCause(unittest.TestCase):
         self.assertIn("row 24", message)
         self.assertTrue(message.rstrip().endswith("\n".join([
             "section 3.2 of docs/design-to-main/design-to-main-state-machine-design.md and "
-            "TRANSITION_TABLE in scripts/design-to-main/design-to-main-state-tables-common.py "
+            "TRANSITION_TABLE in nc-systems/design-to-main/design-to-main-state-tables-common.py "
             "disagree on the rows listed above; both copies are edited by hand, section 3.2 "
             "deciding what a transition is and the code what it does.",
             "If your change edited one copy by mistake, undo that edit.",
@@ -636,7 +636,7 @@ class EachFailureMessageNamesTheRuleAndOneFixPerCause(unittest.TestCase):
         self.assertIn("state ended: in STATE_TABLE, not in section 3.1", message)
         self.assertTrue(message.rstrip().endswith("\n".join([
             "section 3.1 of docs/design-to-main/design-to-main-state-machine-design.md and "
-            "STATE_TABLE in scripts/design-to-main/design-to-main-state-tables-common.py disagree "
+            "STATE_TABLE in nc-systems/design-to-main/design-to-main-state-tables-common.py disagree "
             "on the states listed above; both copies of the states and their sub-states are edited "
             "by hand and must list the same."] + SECTION_3_1_FIX_LINES)), message)
 
@@ -648,7 +648,7 @@ class EachFailureMessageNamesTheRuleAndOneFixPerCause(unittest.TestCase):
         self.assertTrue(message.rstrip().endswith("\n".join([
             "section 3.1's package column in docs/design-to-main/design-to-main-state-machine-design.md "
             "and STATE_TABLE's package_beyond_standard in "
-            "scripts/design-to-main/design-to-main-state-tables-common.py disagree on the states "
+            "nc-systems/design-to-main/design-to-main-state-tables-common.py disagree on the states "
             "listed above; the code's text is what a launched agent receives, so the design's "
             "column must say the same."] + SECTION_3_1_FIX_LINES)), message)
 

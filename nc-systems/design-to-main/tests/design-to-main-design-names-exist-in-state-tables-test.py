@@ -34,7 +34,7 @@ What it does not catch:
   the row pairing test (design-to-main-design-rows-pair-with-state-tables-test.py)
   reads sections 3.1 and 3.2 by class, and nothing reads the rest.
 
-Run: python3 scripts/design-to-main/tests/design-to-main-design-names-exist-in-state-tables-test.py
+Run: python3 nc-systems/design-to-main/tests/design-to-main-design-names-exist-in-state-tables-test.py
 """
 
 import importlib.util
@@ -221,9 +221,9 @@ UNDEFINED_NAME_FAILURE_MESSAGE = "\n".join([
     f"backticked in {DESIGN_RELATIVE_PATH}, defined by no code and on no list of this suite; every "
     f"name the design writes in backticks must be a name the state machine's code defines.",
     "If the design misspells a name the code defines, correct the design.",
-    "If your change renamed or removed the name in scripts/design-to-main/ by mistake, put it back.",
+    "If your change renamed or removed the name in nc-systems/design-to-main/ by mistake, put it back.",
     "If your change renamed or removed the name on purpose, change the design to match.",
-    "If the name is spelled as a string in another module of scripts/design-to-main/, add it to "
+    "If the name is spelled as a string in another module of nc-systems/design-to-main/, add it to "
     "MACHINE_NAMES_DEFINED_OUTSIDE_THE_STATE_TABLES_MODULE in this suite with that module's file name.",
     "If the word is not a name of the state machine, add it with its reason to "
     "BACKTICKED_TOKENS_THAT_ARE_NOT_MACHINE_NAMES in this suite.",
@@ -234,12 +234,12 @@ UNDEFINED_NAME_FAILURE_MESSAGE = "\n".join([
 def string_no_longer_in_cited_module_failure_message(name, file_name):
     return "\n".join([
         f"{name} is listed in MACHINE_NAMES_DEFINED_OUTSIDE_THE_STATE_TABLES_MODULE as a string in "
-        f"scripts/design-to-main/{file_name}, and that file no longer spells it; the entry is how "
+        f"nc-systems/design-to-main/{file_name}, and that file no longer spells it; the entry is how "
         f"this suite accepts a design name the state tables module does not define.",
         "If your change removed the string by mistake, put it back.",
         "If your change renamed the string, give the entry the new name, and change the design's "
         "name to match.",
-        "If your change moved the string to another module of scripts/design-to-main/, change the "
+        "If your change moved the string to another module of nc-systems/design-to-main/, change the "
         "entry's file name.",
         "If the state machine no longer has that name, remove the entry, and remove the name from "
         "the design.",
@@ -394,10 +394,10 @@ class EachFailureMessageNamesTheRuleAndOneFixPerCause(unittest.TestCase):
             f"suite; every name the design writes in backticks must be a name the state machine's "
             f"code defines.",
             "If the design misspells a name the code defines, correct the design.",
-            "If your change renamed or removed the name in scripts/design-to-main/ by mistake, put "
+            "If your change renamed or removed the name in nc-systems/design-to-main/ by mistake, put "
             "it back.",
             "If your change renamed or removed the name on purpose, change the design to match.",
-            "If the name is spelled as a string in another module of scripts/design-to-main/, add "
+            "If the name is spelled as a string in another module of nc-systems/design-to-main/, add "
             "it to MACHINE_NAMES_DEFINED_OUTSIDE_THE_STATE_TABLES_MODULE in this suite with that "
             "module's file name.",
             "If the word is not a name of the state machine, add it with its reason to "
@@ -411,13 +411,13 @@ class EachFailureMessageNamesTheRuleAndOneFixPerCause(unittest.TestCase):
             {"no-such-planted-name": ("design-to-main-state-tables-common.py", "planted")})
         self.assertTrue(message.rstrip().endswith("\n".join([
             "no-such-planted-name is listed in MACHINE_NAMES_DEFINED_OUTSIDE_THE_STATE_TABLES_MODULE "
-            "as a string in scripts/design-to-main/design-to-main-state-tables-common.py, and that "
+            "as a string in nc-systems/design-to-main/design-to-main-state-tables-common.py, and that "
             "file no longer spells it; the entry is how this suite accepts a design name the state "
             "tables module does not define.",
             "If your change removed the string by mistake, put it back.",
             "If your change renamed the string, give the entry the new name, and change the "
             "design's name to match.",
-            "If your change moved the string to another module of scripts/design-to-main/, change "
+            "If your change moved the string to another module of nc-systems/design-to-main/, change "
             "the entry's file name.",
             "If the state machine no longer has that name, remove the entry, and remove the name "
             "from the design.",

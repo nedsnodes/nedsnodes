@@ -368,7 +368,7 @@ def scratch_project_glossary_page(listing_sentence, entries=""):
 
 
 SCRATCH_SKILLS_GLOSSARY = ".claude/skills/skills-glossary.md"
-SCRATCH_DESIGN_TO_MAIN_GLOSSARY = "docs/design-to-main/design-to-main-glossary.md"
+SCRATCH_DESIGN_TO_MAIN_GLOSSARY = "nc-systems/design-to-main/docs/design-to-main-glossary.md"
 SCRATCH_HANDOFF_GLOSSARY = "nc-systems/handoff/handoff-glossary.md"
 
 
@@ -506,7 +506,7 @@ if __name__ == "__main__":
             scratch / "checkout-naming-its-glossaries-three-ways",
             scratch_project_glossary_page(
                 f"`{SCRATCH_SKILLS_GLOSSARY}`, "
-                f"[the design-to-main glossary](../design-to-main/"
+                f"[the design-to-main glossary](../../nc-systems/design-to-main/docs/"
                 f"design-to-main-glossary.md) and "
                 f"[the handoff glossary]({SCRATCH_HANDOFF_GLOSSARY})."),
             tracked_glossaries=(SCRATCH_SKILLS_GLOSSARY,

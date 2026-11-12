@@ -21,7 +21,7 @@ Repository `github.com/nedschorus/nedschorus` at the commit named when you were 
 - `README.md` — the charter.
 - `docs/cross-project/nedschorus-founding-plan.md` — the boot-up plan and rulings register (retired 2026-09-03; `git show 615a230:docs/cross-project/nedschorus-founding-plan.md`).
 - `nc-systems/handoff/handoff-design.md` — the session-handoff specification.
-- `nc-systems/main-gatekeeper/main-gatekeeper-design.md` — the check-in gate specification (renamed from fast-pr-to-prod-design 2026-07-24).
+- `nc-systems/design-to-main/main-gatekeeper/docs/main-gatekeeper-design.md` — the check-in gate specification (renamed from fast-pr-to-prod-design 2026-07-24).
 - [comms-bridge-spec.md](https://github.com/nedschorus/nedschorus/blob/295c9f35/docs/cross-project/comms-bridge-spec.md) — the two-log coordination channel.
 - `docs/issues/4-open-source-publishing-community-strategy.md` — the publishing strategy.
 - [entry-manifest.md](https://github.com/nedschorus/nedschorus/blob/295c9f35/entry-manifest.md) — the import ledger (empty is its correct current state).

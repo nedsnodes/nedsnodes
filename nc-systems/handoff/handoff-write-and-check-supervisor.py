@@ -913,7 +913,7 @@ def run_branch_protection_audit() -> str:
     if os.environ.get("HANDOFF_SKIP_PROTECTION_AUDIT"):
         return "branch-protection audit: skipped (HANDOFF_SKIP_PROTECTION_AUDIT set)"
     gatekeeper_path = (REPOSITORY_ROOT
-                       / "nc-systems" / "main-gatekeeper" / "main-gatekeeper.py")
+                       / "nc-systems" / "design-to-main" / "main-gatekeeper" / "main-gatekeeper.py")
     if not gatekeeper_path.is_file():
         return f"branch-protection audit: audit-failed — no gatekeeper at {gatekeeper_path}"
     try:

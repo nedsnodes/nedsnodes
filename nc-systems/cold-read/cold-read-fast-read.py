@@ -394,13 +394,14 @@ FULL_RUN_DIRECTORIES_RELATIVE = (
     (pathlib.Path("docs") / "nedschorus-wiki", "a wiki file"),
 )
 # Designs, test designs and design-contracts are named, not placed: this
-# project's designs live beside the issues, the cross-project specs and in
-# docs/design-to-main/, and the state-machine design names all three files
+# project's designs live beside the issues, the cross-project specs, in
+# docs/design-to-main/ and in a system's docs/, and the state-machine design
+# names all three files
 # `<component>-design.md`, `<component>-contract.md` and
 # `<component>-test-design.md` (its section on where artifacts land). Step 2
 # and this program both use the glossary's term, design-contract. No
-# directory is a design class: docs/design-to-main/ also holds that system's
-# glossary, which is not in step 2's list. The suffixes are matched whole, so
+# directory is a design class: a system's docs/ also holds its glossary,
+# which is not in step 2's list. The suffixes are matched whole, so
 # `-design-notes.md` -- notes about a design, not the design -- is not one.
 FULL_RUN_NAME_SUFFIXES = (
     ("-test-design.md", "a test design"),
