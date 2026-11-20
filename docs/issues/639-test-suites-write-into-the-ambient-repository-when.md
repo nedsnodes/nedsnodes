@@ -65,7 +65,7 @@ A suite that needs a git repository builds one with `git init` in a scratch dire
 
 ## What it cost
 
-On 2026-09-22 at 19:09:20Z it fired on the live `merge-lane-2` seat checkout. 14 commits authored `system-glossaries-listed test <test@nedschorus.invalid>` landed on the `merge-lane-2` branch, whose tree went from 293 files to 2; `/home/nedlern/Projects/nedschorus/.git/config` — the config shared by every worktree on that machine — had its `user.name` and `user.email` overwritten; and a worktree was registered in the shared repository. All of it is repaired.
+On 2026-09-22 at 19:09:20Z it fired on the live `merge-lane-2` seat checkout. 14 commits authored `system-glossaries-listed test <test@nedschorus.invalid>` landed on the `merge-lane-2` branch, whose tree went from 293 files to 2; `/home/nedlern/Projects/nedsnodes/.git/config` — the config shared by every worktree on that machine — had its `user.name` and `user.email` overwritten; and a worktree was registered in the shared repository. All of it is repaired.
 
 The trigger there was a reviewer deliberately probing `GIT_DIR` behaviour, so this is not a thing that happens unprompted: with `GIT_DIR` unset, normal operation is clean, and `run-all-test-suites.py` sets no such variable itself. What the incident establishes is the blast radius, not the frequency.
 

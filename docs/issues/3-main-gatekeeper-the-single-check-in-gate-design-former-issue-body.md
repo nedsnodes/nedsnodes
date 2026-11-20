@@ -1,8 +1,8 @@
 ---
-issue: "[main-gatekeeper — the single check-in gate (design: nc-systems/main-gatekeeper/main-gatekeeper-design.md)](https://github.com/nedschorus/nedschorus/issues/3)"
+issue: "[main-gatekeeper — the single check-in gate (design: nn-systems/main-gatekeeper/main-gatekeeper-design.md)](https://github.com/nedschorus/nedschorus/issues/3)"
 ---
 
-# main-gatekeeper — the single check-in gate (design: nc-systems/main-gatekeeper/main-gatekeeper-design.md)
+# main-gatekeeper — the single check-in gate (design: nn-systems/main-gatekeeper/main-gatekeeper-design.md)
 
 The MD half of this pair: `nc-systems/design-to-main/main-gatekeeper/docs/main-gatekeeper-design.md` (canonical specification, design-as-of 2026-08-12) — the single-writer git-gatekeeper as nedschorus's permanent check-in architecture: one program holds the project's one main-capable credential; agents invoke it and never push to main themselves; for each request it checks the work in, or refuses and teaches the fix.
 
