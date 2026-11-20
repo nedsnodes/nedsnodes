@@ -104,7 +104,7 @@ WHAT IT DOES NOT FAIL, said plainly so no one reads cover into it:
 
 Only the cold-read family is checked, with the hooks in RECORD_FINDING_HOOKS
 that find cold-read-records from outside it. scripts/sanity-check-adversarial-prompts.py
-and nc-systems/design-to-main/design-to-main-state-tables-common.py name their own
+and nn-systems/design-to-main/design-to-main-state-tables-common.py name their own
 record kinds, which are theirs to name.
 
 Run: python3 nn-systems/cold-read/tests/cold-read-record-names-common-test.py

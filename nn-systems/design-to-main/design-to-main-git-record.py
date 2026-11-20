@@ -110,10 +110,10 @@ class TopicBranchGitRecord:
                 "cd %s && python3 scripts/agent-seat-worktree-create-with-owner-file.py --detach %s origin/main\n"
                 "Then, in Python code of your own, whether the program that called start(%r) and received this "
                 "error or a new one, build the run again over that worktree: a new TopicBranchGitRecord "
-                "(nc-systems/design-to-main/design-to-main-git-record.py) with the path the command prints as its "
+                "(nn-systems/design-to-main/design-to-main-git-record.py) with the path the command prints as its "
                 "repository_dir, and the component, component_directory, design_path and topic_branch_start_point "
                 "of the refused record; and a new DesignToMainStateMachineFlow "
-                "(nc-systems/design-to-main/design-to-main-state-machine.py) over the new record, with the launcher "
+                "(nn-systems/design-to-main/design-to-main-state-machine.py) over the new record, with the launcher "
                 "the refused flow was given. Then call start(%r) on the new flow, which checks the worktree and "
                 "returns the run's state record, and pass that record to the new flow's run_until_ended(), "
                 "whose first step cuts the topic branch in that worktree." % (

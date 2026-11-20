@@ -9,7 +9,7 @@ design-reviewing after tests began re-reviews the test-design; a step the
 machine refuses before the topic branch is cut ends the trace in the
 machine's words; a malformed scenario is refused with its line.
 
-Run: python3 nc-systems/design-to-main/tests/design-to-main-scenario-runner-test.py
+Run: python3 nn-systems/design-to-main/tests/design-to-main-scenario-runner-test.py
 """
 
 import importlib.util

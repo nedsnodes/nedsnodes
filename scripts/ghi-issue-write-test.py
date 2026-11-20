@@ -4705,7 +4705,7 @@ def run_landed_design_cases(scratch: Path):
             ("a docs/ directly under nn-systems/, belonging to no system, "
              "holds none", "nn-systems/docs/loose-design.md"),
             ("a design level with its system's code is not one",
-             "nc-systems/handoff/handoff-design.md"),
+             "nn-systems/handoff/handoff-design.md"),
             ("nor one level with a subsystem's code, four parts deep but "
              "not in a docs/ directory",
              "nn-systems/skills/cold-read/cold-read-design.md"),
