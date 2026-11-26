@@ -263,11 +263,13 @@ ACCOUNT_NOTICE_TEXT = (
     "text](https://github.com/nedsnodes/nedsnodes/issues/2175) covers serving such pages from "
     "ned-box.")
 # Added, with the message's own id, to every rule 2 and rule 5 message and every escalation, before
-# DO_NOT_REPLY_SENTENCE.
+# DO_NOT_REPLY_SENTENCE. The program's absolute path, in the checkout the sweep runs from, so that
+# the line runs from any directory, including a checkout older than the program.
 MARK_IRRELEVANT_TEXT = (
     "If this reminder does not help, for example because the work is done, a task, GHI or monitor "
     "already tracks it, or you will get a message when it ends, run `python3 "
-    + verdicts_print.AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH
+    + str(_SCRIPTS / Path(
+        verdicts_print.AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH).name)
     + " {message_id}`; the idle sweep then stops this reminder.")
 # Added after a rule 5 message that names running work.
 RUNNING_WORK_TRACKED_AUTOMATICALLY_TEXT = (

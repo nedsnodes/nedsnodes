@@ -250,12 +250,15 @@ KEEP_IT = (f'The text ends with the sentence "{DO_NOT_REPLY}" That sentence is w
            "agent-seat, not to you, and is part of the message: keep it.")
 
 
+MARK_IRRELEVANT_PROGRAM = PROGRAM.resolve().with_name(
+    "agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py")
+
+
 def mark_irrelevant(message_id):
     """The sentence every rule 2 and rule 5 message and every escalation carries, with its id."""
     return ("If this reminder does not help, for example because the work is done, a task, GHI or "
             "monitor already tracks it, or you will get a message when it ends, run `python3 "
-            "scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py "
-            f"{message_id}`; the idle sweep then stops this reminder.")
+            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then stops this reminder.")
 
 
 def mark_irrelevant_call(message_id, when, tool_id="t-mark"):
