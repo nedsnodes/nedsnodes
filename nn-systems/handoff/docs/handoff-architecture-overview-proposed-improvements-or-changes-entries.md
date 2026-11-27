@@ -1418,3 +1418,25 @@ The claim check's evidence:
 > - `nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py:108-109`: "worktree_owner_file = load_module( \"worktree_owner_file_read_and_write\", REPO_ROOT / \"scripts\" / \"worktree-owner-file-read-and-write.py\")"; :218 "owner = worktree_owner_file.worktree_owner_file_read(worktree)"
 > The writers and the other readers are borne out: `scripts/agent-seat-worktree-create-with-owner-file.py:197` ("add = [\"-c\", f\"core.hooksPath={NO_HOOKS_DIRECTORY}\", \"worktree\", \"add\", \"--quiet\"]"), `nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py:39`, `scripts/git-client-side-hooks/post-checkout:19`, `nn-systems/handoff/uncommitted-work-snapshots.py:906` ("owners.worktree_owner_file_write(worktree, owners.OWNER_AGENT_SEAT, agent_seat)"), `scripts/worktree-owner-file-one-time-backfill-for-existing-worktrees-with-none.py` (exists) and `nn-systems/handoff/agent-seat-worktrees-and-branches-with-no-pull-request-first-prompt-list.py:216` ("owner_file = cleaner.owner_file"). Search: `worktree-owner-file-read-and-write|worktree_owner|owner_file` in Python files outside tests.
 State: open
+
+## E119 — possible problem: an assertion of the overview is unsupported
+
+Claim: The handoff-supervisor holds the agent-seat's lock, heartbeats into its state file, and launches `claude` with the agent-seat name as its address, "the name in the pane that agents on either machine message the agent-seat by", and with the stored label, or the agent-seat name, as the name Remote Control lists it under.
+Found by: the overview claim check of 2026-11-27 against commit d371aeb619e6004ddd64a0b58b41f708fb96c552; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/0ee1adfdaf8bf63876f07246aab126db74116b55-2026-11-27T01-42-34-127877Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The lock, the heartbeat and the two names are supported: `nn-systems/handoff/handoff-supervisor.py:2347` `fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)`, `:742` `state["last_poll_at"] = datetime.now(timezone.utc).isoformat()`, `:2247-2248` `f"--remote-control={remote_control_name or handoff_supervisor_agent_name}",` / `f"--name={handoff_supervisor_agent_name}",`.
+> - Nothing bears out "the name in the pane". The code says the address is what `--name` sets: `nn-systems/handoff/handoff-supervisor.py:2238` `--name sets the address peers message`. No tmux pane name is involved. I read `handoff-supervisor.py:2228-2268` and the common module's docstring (`:1-16`).
+State: open
+
+## E120 — possible problem: an assertion of the overview is contradicted
+
+Claim: At most one handoff-supervisor per name runs on a machine because of the lock; a second machine may run the name too, "although both then register the same address and Remote Control label".
+Found by: the overview claim check of 2026-11-27 against commit d371aeb619e6004ddd64a0b58b41f708fb96c552; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/0ee1adfdaf8bf63876f07246aab126db74116b55-2026-11-27T01-42-34-127877Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The lock part holds (`nn-systems/handoff/handoff-supervisor.py:2347`).
+> - The label part does not. Each machine reads its own label file: `nn-systems/handoff/handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename__common.py:57` `return Path.home() / ".claude" / "handoffs" / f"{agent_seat}{REMOTE_CONTROL_NAME_FILE_SUFFIX}"`. A claude.ai rename stores the new label only on the machine whose agent-session was renamed (`:142-144`). So the two machines can list the same name under different labels. Only the address (`--name`, `nn-systems/handoff/handoff-supervisor.py:2248`) is always the same.
+State: open
