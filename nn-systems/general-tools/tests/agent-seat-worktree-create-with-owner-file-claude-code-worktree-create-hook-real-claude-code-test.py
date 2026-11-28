@@ -11,10 +11,10 @@ unlocked, once claude has exited. A later Claude Code that locks or removes such
 fails it. It needs the real HOME, where claude is logged in, and an agent-seat of this machine
 for GIT_AUTHOR_NAME, so scripts/run-all-test-suites.py runs it outside any sandbox. It spends
 one short haiku agent-session, and removes the Claude Code project directory claude made for
-the scratch clone. When claude names a cause outside this repository, such as being logged out,
+the scratch clone. When `claude_outside_cause_or_none` names a cause, such as being logged out,
 the trial's cases are not judged: the suite prints the cause as its last
 line and exits run-all-test-suites.py's NN_TEST_SUITE_EXIT_CODE_FOR_NOT_RUN_BECAUSE_A_CAUSE_OUTSIDE_THIS_REPOSITORY_STOPPED_ITS_CASES,
-unless another case failed.
+unless another case failed. A usage limit is not such a cause here, so the suite fails on one.
 
 Run: python3 nn-systems/general-tools/tests/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook-real-claude-code-test.py
 Prints one line per case and exits 1 if any case fails.
@@ -100,8 +100,8 @@ def test_git_worktree_adds_own_lock_is_not_counted_as_a_lock():
 
 
 def claude_outside_cause_or_none(returncode, stdout, stderr):
-    """"<cause class> — <claude's words>" when claude exited nonzero naming a cause outside this
-    repository, such as being logged out, else None."""
+    """"<cause class> — <claude's words>" when claude exited nonzero naming a cause in
+    USER_CLEARABLE_CAUSE_CLASSES, such as being logged out, else None: a usage limit gives None."""
     if returncode == 0:
         return None
     cause_class, detail = claude_cell.common.classify_failed_attempt(
