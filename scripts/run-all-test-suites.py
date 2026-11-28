@@ -2733,6 +2733,24 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     return text
 
 
+# The hashtag that ends the verdict line docs/nedsnodes-wiki/queue/nedsnodes-how-a-test-suite-reports-its-result.md
+# asks a suite to print last when a case failed; a suite cut short never reaches it. The
+# hashtag glossary writes it with a closing "#", and the END line format puts words before it.
+NN_TEST_SUITE_LAST_OUTPUT_LINE_FAILED_VERDICT_HASHTAG = "#nc_test_suite_fail"
+
+
+def does_test_suite_log_end_with_its_failed_verdict_line(log):
+    """Whether the suite's log, its standard output and standard error together, ends with a line
+    whose last word is NN_TEST_SUITE_LAST_OUTPUT_LINE_FAILED_VERDICT_HASHTAG, with or without a closing "#"."""
+    try:
+        text = read_text_without_following_symlinks(log, errors="replace")
+    except (OSError, TypeError):
+        return False
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    hashtag = NN_TEST_SUITE_LAST_OUTPUT_LINE_FAILED_VERDICT_HASHTAG
+    return bool(lines) and lines[-1][-1] in (hashtag, hashtag + "#")
+
+
 def test_suite_ran_to_the_end(result):
     """Whether the suite ended on its own, after running every case it would run.
 

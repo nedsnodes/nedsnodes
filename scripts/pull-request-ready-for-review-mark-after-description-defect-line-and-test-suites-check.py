@@ -27,8 +27,8 @@ foreground command at its time limit. In order, it:
    nn-head-commit holds the main commit whose after-merge test run first failed it, as the merge
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
-   each suite ran to the end and printed its closing count of failed cases after its last case
-   line, and the cases are named;
+   each suite ran to the end and ended its output with its failed verdict line,
+   #nc_test_suite_fail, and the cases are named;
 5. reads the pull request again, and refuses when its nn-head-commit is no longer the commit
    tested;
 6. marks the pull request ready for review with gh pr ready.
@@ -44,7 +44,6 @@ Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 ba
 import argparse
 import importlib.util
 import json
-import re
 import shlex
 import shutil
 import subprocess
@@ -84,11 +83,6 @@ GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 UNCOMMITTED_CHANGES_COMMAND = ["git", "status", "--porcelain", "--untracked-files=normal"]
 # The runner's FAIL line for a suite with a process killed at its memory ceiling holds this.
 SUITE_KILLED_AT_MEMORY_CEILING_MARK = ", OUT OF MEMORY: "
-# A suite's closing line on failure, as in "2 case(s) failed: a, b" or "1 failure(s)". A suite
-# that stops partway, as a sh -e suite does at its first failing command, prints none, and the
-# runner's ran_to_the_end cannot tell it from a suite that ran every case.
-SUITE_CLOSING_FAILED_CASE_COUNT_LINE = re.compile(r"^\s*\d+ (?:\S+ )*?(?:failed|failures?|failing)\b",
-                                                  re.IGNORECASE)
 MESSAGE_PREFIX = "pull request ready for review: "
 # Messages follow docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 NOTHING_CHANGED_LINE = "Nothing was changed on GitHub."
@@ -172,18 +166,6 @@ def test_run_status_in_scratch_worktree(commit, merge_base, runner, output, retr
                              "If git worktree list still names it: run git worktree prune.\n")
 
 
-def suite_log_has_closing_failed_case_count_after_last_case_line(log):
-    if log is None:
-        return False
-    try:
-        lines = Path(log).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
-    last_case = max((index for index, line in enumerate(lines)
-                     if test_suite_runner.TEST_CASE_LINE.match(line)), default=-1)
-    return any(SUITE_CLOSING_FAILED_CASE_COUNT_LINE.match(line) for line in lines[last_case + 1:])
-
-
 def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head, runner, git_failed):
     """(the failed test cases of the run whose logs are in log_dir that are main's, as "suite: case"
     names, and why not every failure of the run is main's, or None when every one is)."""
@@ -210,14 +192,17 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
     if cut_short:
         return [], (f"{', '.join(cut_short)} did not run to the end, so its later cases have no "
                     "verdict")
-    no_closing_count = sorted(
+    # The runner's ran_to_the_end passes a sh -e suite that stopped after a FAIL line, so a waiver
+    # needs the verdict line the suite prints only once it has run every case.
+    no_verdict_line = sorted(
         suite for suite, verdict in verdicts.items() if verdict["failed"]
-        and not suite_log_has_closing_failed_case_count_after_last_case_line(
+        and not test_suite_runner.does_test_suite_log_end_with_its_failed_verdict_line(
             next(iter(verdict["failed"].values()))))
-    if no_closing_count:
-        return [], (f"{', '.join(no_closing_count)} printed no closing count of its failed cases "
-                    "after its last case line, as a suite that stops at its first failure does, "
-                    "so its later cases may not have run")
+    if no_verdict_line:
+        return [], (f"{', '.join(no_verdict_line)} gave no verdict line: its output did not end "
+                    f"with {test_suite_runner.NN_TEST_SUITE_LAST_OUTPUT_LINE_FAILED_VERDICT_HASHTAG}, which a suite prints "
+                    "last once it has run every case, so its later cases may not have run. The "
+                    "suite's author clears this by printing that line last when a case fails")
     try:
         recorded = failed_suites_record.failed_after_merge_test_suites_on_main_record_read()
     except failed_suites_record.FailedAfterMergeTestSuitesOnMainRecordFileUnreadableOrUnwritable as error:
