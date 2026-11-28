@@ -47,7 +47,8 @@ Each invocation, under a lock that keeps two from overlapping:
    <message_id>` with the message's own id filled in; any wait ends once the agent-seat has run
    that command with the id of a message sent on the wait. A message starts a wait, unless a wait is
    already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
-   wait no rule 2 message was sent on, whose nudge reached the agent-seat, ends then with no
+   wait no rule 2 message was sent on, whose nudge reached the agent-seat, and named the task
+   when it was an events task's wake, ends then with no
    escalation unless the user has typed in the agent-session since that nudge, as `typed_by_user`
    or `queued_by_user` in `scripts/search-user-messages-in-transcripts.py` accepts a transcript
    record; what that nudge raised is not raised again until the user types, and a nudge about
@@ -1601,9 +1602,8 @@ class Sweep:
                 if wait[PULL_REQUEST_EVENTS_TASK_ID]:
                     # A wake logs no reminder, so that a tool call ending its wait hands the task
                     # to the judge; a wake left unanswered must not be followed by the judge's own.
-                    self.reminder_sent(seat, verdict, {"message_id": wait[MESSAGE_IDS][0],
-                                                       "send_started_at": wait[NUDGE]},
-                                       [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
+                    self.reminder_sent(seat, verdict, self.delivered_wake_naming_events_task(
+                        seat, wait), [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
                 self.end_wait(seat, "its escalation waits for the user to type")
                 return WAIT_ENDED_UNTIL_THE_USER_TYPES
             # None: a rule 2 message's sentences are not in the log, so no judge can answer for them.
@@ -1682,8 +1682,8 @@ class Sweep:
 
     def woken_for_pull_request_events_task(self, seat, task):
         """Whether any agent-session of the agent-seat was woken for this task: one wake per task,
-        as the judge reminds once per subject; the wait's escalation, if the user has typed since,
-        follows that wake. A wake
+        as the judge reminds once per subject; the wait's escalation follows that wake unless
+        escalation_withheld withholds it. A wake
         whose send failed, or that the delivery check did not find, woke no one."""
         not_found = {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
                      if not event["found"]}
@@ -1723,15 +1723,34 @@ class Sweep:
         agent-seat, while the user has not typed since that nudge. Such a wait ends with no
         escalation, and a later nudge may raise its subjects once the user has typed. A nudge whose
         send failed, or that the delivery check did not find, is not withheld, since the
-        escalation is then its only delivery."""
+        escalation is then its only delivery; nor is an events task's wake whose delivered texts
+        leave the task out, since a sender may rewrite the text."""
         if PROMISE in wait or ESCALATE in wait:
             return False
-        not_found = {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
-                     if not event["found"]}
-        if not any(message_id not in not_found for message_id in wait[MESSAGE_IDS]):
+        if wait[PULL_REQUEST_EVENTS_TASK_ID]:
+            if not self.delivered_wake_naming_events_task(seat, wait):
+                return False
+        elif not any(message_id not in self.delivery_not_found(seat)
+                     for message_id in wait[MESSAGE_IDS]):
             return False
         typed = verdict.get(fields.LAST_USER_TYPED_AT)
         return not typed or parse_time(typed) <= parse_time(wait[NUDGE])
+
+    def delivery_not_found(self, seat):
+        return {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
+                if not event["found"]}
+
+    def delivered_wake_naming_events_task(self, seat, wait):
+        """The message_sent event of a message sent on the wait, not reported undelivered, one of
+        whose texts names the wait's events task as the wake's text does, or None."""
+        not_found = self.delivery_not_found(seat)
+        named = re.compile(rf"(?<![\w#-])Task {re.escape(wait[PULL_REQUEST_EVENTS_TASK_ID])} on "
+                           "your task list")
+        return next((event for event in self.log.of_seat(seat, "message_sent")
+                     if event["message_id"] in wait[MESSAGE_IDS]
+                     and event["message_id"] not in not_found
+                     and any(named.search(text) for text in
+                             [event["text"], *event.get(EARLIER_TEXTS_SENT, [])])), None)
 
     def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
         # The listing, not the judge's own words, says which tasks the message covers, and a task
