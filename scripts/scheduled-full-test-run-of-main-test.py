@@ -233,6 +233,11 @@ class StandInRunnerStepRaised(Exception):
     """Raised in place of running the runner, when a case says so."""
 
 
+class InjectedInterrupt(KeyboardInterrupt):
+    """The interrupt a case raises inside the program, which the fixture keeps as the result;
+    a real Ctrl-C is a plain KeyboardInterrupt and still stops the suite."""
+
+
 class RunResult:
     def __init__(self, code, stdout, stderr, ssh_calls, runner_calls, raised=None):
         # None when main did not return, and `raised` is what left it.
@@ -367,7 +372,9 @@ class Fixture:
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 code = program.main([*self.arguments(clone), *extra_arguments], now=now,
                                     monotonic=lambda: clock[0])
-        except BaseException as error:  # every one, an interrupt included, fails the case that reads the result unless it expects it
+        except BaseException as error:  # every one, an injected interrupt included, fails the case that reads the result unless it expects it
+            if isinstance(error, KeyboardInterrupt) and not isinstance(error, InjectedInterrupt):
+                raise
             raised = error
         finally:
             os.environ["PATH"] = original_path
@@ -918,9 +925,10 @@ def run_cases_on_ned_box(workspace: Path):
     record_lines = (fixture.record("ned-box") or "").splitlines()
     ref = program.scheduled_full_test_run_main_fetch_destination_git_ref_name_for_temporary_directory(
         fixture.temporary / program.SCHEDULED_FULL_TEST_RUN_DIRECTORY_NAME)
-    check("a failed delete of the ref main was fetched into is recorded, printed with the "
+    check("a failed delete of the ref main was fetched into is recorded, printed once with the "
           "command that deletes it, and makes the run exit 4 although the suites ran",
           result.code == 4 and len(result.runner_calls) == 1
+          and result.stderr.count(f"git update-ref -d {ref} failed in {fixture.clone}") == 1
           and f"git update-ref -d {ref} failed in {fixture.clone}: error: cannot lock ref "
               f"'{ref}': Permission denied" in record_lines
           and f"delete the ref with: env -u GIT_DIR -u GIT_WORK_TREE git -C {fixture.clone} "
@@ -969,37 +977,37 @@ def run_cases_on_ned_box(workspace: Path):
 
     def interrupted_at_rev_parse(clone, *arguments):
         if arguments[:1] == ("rev-parse",):
-            raise KeyboardInterrupt
+            raise InjectedInterrupt
         return real_git(clone, *arguments)
 
     result = run_with_git(interrupted_at_rev_parse)
     check("an interrupt after the fetch still deletes the ref main was fetched into",
-          isinstance(result.raised, KeyboardInterrupt)
+          isinstance(result.raised, InjectedInterrupt)
           and fixture_git(fixture.clone, "for-each-ref", ref) == "",
           repr(result))
 
     def interrupted_after_the_fetch_wrote_the_ref(clone, *arguments):
         fetched = real_git(clone, *arguments)
         if arguments[:1] == ("fetch",):
-            raise KeyboardInterrupt
+            raise InjectedInterrupt
         return fetched
 
     result = run_with_git(interrupted_after_the_fetch_wrote_the_ref)
     check("an interrupt that lands after git fetch wrote the ref, before the fetch returns, "
           "still deletes the ref",
-          isinstance(result.raised, KeyboardInterrupt)
+          isinstance(result.raised, InjectedInterrupt)
           and fixture_git(fixture.clone, "for-each-ref", ref) == "",
           repr(result))
 
     def interrupted_at_rev_parse_and_ref_delete_fails(clone, *arguments):
         if arguments[:1] == ("rev-parse",):
-            raise KeyboardInterrupt
+            raise InjectedInterrupt
         return ref_delete_fails(clone, *arguments)
 
     result = run_with_git(interrupted_at_rev_parse_and_ref_delete_fails)
     check("a failed ref delete while an interrupt unwinds is printed with the command that "
           "deletes the ref, since the interrupt writes no record",
-          isinstance(result.raised, KeyboardInterrupt)
+          isinstance(result.raised, InjectedInterrupt)
           and f"git update-ref -d {ref} failed in {fixture.clone}" in result.stderr
           and f"delete the ref with: env -u GIT_DIR -u GIT_WORK_TREE git -C {fixture.clone} "
               f"update-ref -d {ref}\n" in result.stderr,
@@ -1008,13 +1016,29 @@ def run_cases_on_ned_box(workspace: Path):
 
     def interrupted_at_the_ref_delete(clone, *arguments):
         if arguments[:2] == ("update-ref", "-d"):
+            raise InjectedInterrupt
+        return real_git(clone, *arguments)
+
+    def really_interrupted_at_rev_parse(clone, *arguments):
+        if arguments[:1] == ("rev-parse",):
             raise KeyboardInterrupt
         return real_git(clone, *arguments)
+
+    try:
+        run_with_git(really_interrupted_at_rev_parse)
+        real_interrupt_left_the_fixture = False
+    except InjectedInterrupt:
+        real_interrupt_left_the_fixture = False
+    except KeyboardInterrupt:
+        real_interrupt_left_the_fixture = True
+    check("a real Ctrl-C inside the program is not kept as the case's result, so it stops "
+          "the suite",
+          real_interrupt_left_the_fixture)
 
     result = run_with_git(interrupted_at_the_ref_delete)
     check("an interrupt during the ref delete, after the worktree was added, still removes "
           "the worktree",
-          isinstance(result.raised, KeyboardInterrupt) and not fixture.worktree.exists()
+          isinstance(result.raised, InjectedInterrupt) and not fixture.worktree.exists()
           and str(fixture.worktree) not in fixture_git(fixture.clone, "worktree", "list"),
           (repr(result), fixture_git(fixture.clone, "worktree", "list")))
     fixture_git(fixture.clone, "update-ref", "-d", ref)
