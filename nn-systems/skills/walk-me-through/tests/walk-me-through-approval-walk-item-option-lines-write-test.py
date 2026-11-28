@@ -137,6 +137,34 @@ check("a recommendation settled on the bold alternative leaves out the bold-alte
           "#approval_walk_item_recommendation# drop the rows upstream."], own)
 check("the finder passes a recommendation written without its bold-alternative line",
       finder.approval_walk_item_option_lines_problem(own) is None)
+result, text = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
+                   "--recommendation", "keep the filter out.", "--bold-alternative", "drop the rows upstream.",
+                   "--simpler-alternative", "drop the rows in code.")
+own = item_lines(text, "## Item 3 of 9: The filter stays out")
+check("the simpler-alternative line sits between the do-nothing line and the bold-alternative line",
+      result.returncode == 0
+      and [l for l in own if l.startswith("#approval_walk_item_")]
+      == ["#approval_walk_item_do_nothing# leave the filter as it is.",
+          "#approval_walk_item_simpler_alternative# drop the rows in code.",
+          "#approval_walk_item_bold_alternative# drop the rows upstream.",
+          "#approval_walk_item_recommendation# keep the filter out."], own)
+check("the finder passes lines holding both alternatives", finder.approval_walk_item_option_lines_problem(own) is None)
+result, text = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
+                   "--simpler-alternative", "drop the rows in code.", "--bold-alternative", "drop the rows upstream.",
+                   "--recommendation", "drop the rows in code.")
+own = item_lines(text, "## Item 3 of 9: The filter stays out")
+check("a recommendation settled on the simpler alternative leaves out the simpler-alternative line and keeps the "
+      "others",
+      result.returncode == 0
+      and [l for l in own if l.startswith("#approval_walk_item_")]
+      == ["#approval_walk_item_do_nothing# leave the filter as it is.",
+          "#approval_walk_item_bold_alternative# drop the rows upstream.",
+          "#approval_walk_item_recommendation# drop the rows in code."], own)
+result, untouched = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "x", "--recommendation",
+                        "y", "--simpler-alternative", " ")
+check("an empty simpler alternative exits 2, names S, says to leave the flag out, and writes nothing",
+      result.returncode == 2 and "without --simpler-alternative" in result.stderr and "user's S" in result.stderr
+      and untouched == DOCUMENT, result.stderr)
 result, untouched = run(DOCUMENT, "--item-title", "No such item", "--do-nothing", "x", "--recommendation", "y")
 check("an unknown title exits 2 and writes nothing",
       result.returncode == 2 and "no `##` or `###` heading titled 'No such item'" in result.stderr

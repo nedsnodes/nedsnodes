@@ -217,12 +217,12 @@ EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 # Longer forms first, so `ao` is not read as `a` and `approve as obvious` not as `approve`.
 # D and disapprove were the do-nothing answer before N; they still read as N, for walks whose items offer them.
 WORDS = {"approve as obvious": "AO", "approved": "A", "approve": "A", "do nothing": "N", "disapproved": "N",
-         "disapprove": "N", "bold alternative": "B", "defer": "Z", "later": "Z", "repeat": "R",
+         "disapprove": "N", "simpler alternative": "S", "bold alternative": "B", "defer": "Z", "later": "Z", "repeat": "R",
          "more responses": "M"}
 NUMBER = r"\d+(?:\.\d+)*"
 JOINER = r"(?:\s*-\s*)?"
 AO = rf"a{JOINER}o"
-LETTER = rf"aa|{AO}|o{JOINER}[23]|[adnbzreom]"
+LETTER = rf"aa|{AO}|o{JOINER}[23]|[adnsbzreom]"
 SINGLE_LETTER = re.compile(rf"^(?:{LETTER})$", re.I)
 WORD = "|".join(word.replace(" ", r"\s+") for word in WORDS)
 ANSWER = rf"(?P<answer>{WORD}|{LETTER})"
@@ -245,7 +245,8 @@ MOST_PARTS = 5
 HEADING_POINT = re.compile(r"^[#\s*]*items?\s[^:]*:\s*(.*?)[\s*]*$", re.I)
 # Each response the user can give an item, with its label, in the order the walk shows them.
 RESPONSE_LABELS = (("A", "approve"), ("AO", "approve as obvious"), ("Aa", "approve after an advisor check"),
-                   ("N", "do nothing"), ("B", "bold alternative, when the item has one"), ("Z", "defer"),
+                   ("N", "do nothing"), ("S", "simpler alternative, when the item has one"),
+                   ("B", "bold alternative, when the item has one"), ("Z", "defer"),
                    ("E", "explain"), ("O", "other options"),
                    ("M", "more responses"))
 CLOSING_LINE_RESPONSES = ("A", "N", "M")
@@ -263,7 +264,7 @@ PARTS_NOT_TOLD_APART_PROBLEM = (
     "top-level list item that starts with the item's label in bold, the number followed by `:`, `.` or `,` "
     "inside or right after the bold, as in `**Item 5: the label.**` or `- **Item 5, step 1.**`, or on the "
     "first line of a top-level paragraph that starts `Item 5:`, `Item 5.` or the full count `Item 5 of 9`")
-CHANGE_MAKING_ANSWERS = ("A", "AO", "AA", "N", "B")
+CHANGE_MAKING_ANSWERS = ("A", "AO", "AA", "N", "S", "B")
 # How an answer code is written to the agent: Aa's second letter is lower case.
 CODE_NAMES = {"AA": "Aa"}
 
@@ -309,10 +310,10 @@ DISCUSSION_SETTLED_SKILL_TEXT = (
     "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
     "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
     "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
-    "again with the settled option's text as `--recommendation` and the item's do-nothing and bold-alternative "
-    "texts as before: of the do-nothing and bold-alternative lines, it leaves out the one whose text is now the "
-    "recommendation's, so that the settled option is written once, and keeps the other; a settled option that is "
-    "neither keeps both. Show the revised item, and record only an answer given to the revised item."
+    "again with the settled option's text as `--recommendation` and the item's do-nothing, simpler-alternative and "
+    "bold-alternative texts as before: of those lines, it leaves out the one whose text is now the recommendation's, "
+    "so that the settled option is written once, and keeps the others; a settled option that is none of them keeps "
+    "them all. Show the revised item, and record only an answer given to the revised item."
 )
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE = (
     "Act on this line only if the discussion of the waiting approval-walk item settled on an option other than its "
@@ -412,6 +413,14 @@ MEANINGS = {
            "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --bold-alternative`, then "
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("B means the user approves the bold alternative you offered beside your last recommendation; do "
+           "what it says, and if you offered none, ask him what he means.",)),
+    "S": (("S means the user approves the simpler alternative of {item}: its `#approval_walk_item_simpler_"
+           "alternative#` line, not your recommendation. Do what that line says.",
+           "If the item has no such line, ask the user what he means, and act on nothing yet.",
+           "Whether or not it makes a change, first run "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --simpler-alternative`, then "
+           "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
+          ("S means the user approves the simpler alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
     "O": (("O asks for other options: the user is not answering {item} yet, and wants to see it again with two "
            "other options beside your recommendation.",

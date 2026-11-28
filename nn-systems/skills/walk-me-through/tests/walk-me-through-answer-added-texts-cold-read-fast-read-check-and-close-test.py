@@ -6442,7 +6442,8 @@ def test_every_answer_flag_is_covered_by_the_rerun_command_cases():
     flags = set(re.findall(r"--[\w-]+", group[1])) if group else set()
     check("the rerun command cases cover every answer flag of check's --help",
           usage.returncode == 0 and flags == {*ANSWER_FLAGS_TAKING_A_REPLY, "--not-asked", "--already-decided", NOW_OVER_LATER,
-                                                         "--moved-on", "--bump", "--bold-alternative"},
+                                                         "--moved-on", "--bump", "--bold-alternative",
+                                                         "--simpler-alternative"},
           f"--help answer flags {sorted(flags)}, {described(usage)}")
 
 
@@ -9657,6 +9658,32 @@ def test_b_approves_the_bold_alternative_and_reads_only_its_texts():
           "nothing", result.returncode == 1
           and "has no `#approval_walk_item_bold_alternative#` line" in result.stderr
           and "N: " in result.stderr and case.minutes.read_text() == before, described(result))
+
+
+def test_s_approves_the_simpler_alternative_and_reads_only_its_texts():
+    document = WRITTEN_ITEM_DOCUMENT.replace("#case_against", "#new_if_s \"Each job lists its poems.\"\n\n#case_against")
+    written = written_by_writer(document, "the opening sentence", "--do-nothing", "leave the sentence.",
+                                "--recommendation", "change the sentence.", "--simpler-alternative",
+                                "list the poems under each job.", "--bold-alternative", "give each poem its own page.")
+    case = Case(document=written)
+    result = case.run("check", "--simpler-alternative", reply="s")
+    check("S fast-reads only the `#new_if_s` texts",
+          result.returncode == 0 and case.calls.read_text() == "Each job lists its poems.\n", described(result))
+    result = case.run("close")
+    check("close records S as an approval of the simpler alternative",
+          result.returncode == 0 and "the user answered approved simpler alternative" in case.minutes.read_text(),
+          described(result) + case.minutes.read_text())
+    without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
+                                "--recommendation", "change the sentence.", "--bold-alternative",
+                                "give each poem its own page.")
+    case = Case(document=without)
+    before = case.minutes.read_text()
+    result = case.run("check", "--simpler-alternative", reply="s")
+    check("S on an item with no simpler-alternative line is refused, naming the answers it could be, and writes "
+          "nothing", result.returncode == 1
+          and "has no `#approval_walk_item_simpler_alternative#` line for S to approve" in result.stderr
+          and "S, for an item with a simpler-alternative line: " in result.stderr
+          and case.minutes.read_text() == before, described(result))
 
 
 def test_n_is_the_do_nothing_answer_and_d_still_reads_as_n():
