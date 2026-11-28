@@ -2011,6 +2011,14 @@ with tempfile.TemporaryDirectory() as tmp:
           "another checkout's file whose path sorts after its target's",
           recovered("docs/y.md", exact_path=repo + "/docs/y.md") == (FOUND, b"SNAP-REPO"),
           repr(recovered("docs/y.md", exact_path=repo + "/docs/y.md")))
+    unlisted = tmp + "/worktrees/crfull"
+    held_in(newest, unlisted + "/docs/z.md", "SNAP-REPO")
+    held_in(newest, other + "/docs/z.md", "SNAP-OTHER")
+    list_writer.write_list(str(snapshots), newest.name, str(lists), (repo, other))
+    check("timeshift, real shell: a --repo outside the list's search roots still recovers its own copy, which the "
+          "newest snapshot holds, over another checkout's listed one",
+          recovered("docs/z.md", exact_path=unlisted + "/docs/z.md") == (FOUND, b"SNAP-REPO"),
+          repr(recovered("docs/z.md", exact_path=unlisted + "/docs/z.md")))
 
     held_in(older, "/c/s.md", "SNAP-OLDER")
     shutil.rmtree(Path(newest, "localhost"))

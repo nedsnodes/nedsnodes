@@ -1994,7 +1994,7 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
     """exact_path, when given, is the full path a repo-relative wanted names in --repo: a snapshot path that is
     exactly it ranks before the other paths the list matches by their trailing components, and is the one
     recovered."""
-    script = _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory)
+    script = _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory, exact_path)
     if on_ned_box:
         where = locator.NED_BOX_HOSTNAME
         argv = ["bash", "-c", script]
@@ -2098,11 +2098,13 @@ def _box_shell_path(path):
     return shlex.quote(path)
 
 
-def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory):
+def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory, exact_path=None):
     """Return a shell probe emitting NUL-terminated NOROOT, NOSNAPSHOT, NEWEST, NOLIST and HIT records.
 
     Each HIT carries the path resolved inside its own snapshot's root, so a snapshot's symlink is followed to the
-    snapshot's own copy, never out of the snapshot to the live file, and the path as listed."""
+    snapshot's own copy, never out of the snapshot to the live file, and the path as listed. exact_path is also
+    tested in the newest snapshot itself, since the list covers only the search roots and a --repo can be outside
+    them."""
     script = ["set -u", "set -o pipefail", "ROOT=%s" % shlex.quote(snapshot_root)]
     script.append('if [ ! -d "$ROOT" ]; then printf \'NOROOT\\0\'; exit 0; fi')
     resolver = "python3 -c %s" % shlex.quote(TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER)
@@ -2122,15 +2124,17 @@ def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory):
     script.append('if [ ! -f "$list" ]; then printf \'NOLIST\\0\'; exit 0; fi')
     # A fixed-string test of whole trailing path components, as find -path "*/<wanted>" matched before.
     script.append("zcat -- \"$list\" | WANTED=%s awk 'BEGIN { w = ENVIRON[\"WANTED\"]; n = length(w) } "
-                  "length($0) >= n && substr($0, length($0) - n + 1) == w { print $0 }' | %s hits \"$ROOT\""
-                  % (shlex.quote("/" + wanted), resolver))
+                  "length($0) >= n && substr($0, length($0) - n + 1) == w { print $0 }' | %s hits \"$ROOT\"%s"
+                  % (shlex.quote("/" + wanted), resolver,
+                     ' "$newest" %s' % shlex.quote(exact_path) if exact_path else ""))
     return "\n".join(script)
 
 
 # Run on the box by the Timeshift probe. A path is resolved one component at a time against the snapshot's
 # localhost directory, as if that directory were /: an absolute symlink restarts from it and ".." stops at it.
 # The resolved path holds no symlink below the snapshot root, so reading it cannot leave the snapshot. Paths travel
-# as bytes, so a name holding \r or bytes that are not UTF-8 is passed on unchanged.
+# as bytes, so a name holding \r is passed on unchanged; the finder decodes the output as UTF-8, so a name that is
+# not UTF-8 reaches it with U+FFFD in place of its bytes.
 TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER = r"""
 import os, stat, sys
 
@@ -2201,6 +2205,11 @@ else:
         hit = localhost and resolved_inside(localhost, inside)
         if hit:
             report(hit, listed)
+    if len(sys.argv) > 4:
+        localhost = snapshot_localhost(snapshot_root, sys.argv[3])
+        hit = localhost and resolved_inside(localhost, sys.argv[4])
+        if hit:
+            report(hit, localhost + sys.argv[4])
 """
 
 
