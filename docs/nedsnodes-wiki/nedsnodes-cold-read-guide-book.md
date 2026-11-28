@@ -26,6 +26,8 @@ Cold reads also protect the user's attention. The user does not hold the whole p
 
 **Fix by clarifying, and be careful about adding.** Every word subtracts attention and adds complexity. Before fixing a passage, ask whether the passage is needed at all. Act on a finding that something is missing only when the missing information is important, and known to you but not to other agents. When it is important and you do not know it either, ask the user, as step 4 of the /cold-read skill says, or, in a design, defer it where step 7 allows.
 
+**A correct restatement does not show that an idea is sound.** A reviewer can accurately restate an idea that is itself confused, so a text that reads clearly can still be wrong.
+
 ## What cold reads are good and bad at
 
 A cold read is good at finding where a reader without the writer's context misreads a text, is confused by it, or meets a word that the text or the glossaries use another way. Its prompts also hunt defects, such as a case the document's mechanism will meet that the document neither settles nor defers.
