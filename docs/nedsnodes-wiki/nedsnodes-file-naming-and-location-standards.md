@@ -7,7 +7,7 @@ The naming and location standards for this project's files. Where a tool this pr
 `docs/nedsnodes-wiki/nedsnodes-glossary.md` defines the project-terms. `.claude/skills/skills-glossary.md`, `docs/design-to-main/design-to-main-glossary.md` and `nn-systems/main-gatekeeper/main-gatekeeper-glossary.md` define the system-terms of the skills, of design-to-main and of the main-gatekeeper. We avoid spaces in directory and file names, using a hyphen, `-`, instead.
 
 - **stem**: a filename without its extension.
-- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading dot and without the extension, such as `.instructions` in `pr-reviewer.instructions.md` or `.tool.design` in a design's name; a program keeps the hyphen of `-test` and `-hack`, as in `scripts/dangling-path-citation-check-test.py`; a hyphenated suffix this page still lists, such as `-draft` or `-log`, takes its dot in the pull request that renames its files and the programs that read them; a stem need not have one.
+- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading dot and without the extension, such as `.instructions` in `pr-reviewer.instructions.md` or `.tool.design` in a design's name; a program keeps the hyphen of `-test` and `-hack`, as in `scripts/dangling-path-citation-check-test.py`; until the pull request that renames its files and the programs that read them, a hyphenated suffix this page still lists, such as `-draft` or `-candidate`, keeps its hyphen, and a new file takes the form this page prints for its kind; a file kept in the log-store keeps its hyphen; a stem need not have one.
 
 ## Desired locations or file names for various components
 
