@@ -1493,16 +1493,26 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
     # fails as an unreachable host does for the outage the command must show.
     remote_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
         "ned-box", newer_record / "cold-read-triage.md", newer_stored_triage)
+    # A reachable host whose `cat` fails, and a failing `mktemp`, each make a
+    # step before `diff` exit 1, which must not pass through as "they differ".
+    unreadable_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
+        "ned-box", newer_record / "cold-read-triage.md", scratch / "no-such-stored-triage.md")
     compare_stubs = {}
-    for stub_name, stub_body in (("reachable", 'shift\nexec "$@"\n'),
-                                 ("unreachable", 'echo "ssh: connect to host $1 port 22: '
-                                                 'No route to host" >&2\nexit 255\n')):
+    for stub_name, stubs, command in (
+            ("reachable", {"ssh": 'shift\nexec "$@"\n'}, remote_compare),
+            ("unreachable", {"ssh": 'echo "ssh: connect to host $1 port 22: '
+                                    'No route to host" >&2\nexit 255\n'}, remote_compare),
+            ("unreadable", {"ssh": 'shift\nexec "$@"\n'}, unreadable_compare),
+            ("no-mktemp", {"ssh": 'shift\nexec "$@"\n',
+                           "mktemp": 'echo "mktemp: failed to create file" >&2\nexit 1\n'},
+             remote_compare)):
         stub_directory = scratch / f"compare-ssh-{stub_name}"
         stub_directory.mkdir()
-        (stub_directory / "ssh").write_text("#!/bin/sh\n" + stub_body, encoding="utf-8")
-        (stub_directory / "ssh").chmod(0o755)
+        for program, stub_body in stubs.items():
+            (stub_directory / program).write_text("#!/bin/sh\n" + stub_body, encoding="utf-8")
+            (stub_directory / program).chmod(0o755)
         compare_stubs[stub_name] = subprocess.run(
-            ["/bin/sh", "-c", remote_compare], capture_output=True, text=True,
+            ["/bin/sh", "-c", command], capture_output=True, text=True,
             env={**os.environ, "PATH": f"{stub_directory}{os.pathsep}{os.environ['PATH']}"})
     reachable, unreachable = compare_stubs["reachable"], compare_stubs["unreachable"]
     check("from the Mac, with ned-box reachable, the compare command shows only the "
@@ -1517,6 +1527,14 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
           unreachable.returncode not in (0, 1)
           and not any(line.startswith("<") for line in unreachable.stdout.splitlines()),
           f"exit {unreachable.returncode}: {unreachable.stdout}{unreachable.stderr}")
+    for stub_name, situation in (("unreadable", "ned-box reachable but its `cat` failing"),
+                                 ("no-mktemp", "`mktemp` failing")):
+        failed = compare_stubs[stub_name]
+        check(f"from the Mac, with {situation}, the compare command exits 2, as `diff` "
+              f"does for trouble, and not 1, which reads as \"they differ\"",
+              failed.returncode == 2
+              and not any(line[:1] in "<>" for line in failed.stdout.splitlines()),
+              f"exit {failed.returncode}: {failed.stdout}{failed.stderr}")
     subprocess.run(copy_command.split(), check=True)
     code, out, err = ship_in_process(newer_store, newer_record)
     check("after the refusal's copy command, the record ships as nothing new",

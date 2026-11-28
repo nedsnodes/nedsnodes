@@ -643,13 +643,16 @@ def cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(h
     and `diff` runs only when the fetch exits 0: piped straight into `diff`, a
     failed fetch reads as an empty log-store copy, every line of the
     checkout's copy opens `<`, and the refusal's "no line opens `>`" then says
-    to replace the log-store's rulings with it.
+    to replace the log-store's rulings with it. A failed `mktemp` or fetch
+    exits 2, the code `diff` gives for trouble, never its own code, which can
+    be 1 and would read as "they differ". The subshell keeps `exit` from
+    closing the user's shell.
     """
     if not host:
         return shlex.join(["diff", str(local_triage_path), str(stored_triage_path)])
-    return (f"stored=$(mktemp) && ssh {shlex.quote(host)} cat "
-            f"{shlex.quote(str(stored_triage_path))} > \"$stored\" && "
-            f"diff {shlex.quote(str(local_triage_path))} \"$stored\"")
+    return (f"(stored=$(mktemp) || exit 2; ssh {shlex.quote(host)} cat "
+            f"{shlex.quote(str(stored_triage_path))} > \"$stored\" || exit 2; "
+            f"diff {shlex.quote(str(local_triage_path))} \"$stored\")")
 
 
 def local_first_line(path: pathlib.Path) -> str:
@@ -1578,7 +1581,8 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
               f"text only the log-store's copy has, and lines opening `<` text only this "
               f"checkout's copy has; its other lines are position headers. An exit other "
               f"than 0 (the same) or 1 (they differ) means the comparison did not run, "
-              f"whatever it printed: fix the error it names and compare again before "
+              f"whatever it printed, as 2 does when `mktemp` or fetching the "
+              f"log-store's copy failed: fix the error it names and compare again before "
               f"doing anything below. If no line opens "
               f"`<`, replace this checkout's copy with the log-store's with `{fetch}`; "
               f"nothing else is needed, and shipping again says nothing new. If "
