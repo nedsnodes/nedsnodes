@@ -1849,6 +1849,9 @@ APPROVAL_WALK_ITEM_OVER_WORD_LIMIT = (
     "Split that text into `###` sub-steps, each within {limit} words, headed and ended as the walk-me-through skill's "
     "paragraph opening \"Limit each item to {limit} words\" says; do not cut the text down to fit, since the user wants "
     "long material broken into steps, not compressed.\n"
+    "If the item already has numbered sub-steps, such as `### Item 3.1 of 9: <point>`, number each new heading the "
+    "same way, in walk-document order, and renumber the later sub-steps that are not yet answered, since the read step "
+    "numbers only an item that has no numbered sub-steps yet.\n"
     "Then run `{command}` again.\n"
     "From now on, write each item and each sub-step within {limit} words when you write it into the walk-document.")
 
@@ -3645,10 +3648,14 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     """Write `Item K.n of M: ` into each unnumbered `###` sub-step heading of the one `##` item numbers names, K
     the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
     written; with write False, only refuse or return False. The headings counted are the live `###` headings the
-    item owns: those from its heading to the end of its last numbered sub-step that start no unit, stand in no
-    Withdrawn section and in no other item's unit. An item that names several items is left as it is. Refuses,
-    writing nothing, when an owned heading has no title, when the item has numbered sub-steps and also an
-    unnumbered one, and when a count it would write is already another heading's."""
+    item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
+    no Withdrawn section and in no other item's unit. A Withdrawn section ends where
+    withdrawn_versions_inserted_below_live_version ends the versions it keeps: at the next unit or the next heading
+    as high as the item's own or higher, so the `###` headings of a version kept below a `#### Withdrawn version`
+    heading stay inside it. A sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`,
+    counts as an owned unnumbered one. An item that names several items is left as it is. Refuses, writing nothing,
+    when an owned heading has no title, when the item has numbered sub-steps and also an unnumbered one, and when a
+    count it would write is already another heading's."""
     if len(numbers) != 1:
         return False
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
@@ -3666,20 +3673,27 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     headings = [(token.map[0], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
                 for index, token in enumerate(tokens)
                 if token.type == "heading_open" and token.level == 0 and token.map is not None]
-    withdrawn = [(line, min([later for later, later_level, _, _ in headings if later > line and later_level <= level]
-                            + [len(lines)]))
-                 for line, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
-    others = [each for each in all_units if each != unit and each not in numbered]
-    owned = [line for line, _, _, markup in headings
+    item_level = walk_finder.heading_level(heading)
+    # A unit whose count the walk finder could not read is a malformed sub-step heading, not another item.
+    readable = [each for each in all_units if each[2] is None]
+    withdrawn = [(line, min([later for later, later_level, _, _ in headings
+                             if later > line and later_level <= item_level]
+                            + [each[3] for each in readable if each[3] > line] + [len(lines)]))
+                 for line, _, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    others = [each for each in readable if each != unit and each not in numbered]
+    owned = [(line, content) for line, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
-             and not any(each[3] == line for each in all_units)
+             and not any(each[3] == line for each in readable)
              and not any(first <= line < last for first, last in withdrawn)
              and not any(each[3] <= line < each[4] for each in others)]
-    for line in owned:
-        if not SUB_STEP_HEADING_PARTS.match(lines[line]):
+    for line, content in owned:
+        # The parsed content, not the line: `### ###` is a heading whose title is empty.
+        if not content.strip():
             raise Failure(SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED.format(line=line + 1, item=unit[0][0]))
+    owned = [line for line, _ in owned]
     if numbered and owned:
-        # An unnumbered heading among numbered sub-steps would be read, and decided, as part of the one above it.
+        # An unnumbered heading among numbered sub-steps would be read, and decided, as part of the item or the
+        # sub-step above it.
         raise Failure(UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED.format(
             item=unit[0][0], headings="\n".join(
                 f"- line {line + 1}: {lines[line].strip()}"
@@ -3719,7 +3733,7 @@ SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
     "If it belongs to another item, tell the user which two headings clash and ask which one keeps the count.")
 UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED = (
     "REFUSED: nothing written: the waiting item {item} has numbered `###` sub-steps and also an unnumbered one, so "
-    "the unnumbered one's lines would be read, and decided, as part of the numbered sub-step above it. Its "
+    "the unnumbered one's lines would be read, and decided, as part of the item or the numbered sub-step above it. Its "
     "sub-step headings, numbered and not:\n{headings}\n"
     "Number each unnumbered heading as `### Item {item}.<n> of <M>: <point>`, <n> following the order of the "
     "headings above and <M> the walk's item count, renumbering the later sub-steps that are not yet answered, then "
