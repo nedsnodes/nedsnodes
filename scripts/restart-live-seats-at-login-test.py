@@ -808,7 +808,7 @@ with tempfile.TemporaryDirectory() as temporary:
     for marker in restart.recovery.SEAT_NOT_RECOVERED_REPORT_MARKERS:
         check(f"a report marked {marker} is a seat that did not, whatever the exit code",
               restart.seat_came_up(0, "recover-crashed-seats: "
-                                   + restart.recovery.recovery_report_with_its_agent_seat_state_hashtag(
+                                   + restart.recovery.add_agent_seat_state_hashtag_to_recovery_report_line(
                                        f"s: {marker} — x")) is False)
     check("a nonzero exit is a seat that did not, whatever the report says",
           restart.seat_came_up(1, "recover-crashed-seats: s: relaunched fresh") is False)

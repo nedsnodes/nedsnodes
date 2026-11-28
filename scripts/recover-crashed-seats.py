@@ -1122,7 +1122,7 @@ LEFTOVER_IDLE_SHELL_NOT_PROVEN_AGAIN_REPORT = (
     "started in it while you were answering, so it was left alone")
 
 
-def recovery_report_with_its_agent_seat_state_hashtag(report: str) -> str:
+def add_agent_seat_state_hashtag_to_recovery_report_line(report: str) -> str:
     """Put the hashtag of the seat's state before the report, or return it unchanged."""
     if any(marker in report for marker in SEAT_NOT_RECOVERED_REPORT_MARKERS):
         return f"{AGENT_SEAT_NOT_RECOVERED_HASHTAG} {report}"
@@ -1524,7 +1524,7 @@ def main(argv=None) -> int:
             window_clause, window_failed = window_clause_for_a_seat_left_running(name)
             report = report[:-len(reach)] + window_clause + reach
             windows_not_opened += window_failed
-        report = recovery_report_with_its_agent_seat_state_hashtag(report)
+        report = add_agent_seat_state_hashtag_to_recovery_report_line(report)
         print(f"recover-crashed-seats: {report}")
         if not arguments.dry_run:
             append_to_recovery_log(handoff_directory, report)
