@@ -5437,7 +5437,11 @@ def main(argv=None, platform=None):
                                     f"selects it.")
             # Raw traces can occupy hundreds of megabytes per suite, and only recording_of reads them.
             hook_log, strace_dir = recording_paths_for(recording_dir, suite)
-            hook_log.unlink(missing_ok=True)
+            try:
+                hook_log.unlink(missing_ok=True)
+            except OSError as error:
+                # The suite's verdict stands; only the space the trace takes is lost.
+                report.line(f"raw input trace of {suite} left at {hook_log}: {error}")
             shutil.rmtree(strace_dir, ignore_errors=True)
             return result
 

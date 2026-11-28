@@ -380,6 +380,35 @@ with tempfile.TemporaryDirectory() as scratch:
           (result.returncode, result.stderr,
            sorted(str(path) for path in (root / "logs").rglob("*"))))
 
+# A trace exists only after its suite has run, so this fails the release, not the clearing.
+TRACE_RELEASE_FAILS_DRIVER = r'''
+import importlib.util, pathlib, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+real_unlink = pathlib.Path.unlink
+def unlink(path, missing_ok=False):
+    if path.name.endswith(".hook") and path.exists():
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_unlink(path, missing_ok=missing_ok)
+pathlib.Path.unlink = unlink
+sys.exit(program.main(arguments))
+'''
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"fails-test.py": "sys.exit(1)\n"})
+    result = run(root, driver=TRACE_RELEASE_FAILS_DRIVER)
+    check("when a suite's raw trace cannot be deleted, the suite's FAIL still stands, the run "
+          "exits 1, and a line names the trace left behind and the error",
+          result.returncode == 1
+          and any(line.startswith("FAIL") and "fails-test.py" in line
+                  for line in lines(result.stdout))
+          and any(line.startswith("raw input trace of fails-test.py left at ")
+                  and "Permission denied" in line for line in lines(result.stdout)),
+          (result.returncode, result.stdout, result.stderr))
+
 
 def run_without_log_dir(root, home):
     """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
