@@ -54,7 +54,7 @@ Each program a state-node runs follows one contract (item 3), built by one share
 - `--help` states the one question the state-node answers.
 - It reads JSON on stdin or from files named by flags, and takes subcommands as `git` and `gh` do.
 - Under `--json`, which the state-runner always passes, it prints one JSON object on stdout, naming its output state in the field `output_state`; without `--json` it prints sentences on stdout, as the exit-code page says. Progress and errors go to stderr.
-- Its exit code follows the exit-code page, `docs/nedsnodes-wiki/nedsnodes-how-a-program-reports-success-failure-and-findings-with-its-exit-code.md`: 0 yes, 1 no, 2 could not answer. On exit 0 or 1 the state-runner reads the one JSON object on stdout. On exit 2, or any other exit code (the exit-code page says a caller reads a code above 2 as 2), or when stdout is not exactly one valid JSON object, as after a crash, the state-runner takes the output state `could-not-run`. The output state, not the exit code, picks the next state-node.
+- Its exit code follows the exit-code page, `docs/nedsnodes-wiki/nedsnodes-how-a-program-reports-success-failure-and-findings-with-its-exit-code.md`: 0 yes, 1 no, 2 could not answer. On exit 0 or 1 the state-runner reads the one JSON object on stdout. On exit 2, or any exit code above 2 (the exit-code page says a caller reads a code above 2 as 2), or when stdout is not exactly one valid JSON object, as after a crash, the state-runner takes the output state `could-not-run`. The output state, not the exit code, picks the next state-node.
 
 For example, `background-task-check` answers "Did the task finish?":
 
