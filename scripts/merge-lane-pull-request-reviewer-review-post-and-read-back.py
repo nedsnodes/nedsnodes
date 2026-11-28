@@ -106,8 +106,9 @@ object is refused too; the agent then asks merge-lane-2. Then:
 - a finding with no grade in the file and no findings record row needing none needs no grade
   when a review the merge-lane account posted earlier on the same commit graded it, as when
   a description edit settles a must-fix-now finding and the next round has no new commit;
-  the program reads the pull request's reviews only when such a finding, or an answer below,
-  is in view. A file may grade such a finding again, and its grade replaces the earlier one.
+  the program reads the pull request's reviews only when such a finding, a finding the
+  findings record holds, since an earlier must-fix-now grade on it needs its answer, or an
+  answer below, is in view. A file may grade such a finding again, and its grade replaces the earlier one.
   Such a finding that the match answers NEW with no row is added with its earlier grade, and
   the program refuses one that has no grade at all.
   For each one the earlier review graded must-fix-now, the file's optional
@@ -381,6 +382,8 @@ def codex_grades_of_earlier_reviews_on_commit(reviews, head):
     GitHub lists reviews oldest first. Only the grades below a body's last line that is exactly
     CODEX_GRADES_BODY_HEADING are read, the ones this program appended, since the reviewer's own text, or a graded
     finding's heading, may quote the heading; a PENDING review, which GitHub shows its author unposted, is skipped.
+    Not handled: a review this program appended no grades to, whose own text quotes the heading line and a grade
+    line, as in a Markdown fence; the quoted grade is read as real.
     A grade's third item is the rest of its line, from which earlier_grade_reason() reads a does-not-hold reason."""
     graded_line = re.compile(r"- ([0-9a-f]{12}) \(P[0-3]\): (" + "|".join(
         map(re.escape, (*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE))) + r")(?=[,:])")
