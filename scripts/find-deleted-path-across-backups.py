@@ -2773,14 +2773,14 @@ def main(argv=None, runner=run_command):
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
-        wanted, toplevel = _repo_relative_form(named, args.repo, runner)
+        wanted, _ = _repo_relative_form(named, args.repo, runner)
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
         repo_rerun = rerun_command(["--repo", REPO_PLACEHOLDER]
                                    + arguments_without_repo(sys.argv[1:] if argv is None else argv))
         print(build_tool_message_to_agent_printed_when_git_cannot_find_the_repository_top_level_from_surfaces_skip_left_in_exit_codes_and_repo_rerun_command(args.repo, named, failure, set(args.skip), repo_rerun)
               + "\n" + git_failure_next_steps(rerun, failure), file=sys.stderr, flush=True)
-        wanted, toplevel = named, None
+        wanted = named
     shown = wanted if wanted == args.path else "%s (given as %s)" % (wanted, args.path)
 
     print(render_header(shown) + "\n", flush=True)
