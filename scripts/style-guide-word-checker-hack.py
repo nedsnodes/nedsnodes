@@ -229,6 +229,7 @@ def find_style_guide_word_hits_in_markdown(
     words, word_pattern, exempt_pattern_by_word, entry_by_form = COMPILED_SCOPES[applies_to]
     hits = []
     open_fence = None   # (fence character, fence length) while inside a fenced block
+    open_indented_fragment_fence = False
     open_code_span_run = None
     # An indented code block starts only after a blank line, and a line indented under a
     # list item continues the item rather than starting code, so both are tracked.
@@ -257,6 +258,8 @@ def find_style_guide_word_hits_in_markdown(
                 # continues it, and an unindented line straight after one is a lazy
                 # continuation of the item's paragraph.
                 inside_list = False
+        fragment_outdent = (open_indented_fragment_fence and previous_line_blank
+                            and not line_blank and not line[0].isspace())
         previous_line_blank = line_blank
         if inside_indented_code and not line_blank:
             open_code_span_run = None
@@ -267,10 +270,16 @@ def find_style_guide_word_hits_in_markdown(
                     and len(fence.group(1)) >= open_fence[1]
                     and not line[fence.end():].strip()):
                 open_fence = None
-            continue
+                continue
+            if not fragment_outdent:
+                continue
+            # An unseen list item cannot carry its indented fence into an outdented paragraph.
+            open_fence = None
         # A backtick fence's info string cannot contain backticks; ```x``` is a code span.
         if fence and not (fence.group(1)[0] == "`" and "`" in line[fence.end():]):
             open_fence = (fence.group(1)[0], len(fence.group(1)))
+            open_indented_fragment_fence = (
+                not text_starts_document and INDENTED_LINE_PATTERN.match(line) is not None)
             open_code_span_run = None
             continue
         # Track multiline code spans on every line so selected-line scans retain the correct context.
