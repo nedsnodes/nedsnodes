@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: when the user's whole prompt is a short answer, such
-as A, `approved`, `37.4 r` or `1 a 2 d`, add context that tells the agent
+as A, `approved`, `37.4 r` or `1 a 2 n`, add context that tells the agent
 what the answer means and what to do.
 
 Wired as a UserPromptSubmit hook in .claude/settings.json. The prompt is
 stripped of surrounding whitespace, and of one trailing period for every form
-but a rider, then read, ignoring case, as the first of these forms it matches,
-in every form allowing a hyphen, with or without spaces around it, between the
-letters of AO, O2 and O3 (`A-O`, `a - o`, `O-2`):
+but a rider, then read, ignoring case, as the first of these forms it matches:
 
-  SINGLE      one answer: A, AO, Aa, D, Z, R, E, O, O2, O3 or M, or a word
-              approve, approved, approve as obvious, disapprove, disapproved,
-              defer, later, repeat or more responses.
-  ALL         `all a`, `a to all`, `all ao`, `ao to all`.
-  NUMBERED    one or more pairs of a number and A, AO, D, Z or R:
-              `8a`, `6 - a`, `1 a 2 d`, `5 d, 6 z`, `item 3 ao`, `37.4 r`; or a
+  SINGLE      one answer, a letter of RESPONSE_LABELS, or a word of WORDS,
+              such as approve, approve as obvious, do nothing, simpler
+              alternative, bold alternative, defer, repeat or more responses.
+  ALL         `all a`, `a to all`, `all o`, `o to all`.
+  NUMBERED    one or more pairs of a number and A, O, N, Z or R:
+              `8a`, `6 - a`, `1 a 2 n`, `5 n, 6 z`, `item 3 o`, `37.4 r`; or a
               word, then numbers: `repeat 37.4` reads as `37.4 r`,
               `approve item 5` as `5 a`, `approve 5 and 6` as `5 a, 6 a`. The
               numbers are part numbers when PARTS OF THE WAITING ITEM, below,
@@ -30,8 +28,9 @@ letters of AO, O2 and O3 (`A-O`, `a - o`, `O-2`):
               tells the agent to run CHECK_PROGRAM's `check --bump` with that
               title, which shows that item next and the waiting item after it;
               with no walk open, the hook prints nothing.
-Every other prompt is a reply in the user's own words: Y and C are not answers,
-and G, like go on or next, is a navigation word the agent reads.
+Every other prompt is a reply in the user's own words, the old letters AO,
+Aa, D, O2 and O3 included; G, like go on or next, is a navigation word the
+agent reads.
 
 ONLY A PROMPT THE USER TYPED IS AN ANSWER. Before it expands a short answer or
 a bump, the hook asks who wrote the prompt, as the pending-user-alerts hook's
@@ -46,7 +45,7 @@ which records nothing.
 A REPLY THAT MAY FOLLOW A SETTLED DISCUSSION. While an item waits, the text
 carries WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE, which holds the
 walk-me-through skill's sentence on a discussion that settles on another
-option, word for word, for an answer that gives A, AO or Aa, in any form above,
+option, word for word, for an answer that gives A, O or C, in any form above,
 since the user may type A right after such a discussion. The line comes right
 after the opening line, a refused answer's included, because it can override
 the lines after it. A numbered answer naming a number no item has, which
@@ -73,18 +72,17 @@ words on it, which the check step records only for a reply that answers the
 item. When the append fails, the text says why and gives the line for the
 agent to add.
 
-A, AO, Aa and D answer the item's recommendation: A, AO and Aa approve it,
-Aa only after an advisor check, which the agent makes as AA_SKILL_TEXT, the
-walk-me-through skill's text for Aa, says; D disapproves it, so the item's
-alternative is done. An answer that makes a change sends the agent to
-CHECK_PROGRAM's check step, with --obvious for AO and --after-advisor for Aa.
-O asks the agent to show the item again with an "Option 2" and an "Option 3"
-paragraph; O2 and O3 approve one of them, through the check step with
---option. M asks the agent to show MORE_RESPONSES_TEXT, the responses the
-closing line leaves out, with each waiting item's closing line, or, with no
-approval-walk open, the entries of RESPONSE_LABELS but M, though the hook
-also accepts R, O2 and O3; it records nothing, so it takes no item number and gets no
---user-reply-as-typed line.
+A, O, C, N, S and B answer the item's options: A, O and C approve its
+recommendation, C only after an advisor check, which the agent makes as
+AA_SKILL_TEXT, the walk-me-through skill's text for C, says; N does its
+do-nothing line, S its simpler-alternative line and B its bold-alternative
+line. An answer that makes a change sends the agent to CHECK_PROGRAM's check
+step, with --obvious for O, --after-advisor for C, --do-nothing for N,
+--simpler-alternative for S and --bold-alternative for B. M asks the agent to
+show MORE_RESPONSES_TEXT, the responses the closing line leaves out, with each
+waiting item's closing line, or, with no approval-walk open, the entries of
+RESPONSE_LABELS but M, though the hook also accepts R; it records nothing, so
+it takes no item number and gets no --user-reply-as-typed line.
 
 THE OPEN APPROVAL-WALK is found with WALK_FINDER_FILE, the module the
 walk-me-through Stop hook uses too, loaded by path: the one
@@ -126,7 +124,7 @@ the agent looks for the item itself.
 
 PARTS OF THE WAITING ITEM. The walk-me-through skill lets one item hold up to
 five parts of a single fix, numbered 1 to 5, and answered part by part as in
-`1 a 2 d`. The hook reads a part's number only from a line of a top-level
+`1 a 2 n`. The hook reads a part's number only from a line of a top-level
 paragraph in the item's part of the walk-document that opens with `Part N.`,
 capital P, then a space or the line's end, as the skill has each part start:
 a heading, bold, a list item, a quotation, `Part N:` or a bare `N.` is no
@@ -141,7 +139,7 @@ asks to see the item again. When a part gets more than one letter, the answer
 is refused whole; when a part is left unanswered, the item stays open and the
 agent records nothing yet. When every part gets the same letter, the text
 gives that letter's lines for the whole item. When the letters differ and are
-each A, AO or N, the text says what each does for its part and gives the
+each A, O or N, the text says what each does for its part and gives the
 CHECK_PROGRAM check command with one `--part-answer N=ANSWER` flag per part. When
 they differ and one is Z, it says check cannot record a part deferred while
 others are answered, and tells the agent to record nothing and ask the user to
@@ -149,7 +147,7 @@ answer again. Every other
 numbered answer, one to an item with no parts included, reads its numbers as
 item numbers.
 
-A NUMBERED ANSWER THAT GIVES A, AO, D OR Z TO AN ITEM NOT WAITING, one the
+A NUMBERED ANSWER THAT GIVES A, O, N OR Z TO AN ITEM NOT WAITING, one the
 `#next_to_present` line does not name, or more than one of those letters to
 one item, is refused whole: the text names those items and tells the agent to
 record nothing and ask the user to answer the waiting item with one letter,
@@ -165,7 +163,7 @@ cannot be read, a last line gives the check step's --user-reply-as-typed flag
 with the prompt, its whitespace runs squeezed, quoted for the shell, except
 after M, which runs no check.
 
-AN ANSWER TO AN ITEM NO MESSAGE SHOWED. When an answer gives A, AO, Aa or D
+AN ANSWER TO AN ITEM NO MESSAGE SHOWED. When an answer gives A, O, C, N, S or B
 to a waiting item, in any form above, parts included, the hook counts it only
 when a message showed the item: one text block of an assistant record of the
 transcript the payload's transcript_path names, outside any subagent's, has a
@@ -188,7 +186,7 @@ readable. A refused answer gets none of the answer's lines and no
 
 WHEN READING THE WALK STATE FAILS, such as a minutes file that is not UTF-8,
 the first line says so and why, and the text gives the answer's lines both for
-an open approval-walk and for none. When an A, AO, Aa or D answer reaches an item
+an open approval-walk and for none. When an A, O, C, N, S or B answer reaches an item
 whose recommendation cannot be read, RECOMMENDATION_UNKNOWN_LINE says why and
 what to do. A payload that is not JSON is a fault: one line on stderr, exit 1,
 which Claude Code records as a non-blocking error.
@@ -214,20 +212,20 @@ CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-c
 TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
 EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 
-# Longer forms first, so `ao` is not read as `a` and `approve as obvious` not as `approve`.
-# D and disapprove were the do-nothing answer before N; they still read as N, for walks whose items offer them.
-WORDS = {"approve as obvious": "AO", "approved": "A", "approve": "A", "do nothing": "N", "disapproved": "N",
+# Longer forms first, so `approve as obvious` is not read as `approve`. Disapprove was the do-nothing answer before
+# N, and still reads as N; the letters AO, Aa, D, O2 and O3 are no answers now, so a reply of them is the user's own
+# words.
+WORDS = {"approve as obvious": "O", "approve after an advisor check": "C", "approved": "A", "approve": "A",
+         "do nothing": "N", "disapproved": "N",
          "disapprove": "N", "simpler alternative": "S", "bold alternative": "B", "defer": "Z", "later": "Z", "repeat": "R",
          "more responses": "M"}
 NUMBER = r"\d+(?:\.\d+)*"
-JOINER = r"(?:\s*-\s*)?"
-AO = rf"a{JOINER}o"
-LETTER = rf"aa|{AO}|o{JOINER}[23]|[adnsbzreom]"
+LETTER = r"[aocnsbzrem]"
 SINGLE_LETTER = re.compile(rf"^(?:{LETTER})$", re.I)
 WORD = "|".join(word.replace(" ", r"\s+") for word in WORDS)
 ANSWER = rf"(?P<answer>{WORD}|{LETTER})"
-ALL = re.compile(rf"^(?:all\s+(?P<first>{AO}|a)|(?P<last>{AO}|a)\s+to\s+all)$", re.I)
-PAIR = rf"(?:items?\s*)?({NUMBER})\s*(?:[-:=)]\s*)?({AO}|[adnzr])(?![a-z])"
+ALL = re.compile(r"^(?:all\s+(?P<first>[ao])|(?P<last>[ao])\s+to\s+all)$", re.I)
+PAIR = rf"(?:items?\s*)?({NUMBER})\s*(?:[-:=)]\s*)?([aonzr])(?![a-z])"
 NUMBERED = re.compile(rf"^(?:{PAIR}(?:[\s,;]+|$))+$", re.I)
 PAIRS = re.compile(PAIR, re.I)
 # M records nothing, and a check run with no flag records an A, so M never takes item numbers.
@@ -244,10 +242,10 @@ PART_START = re.compile(r"^Part (\d+)\.(?=\s|$)")
 MOST_PARTS = 5
 HEADING_POINT = re.compile(r"^[#\s*]*items?\s[^:]*:\s*(.*?)[\s*]*$", re.I)
 # Each response the user can give an item, with its label, in the order the walk shows them.
-RESPONSE_LABELS = (("A", "approve"), ("AO", "approve as obvious"), ("Aa", "approve after an advisor check"),
+RESPONSE_LABELS = (("A", "approve"), ("O", "approve as obvious"), ("C", "approve after an advisor check"),
                    ("N", "do nothing"), ("S", "simpler alternative, when the item has one"),
                    ("B", "bold alternative, when the item has one"), ("Z", "defer"),
-                   ("E", "explain"), ("O", "other options"),
+                   ("E", "explain"),
                    ("M", "more responses"))
 CLOSING_LINE_RESPONSES = ("A", "N", "M")
 # The walk-me-through skill's closing line after its link, word for word; the hook's test checks SKILL.md holds it.
@@ -264,9 +262,7 @@ PARTS_NOT_TOLD_APART_PROBLEM = (
     "top-level list item that starts with the item's label in bold, the number followed by `:`, `.` or `,` "
     "inside or right after the bold, as in `**Item 5: the label.**` or `- **Item 5, step 1.**`, or on the "
     "first line of a top-level paragraph that starts `Item 5:`, `Item 5.` or the full count `Item 5 of 9`")
-CHANGE_MAKING_ANSWERS = ("A", "AO", "AA", "N", "S", "B")
-# How an answer code is written to the agent: Aa's second letter is lower case.
-CODE_NAMES = {"AA": "Aa"}
+CHANGE_MAKING_ANSWERS = ("A", "O", "C", "N", "S", "B")
 
 OPEN_WALK_OPENING_LINE = "[rule walk-me-through-short-answer-expanded-into-instructions] The user answered \"{answer}\" to {item} of approval-walk {walk}."
 NO_WALK_OPENING_LINE = "[rule walk-me-through-short-answer-expanded-into-instructions] The user answered \"{answer}\"; no approval-walk is open."
@@ -294,9 +290,9 @@ USER_REPLY_LINE = (
     "If you run the check step for this answer, give each run `--user-reply-as-typed {reply}`, the user's reply "
     "as he typed it, which check writes into the minutes beside the answer it counts as.")
 
-# The walk-me-through skill's text for Aa, word for word; the hook's test checks SKILL.md still holds it.
+# The walk-me-through skill's text for C, word for word; the hook's test checks SKILL.md still holds it.
 AA_SKILL_TEXT = (
-    "**Aa** approves after an advisor check. Write in the conversation, for the advisor, the question "
+    "**C** approves after an advisor check. Write in the conversation, for the advisor, the question "
     "whether anything it sees would change what the item decides, then the six questions listed in the "
     "section \"Advisor\", then call the advisor. If the advisor finds something that would change what the "
     "item decides, revise the item, mark what changed [advisor], and show the revised item again for the "
@@ -353,7 +349,7 @@ WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAG
     "this agent-session's transcript, so it could not check that you typed `{prompt}`, and nothing was counted. A new "
     "agent-session, which a session-handoff starts, can count your answers again.\"",
 )
-ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
+ANSWERS_THAT_APPROVE = ("A", "O", "C")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
 # Each answer's lines: (lines while an approval-walk is open, lines while none is).
@@ -371,22 +367,22 @@ MEANINGS = {
            "If a finding would change what your recommendation decides, put the changed recommendation to "
            "the user instead of acting on it.",
            "Otherwise act on it.")),
-    "AO": (("AO means approve as obvious: the user agrees with the recommendation of {item}{recommended}, "
+    "O": (("O means approve as obvious: the user agrees with the recommendation of {item}{recommended}, "
             "and finds the item obvious. Act as for A, with one difference: the minutes must mark the "
             "answer as obvious.",
             "Whether or not that makes a change, first run "
             "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --obvious`, which marks the "
             "answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
-           ("AO means approve as obvious: the user agrees with your last recommendation or proposal, and "
+           ("O means approve as obvious: the user agrees with your last recommendation or proposal, and "
             "finds it obvious. With no approval-walk open there are no minutes to mark, so act exactly as "
             "for A.",)),
-    "AA": (("Aa means approve after an advisor check: the user agrees with the recommendation of {item}{recommended}, "
-            "once the advisor has checked it. The walk-me-through skill's text for Aa says what to do:",
+    "C": (("C means approve after an advisor check: the user agrees with the recommendation of {item}{recommended}, "
+            "once the advisor has checked it. The walk-me-through skill's text for C says what to do:",
             "{aa_skill_text}",
             "If the advisor's check leaves the approval standing, then whether or not it makes a change, first run "
             "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --after-advisor`, which marks "
             "the answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
-           ("Aa means approve after an advisor check: the user agrees with your last recommendation or proposal, "
+           ("C means approve after an advisor check: the user agrees with your last recommendation or proposal, "
             "once the advisor has checked it.",
             "Write in the conversation, for the advisor, the question whether anything it sees would change what "
             "you recommended, then the six questions listed in the walk-me-through skill's section \"Advisor\", "
@@ -422,24 +418,6 @@ MEANINGS = {
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("S means the user approves the simpler alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
-    "O": (("O asks for other options: the user is not answering {item} yet, and wants to see it again with two "
-           "other options beside your recommendation.",
-           "Write two paragraphs into the item in the walk-document, below its recommendation: one opening "
-           "\"Option 2:\", a simpler option, one that does the job with more code and less prompt text and AI "
-           "judgement; and one opening \"Option 3:\", a more creative option.",
-           "In each paragraph say what the option is, how it differs from your recommendation, and its pluses "
-           "and minuses. Leave the recommendation as it is.",
-           "Below the two paragraphs, add this line: \"Answer O2 or O3 to take that option; A still takes the "
-           "recommendation, and the other answers work as before.\"",
-           "Then republish the item's page as its new version, and show the item again in full, word for word as "
-           "the walk-document has it."),
-          ("O asks for other options: the user is not answering your last recommendation or proposal yet, and "
-           "wants two other options beside it.",
-           "Show him two paragraphs: one opening \"Option 2:\", a simpler option, one that does the job with more "
-           "code and less prompt text and AI judgement; and one opening \"Option 3:\", a more creative option.",
-           "In each paragraph say what the option is, how it differs from your recommendation, and its pluses "
-           "and minuses.",
-           "End with this line: \"Answer O2 or O3 to take that option; A still takes the recommendation.\"")),
     "Z": (("Z means defer: move {item} as the walk-me-through skill's sentence on Z says.",
            "Then run the check step with --deferred, then close, and do what close prints."),
           ("Z means defer: postpone your last question or proposal and record it as a task.",)),
@@ -462,24 +440,6 @@ MEANINGS = {
            "Reply with only this line, word for word, and wait for his answer: "
            + " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS if code != "M"))),
 }
-# O2 and O3 approve an option the agent showed after an O, instead of the recommendation.
-OPTION_TAKEN_LINES = (
-    ("O{option} means the user approves option {option} of {item}: the paragraph \"Option {option}:\" in the "
-     "walk-document, not your recommendation. Do what that option says.",
-     "If the item has no \"Option {option}:\" paragraph, ask the user what he means, and act on nothing yet.",
-     "Whether or not the option makes a change, first run "
-     "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --option {option}`, "
-     "then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
-    ("O{option} means the user approves option {option} of your last message, not your recommendation. Do what "
-     "that option says.",
-     "If your last message had no option {option}, ask the user what he means, and act on nothing yet.",
-     "If the option makes a change, first save each text it adds that has not had a fast read to a scratch "
-     "file, run `python3 {checkout}/nn-systems/cold-read/cold-read-fast-read.py --target <that file>`, and "
-     "apply the findings that hold.",
-     "If a fast read prints a line opening FAILED, tell the user that line and make no change."),
-)
-MEANINGS.update({f"O{option}": tuple(tuple(line.replace("{option}", option) for line in lines)
-                                     for lines in OPTION_TAKEN_LINES) for option in ("2", "3")})
 REPEAT_PAGE_LINE = (
     "\"{answer}\" asks to see {item} again. Its page shows it in full, so reply with only this closing line, "
     "word for word, and wait for his answer: {closing_line}")
@@ -524,9 +484,9 @@ ALL_LINES = {
            "`#next_to_present` lines below.", ONE_ITEM_AT_A_TIME_LINE),
           ("\"{answer}\" means the user agrees with every recommendation or proposal your last message left "
            "open. Act on each as the lines below say for a single approval.",) + MEANINGS["A"][1][1:]),
-    "AO": (("\"{answer}\" means AO to every item now waiting, {item}: the user agrees with each one's "
+    "O": (("\"{answer}\" means O to every item now waiting, {item}: the user agrees with each one's "
             "recommendation and finds each obvious. Do what each recommends. For each item, whether or not "
-            "it makes a change, run the check step (with --obvious for `all ao`), then close, and do what close "
+            "it makes a change, run the check step (with --obvious for `all o`), then close, and do what close "
             "prints; write nothing in the minutes by hand but the `#next_to_present` lines below.", ONE_ITEM_AT_A_TIME_LINE),
            ("\"{answer}\" means the user agrees with every recommendation or proposal your last message left "
             "open, and finds each obvious. With no approval-walk open there are no minutes to mark, so act on "
@@ -534,7 +494,7 @@ ALL_LINES = {
 }
 NUMBERED_LINES = (
     ("The answer gives each item it names its own letter: {pairs}.",
-     "A agrees with the item's recommendation; AO does the same and marks the approval as obvious, with the "
+     "A agrees with the item's recommendation; O does the same and marks the approval as obvious, with the "
      "flag --obvious; N turns it down, so N does the item's do-nothing line, with the flag --do-nothing; Z "
      "defers the item, with the flag --deferred; R shows the item again.",
      "Record the answers one item at a time, in the order given: for each, run the check step with that "
@@ -570,14 +530,14 @@ PARTS_REPEATED_LINES = (
     "The answer gives {parts} of {item} more than one letter.",
     "Record nothing and act on none of the answer, because the letters for that part contradict each other.",
     "Ask the user to answer every part of {item} again, giving each part's number once with its letter, as in "
-    "`1 a 2 d`.",
+    "`1 a 2 n`.",
 )
 PARTS_SAME_LETTER_LINE = (
     "Every part has the answer {letter}, so the answer is {letter} to the whole of {item}, and means what the "
     "lines below say.")
 PARTS_DIFFERENT_LETTERS_LINES = (
     "Each part's letter does for that part what it does for a whole item: A approves the part's recommendation, "
-    "so do what it says; AO does the same and marks the approval as obvious; N turns it down, so do the "
+    "so do what it says; O does the same and marks the approval as obvious; N turns it down, so do the "
     "part's do-nothing line.",
     "If a part answered N gives no do-nothing line, ask the user what he wants done instead, and act on "
     "nothing yet.",
@@ -586,19 +546,19 @@ PARTS_DIFFERENT_LETTERS_LINES = (
     "answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand.",
 )
 PARTS_NOT_RECORDABLE_LINES = (
-    "The check step cannot record this answer: `{program} check --part-answer` takes A, AO or N for a part, because "
+    "The check step cannot record this answer: `{program} check --part-answer` takes A, O or N for a part, because "
     "the walk-me-through skill does not say where an item goes in the walk when one of its parts is deferred "
     "and the others are answered.",
     "Record nothing and act on none of the parts.",
     "Tell the user that the walk-me-through check program cannot record a deferred part beside answered ones, "
-    "and ask him to answer every part of {item} with A, AO or N, to answer Z to the whole item, or to say how "
+    "and ask him to answer every part of {item} with A, O or N, to answer Z to the whole item, or to say how "
     "else to go on.",
 )
 PARTS_UNANSWERED_LINES = (
     "The answer does not name {unanswered}, and the walk-me-through skill keeps an item open while a part is "
     "unanswered, so record nothing in the minutes and act on none of the parts of {item}.",
     "Ask the user to answer every part of {item} in one reply, the parts he has answered included, giving each "
-    "part's number with its letter, as in `1 a 2 d`, because this hook reads each reply on its own, so a reply "
+    "part's number with its letter, as in `1 a 2 n`, because this hook reads each reply on its own, so a reply "
     "that names only the parts still missing would leave the others unanswered.")
 NUMBERED_UNNAMED_LINE = "The answer does not name {unnamed}, so it stays open; say so in your reply."
 NUMBERED_ALL_NAMED_LINE = "The answer names every item now waiting."
@@ -693,11 +653,9 @@ def load_walk_finder():
 
 
 def answer_code(answer):
-    """The answer's code, A, AO, AA for Aa, D, Z, R, E, O, O2, O3 or M, from a letter or a word in any case and
-    spacing, with any hyphen between the letters dropped."""
+    """The answer's code, one of RESPONSE_LABELS' letters, from a letter or a word in any case and spacing."""
     lowered = " ".join(answer.lower().split())
-    code = WORDS.get(lowered) or re.sub(r"[\s-]", "", lowered).upper()
-    return "N" if code == "D" else code
+    return WORDS.get(lowered) or lowered.upper()
 
 
 def parsed_answer(prompt):
@@ -957,10 +915,10 @@ def item_count(number, walk):
 
 
 def recommendation_unknown_lines(answer_letter, numbers, walk):
-    """A line for each item an A, AO, Aa or D answer reaches whose recommendation the hook could not read."""
+    """A line for each item an answer of CHANGE_MAKING_ANSWERS reaches whose recommendation the hook could not read."""
     if answer_letter not in CHANGE_MAKING_ANSWERS or walk is None:
         return []
-    name = CODE_NAMES.get(answer_letter, answer_letter)
+    name = answer_letter
     if walk.problem:
         return [RECOMMENDATION_UNKNOWN_LINE.format(item=walk.item, problem=walk.problem, answer_letter=name)]
     return [RECOMMENDATION_UNKNOWN_LINE.format(
@@ -1115,7 +1073,7 @@ def unpublished_item_unreadable_lines(number, walk):
 
 
 def checked_item_numbers(answer, walk):
-    """The waiting items to which the answer gives A, AO, Aa or D, in the order the walk names them."""
+    """The waiting items to which the answer gives one of CHANGE_MAKING_ANSWERS, in the order the walk names them."""
     if walk is None:
         return []
     if answer["form"] != "numbered":
@@ -1213,7 +1171,7 @@ def item_shown_in_transcript(transcript_path, heading, parser, references):
 
 
 def unseen_item_lines(answer, walk, transcript_path):
-    """The lines that refuse the answer when it gives A, AO, Aa or D to a waiting item that no message showed, or when
+    """The lines that refuse the answer when it gives one of CHANGE_MAKING_ANSWERS to a waiting item that no message showed, or when
     that cannot be checked; [] otherwise."""
     numbers = checked_item_numbers(answer, walk)
     if not numbers:
@@ -1253,7 +1211,7 @@ def unseen_item_lines(answer, walk, transcript_path):
 
 
 def no_decision_sub_step_answer_context(answer, walk):
-    """The context refusing an A, AO, Aa, D or M given to a waiting sub-step that asks for no decision, or None."""
+    """The context refusing a change-making answer or M given to a waiting sub-step that asks for no decision, or None."""
     if walk is None or not walk.no_decision_numbers:
         return None
     reached = walk.numbers if answer.get("code") == "M" else checked_item_numbers(answer, walk)
@@ -1322,7 +1280,7 @@ def output_for(payload):
 
 
 def answer_approves(answer):
-    """Whether the answer gives A, AO or Aa, to any item or part when it is numbered."""
+    """Whether the answer gives A, O or C, to any item or part when it is numbered."""
     if answer["form"] == "numbered":
         return any(letter in ANSWERS_THAT_APPROVE for _, letter in answer["pairs"])
     return answer["code"] in ANSWERS_THAT_APPROVE

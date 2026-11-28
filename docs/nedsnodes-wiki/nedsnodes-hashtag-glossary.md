@@ -16,8 +16,8 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#approval_walk_item_simpler_alternative#` — the walk-document line, written by the option-lines writer, that states an approval-walk item's simpler alternative, what the user's S does; the writer leaves it out when the item has none or when its text is the recommendation's.
 - `#approval_walk_item_waits_on#` — the walk-document line under an approval-walk item that names, by its heading, an item it must be shown after.
 - `#approval_walk_paused#` — the walk-minutes line that pauses an approval-walk, with the user's words; until a later `#next_to_present#` line, the walk has no item waiting.
-- `#approved_after_advisor#` — written in the walk-minutes right after "approved" when the user answered Aa, approving after an advisor check.
-- `#approved_obvious#` — written in the walk-minutes right after "approved" when the user answered AO, approving an item he found obvious.
+- `#approved_after_advisor#` — written in the walk-minutes right after "approved" when the user answered C, approving after an advisor check.
+- `#approved_obvious#` — written in the walk-minutes right after "approved" when the user answered O, approving an item he found obvious.
 - `#canary_fail#` — the last line an nn-canary-test prints, with exit 1, when the outside program it checks did not behave as the project relies on.
 - `#canary_no_answer#` — the last line an nn-canary-test prints, with exit 2, when it could not tell whether the outside program behaves as relied on.
 - `#canary_pass#` — the last line an nn-canary-test prints, with exit 0, when the outside program it checks behaved as the project relies on.

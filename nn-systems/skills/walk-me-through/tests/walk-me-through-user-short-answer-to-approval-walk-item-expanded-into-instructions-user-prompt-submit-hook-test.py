@@ -103,8 +103,8 @@ Item 6 of 9 drops a sentence; the sentence may still be needed. Recommendation: 
 # The line after the opening, outside an approval-walk, for each single answer.
 NO_WALK_MEANINGS = {
     "A": "A means approve: the user agrees with your last recommendation or proposal. Do what it says.",
-    "AO": "AO means approve as obvious: the user agrees with your last recommendation or proposal, and finds it obvious.",
-    "Aa": "Aa means approve after an advisor check: the user agrees with your last recommendation or proposal, "
+    "O": "O means approve as obvious: the user agrees with your last recommendation or proposal, and finds it obvious.",
+    "C": "C means approve after an advisor check: the user agrees with your last recommendation or proposal, "
           "once the advisor has checked it.",
     "N": "N means do nothing: the user turns down your last recommendation or proposal. Do not act on it.",
     "Z": "Z means defer: postpone your last question or proposal and record it as a task.",
@@ -116,7 +116,7 @@ NO_WALK_MEANINGS = {
     "more responses": "More responses asks for more responses: the user wants to see every response",
     "approved": "Approved means approve: the user agrees with your last recommendation or proposal.",
     "approve": "Approve means approve: the user agrees with your last recommendation or proposal.",
-    "approve as obvious": "AO means approve as obvious: the user agrees with your last recommendation",
+    "approve as obvious": "O means approve as obvious: the user agrees with your last recommendation",
     "disapproved": "Disapproved means do nothing: the user turns down your last recommendation or proposal.",
     "disapprove": "Disapprove means do nothing: the user turns down your last recommendation or proposal.",
     "repeat": "Repeat asks to see your last question or proposal again: show it in full",
@@ -270,37 +270,15 @@ def test_each_single_answer_in_either_case_with_or_without_a_period():
                   f"lines {lines!r}")
 
 
-def test_a_hyphen_between_the_letters_of_ao_o2_and_o3_is_read_as_that_letter():
+def test_retired_letters_ao_aa_d_o2_and_o3_are_the_users_own_words():
     case = Case(next_to_present="item 4 of 9")
-    for prompt, code, meaning in (
-            ("A-O.", "AO", "AO means approve as obvious"), ("a-o", "AO", "AO means approve as obvious"),
-            ("A - O", "AO", "AO means approve as obvious"), ("O-2", "O2", "O2 means the user approves option 2"),
-            ("o - 3.", "O3", "O3 means the user approves option 3")):
-        lines = case.lines(prompt)
-        check(f"{prompt!r} is {code}",
-              lines is not None
-              and lines[0] == EXPANDED_RULE_ID_OPENING + f"The user answered \"{prompt.rstrip('.')}\" to item 4 of 9 of approval-walk {WALK_NAME}."
-              and lines[1].startswith(meaning), f"lines {lines!r}")
-    lines = case.lines("A-O, keep the old name")
-    check("'A-O, keep the old name' is a rider on AO",
-          lines is not None and lines[1] == "The user added to the answer: \"keep the old name\"."
-          and any(line.startswith("AO means approve as obvious") for line in lines), f"lines {lines!r}")
-    lines = Case(next_to_present="items 5 and 6 of 9").lines("5 a-o, 6 d")
-    check("'5 a-o, 6 d' gives item 5 AO",
-          lines is not None
-          and lines[1] == "The answer gives each item it names its own letter: item 5 of 9: AO, item 6 of 9: N.",
-          f"lines {lines!r}")
-    for prompt in ("all a-o", "a-o to all"):
-        lines = Case(next_to_present="items 5 and 6 of 9").lines(prompt)
-        check(f"{prompt!r} is AO to all", lines is not None
-              and lines[1].startswith(f"\"{prompt}\" means AO to every item now waiting"), f"lines {lines!r}")
-    for prompt in ("a-ok", "A-OK.", "O-ring", "a-one", "a-o-k", "a o", "o-4", "5 a-ok"):
+    for prompt in ("ao", "AO.", "a-o", "aa", "Aa", "d", "D.", "o2", "O3", "4 d", "5 ao", "1 a 2 d", "all ao"):
         result = case.run(prompt)
-        check(f"the hyphenated word {prompt!r} is not read as an answer, so an open walk gets only the settled line",
+        check(f"the retired letter {prompt!r} is not read as an answer, so an open walk gets only the own-words message",
               is_only_the_own_words_message(result),
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
         result = Case().run(prompt)
-        check(f"the hyphenated word {prompt!r} with no approval-walk prints nothing",
+        check(f"the retired letter {prompt!r} with no approval-walk prints nothing",
               result.returncode == 0 and result.stdout == "" and result.stderr == "",
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     lines = case.lines("a - other text")
@@ -324,9 +302,9 @@ def is_only_the_own_words_message(result):
 def test_retired_letters_o_and_other_prompts_print_nothing_with_no_walk_and_only_the_settled_line_on_one():
     case = Case(next_to_present="item 3 of 9")
     no_walk = Case()
-    for prompt in ("y", "next", "g", "G", "go on", "l", "L.", "1 l", "l, later", "Y.", "all o", "1 o2", "o4", "oo", "all y", "1 y 2 n", "5 n, 6 y", "y but quickly",
+    for prompt in ("y", "next", "g", "G", "go on", "l", "L.", "1 l", "l, later", "Y.", "1 o2", "o4", "oo", "all y", "1 y 2 n", "5 n, 6 y", "y but quickly",
                    "yes", "a a", "aaa", "A..", "X", "", ".", "a lot of things to do", "I think a",
-                   "4", "1a2d", "1 c", "1 ab", "explain", "repeater", "deferred", "aol"):
+                   "4", "1a2d", "1 c", "1 ab", "1 b", "5 s", "explain", "repeater", "deferred", "aol"):
         result = no_walk.run(prompt)
         check(f"{prompt!r} with no approval-walk prints nothing",
               result.returncode == 0 and result.stdout == "" and result.stderr == "", (
@@ -363,54 +341,54 @@ def test_a_on_an_open_walk_names_the_item_its_recommendation_and_the_check_step(
         f"lines {lines!r}")
 
 
-def test_ao_runs_the_check_step_with_obvious():
+def test_o_runs_the_check_step_with_obvious():
     case = Case(next_to_present="item 4 of 9")
-    for prompt in ("ao", "AO.", "approve as obvious", "Approve  as obvious"):
+    for prompt in ("o", "O.", "approve as obvious", "Approve  as obvious"):
         lines = case.lines(prompt)
-        check(f"{prompt!r} is AO and runs the check step with --obvious",
+        check(f"{prompt!r} is O and runs the check step with --obvious",
               lines is not None
-              and lines[1].startswith("AO means approve as obvious: the user agrees with the recommendation of "
+              and lines[1].startswith("O means approve as obvious: the user agrees with the recommendation of "
                                       "item 4 of 9 (leave the filter out), and finds the item obvious.")
               and f"Whether or not that makes a change, first run `{CHECK} --obvious`, which marks the answer, "
                   f"{CLOSE_END}" in lines
               and not writes_minutes_by_hand(lines), f"lines {lines!r}")
-    lines = Case().lines("ao")
-    check("AO with no approval-walk acts as for A",
+    lines = Case().lines("o")
+    check("O with no approval-walk acts as for A",
           lines is not None and lines[1].endswith("so act exactly as for A."), f"lines {lines!r}")
 
 
 SKILL_FILE = CHECKOUT / ".claude" / "skills" / "walk-me-through" / "SKILL.md"
 
 
-def test_aa_in_any_mix_of_capitals_runs_the_check_step_with_after_advisor():
+def test_c_runs_the_check_step_with_after_advisor():
     case = Case(next_to_present="item 4 of 9")
     skill_lines = SKILL_FILE.read_text().split("\n")
-    for prompt in ("aa", "AA", "aA", "Aa", "Aa."):
+    for prompt in ("c", "C", "C.", "approve after an advisor check"):
         lines = case.lines(prompt)
-        check(f"{prompt!r} is Aa: it carries the skill's text for Aa and runs the check step with --after-advisor",
+        check(f"{prompt!r} is C: it carries the skill's text for C and runs the check step with --after-advisor",
               lines is not None
-              and lines[1].startswith("Aa means approve after an advisor check: the user agrees with the "
+              and lines[1].startswith("C means approve after an advisor check: the user agrees with the "
                                       "recommendation of item 4 of 9 (leave the filter out), once the advisor "
                                       "has checked it.")
-              and lines[2].startswith("**Aa** approves after an advisor check.") and lines[2] in skill_lines
+              and lines[2].startswith("**C** approves after an advisor check.") and lines[2] in skill_lines
               and f"If the advisor's check leaves the approval standing, then whether or not it makes a change, "
                   f"first run `{CHECK} --after-advisor`, which marks the answer, {CLOSE_END}" in lines
               and not writes_minutes_by_hand(lines), f"lines {lines!r}")
-    lines = Case().lines("aA")
-    check("Aa with no approval-walk asks the advisor first, then acts as for A",
-          lines is not None and lines[1].startswith("Aa means approve after an advisor check")
+    lines = Case().lines("c")
+    check("C with no approval-walk asks the advisor first, then acts as for A",
+          lines is not None and lines[1].startswith("C means approve after an advisor check")
           and any("the six questions listed in the walk-me-through skill's section \"Advisor\"" in line
                   for line in lines)
           and lines[-1] == "Otherwise act exactly as for A.", f"lines {lines!r}")
-    for prompt, meaning in (("a", "A means approve:"), ("AO", "AO means approve as obvious:")):
+    for prompt, meaning in (("a", "A means approve:"), ("O", "O means approve as obvious:")):
         lines = case.lines(prompt)
-        check(f"{prompt!r} still means what it meant before Aa", lines is not None and lines[1].startswith(meaning),
+        check(f"{prompt!r} still means what it meant before C", lines is not None and lines[1].startswith(meaning),
               f"lines {lines!r}")
 
 
-def test_d_does_the_alternative_after_the_check_step():
+def test_n_does_the_do_nothing_line_after_the_check_step():
     case = Case(next_to_present="item 4 of 9")
-    for prompt in ("n", "do nothing", "d", "disapproved", "Disapprove"):
+    for prompt in ("n", "do nothing", "disapproved", "Disapprove"):
         lines = case.lines(prompt)
         word = prompt[:1].upper() + prompt[1:].lower()
         check(f"{prompt!r} does the do-nothing line after check --do-nothing and close",
@@ -432,42 +410,8 @@ def test_d_does_the_alternative_after_the_check_step():
                                     "close prints; write nothing in the minutes by hand."), f"lines {lines!r}")
 
 
-def test_o_asks_for_option_2_and_option_3_paragraphs():
-    case = Case(next_to_present="item 4 of 9")
-    for prompt in ("o", "O."):
-        lines = case.lines(prompt)
-        check(f"{prompt!r} asks for two other options, written into the walk-document, without answering the item",
-              lines is not None
-              and lines[1] == ("O asks for other options: the user is not answering item 4 of 9 yet, and wants to "
-                               "see it again with two other options beside your recommendation.")
-              and any("\"Option 2:\", a simpler option, one that does the job with more code and less prompt "
-                      "text and AI judgement" in line and "\"Option 3:\", a more creative option" in line
-                      for line in lines)
-              and any("how it differs from your recommendation, and its pluses and minuses" in line for line in lines)
-              and ("Below the two paragraphs, add this line: \"Answer O2 or O3 to take that option; A still takes "
-                   "the recommendation, and the other answers work as before.\"") in lines
-              and lines[-1] == ("Then republish the item's page as its new version, and show the item again in full, "
-                                "word for word as the walk-document has it.")
-              and not any(line.startswith("The hook could not read") for line in lines), f"lines {lines!r}")
-    lines = Case().lines("o")
-    check("O with no approval-walk asks for the two options in the reply",
-          lines is not None and lines[1].startswith("O asks for other options: the user is not answering your last")
-          and lines[-1] == "End with this line: \"Answer O2 or O3 to take that option; A still takes the recommendation.\"",
-          f"lines {lines!r}")
-
-
-def test_o_with_a_condition_or_more_text():
-    case = Case(next_to_present="item 4 of 9")
-    for prompt, first in (("o if any are cheap", "The user set a condition on the answer: \"if any are cheap\"."),
-                          ("O, only simple ones", "The user added to the answer: \"only simple ones\".")):
-        lines = case.lines(prompt)
-        check(f"{prompt!r} is O with its condition or added text",
-              lines is not None and lines[1] == first
-              and any(line.startswith("O asks for other options") for line in lines), f"lines {lines!r}")
-
-
-MORE_RESPONSES = ("AO approve as obvious · Aa approve after an advisor check · S simpler alternative, when the item "
-                  "has one · B bold alternative, when the item has one · Z defer · E explain · O other options")
+MORE_RESPONSES = ("O approve as obvious · C approve after an advisor check · S simpler alternative, when the item "
+                  "has one · B bold alternative, when the item has one · Z defer · E explain")
 
 
 def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing():
@@ -482,10 +426,10 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
               and not any(" check" in line and "--" in line for line in lines[:3]), f"lines {lines!r}")
     lines = Case().lines("m")
     check("M with no approval-walk shows every response but M, A and N included, since no closing line shows them",
-          lines is not None and lines[-1].endswith(": A approve · AO approve as obvious · Aa approve after an advisor "
+          lines is not None and lines[-1].endswith(": A approve · O approve as obvious · C approve after an advisor "
                                                    "check · N do nothing · S simpler alternative, when the item "
                                                    "has one · B bold alternative, when the item has one · Z defer · "
-                                                   "E explain · O other options"),
+                                                   "E explain"),
           f"lines {lines!r}")
     for prompt in ("m", "more responses"):
         result = case.run(prompt)
@@ -523,32 +467,9 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
                                 "M more responses"), f"lines {lines!r}")
     check("every response is on the closing line or in M's list, once",
           sorted((LETTERS_AFTER_LINK + " · " + MORE_RESPONSES).split(" · "))
-          == sorted(["A approve", "AO approve as obvious", "Aa approve after an advisor check", "N do nothing",
-                     "S simpler alternative, when the item has one", "B bold alternative, when the item has one", "Z defer", "E explain", "O other options",
-                     "M more responses"]))
-
-
-def test_o2_and_o3_approve_an_option_through_the_check_step():
-    case = Case(next_to_present="item 4 of 9")
-    for prompt, option in (("o2", "2"), ("O3.", "3")):
-        lines = case.lines(prompt)
-        check(f"{prompt!r} approves option {option}, not the recommendation, through check --option {option}",
-              lines is not None
-              and lines[1] == (f"O{option} means the user approves option {option} of item 4 of 9: the paragraph "
-                               f"\"Option {option}:\" in the walk-document, not your recommendation. Do what that "
-                               "option says.")
-              and f"If the item has no \"Option {option}:\" paragraph, ask the user what he means, and act on nothing yet." in lines
-              and f"Whether or not the option makes a change, first run `{CHECK} --option {option}`, {CLOSE_END}" in lines
-              and not writes_minutes_by_hand(lines),
-              f"lines {lines!r}")
-    lines = Case().lines("O2")
-    check("O2 with no approval-walk approves option 2 of the last message, with a fast read first",
-          lines is not None and lines[1].startswith("O2 means the user approves option 2 of your last message")
-          and any("cold-read-fast-read.py --target <that file>" in line for line in lines), f"lines {lines!r}")
-    lines = case.lines("o2 but keep it short")
-    check("O2 with more text after it is a rider on O2",
-          lines is not None and lines[1] == "The user added to the answer: \"but keep it short\"."
-          and any(line.startswith("O2 means the user approves option 2") for line in lines), f"lines {lines!r}")
+          == sorted(["A approve", "O approve as obvious", "C approve after an advisor check", "N do nothing",
+                     "S simpler alternative, when the item has one", "B bold alternative, when the item has one",
+                     "Z defer", "E explain", "M more responses"]))
 
 
 def test_a_shared_bold_count_with_no_line_per_item_gives_each_item_the_whole_unit():
@@ -657,15 +578,15 @@ def test_no_open_walk():
     case = Case(next_to_present="item 3 of 9")
     case.minutes("#next_to_present item 3 of 9\n\n#next_to_present none, closed")
     case.minutes("No marker line here.", name="older-walk-2026-09-01")
-    lines = case.lines("d")
+    lines = case.lines("n")
     check("a closed approval-walk and minutes without a marker are not open",
-          lines is not None and lines[0] == EXPANDED_RULE_ID_OPENING + "The user answered \"d\"; no approval-walk is open.",
+          lines is not None and lines[0] == EXPANDED_RULE_ID_OPENING + "The user answered \"n\"; no approval-walk is open.",
           f"lines {lines!r}")
 
 
 def test_an_item_without_a_recommendation_line_is_reported_for_a_ao_and_d():
     case = Case(next_to_present="item 3 of 9")
-    for letter in ("A", "AO", "Aa", "N"):
+    for letter in ("A", "O", "C", "N"):
         lines = case.lines(letter.lower())
         check(f"{letter} on an item with no recommendation says so and how to go on",
               lines is not None and unknown_line("item 3 of 9", NO_RECOMMENDATION, letter) in lines
@@ -997,13 +918,13 @@ def test_numbered_answers():
     check("a numbered answer that leaves an item open says so",
           lines is not None
           and lines[1] == "The answer gives each item it names its own letter: item 5 of 9: A."
-          and lines[2].startswith("A agrees with the item's recommendation; AO does the same")
+          and lines[2].startswith("A agrees with the item's recommendation; O does the same")
           and "The answer does not name item 6 of 9, so it stays open; say so in your reply." in lines,
           f"lines {lines!r}")
     text = " ".join(lines or [])
     check("a numbered answer names each letter's check flag, records one item at a time through close, sets "
           "the `#next_to_present` line to each item before its check, and stops at a refusal",
-          all(flag in text for flag in ("AO does the same and marks the approval as obvious, with the flag --obvious",
+          all(flag in text for flag in ("O does the same and marks the approval as obvious, with the flag --obvious",
                                         "do-nothing line, with the flag --do-nothing",
                                         "Z defers the item, with the flag --deferred"))
           and ("Record the answers one item at a time, in the order given: for each, run the check step with that "
@@ -1012,8 +933,8 @@ def test_numbered_answers():
           and ("If check or close refuses or fails, stop there and record none of the remaining answers: tell the "
                "user which answers were recorded and what was printed, and ask him how to go on.") in text
           and "makes a change waits for the check step" not in text, f"lines {lines!r}")
-    for prompt, letters in (("5 d, 6 ao", ("N", "AO")), ("5d 6ao", ("N", "AO")), ("5 - a 6 - z", ("A", "Z")),
-                            ("Item 5 AO; item 6 D", ("AO", "N"))):
+    for prompt, letters in (("5 n, 6 o", ("N", "O")), ("5n 6o", ("N", "O")), ("5 - a 6 - z", ("A", "Z")),
+                            ("Item 5 O; item 6 N", ("O", "N"))):
         lines = case.lines(prompt)
         check(f"{prompt!r} names both items, each with its letter",
               lines is not None
@@ -1021,7 +942,7 @@ def test_numbered_answers():
                                f"item 5 of 9: {letters[0]}, item 6 of 9: {letters[1]}.")
               and "The answer names every item now waiting." in lines
               and not any(line.startswith("The hook could not read") for line in lines), f"lines {lines!r}")
-    lines = Case(next_to_present="items 3 and 4 of 9").lines("3 a 4 d")
+    lines = Case(next_to_present="items 3 and 4 of 9").lines("3 a 4 n")
     check("a numbered A on an item with no recommendation is reported for that item only",
           lines is not None and unknown_line("item 3 of 9", NO_RECOMMENDATION, "A") in lines
           and not any("of item 4 of 9" in line for line in lines), f"lines {lines!r}")
@@ -1079,7 +1000,7 @@ def test_repeat_and_an_item_number_is_read_as_that_number_and_r():
 
 def test_an_answer_word_and_an_item_number_is_read_as_that_numbered_answer():
     case = Case(next_to_present="items 5 and 6 of 9")
-    for prompt, letter in (("approve 5", "A"), ("Approved item 5.", "A"), ("approve as obvious 5", "AO"),
+    for prompt, letter in (("approve 5", "A"), ("Approved item 5.", "A"), ("approve as obvious 5", "O"),
                            ("disapprove 5", "N"), ("defer 5", "Z"), ("later 5", "Z")):
         lines = case.lines(prompt)
         check(f"{prompt!r} answers item 5 with {letter}, not the waiting items with a rider",
@@ -1146,8 +1067,8 @@ def test_numbered_r_beside_other_numbered_answers():
           and not any("item 5 of 9 again" in line for line in lines)
           and "Then end your message naming the item waiting for his answer, item 6 of 9." in lines,
           f"lines {lines!r}")
-    lines = Case(next_to_present="items 5 and 6 of 9").lines("5 a, 6 d, 3 r")
-    check("'5 a, 6 d, 3 r' shows item 3 and names no waiting item, because it answers both",
+    lines = Case(next_to_present="items 5 and 6 of 9").lines("5 a, 6 n, 3 r")
+    check("'5 a, 6 n, 3 r' shows item 3 and names no waiting item, because it answers both",
           lines is not None
           and any(line.startswith("\"3 R\" asks to see item 3 of 9 again") for line in lines)
           and not any(line.startswith("Then end your message naming") for line in lines), f"lines {lines!r}")
@@ -1169,8 +1090,8 @@ NOT_WAITING_LINES = [
 
 def test_a_numbered_letter_other_than_r_for_an_item_not_waiting_is_refused():
     case = Case(next_to_present="item 5 of 9")
-    for prompt, named in (("5 a, 7 d", "item 7 of 9, which is"), ("7 a", "item 7 of 9, which is"),
-                          ("5 a 6 z 7 ao", "item 6 of 9, item 7 of 9, which are"), ("approve 5 and 6", "item 6 of 9, which is")):
+    for prompt, named in (("5 a, 7 n", "item 7 of 9, which is"), ("7 a", "item 7 of 9, which is"),
+                          ("5 a 6 z 7 o", "item 6 of 9, item 7 of 9, which are"), ("approve 5 and 6", "item 6 of 9, which is")):
         lines = case.lines(prompt)
         check(f"{prompt!r} with only item 5 waiting is refused whole, naming {named.split(', which')[0]}",
               lines is not None
@@ -1180,8 +1101,8 @@ def test_a_numbered_letter_other_than_r_for_an_item_not_waiting_is_refused():
               f"lines {lines!r}")
     for prompt, problems in (
             ("5 a, 5 a", "gives item 5 of 9 more than one letter"),
-            ("5 a 5 d", "gives item 5 of 9 more than one letter"),
-            ("5 a, 7 d, 5 z", "gives a letter to item 7 of 9, which is not waiting for an answer and gives item 5 "
+            ("5 a 5 n", "gives item 5 of 9 more than one letter"),
+            ("5 a, 7 n, 5 z", "gives a letter to item 7 of 9, which is not waiting for an answer and gives item 5 "
                               "of 9 more than one letter")):
         lines = case.lines(prompt)
         check(f"{prompt!r} with only item 5 waiting is refused whole, saying {problems!r}",
@@ -1198,7 +1119,7 @@ def test_a_numbered_letter_other_than_r_for_an_item_not_waiting_is_refused():
     check("an R for an item not waiting does not refuse the answer for the waiting item",
           lines is not None and lines[1] == "The answer gives each item it names its own letter: item 5 of 9: A, "
           "item 6 of 9: R.", f"lines {lines!r}")
-    lines = Case(next_to_present="items 5 and 6 of 9").lines("5 a, 6 d")
+    lines = Case(next_to_present="items 5 and 6 of 9").lines("5 a, 6 n")
     check("letters for every waiting item are not refused",
           lines is not None and lines[1].startswith("The answer gives each item it names its own letter:"),
           f"lines {lines!r}")
@@ -1233,7 +1154,7 @@ A plain item. Recommendation: keep it.
 def parts_different_letters_lines(flags):
     return [
         "Each part's letter does for that part what it does for a whole item: A approves the part's recommendation, "
-        "so do what it says; AO does the same and marks the approval as obvious; N turns it down, so do the "
+        "so do what it says; O does the same and marks the approval as obvious; N turns it down, so do the "
         "part's do-nothing line.",
         "If a part answered N gives no do-nothing line, ask the user what he wants done instead, and act on "
         "nothing yet.",
@@ -1244,11 +1165,11 @@ def parts_different_letters_lines(flags):
 def parts_deferred_beside_answered_lines(item="item 4 of 9"):
     return [
         "The check step cannot record this answer: `walk-me-through-answer-added-texts-cold-read-fast-read-check-and-"
-        "close.py check --part-answer` takes A, AO or N for a part, because the walk-me-through skill does not say where an "
+        "close.py check --part-answer` takes A, O or N for a part, because the walk-me-through skill does not say where an "
         "item goes in the walk when one of its parts is deferred and the others are answered.",
         "Record nothing and act on none of the parts.",
         "Tell the user that the walk-me-through check program cannot record a deferred part beside answered ones, "
-        f"and ask him to answer every part of {item} with A, AO or N, to answer Z to the whole item, or to say how "
+        f"and ask him to answer every part of {item} with A, O or N, to answer Z to the whole item, or to say how "
         "else to go on."]
 
 
@@ -1257,7 +1178,7 @@ def parts_unanswered_lines(missing, item="item 4 of 9"):
         f"The answer does not name {missing}, and the walk-me-through skill keeps an item open while a part is "
         f"unanswered, so record nothing in the minutes and act on none of the parts of {item}.",
         f"Ask the user to answer every part of {item} in one reply, the parts he has answered included, "
-        "giving each part's number with its letter, as in `1 a 2 d`, because this hook reads each reply on its "
+        "giving each part's number with its letter, as in `1 a 2 n`, because this hook reads each reply on its "
         "own, so a reply that names only the parts still missing would leave the others unanswered."]
 
 
@@ -1269,26 +1190,26 @@ def parts_read_line(pairs, item="item 4 of 9", last="3"):
 def test_a_numbered_answer_within_the_waiting_items_parts_answers_the_parts():
     case = Case(next_to_present="item 4 of 9", document=PARTS_DOCUMENT)
     for prompt, pairs, flags in (
-            ("1 a 2 d 3 a", "part 1: A, part 2: N, part 3: A", "--part-answer 1=A --part-answer 2=N --part-answer 3=A"),
-            ("3 a, 1 ao, 2 a", "part 3: A, part 1: AO, part 2: A", "--part-answer 1=AO --part-answer 2=A --part-answer 3=A")):
+            ("1 a 2 n 3 a", "part 1: A, part 2: N, part 3: A", "--part-answer 1=A --part-answer 2=N --part-answer 3=A"),
+            ("3 a, 1 o, 2 a", "part 3: A, part 1: O, part 2: A", "--part-answer 1=O --part-answer 2=A --part-answer 3=A")):
         lines = case.lines(prompt)
         check(f"{prompt!r} on an item with parts 1 to 3 names each part's letter and gives the check command "
               "with one --part-answer flag per part, in part number order",
               lines is not None
               and lines[0] == EXPANDED_RULE_ID_OPENING + f"The user answered \"{prompt}\" to item 4 of 9 of approval-walk {WALK_NAME}."
               and lines[1:] == [parts_read_line(pairs)] + parts_different_letters_lines(flags), f"lines {lines!r}")
-    lines = case.lines("1 a 2 d")
-    check("'1 a 2 d' on an item with parts 1 to 3 leaves part 3 unanswered, so nothing is recorded, though the "
+    lines = case.lines("1 a 2 n")
+    check("'1 a 2 n' on an item with parts 1 to 3 leaves part 3 unanswered, so nothing is recorded, though the "
           "letters differ",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N")]
           + parts_unanswered_lines("part 3"), f"lines {lines!r}")
     for prompt, pairs in (("1 a 2 z 3 a", "part 1: A, part 2: Z, part 3: A"),
-                          ("1 z 2 z 3 d", "part 1: Z, part 2: Z, part 3: N")):
+                          ("1 z 2 z 3 n", "part 1: Z, part 2: Z, part 3: N")):
         lines = case.lines(prompt)
         check(f"{prompt!r} defers a part beside answered ones, which check cannot record, so nothing is recorded",
               lines is not None and lines[1:] == [parts_read_line(pairs)] + parts_deferred_beside_answered_lines(),
               f"lines {lines!r}")
-    lines = case.lines("1 a 2 d 3 a 2 r")
+    lines = case.lines("1 a 2 n 3 a 2 r")
     check("R on a part beside different letters for every part shows the item again and still gives the command",
           lines is not None and lines[1:] == [
               parts_read_line("part 1: A, part 2: N, part 3: A, part 2: R"),
@@ -1302,11 +1223,11 @@ def test_a_numbered_answer_within_the_waiting_items_parts_answers_the_parts():
               "The answer does not name part 3, and the walk-me-through skill keeps an item open while a part is "
               "unanswered, so record nothing in the minutes and act on none of the parts of item 4 of 9.",
               "Ask the user to answer every part of item 4 of 9 in one reply, the parts he has answered included, "
-              "giving each part's number with its letter, as in `1 a 2 d`, because this hook reads each reply on its "
+              "giving each part's number with its letter, as in `1 a 2 n`, because this hook reads each reply on its "
               "own, so a reply that names only the parts still missing would leave the others unanswered."],
           f"lines {lines!r}")
     for prompt, letter, flag in (("1 a 2 a 3 a", "A", " check`"), ("approve 1, 2 and 3", "A", " check`"),
-                                 ("1 d 2 d 3 d", "N", " check --do-nothing`")):
+                                 ("1 n 2 n 3 n", "N", " check --do-nothing`")):
         lines = case.lines(prompt)
         check(f"{prompt!r} gives every part {letter}, so it is {letter} to the whole item, with that letter's "
               "check command",
@@ -1323,20 +1244,20 @@ def test_a_numbered_answer_within_the_waiting_items_parts_answers_the_parts():
               "below say.",
               "Z means defer: move item 4 of 9 as the walk-me-through skill's sentence on Z says.",
               "Then run the check step with --deferred, then close, and do what close prints."], f"lines {lines!r}")
-    lines = case.lines("1 a 1 d 2 a 3 a")
+    lines = case.lines("1 a 1 n 2 a 3 a")
     check("a part given two letters is refused whole",
           lines is not None and lines[1:] == [
               "The answer gives part 1 of item 4 of 9 more than one letter.",
               "Record nothing and act on none of the answer, because the letters for that part contradict each other.",
               "Ask the user to answer every part of item 4 of 9 again, giving each part's number once with its "
-              "letter, as in `1 a 2 d`."],
+              "letter, as in `1 a 2 n`."],
           f"lines {lines!r}")
     lines = case.lines("2 r")
     check("R on a part has the waiting item published and its closing line given, and records nothing",
           lines is not None and lines[1:] == [
               parts_read_line("part 2: R"), *numbered_r_lines("2", "item 4 of 9", "three wording fixes in one file")],
           f"lines {lines!r}")
-    lines = Case(next_to_present="item 7 of 9", document=PARTS_DOCUMENT).lines("1 a 2 d")
+    lines = Case(next_to_present="item 7 of 9", document=PARTS_DOCUMENT).lines("1 a 2 n")
     check("a `Part 2.` line after a hard break, with nothing after its period, is read as a part",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N", "item 7 of 9", "2")]
           + parts_different_letters_lines("--part-answer 1=A --part-answer 2=N"), f"lines {lines!r}")
@@ -1344,9 +1265,9 @@ def test_a_numbered_answer_within_the_waiting_items_parts_answers_the_parts():
 
 def test_numbers_are_item_numbers_when_the_waiting_item_has_no_parts_or_a_number_falls_outside_them():
     for next_to_present, prompt, named in (
-            ("item 8 of 9", "1 a 2 d", "item 1 of 9, item 2 of 9, which are"),
-            ("item 4 of 9", "1 a 6 d", "item 1 of 9, item 6 of 9, which are"),
-            ("item 4 of 9", "1 a 2.1 d", "item 1 of 9, item 2.1 of 9, which are"),
+            ("item 8 of 9", "1 a 2 n", "item 1 of 9, item 2 of 9, which are"),
+            ("item 4 of 9", "1 a 6 n", "item 1 of 9, item 6 of 9, which are"),
+            ("item 4 of 9", "1 a 2.1 n", "item 1 of 9, item 2.1 of 9, which are"),
             ("item 4 of 9", "1 a 2 z", None)):
         lines = Case(next_to_present=next_to_present, document=PARTS_DOCUMENT).lines(prompt)
         if named is None:
@@ -1366,15 +1287,15 @@ def test_numbers_are_item_numbers_when_the_waiting_item_has_no_parts_or_a_number
         check(f"{prompt!r} while item 2, with parts 1 to 3, waits is A to item 2, not to its part 2",
               lines is not None
               and lines[1] == "The answer gives each item it names its own letter: item 2 of 9: A.", f"lines {lines!r}")
-    lines = case.lines("1 a 2 d")
-    check("'1 a 2 d' while item 2, with parts 1 to 3, waits still answers its parts",
+    lines = case.lines("1 a 2 n")
+    check("'1 a 2 n' while item 2, with parts 1 to 3, waits still answers its parts",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N", "item 2 of 9")]
           + parts_unanswered_lines("part 3", "item 2 of 9"), f"lines {lines!r}")
-    lines = Case(next_to_present="item 4 of 9", document=PARTS_DOCUMENT).lines("item 1 a item 2 d")
+    lines = Case(next_to_present="item 4 of 9", document=PARTS_DOCUMENT).lines("item 1 a item 2 n")
     check("an answer that says `item` names items, not parts",
           lines is not None and lines[1].startswith("The answer gives a letter to item 1 of 9, item 2 of 9"),
           f"lines {lines!r}")
-    lines = Case(next_to_present="items 4 and 7 of 9", document=PARTS_DOCUMENT).lines("1 a 2 d")
+    lines = Case(next_to_present="items 4 and 7 of 9", document=PARTS_DOCUMENT).lines("1 a 2 n")
     check("with two items with parts waiting, numbers stay item numbers",
           lines is not None and lines[1].startswith("The answer gives a letter to item 1 of 9, item 2 of 9"),
           f"lines {lines!r}")
@@ -1382,21 +1303,21 @@ def test_numbers_are_item_numbers_when_the_waiting_item_has_no_parts_or_a_number
 
 def test_part_numbers_are_read_only_from_part_n_lines_of_top_level_paragraphs_outside_code_and_as_a_run_from_1():
     for name, body, prompt in (
-            ("plain numbered lines", "1. one\n2. two", "1 a 2 d"),
-            ("bold parts", "**Part 1.** one\n\n**Part 2:** two", "1 a 2 d"),
-            ("bold parts with underscores", "__Part 1__ one\n\n__Part 2__ two", "1 a 2 d"),
-            ("heading parts", "### Part 1\n\none\n\n### Part 2\n\ntwo", "1 a 2 d"),
-            ("parts with a colon", "Part 1: one\nPart 2: two", "1 a 2 d"),
-            ("parts in lower case", "part 1. one\npart 2. two", "1 a 2 d"),
-            ("parts inside a fenced code block", "```\nPart 1. one\nPart 2. two\n```", "1 a 2 d"),
-            ("parts in a nested list", "- a list\n  Part 1. one\n  Part 2. two", "1 a 2 d"),
-            ("parts in a quotation", "> Part 1. one\n> Part 2. two", "1 a 2 d"),
-            ("parts not at a line's start", "*x*Part 1. one\n`x`Part 2. two", "1 a 2 d"),
-            ("parts inside code spans that open their lines", "`Part 1. one`\n`Part 2. two`", "1 a 2 d"),
+            ("plain numbered lines", "1. one\n2. two", "1 a 2 n"),
+            ("bold parts", "**Part 1.** one\n\n**Part 2:** two", "1 a 2 n"),
+            ("bold parts with underscores", "__Part 1__ one\n\n__Part 2__ two", "1 a 2 n"),
+            ("heading parts", "### Part 1\n\none\n\n### Part 2\n\ntwo", "1 a 2 n"),
+            ("parts with a colon", "Part 1: one\nPart 2: two", "1 a 2 n"),
+            ("parts in lower case", "part 1. one\npart 2. two", "1 a 2 n"),
+            ("parts inside a fenced code block", "```\nPart 1. one\nPart 2. two\n```", "1 a 2 n"),
+            ("parts in a nested list", "- a list\n  Part 1. one\n  Part 2. two", "1 a 2 n"),
+            ("parts in a quotation", "> Part 1. one\n> Part 2. two", "1 a 2 n"),
+            ("parts not at a line's start", "*x*Part 1. one\n`x`Part 2. two", "1 a 2 n"),
+            ("parts inside code spans that open their lines", "`Part 1. one`\n`Part 2. two`", "1 a 2 n"),
             ("a single part", "Part 1. only one", "1 a"),
-            ("parts that do not start at 1", "Part 2. two\nPart 3. three", "2 a 3 d"),
-            ("more than five parts", "\n".join(f"Part {n}. x" for n in range(1, 7)), "1 a 2 d"),
-            ("a decimal after Part", "Part 1.5 litres\nPart 2.5 litres", "1 a 2 d")):
+            ("parts that do not start at 1", "Part 2. two\nPart 3. three", "2 a 3 n"),
+            ("more than five parts", "\n".join(f"Part {n}. x" for n in range(1, 7)), "1 a 2 n"),
+            ("a decimal after Part", "Part 1.5 litres\nPart 2.5 litres", "1 a 2 n")):
         document = f"## Item 4 of 9: no real parts\n\n{body}\n\nRecommendation: keep it.\n"
         lines = Case(next_to_present="item 4 of 9", document=document).lines(prompt)
         first = prompt.split()[0]
@@ -1409,19 +1330,19 @@ def test_a_part_n_line_inside_a_multiline_code_span_is_not_a_part():
     body = "Part 1. one `code that runs\nPart 3. on` here.\nPart 2. two"
     document = f"## Item 4 of 9: two real parts\n\n{body}\n\nRecommendation: keep it.\n"
     case = Case(next_to_present="item 4 of 9", document=document)
-    lines = case.lines("1 a 2 d")
+    lines = case.lines("1 a 2 n")
     check("`Part 1.` and `Part 2.` lines outside a code span are parts 1 and 2",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N", last="2")]
           + parts_different_letters_lines("--part-answer 1=A --part-answer 2=N"), f"lines {lines!r}")
-    lines = case.lines("1 a 2 d 3 a")
-    check("a `Part 3.` line inside a multiline code span is no part, so '1 a 2 d 3 a' is read as item numbers",
+    lines = case.lines("1 a 2 n 3 a")
+    check("a `Part 3.` line inside a multiline code span is no part, so '1 a 2 n 3 a' is read as item numbers",
           lines is not None and lines[1].startswith("The answer gives a letter to item 1 of 9"), f"lines {lines!r}")
 
 
 def test_parts_in_a_paragraph_that_runs_up_to_the_next_items_heading_are_read():
     document = ("## Item 4 of 9: parts last\n\nRecommendation: keep it.\n\nPart 1. one\nPart 2. two\n"
                 "## Item 5 of 9: next\n\nRecommendation: do five.\n")
-    lines = Case(next_to_present="item 4 of 9", document=document).lines("1 a 2 d")
+    lines = Case(next_to_present="item 4 of 9", document=document).lines("1 a 2 n")
     check("a parts paragraph with no blank line before the next item's heading still gives the item its parts",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N", last="2")]
           + parts_different_letters_lines("--part-answer 1=A --part-answer 2=N"), f"lines {lines!r}")
@@ -1431,11 +1352,11 @@ def test_parts_in_an_items_opening_paragraph_under_a_shared_heading_are_that_ite
     document = shared_heading_document("**Item 5: the path.** Recommendation: fix the path.\n\n"
                                        "**Item 6: the sentence.**\nPart 1. one\nPart 2. two\n\n"
                                        "Recommendation: drop it.\n")
-    lines = Case(next_to_present="item 6 of 9", document=document).lines("1 a 2 d")
+    lines = Case(next_to_present="item 6 of 9", document=document).lines("1 a 2 n")
     check("`Part N.` lines in item 6's opening paragraph are item 6's parts",
           lines is not None and lines[1:] == [parts_read_line("part 1: A, part 2: N", "item 6 of 9", "2")]
           + parts_different_letters_lines("--part-answer 1=A --part-answer 2=N"), f"lines {lines!r}")
-    lines = Case(next_to_present="item 5 of 9", document=document).lines("1 a 2 d")
+    lines = Case(next_to_present="item 5 of 9", document=document).lines("1 a 2 n")
     check("`Part N.` lines in item 6's opening paragraph are not parts of item 5, which comes before it",
           lines is not None and lines[1].startswith("The answer gives a letter to item 1 of 9"), f"lines {lines!r}")
 
@@ -1606,15 +1527,15 @@ def test_all_a_and_all_ao():
                                "whether or not it makes a change, run the check step, then close, and do what close "
                                "prints; write nothing in the minutes by hand but the `#next_to_present` lines below.")
               and lines[2] == ONE_ITEM_AT_A_TIME_LINE, f"lines {lines!r}")
-    for prompt in ("all ao", "ao to all"):
+    for prompt in ("all o", "o to all"):
         lines = case.lines(prompt)
         check(f"{prompt!r} approves every waiting item as obvious",
-              lines is not None and lines[1].startswith(f"\"{prompt}\" means AO to every item now waiting")
+              lines is not None and lines[1].startswith(f"\"{prompt}\" means O to every item now waiting")
               and lines[1].endswith("For each item, whether or not it makes a change, run the check step (with "
-                                    "--obvious for `all ao`), then close, and do what close prints; write nothing in "
+                                    "--obvious for `all o`), then close, and do what close prints; write nothing in "
                                     "the minutes by hand but the `#next_to_present` lines below.")
               and lines[2] == ONE_ITEM_AT_A_TIME_LINE, f"lines {lines!r}")
-    for prompt in ("all a", "all ao"):
+    for prompt in ("all a", "all o"):
         lines = Case().lines(prompt)
         check(f"{prompt} with no approval-walk acts on each open recommendation, with the single approval's fast "
               "reads printed beside it",
@@ -1639,17 +1560,17 @@ def test_condition_and_rider():
           and lines[2] == "Meet the condition before you record or act on the answer."
           and any(line.startswith("A means approve: the user agrees with the recommendation of item 4 of 9")
                   for line in lines), f"lines {lines!r}")
-    lines = case.lines("ao after a fast read")
-    check("AO with `after` is a condition too",
+    lines = case.lines("o after a fast read")
+    check("O with `after` is a condition too",
           lines is not None and lines[1] == "The user set a condition on the answer: \"after a fast read\"."
-          and any(line.startswith("AO means approve as obvious") for line in lines), f"lines {lines!r}")
+          and any(line.startswith("O means approve as obvious") for line in lines), f"lines {lines!r}")
     for prompt, rest, meaning in (
             ("A but will need careful instructional wording.", "but will need careful instructional wording.",
              "A means approve"),
-            ("d and r", "and r", "D means do nothing"), ("ao, keep the old name", "keep the old name", "AO means"),
-            ("aa, keep the old name", "keep the old name", "Aa means approve after an advisor check"),
+            ("n and r", "and r", "N means do nothing"), ("o, keep the old name", "keep the old name", "O means"),
+            ("c, keep the old name", "keep the old name", "C means approve after an advisor check"),
             ("z - later", "later", "Z means defer"), ("approved next", "next", "Approved means approve"),
-            ("approve as obvious, thanks", "thanks", "AO means")):
+            ("approve as obvious, thanks", "thanks", "O means")):
         lines = case.lines(prompt)
         check(f"{prompt!r} applies the answer, then the rest",
               lines is not None and lines[1] == f"The user added to the answer: \"{rest}\"."
@@ -1708,9 +1629,8 @@ def test_each_check_command_the_hook_names_runs_on_the_real_program():
     """The command is run as the hook prints it, with the reply flag its last line gives, plus --counts-log,
     so no test line reaches the log-store. Item 3 has no `#new` line, so no fast read, and no model, is
     called."""
-    for prompt, word in (("a", "approved #case_against_none ("), ("ao", "approved #approved_obvious #case_against_none ("),
-                         ("aa", "approved #approved_after_advisor #case_against_none ("),
-                         ("o2", "approved option 2 #case_against_none ("), ("o3", "approved option 3 #case_against_none (")):
+    for prompt, word in (("a", "approved #case_against_none ("), ("o", "approved #approved_obvious #case_against_none ("),
+                         ("c", "approved #approved_after_advisor #case_against_none (")):
         case = Case(next_to_present="item 3 of 9")
         lines = case.lines(prompt) or []
         commands = [line.split("`")[1] for line in lines if "`python3 " in line and " check" in line]
@@ -1727,12 +1647,12 @@ def test_each_check_command_the_hook_names_runs_on_the_real_program():
               and f') in his words "`{prompt}`", which makes its change.' in minutes,
               f"command {commands[0]!r}, exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     case = Case(next_to_present="item 3 of 9")
-    lines = case.lines("d") or []
+    lines = case.lines("n") or []
     commands = [line.split("`")[1] for line in lines if "`python3 " in line and " check" in line]
-    result = subprocess.run((commands or ["false"])[0].split() + reply_arguments(case, "d")
+    result = subprocess.run((commands or ["false"])[0].split() + reply_arguments(case, "n")
                             + ["--counts-log", str(case.checkout.parent / "c.tsv")],
                             capture_output=True, text=True, cwd=case.checkout)
-    check("the check command the hook names for 'd' runs and records the answer as disapproved",
+    check("the check command the hook names for 'n' runs and records the answer as disapproved",
           result.returncode == 0 and "item 3 of 9: the user answered disapproved #case_against_none ("
           in (case.walk / f"{WALK_NAME}-minutes.md").read_text(), f"lines {lines!r}, stdout {result.stdout!r}")
     # Z's text names the check step and its flag, not the whole command.
@@ -1750,14 +1670,14 @@ def test_each_check_command_the_hook_names_runs_on_the_real_program():
 def test_unreadable_minutes_still_expand_and_say_so():
     case = Case(next_to_present="item 3 of 9")
     (case.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 3 of 9 \xff\xfe\n")
-    lines = case.lines("d")
+    lines = case.lines("n")
     check("minutes that cannot be read still give both branches and name the failure",
           lines is not None
-          and lines[0].startswith(EXPANDED_RULE_ID_OPENING + "The user answered \"d\"; the hook could not tell whether an approval-walk "
+          and lines[0].startswith(EXPANDED_RULE_ID_OPENING + "The user answered \"n\"; the hook could not tell whether an approval-walk "
                                   "is open, because reading the approval-walk state failed: UnicodeDecodeError")
           and lines[1].startswith("Find out yourself: the last `#next_to_present` line in each of the checkout's")
           and "If an approval-walk is open:" in lines and "If no approval-walk is open:" in lines
-          and any(line.startswith("D means do nothing: the user turns down your last") for line in lines),
+          and any(line.startswith("N means do nothing: the user turns down your last") for line in lines),
           f"lines {lines!r}")
 
 
@@ -1880,10 +1800,10 @@ def test_an_answer_counts_when_the_last_message_showing_the_item_holds_its_text_
     message = ("The revised item:\n\n### Item 4 of 8: a filter\n\nA filter would hide\nold rows, as the rows page "
                "shows.\n\n#new  Hide rows older than a year.\n\nRecommendation: leave the filter out.\n\n"
                + ITEM_4_CLOSING_LINE)
-    for prompt in ("a", "AO", "Aa", "d", "a, and file a task", "a if the tests pass", "4 a", "all a"):
+    for prompt in ("a", "O", "C", "n", "a, and file a task", "a if the tests pass", "4 a", "all a"):
         lines = case.lines(prompt, case.transcript(message))
         check(f"{prompt!r} counts when the item's text was shown with other markup and line breaks", counted(lines)
-              or (prompt == "d" and lines is not None and lines[1].startswith("D means do nothing")),
+              or (prompt == "n" and lines is not None and lines[1].startswith("N means do nothing")),
               f"lines {lines!r}")
     lines = case.lines("a", case.transcript(SHOWN_ITEM))
     check("an answer counts when the message shows the tag lines too", counted(lines), f"lines {lines!r}")
@@ -1950,8 +1870,8 @@ def test_a_bold_new_text_label_is_read_as_the_label_by_both_hooks():
     item = DECISION_ITEM.replace("#new_if_d Show every row.", "#new_if_d **The new text:** Show every row.")
     case = Case(next_to_present="item 4 of 9", document="# A walk\n\n" + item + "\n")
     shown = item.replace("#new_if_d **The new text:** Show", "If you disapprove, the new text: Show")
-    lines = case.lines("d", case.transcript(f"{shown}\n\n{ITEM_4_CLOSING_LINE}"))
-    check("'d' counts with no model call when `#new_if_d **The new text:** Show every row.` was shown as \"If you "
+    lines = case.lines("n", case.transcript(f"{shown}\n\n{ITEM_4_CLOSING_LINE}"))
+    check("'n' counts with no model call when `#new_if_d **The new text:** Show every row.` was shown as \"If you "
           "disapprove, the new text: Show every row.\"", counted(lines) and not case.model_calls(), f"lines {lines!r}")
 
 
@@ -2035,7 +1955,7 @@ def test_an_answer_to_an_item_no_message_showed_is_not_counted():
     lines = case.lines("a", case.transcript(ITEM_4_CLOSING_LINE, records=[subagent, user]))
     check("a subagent's message or the user's own showing the item does not count as the agent showing it",
           lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
-    for prompt in ("z", "e", "r", "o"):
+    for prompt in ("z", "e", "r"):
         lines = case.lines(prompt, case.transcript("Here is the plan."))
         check(f"{prompt!r} is not checked, since it approves nothing", lines is not None
               and counted(lines), f"lines {lines!r}")
@@ -2314,7 +2234,7 @@ def test_a_title_that_opens_with_an_item_number_but_no_label_ends_the_sub_step_a
           shown == SUB_STEP_50_1 and sum(map(finder.approval_walk_unit_is_unnumbered_item, units)) == 1, shown)
     case = Case(next_to_present="item 50.1 of 96", document=document)
     closing = f"[Item 50.1 of 96, the first part](https://claude.ai/artifact/x) · {LETTERS_AFTER_LINK}"
-    lines = case.lines("ao", case.transcript(SUB_STEP_50_1, closing))
+    lines = case.lines("o", case.transcript(SUB_STEP_50_1, closing))
     check("an answer to sub-step 50.1 counts when only 50.1's own text was shown", counted(lines), f"lines {lines!r}")
     document = document.replace("## Item 36's three added texts", "## Item 36: three added texts")
     units = finder.item_unit_spans(document, parser)
@@ -2428,7 +2348,7 @@ def test_a_marker_value_naming_no_item_is_reported_for_a_and_d():
                            f"`paused until rewritten`, of approval-walk {WALK_NAME}.")
           and any(line.startswith("The hook could not read the recommendation of ") for line in lines),
           f"lines {lines!r}")
-    lines = Case(next_to_present="items 6 to 4 of 9").lines("d")
+    lines = Case(next_to_present="items 6 to 4 of 9").lines("n")
     check("a backwards range is reported before acting on D",
           lines is not None and any("runs backwards" in line and line.startswith("The hook could not read")
                                     for line in lines), f"lines {lines!r}")
@@ -2632,7 +2552,7 @@ def test_settled_line_holds_the_sentence_the_skill_holds_word_for_word():
 
 
 def test_settled_line_shown_for_a_reply_in_own_words_and_for_a_ao_aa_and_approved():
-    for prompt in ("I think we should take the other option", "a", "AO", "Aa", "approved", "approve as obvious",
+    for prompt in ("I think we should take the other option", "a", "O", "C", "approved", "approve as obvious",
                    "A, but keep it short", "all a", "4 a"):
         result = Case(next_to_present="item 4 of 9").run(prompt)
         check(f"{prompt!r} while an item waits shows the settled line, exit 0",
@@ -2650,7 +2570,7 @@ def test_settled_line_comes_right_after_the_opening_and_keeps_the_short_answers_
 
 
 def test_settled_line_not_shown_for_other_answers_or_with_no_item_waiting():
-    for prompt in ("d", "z", "r", "e", "o", "m", "o2", "disapproved", "defer", "4 d"):
+    for prompt in ("n", "z", "r", "e", "m", "disapproved", "defer", "4 n"):
         result = Case(next_to_present="item 4 of 9").run(prompt)
         check(f"{prompt!r} does not show the settled line", SETTLED_LINE not in context_lines(result),
               f"stdout {result.stdout!r}")
@@ -2776,13 +2696,13 @@ def test_a_short_answer_or_bump_with_an_unreadable_transcript_is_discarded_and_n
 
 def test_settled_line_shown_for_a_numbered_answer_that_approves_only_some_parts():
     case = Case(next_to_present="item 4 of 9", document=PARTS_DOCUMENT)
-    for prompt in ("1 a 2 d", "1 d 2 a 3 d"):
+    for prompt in ("1 a 2 n", "1 n 2 a 3 n"):
         result = case.run(prompt)
         check(f"{prompt!r}, which approves one part and disapproves another, shows the settled line",
               result.returncode == 0 and SETTLED_LINE in context_lines(result),
               f"exit {result.returncode}, stdout {result.stdout!r}")
-    result = case.run("1 d 2 d 3 d")
-    check("'1 d 2 d 3 d', which approves no part, has no settled line", SETTLED_LINE not in context_lines(result),
+    result = case.run("1 n 2 n 3 n")
+    check("'1 n 2 n 3 n', which approves no part, has no settled line", SETTLED_LINE not in context_lines(result),
           result.stdout)
 
 
@@ -2992,7 +2912,7 @@ NO_DECISION_PAGES = ("#item_page item 4.1 of 9 https://claude.ai/artifact/p41\n"
 def test_an_answer_to_a_no_decision_sub_step_records_nothing():
     case = Case(next_to_present="item 4.1 of 9", document=NO_DECISION_SUB_STEP_DOCUMENT)
     case.minutes(NO_DECISION_PAGES + "#next_to_present item 4.1 of 9")
-    for prompt in ("a", "ao", "aa", "d", "m", "approve", "disapprove", "more responses", "4.1 a", "4.1 d", "all a",
+    for prompt in ("a", "o", "c", "n", "m", "approve", "disapprove", "more responses", "4.1 a", "4.1 n", "all a",
                    "a but fix it", "a if the tests pass"):
         lines = case.lines(prompt, case.transcript("Here is the plan.", NO_DECISION_LINE))
         text = "\n".join(lines or [])

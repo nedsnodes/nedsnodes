@@ -207,7 +207,7 @@ Item 7 of 9 drops a sentence.
 """
 
 
-# Every answer but O2, O3 and --moved-on-no-decision needs the item's `#case_against` line. Cases about something else use documents
+# Every answer but --moved-on-no-decision needs the item's `#case_against` line. Cases about something else use documents
 # written without one; rated() gives each item opening in such a document a `#case_against none.` line, or a line
 # with the rating given.
 # The walk-document holds five of the walk's items, numbered 3 to 7 under `of 9`; close counts M from the items it
@@ -529,9 +529,8 @@ NEW_IF_D_TEXT = "A note says why the sentence stays.\n"
 
 def test_each_answer_fast_reads_only_the_texts_it_adds():
     for flags, read in ((("--obvious",), NEW_TEXTS), (("--after-advisor",), NEW_TEXTS),
-                        (("--option", "2"), NEW_TEXTS), (("--option", "3"), NEW_TEXTS),
                         (("--disapproved",), NEW_IF_D_TEXT),
-                        (("--part-answer", "1=AO"), NEW_TEXTS),
+                        (("--part-answer", "1=O"), NEW_TEXTS),
                         (("--part-answer", "1=D", "--part-answer", "2=D"), NEW_IF_D_TEXT),
                         (("--part-answer", "1=A", "--part-answer", "2=D"),
                          "The page lists one poem per job an agent does.\n" + NEW_IF_D_TEXT
@@ -2417,7 +2416,7 @@ def test_a_failed_fast_read_stops_the_check():
           case.minutes.read_text())
     check("after a FAILED fast read the scratch directory is removed",
           not case.left_in_temporary_directory(), case.left_in_temporary_directory())
-    for flags in (("--after-advisor",), ("--do-nothing",), ("--option", "2"), ("--part-answer", "1=A", "--part-answer", "2=N")):
+    for flags in (("--after-advisor",), ("--do-nothing",), ("--part-answer", "1=A", "--part-answer", "2=N")):
         case = Case()
         result = case.run("check", *flags, mode="failed")
         check(f"after a FAILED fast read, the rerun command keeps {' '.join(flags)}",
@@ -2803,11 +2802,7 @@ def test_each_answer_is_recorded_as_its_word():
             (("--after-advisor",), "the user answered approved #approved_after_advisor #case_against_none (",
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
             (("--disapproved",), "the user answered disapproved #case_against_none (",
-             "item 4 of 9: disapproved; every text the change adds has had a fast read. <rejected>"),
-            (("--option", "2"), "the user answered approved option 2 #case_against_none (",
-             "item 4 of 9: approved option 2; every text the change adds has had a fast read. <accepted>"),
-            (("--option", "3"), "the user answered approved option 3 #case_against_none (",
-             "item 4 of 9: approved option 3; every text the change adds has had a fast read. <accepted>")):
+             "item 4 of 9: disapproved; every text the change adds has had a fast read. <rejected>")):
         case = Case(next_to_present="item 4 of 9")
         checked = case.run("check", *flags)
         closed = case.run("close")
@@ -2817,10 +2812,10 @@ def test_each_answer_is_recorded_as_its_word():
               and minutes.rstrip().endswith(last + f"\n#next_to_present item 6 of {WALK_DOCUMENT_COUNTED_M}"), described(checked) + described(closed) + minutes)
 
 
-def test_answer_flags_exclude_each_other_and_option_takes_2_or_3():
-    for flags in (("--obvious", "--disapproved"), ("--disapproved", "--option", "2"), ("--option", "4"),
+def test_answer_flags_exclude_each_other_and_option_is_gone():
+    for flags in (("--obvious", "--disapproved"), ("--disapproved", "--bold-alternative"), ("--option", "2"),
                   ("--after-advisor", "--obvious"), ("--after-advisor", "--disapproved"),
-                  ("--after-advisor", "--deferred"), ("--after-advisor", "--option", "2")):
+                  ("--after-advisor", "--deferred"), ("--simpler-alternative", "--bold-alternative")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, writing nothing",
@@ -3209,7 +3204,7 @@ def test_close_after_a_failed_check_refuses_to_reread_a_closed_answer():
     case.run("check")
     case.run("close")
     before = case.minutes.read_bytes()
-    failed_check = case.run("check", "--option", "5")
+    failed_check = case.run("check", "--option", "2")
     result = case.run("close")
     check("close after a check that failed refuses, writing nothing, instead of holding the closed answer",
           failed_check.returncode == 2
@@ -4269,11 +4264,11 @@ def test_close_without_its_walk_document_fails():
           and "does not exist" in closed.stderr and case.minutes.read_text() == before, described(closed))
 
 
-def test_repeat_explain_and_other_options_have_no_flag():
+def test_repeat_explain_and_more_responses_have_no_flag():
     case = summary_case(next_to_present="item 2 of 5")
-    for flag in ("--repeat", "--explain", "--other-options"):
+    for flag in ("--repeat", "--explain", "--more-responses", "--option"):
         result = case.run("check", flag)
-        check(f"check {flag} is refused as usage, since R, E and O decide nothing",
+        check(f"check {flag} is refused as usage, since R, E and M decide nothing and --option is gone",
               result.returncode == 2 and "the user answered" not in case.minutes.read_text(), described(result))
 
 
@@ -4476,12 +4471,12 @@ def test_following_the_repeated_heading_refusal_clears_it_when_two_headings_shar
 
 def test_each_parts_answer_is_recorded_and_close_records_each_parts_outcome():
     for flags, answered, recorded in (
-            (("--part-answer", "2=d", "--part-answer", "1=AO"), "part 1 approved #approved_obvious, part 2 disapproved",
+            (("--part-answer", "2=d", "--part-answer", "1=O"), "part 1 approved #approved_obvious, part 2 disapproved",
              "part 1 approved <accepted>, part 2 disapproved <rejected>"),
-            (("--part-answer", "1=D", "--part-answer", "2=ao", "--part-answer", "3=a"),
+            (("--part-answer", "1=D", "--part-answer", "2=o", "--part-answer", "3=a"),
              "part 1 disapproved, part 2 approved #approved_obvious, part 3 approved",
              "part 1 disapproved <rejected>, part 2 approved <accepted>, part 3 approved <accepted>"),
-            (("--part-answer", "1=D", "--part-answer", "2=AO"), "part 1 disapproved, part 2 approved #approved_obvious",
+            (("--part-answer", "1=N", "--part-answer", "2=O"), "part 1 disapproved, part 2 approved #approved_obvious",
              "part 1 disapproved <rejected>, part 2 approved <accepted>")):
         case = Case(next_to_present="item 4 of 9")
         checked = case.run("check", *flags)
@@ -4518,16 +4513,17 @@ def test_a_part_given_more_than_one_answer_is_refused_writing_nothing():
               and not case.counts_log.exists(), described(result))
 
 
-def test_a_part_answer_other_than_a_ao_or_d_or_combined_with_another_answer_flag_is_refused_as_usage():
-    for flags in (("--part-answer", "1=Z"), ("--part-answer", "1=Aa"), ("--part-answer", "x=A"), ("--part-answer", "1A"), ("--part-answer", "1=A2")):
+def test_a_part_answer_other_than_a_o_or_n_or_combined_with_another_answer_flag_is_refused_as_usage():
+    for flags in (("--part-answer", "1=Z"), ("--part-answer", "1=AO"), ("--part-answer", "1=C"), ("--part-answer", "x=A"), ("--part-answer", "1A"), ("--part-answer", "1=A2")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, saying what a part's answer is, writing nothing",
               result.returncode == 2 and "usage:" in result.stderr
-              and f"argument --part-answer: `{flags[1]}` is not a part's answer: give the part's number, `=`, then A, AO or "
+              and f"argument --part-answer: `{flags[1]}` is not a part's answer: give the part's number, `=`, then A, O or "
                   "N" in result.stderr
               and "the user answered" not in case.minutes.read_text(), described(result))
-    for flags in (("--part-answer", "1=A", "--obvious"), ("--deferred", "--part-answer", "1=A"), ("--part-answer", "1=A", "--option", "2")):
+    for flags in (("--part-answer", "1=A", "--obvious"), ("--deferred", "--part-answer", "1=A"),
+                  ("--part-answer", "1=A", "--bold-alternative")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, writing nothing",
@@ -4545,12 +4541,6 @@ def test_an_item_with_no_case_against_line_is_refused_writing_nothing():
               result.returncode == 1 and "item 3 of 9" in result.stderr and "has no `#case_against` line" in result.stderr
               and f"{check_command_for(case, *flags, '--user-reply-as-typed', 'a')}` again." in result.stderr
               and case.minutes.read_text() == before and case.calls.read_text() == "", described(result))
-    for flags in (("--option", "2"), ("--option", "3")):
-        case = Case(document=document)
-        result = case.run("check", *flags)
-        check(f"check {' '.join(flags)} needs no `#case_against` line and records no rating",
-              result.returncode == 0 and f"the user answered approved option {flags[1]} (" in case.minutes.read_text(),
-              described(result))
 
 
 def test_a_case_against_line_with_no_rating_is_refused_writing_nothing():
@@ -5842,7 +5832,8 @@ def test_an_item_whose_only_choice_is_now_or_later_settles_citing_the_users_ruli
 def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_over_later():
     document = (NOW_OVER_LATER_DOCUMENT.replace("Recommendation: change the sentence.\n",
                                                 "Part 1. Change it now.\n\nPart 2. Change the page later.\n\n"
-                                                "- **Option 3:** change neither.\n\nRecommendation: change the "
+                                                "#approval_walk_item_bold_alternative# change neither.\n\n"
+                                                "Recommendation: change the "
                                                 "sentence.\n", 1)
                 .replace("- #new “Each row", '#new_if_d "Nothing changes."\n\n- #new “Each row', 1))
     rated_document = rated(document)
@@ -5854,8 +5845,8 @@ def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_ove
              [f"- a `Part N.` paragraph, each part answered on its own, on line "
               f"{walk_document_line(rated_document, 'Part 1. Change it now.')}, "
               f"{walk_document_line(rated_document, 'Part 2. Change the page later.')}",
-              f"- a line opening `Option N`, another option he can pick, on line "
-              f"{walk_document_line(rated_document, '- **Option 3:** change neither.')}",
+              f"- a simpler-alternative or bold-alternative line, another option he can pick, on line "
+              f"{walk_document_line(rated_document, '#approval_walk_item_bold_alternative# change neither.')}",
               f"- a `#new_if_d` text, what his disapproval would do instead, on line "
               f"{walk_document_line(rated_document, '#new_if_d \"Nothing changes.\"')}"])):
         case = Case(document=text)
@@ -6083,7 +6074,7 @@ Recommendation: change the sentence.
 def test_a_navigation_word_alone_is_refused_as_an_answer_writing_nothing():
     for reply in ("next", "Next.", "G", "go on", "continue", "go!", "  NEXT  "):
         for flags in ((), ("--obvious",), ("--after-advisor",), ("--disapproved",), ("--deferred",),
-                      ("--option", "2"), ("--part-answer", "1=A")):
+                      ("--bold-alternative",), ("--part-answer", "1=A")):
             case = Case(next_to_present="item 4 of 9")
             before = case.minutes.read_text()
             result = case.run("check", *flags, reply=reply)
@@ -6160,12 +6151,13 @@ def test_moving_on_is_refused_writing_nothing_while_the_item_holds_a_recommendat
               and "If the user's reply already answers item 3 of 3, do not ask him again" in checked.stderr
               and "If it does not, ask him to answer item 3 of 3" in checked.stderr
               and all(f"{answer}: {check_command_for(case, *flags)} --user-reply-as-typed REPLY" in checked.stderr
-                      for answer, flags in (("A", ()), ("AO", ("--obvious",)), ("Aa", ("--after-advisor",)),
+                      for answer, flags in (("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)),
                                             ("N", ("--do-nothing",)),
+                                            ("S, for an item with a simpler-alternative line",
+                                             ("--simpler-alternative",)),
                                             ("B, for an item with a bold-alternative line",
                                              ("--bold-alternative",)), ("Z", ("--deferred",))))
-              and f"{check_command_for(case, '--option', '2')} --user-reply-as-typed REPLY" in checked.stderr
-              and f"{check_command_for(case, '--option', '3')} --user-reply-as-typed REPLY" in checked.stderr
+              and "--option" not in checked.stderr
               and f"{check_command_for(case, '--part-answer', '1=A', '--part-answer', '2=N')} --user-reply-as-typed "
                   "REPLY" in checked.stderr,
               described(checked))
@@ -6312,7 +6304,7 @@ def test_a_check_without_the_users_reply_is_refused_writing_nothing():
 # --bump records no answer and runs none of the refusals that print a rerun command.
 ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--disapproved": (), "--do-nothing": (),
                                "--deferred": (),
-                               "--moved-on-no-decision": (), "--option": ("2",), "--part-answer": ("1=A",)}
+                               "--moved-on-no-decision": (), "--part-answer": ("1=A",)}
 
 
 def no_answer_rows_printed(result):
@@ -7812,7 +7804,7 @@ def test_close_posts_the_ruling_on_each_open_pull_request_held_on_the_answered_i
         (104, ["#held_on_ruling another-walk-2026-10-30 item 4"]),
         (105, [f"Merge-lane-2 writes `{HELD_ON_ITEM_4}` in its review."]),
         (106, []))
-    for flags, word in (((), "approved"), (("--option", "2"), "approved"), (("--disapproved",), "disapproved"),
+    for flags, word in (((), "approved"), (("--disapproved",), "disapproved"),
                         (("--deferred",), "deferred"), (("--moved-on-no-decision",), "moved_on"),
                         (("--part-answer", "1=A", "--part-answer", "2=D"), "part_answers"),
                         (("--already-decided", f"walk x, item 3 ({RECENT_RULING_DATE})"), "approved"),
