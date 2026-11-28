@@ -4257,25 +4257,68 @@ machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"]
                assistant("Done.", when=at(1)), turn_end(at(1)))
 machine.script()
 machine.run(16)
+ended = [event["why"] for event in machine.events("wait_ended")]
 machine.run(32)
 machine.run(60)
-check("rule 5: a nudge answered in text alone, the user not having typed since: no escalation and "
-      "no step after it, and the wait stays open",
-      [event["step"] for event in machine.events("wait_step")] == ["nudge"]
-      and len(machine.events("message_sent")) == 1 and not machine.claude_calls()[2:]
-      and not machine.events("wait_ended") and not machine.alerts(),
-      (machine.events("wait_step"), machine.events("message_sent"), machine.alerts()))
+check("rule 5: a nudge answered in text alone, the user not having typed since: when its escalation "
+      "is due, the wait ends with none, and task 1 is not raised again before the user types",
+      ended == ["its escalation waits for the user to type"]
+      and [event["step"] for event in machine.events("wait_step")] == ["nudge"]
+      and len(machine.events("message_sent")) == 1 and not machine.claude_calls()
+      and not machine.alerts(),
+      (ended, machine.events("wait_step"), machine.events("message_sent"), machine.claude_calls()))
 machine.append("alpha", typed_by_the_user("Any news?", at(61)), assistant("Not yet.", when=at(61)),
                turn_end(at(61)))
-machine.script(sent_ok())
+machine.script(judged(True, 'Your task "task 1" is open.', raised=["1"]), sent_ok())
 machine.run(67)
+check("rule 5: once the user has typed after that wait ended, a fresh nudge raises task 1 again",
+      [event["step"] for event in machine.events("wait_step")] == ["nudge", "nudge"]
+      and machine.events("message_sent")[-1]["step"] == "nudge",
+      (machine.events("wait_step"), machine.events("message_sent")))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "3")
+directory = machine.tasks / "nedsnodes-alpha-tasks"
+(directory / "2.json").write_text(json.dumps(
+    {"id": "2", "subject": "task 2", "status": "pending", "blocks": [], "blockedBy": ["3"]}))
+machine.script(judged(True, 'Your tasks "task 1" and "task 3" are open.', raised=["1", "3"]),
+               sent_ok())
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
 machine.script()
-machine.run(83)
-check("rule 5: once the user has typed since the nudge, the escalation and the step after it, with "
-      "no user-alert",
-      [event["step"] for event in machine.events("wait_step")] == ["nudge", "escalate", "tell_user"]
-      and machine.events("message_sent")[-1]["step"] == "escalate" and not machine.alerts(),
-      (machine.events("wait_step"), machine.alerts()))
+machine.run(16)
+(directory / "3.json").write_text(json.dumps(
+    {"id": "3", "subject": "task 3", "status": "completed", "blocks": ["2"], "blockedBy": []}))
+machine.script(judged(True, 'Your task "task 2" is open.', raised=["2"]), sent_ok())
+machine.run(18)
+handed = [task["id"] for task in
+          rule_five_judge_facts(machine)[1].get("open_tasks_nothing_holds") or []]
+check("rule 5: after a nudge whose escalation waits for the user to type, a task whose blocker "
+      "completes is raised with no typing, and the tasks already named are not",
+      handed == ["2"] and len(machine.events("message_sent")) == 2
+      and machine.events("message_sent")[-1]["step"] == "nudge",
+      (handed, machine.events("wait_step"), machine.events("message_sent")))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.script(judged(True, 'Your task "task 1" is open.', raised=["1"]), sent_ok())
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+machine.script()
+machine.run(16)
+machine.handoff_put_off()
+machine.script(sent_ok())
+machine.run(18)
+check("rule 5 then rule 3: after a nudge whose escalation waits for the user to type, a put-off "
+      "handoff's text is sent with no typing",
+      len(machine.events("message_sent")) == 2
+      and machine.events("message_sent")[-1]["text"].startswith(HANDOFF_TEXT_START),
+      (machine.events("wait_step"), machine.events("message_sent")))
 
 machine = Machine()
 machine.seat("alpha", [typed_by_the_user("go", LONG_AGO), assistant("Done."), turn_end()])
@@ -4299,9 +4342,13 @@ machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"]
 machine.script()
 machine.run(16)
 machine.run(32)
-check("rule 3: a nudge the user has not typed since: no escalation",
+machine.run(48)
+check("rule 3: a nudge the user has not typed since: no escalation, and the handoff text is not sent "
+      "again before the user types",
       [event["step"] for event in machine.events("wait_step")] == ["nudge"]
-      and not machine.claude_calls()[1:], machine.events("wait_step"))
+      and [event["why"] for event in machine.events("wait_ended")]
+      == ["its escalation waits for the user to type"] and not machine.claude_calls(),
+      (machine.events("wait_step"), machine.events("wait_ended")))
 
 machine = Machine()
 machine.seat("alpha", [user("go"), assistant(PROMISE), turn_end()])
@@ -4381,16 +4428,53 @@ machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["te
                assistant("Done.", when=at(1)), turn_end(at(1)))
 machine.script()
 machine.run(16)
-held = [event["step"] for event in machine.events("wait_step")] == ["nudge"]
+ended = [event["why"] for event in machine.events("wait_ended")]
 events_task(machine)
 machine.script(sent_ok(EVENTS_SEAT))
 machine.run(18)
-check("an events task opened on a wait whose escalation waits for the user to type ends that wait "
-      "and wakes merge-lane-2 in code",
-      held and machine.events("wait_ended")[-1]["why"]
-      == "a new pull-request events task opened after the user was told"
+check("an events task opened after a wait ended for want of the user typing wakes merge-lane-2 in "
+      "code",
+      ended == ["its escalation waits for the user to type"]
       and machine.events("message_sent")[-1]["text"].startswith("Task 1 on your task list"),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("message_sent")))
+
+machine = Machine()
+machine.seat(EVENTS_SEAT, DONE_TURN)
+machine.task(EVENTS_SEAT, "5")
+machine.script(judged(True, 'Your task "task 5" is open and nothing holds it.', raised=["5"]),
+               sent_ok(EVENTS_SEAT))
+machine.run(0)
+machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+events_task(machine)
+machine.script()
+machine.run(10)
+not_yet = len(machine.events("message_sent")) == 1
+machine.script(sent_ok(EVENTS_SEAT))
+machine.run(16)
+check("an events task opened on a wait whose escalation then waits for the user to type: the wait "
+      "ends when the escalation is due, and the wake goes out in that same run",
+      not_yet and [event["why"] for event in machine.events("wait_ended")]
+      == ["its escalation waits for the user to type"]
+      and machine.events("message_sent")[-1]["text"].startswith("Task 1 on your task list"),
+      (machine.events("wait_ended"), machine.events("message_sent")))
+
+machine = Machine()
+machine.seat(EVENTS_SEAT, DONE_TURN)
+events_task(machine)
+machine.script(sent_ok(EVENTS_SEAT))
+machine.run(0)
+machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+machine.script()
+machine.run(16)
+machine.run(32)
+check("an events task's wake answered in text alone: once its wait ends, the rule 5 judge is not "
+      "handed that task before the user types",
+      [event["why"] for event in machine.events("wait_ended")]
+      == ["its escalation waits for the user to type"] and not machine.claude_calls()
+      and len(machine.events("message_sent")) == 1,
+      (machine.events("wait_ended"), machine.claude_calls()))
 
 machine = one_reminder_of_task_1()
 machine.append("alpha", assistant("I'll report when PR 927 merges.", when=at(11)), turn_end(at(11)))

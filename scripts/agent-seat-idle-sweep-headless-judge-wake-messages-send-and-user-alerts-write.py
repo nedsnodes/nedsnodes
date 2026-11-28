@@ -46,10 +46,12 @@ Each invocation, under a lock that keeps two from overlapping:
    `python3 scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
    <message_id>` with the message's own id filled in; any wait ends once the agent-seat has run
    that command with the id of a message sent on the wait. A message starts a wait, unless a wait is
-   already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but on a
-   wait no rule 2 message was sent on, whose nudge reached the agent-seat, only once the user has
-   typed in the agent-session since that nudge, as `typed_by_user` or `queued_by_user` in
-   `scripts/search-user-messages-in-transcripts.py` accepts a transcript record. The escalation
+   already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
+   wait no rule 2 message was sent on, whose nudge reached the agent-seat, ends then with no
+   escalation unless the user has typed in the agent-session since that nudge, as `typed_by_user`
+   or `queued_by_user` in `scripts/search-user-messages-in-transcripts.py` accepts a transcript
+   record; what that nudge raised is not raised again until the user types, and a nudge about
+   anything else goes out as with no wait open. The escalation
    quotes the message that opened the wait and each rule 2 message whose send on the open wait
    failed, and names the sentences on the wait that no message was sent for and those of a rule 2
    message sent on the wait that the re-check did not find backed, and says so when the
@@ -82,13 +84,15 @@ invocation runs its headless agent-sessions one after another, so a slow judge d
 agent-seat's step, and the lock makes the next minute's invocation skip, until it ends. A reply
 in text alone ends no wait unless the re-check of step 5 finds every sentence backed; a wait also
 ends when the agent-seat makes a tool call after the nudge that opened the wait or has nothing to do (rule 4), in either
-case only when no rule 2 message was sent on the wait, makes the task call a rule 2 message
+case only when no rule 2 message was sent on the wait, reaches its escalation as step 5 says
+while the user has not typed since its nudge, makes the task call a rule 2 message
 asked for, as step 5 says, marks a message sent on the wait irrelevant, as step 5 says, stops at a
 usage limit (rule 1), starts a
 new agent-session, or spends tokens after the step that follows the escalation. So an agent-seat that answers a
 rule 3 or rule 5 message with a tool call and goes idle again is nudged again only about something
 new, or once the user has typed, and is not escalated; one that does not answer it is escalated
-only after the user has typed; a command that hangs after the one question about it reaches
+only when the user has typed since that message, and is otherwise nudged again likewise; a
+command that hangs after the one question about it reaches
 nobody until the agent-seat or the user looks. One that answers a rule 2 message
 with a tool call and a fresh promise is escalated, unless the re-check finds every sentence
 backed, because a tool call that ended a promise wait
@@ -319,6 +323,8 @@ RULE_2_SENTENCES_ON_WAIT = "rule_2_sentences_on_wait"
 ESCALATION_NAMED_RECORDS = "escalation_named_records"
 # What Sweep.due_step returns when the re-check ended the wait.
 WAIT_ENDED_BY_RECHECK = "wait ended by the re-check"
+# What Sweep.due_step returns when it ended a wait whose escalation waits for the user to type.
+WAIT_ENDED_UNTIL_THE_USER_TYPES = "wait ended until the user types"
 # On an open wait: the sentences no message event has taken off it, one entry per sentence,
 # [{"record", "at", "kinds", "sentences", "earliest_sentence_at"}, and "failed" once a send naming
 # it failed, "named_by_escalation" once an escalation named it]. "record" is (record_uuid,
@@ -1372,11 +1378,10 @@ class Sweep:
             self.end_wait(seat, "it spent tokens after the step that follows the escalation")
             wait = None
         events_task = open_pull_request_events_task(seat, self.paths.tasks_root)
-        due_wake = (self.pull_request_events_task_due_a_wake(seat, verdict) if wait and (
-            TELL_USER in wait or self.escalation_withheld(seat, verdict, wait)) else None)
+        due_wake = self.pull_request_events_task_due_a_wake(seat, verdict) if wait and TELL_USER in wait else None
         if due_wake and not self.headless_usage_limit_pause_holds():
-            # The wait has no step left to hold the wake back, or none it will take before the
-            # user types. With no wait open, nudge sends the wake.
+            # The user already has that wait's alert, so it has no step left to hold the wake back.
+            # With no wait open, nudge sends the wake.
             self.end_wait(seat, "a new pull-request events task opened after the user was told")
             self.wake_for_pull_request_events_task(seat, verdict, stretch, due_wake)
             return
@@ -1421,9 +1426,9 @@ class Sweep:
             self.end_wait(seat, "nothing to do")
             wait = None
         step = self.due_step(seat, verdict, wait) if wait else None
-        if step == WAIT_ENDED_BY_RECHECK:
+        if step in (WAIT_ENDED_BY_RECHECK, WAIT_ENDED_UNTIL_THE_USER_TYPES):
             wait = None
-            if promise_on_wait:
+            if promise_on_wait and step == WAIT_ENDED_BY_RECHECK:
                 # The re-check judged these sentences too, and found them backed.
                 promise_text = None
         if wait and promise_on_wait:
@@ -1569,11 +1574,11 @@ class Sweep:
 
     def due_step(self, seat, verdict, wait):
         """The step of an open wait that is due: the escalation 15 minutes after the nudge, unless
-        the re-check ends the wait or escalation_withheld holds it, then the step that follows it
+        the re-check ends the wait or escalation_withheld ends it, then the step that follows it
         15 minutes later, which sends
         nothing and writes no user-alert; after that, none. The escalation is a send, so a headless
         usage-limit pause holds it. Returns WAIT_ENDED_BY_RECHECK when the re-check ended the
-        wait, else None.
+        wait, WAIT_ENDED_UNTIL_THE_USER_TYPES when escalation_withheld did, else None.
 
         The escalation quotes each message whose send failed and names every other sentence no
         message event holds, so that a sentence still owed is named whether or not a message for
@@ -1587,10 +1592,20 @@ class Sweep:
             if seconds_between(wait[ESCALATE], self.now) >= WAIT_STEP_SECONDS:
                 self.record({"event": "wait_step", "agent_seat": seat, "step": TELL_USER})
             return None
-        if self.escalation_withheld(seat, verdict, wait):
-            return None
         if (seconds_between(wait[NUDGE], self.now) >= WAIT_STEP_SECONDS
                 and not self.headless_usage_limit_pause_holds()):
+            if self.escalation_withheld(seat, verdict, wait):
+                # An open wait would hold back every later nudge, about a newly free task or a
+                # put-off handoff too; the nudge's reminder_sent record, not the wait, keeps its
+                # subjects from being raised again before the user types.
+                if wait[PULL_REQUEST_EVENTS_TASK_ID]:
+                    # A wake logs no reminder, so that a tool call ending its wait hands the task
+                    # to the judge; a wake left unanswered must not be followed by the judge's own.
+                    self.reminder_sent(seat, verdict, {"message_id": wait[MESSAGE_IDS][0],
+                                                       "send_started_at": wait[NUDGE]},
+                                       [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
+                self.end_wait(seat, "its escalation waits for the user to type")
+                return WAIT_ENDED_UNTIL_THE_USER_TYPES
             # None: a rule 2 message's sentences are not in the log, so no judge can answer for them.
             messages = (sentence_groups_wait_answers_for(wait)
                         if wait[PROMISE_MESSAGES] is not None else [])
@@ -1667,7 +1682,7 @@ class Sweep:
 
     def woken_for_pull_request_events_task(self, seat, task):
         """Whether any agent-session of the agent-seat was woken for this task: one wake per task,
-        as the judge reminds once per subject; the wait's escalation, once the user has typed,
+        as the judge reminds once per subject; the wait's escalation, if the user has typed since,
         follows that wake. A wake
         whose send failed, or that the delivery check did not find, woke no one."""
         not_found = {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
@@ -1703,10 +1718,12 @@ class Sweep:
                                           verdict.get(fields.LAST_USER_TYPED_AT), last_held_at)
 
     def escalation_withheld(self, seat, verdict, wait):
-        """Whether the wait's escalation waits for the user to type in the agent-session: a wait no
-        rule 2 message was sent on, not yet escalated, whose nudge reached the agent-seat, while
-        the user has not typed since that nudge. A nudge whose send failed, or that the delivery
-        check did not find, is not withheld, since the escalation is then its only delivery."""
+        """Whether the wait's escalation, now due, waits for the user to type in the agent-session:
+        a wait no rule 2 message was sent on, not yet escalated, whose nudge reached the
+        agent-seat, while the user has not typed since that nudge. Such a wait ends with no
+        escalation, and a later nudge may raise its subjects once the user has typed. A nudge whose
+        send failed, or that the delivery check did not find, is not withheld, since the
+        escalation is then its only delivery."""
         if PROMISE in wait or ESCALATE in wait:
             return False
         not_found = {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
