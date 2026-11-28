@@ -24,7 +24,6 @@ import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -877,7 +876,7 @@ check("... and it points at the surfaces that do answer a bare filename",
 check("... and no snapshot was mounted to answer it",
       not any(c.startswith("mount_apfs") for c in local_fragment.calls), str(local_fragment.calls))
 
-local_no_repo = FakeRunner([LISTS_SNAPSHOTS, ("rev-parse --show-toplevel", (128, "", "not a git repository"))])
+local_no_repo = FakeRunner([LISTS_SNAPSHOTS, ("rev-parse --show-toplevel", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
 report = finder.search_local_snapshots("docs/a/b.md", "/not-a-repo", local_no_repo)
 check("a relative path with no repository to resolve it against is UNAVAILABLE, not NOT FOUND",
       report.status == UNAVAILABLE and any("no top level to resolve it against" in l for l in report.lines),
@@ -886,7 +885,7 @@ check("a relative path with no repository to resolve it against is UNAVAILABLE, 
 # git translates "not a git repository" for a user whose locale is not English, so the run sets LC_ALL=C.
 with tempfile.TemporaryDirectory() as stand_in_bin:
     with open(os.path.join(stand_in_bin, "git"), "w") as stand_in:
-        stand_in.write('#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; '
+        stand_in.write('#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository (or any of the parent directories): .git" >&2; '
                        'else echo "fatal: kein Git-Repository" >&2; fi\nexit 128\n')
     os.chmod(os.path.join(stand_in_bin, "git"), 0o755)
     path_before, locale_before = os.environ["PATH"], os.environ.get("LC_ALL")
@@ -1047,7 +1046,7 @@ newest_transcript_write_before_the_order_cases = getattr(finder, "_newest_transc
 if newest_transcript_write_before_the_order_cases is not None:
     finder._newest_transcript_write = lambda copy_dir: mac_transcripts_copies_walked.append(str(copy_dir))
 
-skip_local = FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository"))])
+skip_local = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
                               skip={"localsnapshots", "box", "timemachine"}, runner=skip_local, on_ned_box=False,
@@ -1059,7 +1058,7 @@ check("--skip localsnapshots drops the surface and lists no snapshots",
       "%s %s" % ([r.surface for r in reports], skip_local.calls))
 
 order_probe = FakeRunner([LISTS_SNAPSHOTS, MOUNTS_FINE, RELEASES_FINE, ("test -e", (1, "", "")),
-                          ("rev-parse --git-dir", (128, "", "not a git repository"))])
+                          ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
 reports = finder.build_report("/private/tmp/x/b.md", "/not-a-repo", "/nonexistent-transcripts", "",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
                               skip={"box", "timemachine"}, runner=order_probe, on_ned_box=False,
@@ -1151,7 +1150,7 @@ git_absent = FakeRunner([
 report = finder.search_git("nowhere.md", "/repo", git_absent)
 check("git reports NOT FOUND when no ref ever had the path", report.status == NOT_FOUND)
 
-git_missing = FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository"))])
+git_missing = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
 report = finder.search_git("x.md", "/tmp", git_missing)
 check("a non-repo is UNAVAILABLE, not NOT FOUND", report.status == UNAVAILABLE)
 
@@ -1484,7 +1483,7 @@ report = finder.search_git_reflog("a/b.md", "/repo", reflog_git_fails)
 check("a reflog search whose git log fails is UNAVAILABLE with git's words, not NOT FOUND",
       report.status == UNAVAILABLE and any("bad object" in l for l in report.lines),
       "%s %s" % (report.status, report.lines))
-report = finder.search_git_reflog("x.md", "/tmp", FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository"))]))
+report = finder.search_git_reflog("x.md", "/tmp", FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))]))
 check("the reflog surface on a non-repo is UNAVAILABLE, not NOT FOUND",
       report.status == UNAVAILABLE and report.surface == "git reflog", "%s %s" % (report.status, report.lines))
 
@@ -1689,7 +1688,7 @@ finder.running_on_ned_box = lambda: False
 # --skip box exists because the box is asleep; the first version still sent
 # the transcripts grep over ssh (only the Timeshift call honoured the skip),
 # so the flag bought nothing but a ConnectTimeout wait.
-skip_box = FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository"))])
+skip_box = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "nedlern@ned-box",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
                               skip={"box", "timemachine"}, runner=skip_box,
@@ -1704,7 +1703,7 @@ check("--skip box drops the log-store when it is not on this machine",
       not any(r.surface == "log-store" for r in reports), str([r.surface for r in reports]))
 
 skip_timeshift = FakeRunner([
-    ("rev-parse --git-dir", (128, "", "not a git repository")),
+    ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git")),
     ("ssh", (1, "", "")),
 ])
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "nedlern@ned-box",
@@ -2197,7 +2196,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     store, _ = log_store_fixture(tmp)
-    here_skip_box = RunsLocallyRefusesSsh([("rev-parse --git-dir", (128, "", "not a git repository"))])
+    here_skip_box = RunsLocallyRefusesSsh([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
     reports = finder.build_report("docs/drafts/pr-main-process-design.md", "/not-a-repo", "/nonexistent-transcripts",
                                   "nedlern@ned-box", "/mnt/backup/timeshift/snapshots",
                                   finder.DEFAULT_BOX_SEARCH_ROOTS, skip={"localsnapshots", "box", "timemachine"},
@@ -2207,7 +2206,7 @@ with tempfile.TemporaryDirectory() as tmp:
           and not any(c.startswith("ssh") for c in here_skip_box.calls),
           "%s %s" % ([(r.surface, r.status) for r in reports], here_skip_box.calls))
 
-skip_log_store = FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository")), ("ssh", (1, "", ""))])
+skip_log_store = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git")), ("ssh", (1, "", ""))])
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "nedlern@ned-box",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
                               skip={"localsnapshots", "logstore", "reflog", "timemachine"}, runner=skip_log_store,
@@ -2217,7 +2216,7 @@ check("--skip logstore and --skip reflog drop those two surfaces and nothing els
       and not any("python3 -c" in c for c in skip_log_store.calls),
       "%s %s" % ([r.surface for r in reports], skip_log_store.calls))
 
-order_everything = FakeRunner([("rev-parse --git-dir", (128, "", "not a git repository")), ("ssh", (1, "", ""))])
+order_everything = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git")), ("ssh", (1, "", ""))])
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "nedlern@ned-box",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
                               skip={"localsnapshots", "timemachine"}, runner=order_everything,
@@ -2944,7 +2943,7 @@ def run_main(argv, runner):
     return code, out.getvalue()
 
 
-NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository"))
+NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
                        "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                       FakeRunner([NOT_A_REPO]))
@@ -3079,7 +3078,7 @@ class RecordsWhatWasAnnouncedAtEachCall(FakeRunner):
 
 
 announced = []
-recording = RecordsWhatWasAnnouncedAtEachCall([("rev-parse --git-dir", (128, "", "not a git repository")),
+recording = RecordsWhatWasAnnouncedAtEachCall([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git")),
                                                ("ssh", (1, "", ""))], announced)
 reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts", "nedlern@ned-box",
                               "/mnt/backup/timeshift/snapshots", finder.DEFAULT_BOX_SEARCH_ROOTS,
@@ -4322,7 +4321,7 @@ with tempfile.TemporaryDirectory() as tmp:
     outside.mkdir()
     code, out, errors, calls = run_restore(["g.md", "--repo", str(outside), "--restore", str(copy)],
                                            table=[("rev-parse --show-toplevel",
-                                                   (128, "", "fatal: not a git repository"))])
+                                                   (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
     check("--restore places a relative path under --repo itself when --repo is in no repository",
           code == 0 and (outside / "g.md").read_bytes() == content, "exit=%s\n%s\n%s" % (code, out, errors))
 
@@ -4393,12 +4392,82 @@ with tempfile.TemporaryDirectory() as tmp:
     link.symlink_to(led_to)
     code, out, errors, calls = run_restore(["s.md", "--repo", str(link) + "/..", "--restore", str(copy)],
                                            table=[("rev-parse --show-toplevel",
-                                                   (128, "", "fatal: not a git repository"))])
+                                                   (128, "", "fatal: not a git repository (or any of the parent directories): .git"))])
     check("--restore with a --repo in no repository whose path holds a symlink and then .. places the file in "
           "the directory the system reaches, not where .. collapsed lexically would",
           code == 0 and (tmp / "real" / "s.md").is_file() and (tmp / "real" / "s.md").read_bytes() == content
           and not (tmp / "s.md").exists(),
           "exit=%s\n%s\n%s" % (code, out, errors))
+
+    # The same for a path written from the current directory: "./link/../d.md" is real/d.md, not ./d.md.
+    os.chdir(str(tmp))
+    try:
+        code, out, errors, calls = run_restore(["./link/../d.md", "--restore", str(copy)])
+    finally:
+        os.chdir(directory_before)
+    check("--restore of a path from the current directory that holds a symlink and then .. places the file in "
+          "the directory the system reaches, not where .. collapsed lexically would",
+          code == 0 and (tmp / "real" / "d.md").is_file() and (tmp / "real" / "d.md").read_bytes() == content
+          and not (tmp / "d.md").exists() and calls == [],
+          "exit=%s calls=%s\n%s\n%s" % (code, calls, out, errors))
+    symlink_at_path = tmp / "real" / "at-path.md"
+    symlink_at_path.symlink_to(tmp / "elsewhere.md")
+    os.chdir(str(tmp / "real"))
+    try:
+        code, out, errors, calls = run_restore(["./at-path.md", "--restore", str(copy)])
+    finally:
+        os.chdir(directory_before)
+    check("--restore keeps the file name as given, replacing a symlink at the path, not the file it leads to",
+          code == 0 and not symlink_at_path.is_symlink() and symlink_at_path.read_bytes() == content
+          and not (tmp / "elsewhere.md").exists(),
+          "exit=%s\n%s\n%s" % (code, out, errors))
+
+    # A path ending in /, . or .. names a directory; placing "./note.md/" followed the symlink note.md and
+    # overwrote the file it leads to.
+    link_target = tmp / "real" / "link-target.md"
+    link_target.write_bytes(b"the symlink's target\n")
+    note = tmp / "real" / "note.md"
+    note.symlink_to(link_target)
+    listing_before = sorted(os.listdir(str(tmp / "real")))
+    os.chdir(str(tmp / "real"))
+    try:
+        for given in ("./note.md/", "./note.md/.", "./note.md/..", "note.md/", ".", "nedlern@ned-box:~/x/.."):
+            code, out, errors, calls = run_restore([given, "--restore", str(copy)])
+            check("--restore of %s, which names a directory, is a usage error, exit 2, writing nothing" % given,
+                  code == 2 and "ends in /, . or .., which names a directory" in errors and calls == []
+                  and note.is_symlink() and link_target.read_bytes() == b"the symlink's target\n"
+                  and sorted(os.listdir(str(tmp / "real"))) == listing_before,
+                  "exit=%s calls=%s listing=%s\n%s\n%s"
+                  % (code, calls, sorted(os.listdir(str(tmp / "real"))), out, errors))
+    finally:
+        os.chdir(directory_before)
+
+    # The scp form naming this machine is placed as the system places it, so ".." climbs from where a
+    # symlink leads; another machine's path keeps the lexical form, since its symlinks cannot be read here.
+    home = tmp / "home"
+    (home / "nedsnodes").mkdir(parents=True)
+    (home / "config").mkdir()
+    (home / "config" / "nedschorus").symlink_to(home / "nedsnodes" / "inner")
+    (home / "nedsnodes" / "inner").mkdir()
+    known_homes_before = dict(finder.locator.KNOWN_HOST_HOMES)
+    real_gethostname = finder.socket.gethostname
+    finder.locator.KNOWN_HOST_HOMES["ned-box"] = str(home)
+    try:
+        finder.socket.gethostname = lambda: "ned-box"
+        code, out, errors, calls = run_restore(["nedlern@ned-box:~/config/nedschorus/../x.md", "--restore", str(copy)])
+        on_this_machine = (code, errors, (home / "nedsnodes" / "x.md").is_file(), (home / "config" / "x.md").exists())
+        finder.socket.gethostname = lambda: "Els-MacBook-Pro.local"
+        from_another_machine = plain("nedlern@ned-box:~/config/nedschorus/../x.md")
+    finally:
+        finder.socket.gethostname = real_gethostname
+        finder.locator.KNOWN_HOST_HOMES.clear()
+        finder.locator.KNOWN_HOST_HOMES.update(known_homes_before)
+    check("--restore of the scp form naming this machine resolves .. through a symlink as the system does, "
+          "not lexically",
+          on_this_machine[0] == 0 and on_this_machine[2] and not on_this_machine[3], repr(on_this_machine))
+    check("cited query: the scp form naming another machine collapses .. lexically, since that machine's "
+          "symlinks cannot be read from here",
+          from_another_machine == str(home / "config" / "x.md"), repr(from_another_machine))
 
     real_expanduser = os.path.expanduser
     os.path.expanduser = lambda given: given
@@ -4425,24 +4494,18 @@ with tempfile.TemporaryDirectory() as tmp:
           code == 0 and (spaced / "k.md").read_bytes() == content
           and not (tmp / "repo ending in a space").exists(), "exit=%s\n%s\n%s" % (code, out, errors))
 
-# --restore refuses a <path> that is the copy itself, and a failed write leaves the file already there as it was.
+# --restore says on stderr what a failed put-back left at the path; the put-back itself is tested in
+# nn-systems/general-tools/tests/saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common-test.py.
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     content = b"the only copy\n"
     copy = tmp / "found" / "only.md"
     copy.parent.mkdir()
     copy.write_bytes(content)
-    symlink = tmp / "symlink.md"
-    symlink.symlink_to(copy)
-    hard_link = tmp / "hard-link.md"
-    os.link(copy, hard_link)
-    for name, destination in (("the same path", copy), ("a symlink to the copy", symlink),
-                              ("a hard link to the copy", hard_link)):
-        code, out, errors, calls = run_restore([str(destination), "--restore", str(copy)])
-        check("--restore to %s exits 1, says the two are the same file, and leaves the copy whole" % name,
-              code == 1 and "same file" in errors and "could NOT restore" in errors and out == ""
-              and copy.read_bytes() == content,
-              "exit=%s size=%s\n%s\n%s" % (code, copy.stat().st_size, out, errors))
+    code, out, errors, calls = run_restore([str(copy), "--restore", str(copy)])
+    check("--restore to the copy itself exits 1, says it could not restore, and leaves the copy whole",
+          code == 1 and "SameFileError" in errors and "could NOT restore" in errors and out == ""
+          and copy.read_bytes() == content, "exit=%s\n%s\n%s" % (code, out, errors))
 
     existing = tmp / "kept" / "e.md"
     existing.parent.mkdir()
@@ -4471,20 +4534,6 @@ with tempfile.TemporaryDirectory() as tmp:
           fresh_code == 1 and not fresh.exists() and "nothing was written there" in fresh_errors
           and sorted(p.name for p in existing.parent.iterdir()) == ["e.md"],
           "exit=%s\n%s" % (fresh_code, fresh_errors))
-
-    restored = tmp / "kept" / "made.md"
-    code, out, errors, calls = run_restore([str(restored), "--restore", str(copy)])
-    umask = os.umask(0)
-    os.umask(umask)
-    check("--restore to a new path gives the file the mode open() would, not mkstemp's 0600",
-          code == 0 and restored.read_bytes() == content
-          and stat.S_IMODE(restored.stat().st_mode) == 0o666 & ~umask,
-          "exit=%s mode=%o\n%s" % (code, stat.S_IMODE(restored.stat().st_mode), errors))
-    existing.chmod(0o640)
-    code, out, errors, calls = run_restore([str(existing), "--restore", str(copy)])
-    check("--restore over a file already there keeps that file's mode",
-          code == 0 and existing.read_bytes() == content and stat.S_IMODE(existing.stat().st_mode) == 0o640,
-          "exit=%s mode=%o\n%s" % (code, stat.S_IMODE(existing.stat().st_mode), errors))
 
 # A copy of this suite whose finder raises on import, as an unhandled error or a Ctrl-C would, still removes
 # its found-copies scratch folder.

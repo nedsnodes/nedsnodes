@@ -943,7 +943,7 @@ check("rule 2: idle 15 minutes after the escalation: the step is logged, and no 
       and not machine.alerts(),
       (machine.events("wait_step"), machine.alerts()))
 
-SECOND_PROMISE = "I'll fix it after lunch."
+SECOND_PROMISE = "I'll fix it once lunch is over."
 machine = Machine()
 machine.seat("alpha", [user("go"), assistant(PROMISE), turn_end()])
 machine.script(sent_ok())
@@ -1877,17 +1877,39 @@ check("the rule 2 judge and the re-check are given one definition of backed, so 
       STANDING_RULE_BACKED in rule_2_prompt and STANDING_RULE_BACKED in recheck_prompt
       and "now follows it" not in recheck_prompt, recheck_prompt[:900])
 
+machine = Machine()
+machine.seat("alpha", [
+    user("go"),
+    assistant(tool=("Agent", {"description": "Write the fix", "prompt": "p",
+                              "run_in_background": True}), when=at(-10), tool_id="ta1"),
+    dict(task_result("ta1", "Async agent launched", at(-10)),
+         toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+    assistant(OPENING_PULL_REQUEST), turn_end()])
+machine.script(rechecked(True))
+machine.run(0)
+calls = machine.claude_calls()
+prompt = calls[0]["prompt"] if calls else "\n{}"
+judge_facts = json.loads(prompt[prompt.rindex("\n{") + 1:])
+check("the rule 2 judge is handed a running subagent with the description of the Agent call that "
+      "started it",
+      prompt.startswith("You judge sentences") and judge_facts.get("running_subagents") == [
+          {"id": "a1b2", "started": at(-10), "description": "Write the fix", "minutes_running": 10}],
+      calls)
+
 # The rule for an announced action that both rule 2 judges must be given word for word.
 ANNOUNCED_ACTION_BACKED = (
     'An announced action, such as "Next I\'m starting the pull request", is backed when a tool call '
     "in the same turn, before or after the sentence, or a later one does the action, or a background "
-    "task it started is still running; when the action is to tell the user something, by a text "
-    "message in the same turn or a later one that tells it; and when the agent-seat put the action "
-    "off, by an open task whose prerequisites or blockedBy name what the action waits on.")
+    "command or subagent started to do it is still running; when the action is to tell the user "
+    "something, by a text message in the same turn or a later one that tells it; and when the "
+    "agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the "
+    "action waits on.")
 check("the rule 2 judge and the re-check are given the user's rule for an announced action word for "
-      "word, and told that a tool call marked failed backs nothing",
+      "word, under which a background command backs it only when started to do it, and told that a "
+      "tool call marked failed backs nothing",
       all(ANNOUNCED_ACTION_BACKED in prompt and "A tool call marked failed did not do its action"
-          in prompt for prompt in (rule_2_prompt, recheck_prompt)), rule_2_prompt[:1500])
+          in prompt and "a background task it started" not in prompt
+          for prompt in (rule_2_prompt, recheck_prompt)), rule_2_prompt[:1500])
 
 # The user's rule that a sentence called off or taken back in a text to the user is backed, which
 # both rule 2 judges must be given word for word.
@@ -1926,6 +1948,23 @@ check("the first rule 2 judge is handed the text messages and tool calls of the 
       and [(call["name"], call.get("failed")) for call in facts.get(
           "tool_calls_since_start_of_earliest_turn_with_sentence_to_judge", [])]
       == [("Bash", True)], facts)
+
+# A background command backs an announced action only when started to do it, so the first judge is
+# handed each running command by its description, beside the Bash call that started it.
+machine = Machine()
+machine.seat("alpha", [user("go", at(-12)),
+                       *background_bash_launch("bk1", "python3 scripts/x-test.py", at(-11.9), "tb1",
+                                               description="Run the x test suite"),
+                       assistant(OPENING_PULL_REQUEST, at(-11.6)), turn_end(at(-11.5))])
+machine.script(rechecked(False), sent_ok())
+machine.run(0)
+facts = first_judge_facts(machine.claude_calls())
+check("the first rule 2 judge is handed a running background command by its description, and the "
+      "Bash call that started it",
+      [entry.get("description") for entry in facts.get("running_background_commands", [])]
+      == ["Run the x test suite"]
+      and [call["name"] for call in facts.get(
+          "tool_calls_since_start_of_earliest_turn_with_sentence_to_judge", [])] == ["Bash"], facts)
 
 # A judge's answer of the wrong shape is a judge failure, never a crash.
 for case, answer in (
@@ -2761,7 +2800,7 @@ machine.script(sent_ok())
 code, _ = machine.run(90)
 check("after the reset, the promise message the escalation's pause held back is sent",
       code == 0 and [event["step"] for event in machine.events("message_sent")] == ["nudge", "nudge"]
-      and "after lunch" in machine.events("message_sent")[-1]["text"],
+      and "once lunch is over" in machine.events("message_sent")[-1]["text"],
       (code, machine.events("message_sent"), machine.claude_calls()))
 groups = machine.events("rule_2_sentences_on_wait")
 check("after the reset, the promise judged again is not logged on the wait a second time, and "
@@ -2832,7 +2871,7 @@ check("one sentence judged backed and a promise unbacked, then an escalation sen
       code == 0 and ANNOUNCED in checked_sentences_before_reset
       and SECOND_PROMISE not in checked_sentences_before_reset
       and [event["step"] for event in sent] == ["nudge", "nudge"]
-      and "after lunch" in sent[-1]["text"] and "PR 1633" not in sent[-1]["text"],
+      and "once lunch is over" in sent[-1]["text"] and "PR 1633" not in sent[-1]["text"],
       (code, checked_sentences_before_reset, sent, machine.claude_calls()))
 
 machine = Machine()
@@ -3445,6 +3484,9 @@ class RealWatcher:
         # merge-lane-2's real one.
         self.assignments = self.root / "assignments.txt"
         self.assignments.write_text("1 merge-lane-1\n2 merge-lane-3\n")
+        # The default is merge-lane-2's real merge queue file, whose waiting lines would start merges.
+        self.merge_queue = self.root / "merge-queue.txt"
+        self.merge_queue.write_text("")
 
     def run(self, flag, *numbers):
         self.answer.write_text(github_answer(*numbers))
@@ -3455,7 +3497,8 @@ class RealWatcher:
              "--token-file", str(self.token), "--poll-once-directory", str(self.root / "state"),
              "--task-list-directory", str(self.tasks),
              "--needs-a-look-directory", str(self.root / "notices"),
-             "--merge-lane-pr-review-assignments-file", str(self.assignments)],
+             "--merge-lane-pr-review-assignments-file", str(self.assignments),
+             "--merge-queue-file", str(self.merge_queue)],
             env=environment, capture_output=True, text=True, check=False).returncode
 
     def complete_tasks(self):
@@ -4096,6 +4139,8 @@ check("rule 5: code lists every raised task in the message, whatever examples th
       == [["open task: 1", "open task: 2", "open task: 3"]], sent_text)
 answered_with_a_tool_call_and_idle_again(machine, 10)
 calls, _ = judge_asked_at(machine, 20)
+# This case passes too where code recorded the judge's ids without listing them; it guards that
+# the listing, now what decides a task's reminder, covers every raised task.
 check("rule 5: one backlog gives one reminder, though the judge's words named one task", not calls,
       calls)
 
@@ -4111,6 +4156,62 @@ machine.run(0)
 check("rule 5: a task the sender left out of the text sent is not recorded as reminded",
       [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
       machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2")
+machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
+                                  f'"Answer the review of #1".\n\n{DO_NOT_REPLY}')],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+check("rule 5: a task id inside another listed task's subject does not count as listing that task",
+      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
+      machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2")
+machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+               {"sends": [send_to("alpha"),
+                          send_to("alpha", 'You have open tasks. Open tasks nothing holds: #1 '
+                                  f'"task 1".\n\n{DO_NOT_REPLY}')],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+check("rule 5: a task one of two successful sends listed is recorded as reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+for task_id in ("1", "2", "3"):
+    machine.task("alpha", task_id)
+machine.script(judged(True, "You have open tasks, such as #1.", raised=["1"]), sent_ok())
+machine.run(0)
+check("rule 5: the judge's answer logs each offered open task it left out of the listing",
+      [event.get("open_task_ids_offered_not_raised") for event in machine.events("judge_answer")]
+      == [["2", "3"]], machine.events("judge_answer"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2")
+machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #1 '
+                                  f'"task 1".\n\n{DO_NOT_REPLY}')],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Waiting.", when=at(0.6)), turn_end(at(0.7)))
+machine.script(sent_ok())
+machine.run(16)
+check("rule 5: an escalation quoting the nudge's listing records the task the nudge's sender dropped",
+      [step["step"] for step in machine.events("wait_step")] == ["nudge", "escalate"]
+      and [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1"], ["open task: 1", "open task: 2"]],
+      (machine.events("wait_step"), machine.events("reminder_sent")))
 
 for name, bad_raised in (("an id it was not given", ["9"]), ("no list", None)):
     machine = Machine()
