@@ -60,7 +60,11 @@ THE SEVEN SURFACES, in the order they are searched:
                     full path is tested in every snapshot; any other path
                     is looked up only in the newest complete snapshot's
                     file-name list, which scripts/timeshift-newest-snapshot-file-name-
-                    list-write.py writes each hour.
+                    list-write.py writes each hour, and a path in --repo is
+                    recovered before other paths that end the same way. Each
+                    path is resolved inside its own snapshot, a symlink there
+                    followed to the snapshot's copy of its target, never out
+                    to the live file.
   7. Time Machine — snapshots on the Mac's EXTERNAL backup disk. Enumerating
                     them needs no privilege; READING INSIDE ONE NEEDS ROOT
                     (measured 2026-08-23: `sudo mount_apfs -o ro` refused
@@ -1514,6 +1518,18 @@ def _repo_relative_form(wanted, repo, runner=run_command):
     return wanted, toplevel
 
 
+def _repo_full_path_of_relative(named, repo, runner=run_command):
+    """Return the full path a relative query names in repo's top level, or None for a full path, a repo git
+    cannot place, or a git failure, which the git surfaces report."""
+    if named.startswith("/"):
+        return None
+    try:
+        toplevel = _git_top_level(repo, runner)
+    except _GitCommandFailed:
+        return None
+    return os.path.join(os.path.realpath(toplevel), named) if toplevel else None
+
+
 def _git_candidate_paths(wanted, repo, runner, revisions=GIT_REVISIONS_EVERY_REF):
     """Try the exact pathspec, then scan known paths for suffix matches."""
     code, out, _ = runner(["git", "-C", repo, "log"] + list(revisions)
@@ -1974,7 +1990,10 @@ def _box_transcript_grep_script(wanted):
 
 
 def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directory, runner=run_command,
-                     on_ned_box=False):
+                     on_ned_box=False, exact_path=None):
+    """exact_path, when given, is the full path a repo-relative wanted names in --repo: a snapshot path that is
+    exactly it ranks before the other paths the list matches by their trailing components, and is the one
+    recovered."""
     script = _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory)
     if on_ned_box:
         where = locator.NED_BOX_HOSTNAME
@@ -2020,6 +2039,8 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
         )
 
     hits = sorted({line[4:].strip() for line in records if line.startswith("HIT ")}, reverse=True)
+    if exact_path:
+        hits.sort(key=lambda hit: not _snapshot_path_is(hit, snapshot_root, exact_path))
     if newest:
         scope = ("searched only snapshot %s on %s, from its file-name list; a full path, starting with /, "
                  "searches every snapshot" % (newest, where))
@@ -2043,6 +2064,12 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
     return SurfaceReport("timeshift", FOUND, lines, versions=[version])
 
 
+def _snapshot_path_is(hit, snapshot_root, path):
+    """True when hit, a path under snapshot_root/<snapshot>/localhost, is path inside that snapshot."""
+    snapshot, _, inside = hit[len(snapshot_root.rstrip("/")) + 1:].partition("/localhost")
+    return bool(snapshot) and inside == path
+
+
 def _box_shell_path(path):
     """Quote a path for the box's shell, leaving a leading ~ to mean that shell's own home."""
     if path == "~":
@@ -2053,15 +2080,15 @@ def _box_shell_path(path):
 
 
 def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory):
-    """Return a shell probe emitting NOROOT, NOSNAPSHOT, NEWEST, NOLIST and HIT records."""
+    """Return a shell probe emitting NOROOT, NOSNAPSHOT, NEWEST, NOLIST and HIT records.
+
+    Each HIT is a path resolved inside its own snapshot's root, so a snapshot's symlink is followed to the
+    snapshot's own copy, never out of the snapshot to the live file."""
     script = ["set -u", "set -o pipefail", "ROOT=%s" % shlex.quote(snapshot_root)]
     script.append('if [ ! -d "$ROOT" ]; then echo "NOROOT"; exit 0; fi')
+    resolver = "python3 -c %s" % shlex.quote(TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER)
     if wanted.startswith("/"):
-        script.append('for snap in "$ROOT"/*; do')
-        script.append('  [ -d "$snap" ] || continue')
-        script.append('  target="$snap/localhost"%s' % shlex.quote(wanted))
-        script.append('  if [ -e "$target" ]; then echo "HIT $target"; fi')
-        script.append("done")
+        script.append('%s every "$ROOT" %s' % (resolver, shlex.quote(wanted)))
         return "\n".join(script)
     # Snapshot names are their dates, which the glob sorts, so the last complete one is the newest; the list
     # writer picks the same one.
@@ -2075,10 +2102,69 @@ def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory):
     script.append('if [ ! -f "$list" ]; then echo "NOLIST"; exit 0; fi')
     # A fixed-string test of whole trailing path components, as find -path "*/<wanted>" matched before.
     script.append("zcat -- \"$list\" | WANTED=%s awk 'BEGIN { w = ENVIRON[\"WANTED\"]; n = length(w) } "
-                  "length($0) >= n && substr($0, length($0) - n + 1) == w { print \"HIT \" $0 }'"
-                  % shlex.quote("/" + wanted))
+                  "length($0) >= n && substr($0, length($0) - n + 1) == w { print \"HIT \" $0 }' | %s hits \"$ROOT\""
+                  % (shlex.quote("/" + wanted), resolver))
     return "\n".join(script)
 
+
+# Run on the box by the Timeshift probe. A path is resolved one component at a time against the snapshot's
+# localhost directory, as if that directory were /: an absolute symlink restarts from it and ".." stops at it.
+# The resolved path holds no symlink below the snapshot root, so reading it cannot leave the snapshot.
+TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER = r"""
+import os, stat, sys
+
+SYMLINK_HOPS_LIMIT = 40
+
+
+def resolved_inside(root, path):
+    pending = path.split("/")[::-1]
+    parts = []
+    hops = 0
+    while pending:
+        part = pending.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts:
+                parts.pop()
+            continue
+        candidate = os.path.join(root, *parts, part)
+        try:
+            mode = os.lstat(candidate).st_mode
+        except OSError:
+            return None
+        if stat.S_ISLNK(mode):
+            hops += 1
+            if hops > SYMLINK_HOPS_LIMIT:
+                return None
+            target = os.readlink(candidate)
+            if target.startswith("/"):
+                parts = []
+            pending.extend(target.split("/")[::-1])
+            continue
+        parts.append(part)
+    return os.path.join(root, *parts) if parts else None
+
+
+mode, snapshot_root = sys.argv[1], sys.argv[2].rstrip("/")
+if mode == "every":
+    for snapshot in sorted(os.listdir(snapshot_root)):
+        snapshot_directory = os.path.join(snapshot_root, snapshot)
+        if snapshot.startswith(".") or not os.path.isdir(snapshot_directory):
+            continue
+        hit = resolved_inside(os.path.join(snapshot_directory, "localhost"), sys.argv[3])
+        if hit:
+            print("HIT " + hit)
+else:
+    for line in sys.stdin:
+        listed = line.rstrip("\n")[len("HIT "):]
+        snapshot, _, inside = listed[len(snapshot_root) + 1:].partition("/localhost/")
+        if not listed.startswith(snapshot_root + "/") or not inside or "/" in snapshot:
+            sys.exit("the file-name list holds %r, which is not under %s/<snapshot>/localhost/" % (listed, snapshot_root))
+        hit = resolved_inside(os.path.join(snapshot_root, snapshot, "localhost"), inside)
+        if hit:
+            print("HIT " + hit)
+"""
 
 
 def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
@@ -2480,11 +2566,11 @@ def _combine(statuses):
 
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, file_name_list_directory, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
-                 on_surface_done=None, on_ned_box=None, timeshift_wanted=None):
+                 on_surface_done=None, on_ned_box=None, timeshift_wanted=None, timeshift_exact_path=None):
     """timeshift_wanted is the path Timeshift is searched for, when it is not wanted: a full path given inside
-    --repo, which wanted holds repo-relative, joined back to the top level with its symlinks resolved, so that
-    Timeshift tests it in every snapshot as its messages say and never through a snapshot's symlink to the live
-    file."""
+    --repo, which wanted holds repo-relative, as it was given, so that Timeshift tests it in every snapshot.
+    timeshift_exact_path is the full path in --repo that a repo-relative wanted names, which Timeshift ranks
+    first among the paths its file-name list matches."""
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2517,7 +2603,7 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
                                     mac_copy_dir=mac_copy_dir))
     if "box" not in skip and "timeshift" not in skip:
         finished(search_timeshift(timeshift_wanted or wanted, box_ssh_host, snapshot_root, file_name_list_directory,
-                                  runner, on_ned_box=on_ned_box))
+                                  runner, on_ned_box=on_ned_box, exact_path=timeshift_exact_path))
     if "timemachine" not in skip:
         finished(search_time_machine(wanted, newest_date_held, runner=runner,
                                      prompt_for_root=prompt_for_root))
@@ -2710,7 +2796,8 @@ def main(argv=None, runner=run_command):
         prompt_for_root=args.prompt_for_root,
         log_store_root=args.log_store_root,
         on_surface_done=print_surface_as_it_finishes,
-        timeshift_wanted=os.path.join(toplevel, wanted) if toplevel and not wanted.startswith("/") else None,
+        timeshift_wanted=named if named.startswith("/") and named != wanted else None,
+        timeshift_exact_path=_repo_full_path_of_relative(named, args.repo, runner),
     )
     print(render_summary(reports), flush=True)
     return exit_status(reports)

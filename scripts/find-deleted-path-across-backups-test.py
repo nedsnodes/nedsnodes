@@ -1826,6 +1826,126 @@ with tempfile.TemporaryDirectory() as tmp:
           report.status == UNAVAILABLE and any("did not complete" in l for l in report.lines),
           "%s %s" % (report.status, report.lines))
 
+# A full path, or a listed one, is resolved inside each snapshot: every FOUND names a file whose real path is under
+# that snapshot, and the bytes recovered are the snapshot's, however the snapshot's own symlinks point.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    box = Path(tmp, "box")
+    box.mkdir()
+    snapshots = Path(tmp, "snaps")
+    snapshot = Path(snapshots, "2026-08-14_11-35-50")
+    inside = Path(snapshot, "localhost")
+    Path(snapshot).mkdir(parents=True)
+    Path(snapshot, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+    repo = tmp + "/live/repo"
+
+    def live(path, text):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text)
+
+    def held(path, text=None, link=None):
+        """Put path into the snapshot, as a file holding text or as a symlink to link."""
+        target = Path(str(inside) + path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if link is not None:
+            os.symlink(link, target)
+        else:
+            target.write_text(text)
+
+    def found_inside_the_snapshot(wanted, exact_path=None):
+        report = finder.search_timeshift(wanted, "nedlern@ned-box", str(snapshots), str(Path(tmp, "lists")),
+                                         LocalShellRunner([], box), **({"exact_path": exact_path} if exact_path else {}))
+        if report.status != FOUND:
+            return report.status, None, report.lines
+        source = report.versions[0].source
+        escaped = not os.path.realpath(source).startswith(str(snapshot) + "/")
+        return FOUND, "ESCAPED " + Path(source).read_text() if escaped else Path(source).read_text(), report.lines
+
+    live(repo + "/real/x.md", "LIVE")
+    os.symlink(repo + "/real", repo + "/link")
+    held(repo + "/link", link=repo + "/real")
+    held(repo + "/real/x.md", "OLD")
+    status, text, lines = found_inside_the_snapshot(repo + "/link/x.md")
+    check("timeshift, real shell: a full path through an absolute symlink the snapshot holds too is FOUND at the "
+          "snapshot's own copy", status == FOUND and text == "OLD", "%s %r %s" % (status, text, lines))
+
+    live(repo + "/dir/x.md", "LIVE")
+    live(tmp + "/elsewhere/x.md", "LIVE-ELSEWHERE")
+    held(repo + "/dir", link=tmp + "/elsewhere")
+    status, text, lines = found_inside_the_snapshot(repo + "/dir/x.md")
+    check("timeshift, real shell: a directory that is real live but an absolute symlink in the snapshot, whose "
+          "target the snapshot does not hold, is NOT FOUND, and nothing live is recovered",
+          status == NOT_FOUND, "%s %r %s" % (status, text, lines))
+    held(tmp + "/elsewhere/x.md", "SNAPSHOT-ELSEWHERE")
+    status, text, lines = found_inside_the_snapshot(repo + "/dir/x.md")
+    check("timeshift, real shell: the same symlink, with its target held in the snapshot, is FOUND at the "
+          "snapshot's copy of the target", status == FOUND and text == "SNAPSHOT-ELSEWHERE",
+          "%s %r %s" % (status, text, lines))
+
+    live(repo + "/other/x.md", "LIVE")
+    os.symlink(repo + "/other", repo + "/mirror")
+    held(repo + "/mirror/x.md", "OLD-MIRROR")
+    # Through main(): the finder, not only the probe, must hand Timeshift a path the snapshot can resolve.
+    real_search_timeshift_for_main = finder.search_timeshift
+    reports_from_main = []
+    finder.search_timeshift = lambda wanted, host, root, lists, runner, **keywords: reports_from_main.append(
+        real_search_timeshift_for_main(wanted, "nedlern@ned-box", str(snapshots), lists, LocalShellRunner([], box),
+                                       **keywords)) or reports_from_main[-1]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            finder.main([repo + "/mirror/x.md", "--repo", repo, "--transcripts-dir", "/nonexistent",
+                         "--found-copies-root", tmp + "/found", "--skip", "timemachine", "--skip", "localsnapshots",
+                         "--skip", "git", "--skip", "reflog", "--skip", "logstore", "--skip", "transcripts"],
+                        runner=FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
+    finally:
+        finder.search_timeshift = real_search_timeshift_for_main
+    mirrored = reports_from_main[0] if reports_from_main else None
+    check("timeshift, through main: a full path inside --repo through a live symlink, where the snapshot holds a "
+          "real directory, is FOUND at the snapshot's file",
+          mirrored is not None and mirrored.status == FOUND
+          and Path(mirrored.versions[0].source).read_text() == "OLD-MIRROR",
+          repr(mirrored and (mirrored.status, mirrored.lines)))
+
+    live(tmp + "/target.md", "LIVE")
+    held(repo + "/last.md", link=tmp + "/target.md")
+    status, text, lines = found_inside_the_snapshot(repo + "/last.md")
+    check("timeshift, real shell: a last component that is an absolute symlink in the snapshot is not followed "
+          "out to the live target", status == NOT_FOUND, "%s %r %s" % (status, text, lines))
+
+    live(tmp + "/escape/x.md", "LIVE")
+    held(repo + "/up", link="../" * 40 + tmp.lstrip("/") + "/escape")
+    status, text, lines = found_inside_the_snapshot(repo + "/up/x.md")
+    check("timeshift, real shell: a relative symlink whose .. climbs above the snapshot's root stops at that root",
+          status == NOT_FOUND, "%s %r %s" % (status, text, lines))
+
+    held(repo + "/loop", link=repo + "/loop")
+    started = time.monotonic()
+    status, text, lines = found_inside_the_snapshot(repo + "/loop/x.md")
+    check("timeshift, real shell: a symlink loop in the snapshot is NOT FOUND, and quickly",
+          status == NOT_FOUND and time.monotonic() - started < 30, "%s %r %s" % (status, text, lines))
+
+    live(tmp + "/outside/real/x.md", "LIVE")
+    held(tmp + "/outside/link", link=tmp + "/outside-elsewhere")
+    live(tmp + "/outside-elsewhere/x.md", "LIVE-OUTSIDE")
+    status, text, lines = found_inside_the_snapshot(tmp + "/outside/link/x.md")
+    check("timeshift, real shell: a full path outside any repository, through an absolute symlink in the snapshot, "
+          "is not followed out to the live file", status == NOT_FOUND, "%s %r %s" % (status, text, lines))
+
+    seat = tmp + "/seat-a"
+    held(seat + "/README.md", "TOP")
+    held(seat + "/nn-systems/cold-read/README.md", "NESTED")
+    live(tmp + "/live-linked.md", "LIVE")
+    held(seat + "/linked.md", link=tmp + "/live-linked.md")
+    Path(tmp, "lists").mkdir()
+    list_writer.write_list(str(snapshots), snapshot.name, str(Path(tmp, "lists")), (seat,))
+    status, text, lines = found_inside_the_snapshot("README.md", exact_path=seat + "/README.md")
+    check("timeshift, real shell: a repo-relative name the list matches in several directories recovers the exact "
+          "path in --repo, not a nested file of the same name", status == FOUND and text == "TOP",
+          "%s %r %s" % (status, text, lines))
+    status, text, lines = found_inside_the_snapshot("linked.md")
+    check("timeshift, real shell: a listed file that is an absolute symlink in the snapshot is not recovered from "
+          "its live target", status == NOT_FOUND, "%s %r %s" % (status, text, lines))
+
 timeshift_timeout = FakeRunner([("ssh", (124, "", "timed out after 120s: ssh ..."))])
 report = finder.search_timeshift("a/b.md", "nedlern@ned-box", "/mnt/backup/timeshift/snapshots",
                                  finder.TIMESHIFT_FILE_NAME_LIST_DIRECTORY, timeshift_timeout)
@@ -2235,7 +2355,7 @@ reports = finder.build_report("a/b.md", "/not-a-repo", "/nonexistent-transcripts
                               log_store_root=NO_LOG_STORE_ON_THIS_MACHINE)
 check("--skip logstore and --skip reflog drop those two surfaces and nothing else",
       [r.surface for r in reports] == ["git", "transcripts", "timeshift"]
-      and not any("python3 -c" in c for c in skip_log_store.calls),
+      and not any("PROBEFAIL" in c for c in skip_log_store.calls),
       "%s %s" % ([r.surface for r in reports], skip_log_store.calls))
 
 order_everything = FakeRunner([("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git")), ("ssh", (1, "", ""))])
@@ -2975,8 +3095,10 @@ NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or 
 
 searched_by_timeshift = []
 real_search_timeshift = finder.search_timeshift
+exact_paths_given_timeshift = []
 finder.search_timeshift = lambda wanted, *arguments, **keywords: (
-    searched_by_timeshift.append(wanted) or finder.SurfaceReport("timeshift", NOT_FOUND, ["searched"]))
+    searched_by_timeshift.append(wanted) or exact_paths_given_timeshift.append(keywords.get("exact_path"))
+    or finder.SurfaceReport("timeshift", NOT_FOUND, ["searched"]))
 try:
     with tempfile.TemporaryDirectory() as checkout:
         checkout = os.path.realpath(checkout)
@@ -2988,16 +3110,23 @@ try:
         run_main([checkout + "/link/x.md", "--repo", checkout, "--transcripts-dir", "/nonexistent",
                   "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                  FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
+        run_main(["scripts/x.py", "--repo", checkout, "--transcripts-dir", "/nonexistent",
+                  "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
+                 FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
 finally:
     finder.search_timeshift = real_search_timeshift
 check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot as the NOLIST and "
       "NOT FOUND lines say, while the git surfaces get it repo-relative",
-      len(searched_by_timeshift) == 2 and searched_by_timeshift[0] == checkout + "/scripts/x.py",
+      len(searched_by_timeshift) == 3 and searched_by_timeshift[0] == checkout + "/scripts/x.py",
       str(searched_by_timeshift))
-check("a full path inside --repo that crosses an absolute symlink reaches Timeshift with the symlink resolved, so "
-      "the probe reads the snapshot's own file and not the live one the snapshot's symlink points to",
-      len(searched_by_timeshift) == 2 and searched_by_timeshift[1] == checkout + "/real/x.md",
+check("a full path inside --repo that crosses a symlink reaches Timeshift as typed, for the probe to resolve "
+      "inside each snapshot, where the snapshot's own symlinks may differ from the live checkout's",
+      len(searched_by_timeshift) == 3 and searched_by_timeshift[1] == checkout + "/link/x.md",
       str(searched_by_timeshift))
+check("a repo-relative path reaches Timeshift repo-relative, with the full path it names in --repo, which the "
+      "list's matches rank first", searched_by_timeshift[2:] == ["scripts/x.py"]
+      and exact_paths_given_timeshift[2:] == [checkout + "/scripts/x.py"],
+      "%s %s" % (searched_by_timeshift, exact_paths_given_timeshift))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
                        "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                       FakeRunner([NOT_A_REPO]))
