@@ -279,7 +279,8 @@ way: a path written from the current directory ("./x.md", "../x.md") is taken
 from the current directory; any other relative <path> is repo-relative, placed
 under the top level of the repository --repo is in, or under --repo itself
 when that is in no repository; so give the file's repo-relative or absolute
-path, not a fragment of it.
+path, not a fragment of it. --restore refuses a <path> that ends in /, . or ..,
+since it names a directory.
 
 <path> may be repo-relative ("docs/issues/46-x.md"), absolute, or any trailing
 fragment of a path ("dispositions.md"). A fragment matches whole trailing
@@ -359,7 +360,6 @@ import importlib.util
 import os
 import re
 import shlex
-import shutil
 import socket
 import subprocess
 import sys
@@ -390,6 +390,13 @@ _transcript_mirror_spec = importlib.util.spec_from_file_location(
     "transcript_mirror_to_log_store", Path(__file__).with_name("transcript-mirror-to-log-store.py"))
 transcript_mirror = importlib.util.module_from_spec(_transcript_mirror_spec)
 _transcript_mirror_spec.loader.exec_module(transcript_mirror)
+
+_saved_copy_put_back_spec = importlib.util.spec_from_file_location(
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+saved_copy_put_back = importlib.util.module_from_spec(_saved_copy_put_back_spec)
+_saved_copy_put_back_spec.loader.exec_module(saved_copy_put_back)
 
 FOUND = "FOUND"
 NOT_FOUND = "NOT FOUND"
@@ -728,7 +735,11 @@ def _plain_path_from_cited_query(query, cwd=None, fragment_allowed=True):
         home = locator.KNOWN_HOST_HOMES.get(host.split(".")[0])
         inside = path[2:] if path.startswith("~/") else ("" if path == "~" else path)
         if home:
-            return os.path.normpath(home + ("/" + inside if inside else ""))
+            placed = home + ("/" + inside if inside else "")
+            if _names_this_machine(host):
+                return _placed_as_the_system_places_it(placed)
+            # Another machine's symlinks cannot be read from here.
+            return os.path.normpath(placed)
         if "/" in inside.rstrip("/") or not fragment_allowed:
             raise CitedQueryCannotBePlaced(
                 "Give the file's absolute path on %s: this program does not know that host's home directory." % host)
@@ -745,7 +756,20 @@ def _plain_path_from_cited_query(query, cwd=None, fragment_allowed=True):
             raise CitedQueryCannotBePlaced(
                 "Give the file's absolute path: the current directory no longer exists, so %r cannot be placed "
                 "from it." % query)
-    return os.path.normpath(os.path.join(cwd, path))
+    return _placed_as_the_system_places_it(os.path.join(cwd, path))
+
+
+def _names_this_machine(host):
+    return host.split(".")[0] == socket.gethostname().split(".")[0]
+
+
+def _placed_as_the_system_places_it(path):
+    # realpath, not normpath: ".." must climb from the directory a symlink leads to, as the system does. The
+    # file name is kept as given, so a symlink at the path itself is replaced, not the file it leads to.
+    parent, name = os.path.split(path)
+    if name in ("", ".", ".."):
+        return os.path.realpath(path)
+    return os.path.join(os.path.realpath(parent), name)
 
 
 
@@ -2591,9 +2615,9 @@ def main(argv=None, runner=run_command):
                              "current directory. A <path> written from the current directory, with ./ or .., is placed from "
                              "there, as a search reads it; any other relative <path> is placed under the top level "
                              "of the repository --repo is in, or under --repo when that is in no repository, so give "
-                             "the file's repo-relative or absolute path, not a fragment of it; a git blob id is "
-                             "refused as a usage error. Exits 0 when the copy was made, and 1 when it was not, "
-                             "printing what failed on stderr")
+                             "the file's repo-relative or absolute path, not a fragment of it; a git blob id, or a "
+                             "<path> ending in /, . or .., is refused as a usage error. Exits 0 when the copy was "
+                             "made, and 1 when it was not, printing what failed on stderr")
     parser.add_argument("--prompt-for-root", action="store_true",
                         help="mount the Time Machine snapshot from here, letting sudo ask for your "
                              "password in this terminal, instead of printing the command. Only ever "
@@ -2604,6 +2628,10 @@ def main(argv=None, runner=run_command):
     if args.restore is not None:
         if is_git_blob_id(args.path):
             parser.error("--restore needs the path the file was deleted from, not a git blob id")
+        if os.path.basename(locator.split_host(args.path)[1]) in ("", ".", ".."):
+            # Placing such a path would follow a symlink at it and overwrite the file the symlink leads to.
+            parser.error("--restore needs the path of a file, and %r ends in /, . or .., which names a directory; "
+                         "give the file's own path" % args.path)
         try:
             named = _plain_path_from_cited_query(args.path, fragment_allowed=False)
         except CitedQueryCannotBePlaced as refusal:
@@ -2625,7 +2653,7 @@ def main(argv=None, runner=run_command):
             destination = os.path.join(top_level or os.path.realpath(args.repo), named)
         destination_existed = os.path.lexists(destination)
         try:
-            restore_copy(args.restore, destination)
+            saved_copy_put_back.saved_copy_put_back_at_path(args.restore, destination, follow_symlink=False)
         except OSError as error:
             print("%s: could NOT restore %s to %s — %s: %s; %s"
                   % (THIS_SCRIPT_NAME, args.restore, destination, type(error).__name__, error,
@@ -2676,39 +2704,6 @@ def main(argv=None, runner=run_command):
     )
     print(render_summary(reports), flush=True)
     return exit_status(reports)
-
-
-def restore_copy(copy, destination):
-    """Copy the file copy to destination, creating its missing parent directories; raise OSError when it
-    cannot, with any file already at destination left as it was."""
-    # Opened first, so a copy that cannot be read leaves no new directories behind.
-    with open(copy, "rb") as source:
-        if os.path.exists(destination) and os.path.samefile(copy, destination):
-            raise shutil.SameFileError("%s and %s are the same file, so there is nothing to restore"
-                                       % (copy, destination))
-        directory = os.path.dirname(destination) or "."
-        os.makedirs(directory, exist_ok=True)
-        # Staged beside destination, so a write that fails partway never touches the file already there,
-        # and os.replace swaps the whole file in at once.
-        descriptor, staged = tempfile.mkstemp(dir=directory, prefix=".%s." % os.path.basename(destination),
-                                              suffix=".restoring")
-        try:
-            with os.fdopen(descriptor, "wb") as target:
-                shutil.copyfileobj(source, target)
-            if os.path.exists(destination):
-                shutil.copymode(destination, staged)
-            else:
-                # mkstemp makes the file 0600; a file open() creates gets 0666 less the umask.
-                umask = os.umask(0)
-                os.umask(umask)
-                os.chmod(staged, 0o666 & ~umask)
-            os.replace(staged, destination)
-        except BaseException:
-            try:
-                os.unlink(staged)
-            except OSError:
-                pass
-            raise
 
 
 def exit_status(reports):
