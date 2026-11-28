@@ -35,8 +35,8 @@ WHAT IS PINNED HERE.
     FAILED (exit N): with the second attempt's cause, keeps both logs, and
     the report is absent. One failure is neither retried nor absent: Gemini
     refusing the Gemini cell on its quota, on agy's own error line, skips the
-    cell, on its first attempt or its retry, leaves the run complete with no
-    INCOMPLETE SET marker, and closes with a sentence saying so; another agy error, and the same line in a
+    cell, on its first attempt or its retry, does not count its report as
+    absent, so it alone puts no INCOMPLETE SET marker on the run, and closes with a sentence saying so; another agy error, and the same line in a
     Codex cell, are retried and absent as any failure is. Two first failures
     are not retried: a cause the
     user can clear, whose FAILED line tells the user at once while the other
