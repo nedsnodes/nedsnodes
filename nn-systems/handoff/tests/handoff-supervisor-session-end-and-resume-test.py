@@ -882,18 +882,18 @@ def run_handoff_worktree_cleanup_cases_without_git_redirection(workspace: Path):
     subprocess.run(["rm", "-rf", str(locked)], check=True)
     git_in(["worktree", "prune"], home)
 
-    cleaner, cleaner_not_loaded = supervisor.worktree_cleaner_module_or_why_not()
+    cleaner, cleaner_not_loaded = supervisor.load_worktree_cleaner_module_or_why_it_failed()
     check("WORKTREE CLEANUP: the supervisor loads clean-worktrees.py for its hashtags",
           cleaner is not None, cleaner_not_loaded)
     ws = cleaner.work_snapshots
 
     def summary(*tagged_lines):
         return supervisor.summarize_worktree_cleanup_output(
-            [line if isinstance(line, str) else cleaner.outcome_line(*line) for line in tagged_lines],
+            [line if isinstance(line, str) else cleaner.worktree_cleaner_outcome_line_from_words_and_hashtags(*line) for line in tagged_lines],
             cleaner)
 
     def snapshot_line(hashtag, words):
-        return ws.leftover_cleanup_line(hashtag, words)
+        return ws.work_snapshot_cleanup_outcome_line_from_hashtag_and_words(hashtag, words)
 
     # A cleaner stopped by the handoff's timeout partway through a removal
     # leaves the announcement and no confirmation.
@@ -969,8 +969,8 @@ def run_handoff_worktree_cleanup_cases_without_git_redirection(workspace: Path):
           untagged == "worktree cleanup: 0 finished worktree(s) removed, "
                       "0 branch ref(s) with nothing beyond main deleted", untagged)
     with supervisor_names_replaced(CLEAN_WORKTREES_OUTCOME_HASHTAGS_MODULE_PATH=root / "no-such-cleaner.py"):
-        not_loaded = supervisor.worktree_cleanup_output_summary_or_why_not(
-            ["a", "b"], *supervisor.worktree_cleaner_module_or_why_not())
+        not_loaded = supervisor.worktree_cleanup_output_summary_or_why_it_cannot_be_summarized(
+            ["a", "b"], *supervisor.load_worktree_cleaner_module_or_why_it_failed())
     check("WORKTREE CLEANUP: a cleaner that cannot be loaded for its hashtags is reported, "
           "with why, in place of the counts",
           not_loaded.startswith("worktree cleanup: its 2 line(s) of output could not be summed up, "

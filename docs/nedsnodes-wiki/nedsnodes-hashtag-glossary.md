@@ -69,7 +69,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved or disapproved>` the walk check program posts on a pull request held on that ruling once the user rules.
 - `#user_alert#` — the walk-minutes line `#user_alert <id>` that records a user-alert inserted into the approval-walk as an item.
 - `#walk_minutes_hand_written_lines_converted#` — the walk-minutes line that `nn-systems/skills/walk-me-through/walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py` writes after rewriting the hand-written decision lines, so it does not run twice on that file.
-- `#work_snapshot_cleanup_failed#` — on a line of `scripts/clean-worktrees.py --remove`'s output, after `uncommitted-work-snapshots: `: leftover work-snapshots could not be listed, or one could not be checked or deleted.
+- `#work_snapshot_cleanup_failed#` — on a line of `scripts/clean-worktrees.py`'s output, after `uncommitted-work-snapshots: `: leftover work-snapshots could not be listed, or one could not be checked or deleted.
 - `#work_snapshot_deleted#` — on a line of `scripts/clean-worktrees.py --remove`'s output, after `uncommitted-work-snapshots: `: a leftover work-snapshot listed and not restored for ten days was deleted.
 - `#work_snapshot_duplicate_deleted#` — on a line of `scripts/clean-worktrees.py --remove`'s output, after `uncommitted-work-snapshots: `: a leftover work-snapshot that a newer one duplicates was deleted.
 - `#worktree_branch_deleted#` — on a line `scripts/clean-worktrees.py` prints, after `clean-worktrees: `: a branch was deleted, with its worktree or as a branch with no worktree and nothing beyond main.

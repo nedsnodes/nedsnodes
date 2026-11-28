@@ -307,7 +307,7 @@ OUTCOME HASHTAGS. Each line that names an outcome the handoff-supervisor
 sums up opens with `clean-worktrees: ` and that outcome's hashtags, then the
 words, as in `clean-worktrees: #worktree_removed# x: removed`; a line can
 carry two, as a removal whose branch was deleted does. The hashtags are the
-*_HASHTAG constants below, and outcome_line_hashtags_and_words splits a line
+*_HASHTAG constants below, and worktree_cleaner_outcome_line_hashtags_and_words splits a line
 into its hashtags and its words. Every line holding FAILED carries
 #worktree_cleaner_step_failed#, except the last line of a run that names one
 worktree or branch, which opens `FAILED: ` as the first-prompt list's
@@ -486,7 +486,7 @@ def run_git(repo, *arguments):
 
 PROGRAM_LINE_START = "clean-worktrees: "
 # The handoff-supervisor sums a --remove run into one line by these hashtags, read with
-# outcome_line_hashtags_and_words; a line may carry more than one.
+# worktree_cleaner_outcome_line_hashtags_and_words; a line may carry more than one.
 WORKTREE_REMOVED_HASHTAG = "#worktree_removed#"
 WORKTREE_BRANCH_DELETED_HASHTAG = "#worktree_branch_deleted#"
 WORKTREE_BRANCH_FORCE_DELETED_HASHTAG = "#worktree_branch_force_deleted#"
@@ -502,13 +502,13 @@ WORKTREE_CLEANER_STOPPED_HASHTAG = "#worktree_cleaner_stopped#"
 OUTCOME_LINE_START = re.compile(r"[a-z0-9-]+: ((?:#[a-z0-9_]+# )+)")
 
 
-def outcome_line(words, *hashtags, program_line_start=PROGRAM_LINE_START):
+def worktree_cleaner_outcome_line_from_words_and_hashtags(words, *hashtags, program_line_start=PROGRAM_LINE_START):
     """The line for an outcome the handoff-supervisor counts: the program's name, the outcome's
     hashtags, then the words a person reads."""
     return f"{program_line_start}{' '.join(hashtags)} {words}"
 
 
-def outcome_line_hashtags_and_words(line):
+def worktree_cleaner_outcome_line_hashtags_and_words(line):
     """Return (the hashtags an outcome line carries, its words), or ((), line) for any other line."""
     start = OUTCOME_LINE_START.match(line)
     if start is None:
@@ -516,9 +516,9 @@ def outcome_line_hashtags_and_words(line):
     return tuple(start.group(1).split()), line[start.end():]
 
 
-FINISHED_WITH_FAILURES_LINE = outcome_line("finished; each failure is named above",
+FINISHED_WITH_FAILURES_LINE = worktree_cleaner_outcome_line_from_words_and_hashtags("finished; each failure is named above",
                                            WORKTREE_CLEANER_FINISHED_WITH_FAILURES_HASHTAG)
-STOPPED_LINE_START = outcome_line("stopped, because ", WORKTREE_CLEANER_STOPPED_HASHTAG)
+STOPPED_LINE_START = worktree_cleaner_outcome_line_from_words_and_hashtags("stopped, because ", WORKTREE_CLEANER_STOPPED_HASHTAG)
 # Only the listing calls raise, so every removal before the stop has already printed its line on stdout.
 WHAT_A_STOPPED_INVOCATION_REMOVED_WITH_REMOVE = (
     "clean-worktrees removed only the worktrees and branches named on its lines containing "
@@ -676,13 +676,13 @@ def append_removed_worktree_or_deleted_branch_log_lines(events, repo, name):
         place = f"{mark.NED_BOX_SSH_TARGET if ssh_target else machine}:{log_file}"
         writer = ([*mark.NED_BOX_SSH_COMMAND, ssh_target, command] if ssh_target
                   else ["/bin/sh", "-c", command])
-        print(outcome_line(f"{name}: log of removals line(s) FAILED to be written to {place} — {error}. "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{name}: log of removals line(s) FAILED to be written to {place} — {error}. "
                            f"The removal or branch deletion named above stands, but no file outside this "
                            f"run's output records it.", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
-        print(outcome_line(f"{name}{LOG_OF_REMOVALS_RECORD_BY_HAND_PHRASE}"
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{name}{LOG_OF_REMOVALS_RECORD_BY_HAND_PHRASE}"
                            f"{shlex.join(['printf', PRINTF_EACH_ARGUMENT_ON_ITS_OWN_LINE, *text.splitlines()])} | "
                            f"{shlex.join(writer)}", WORKTREE_REMOVALS_LOG_RECORD_BY_HAND_HASHTAG))
-        print(outcome_line(f"{name}{LOG_OF_REMOVALS_RECORD_BY_HAND_FAILED_PHRASE}"
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{name}{LOG_OF_REMOVALS_RECORD_BY_HAND_FAILED_PHRASE}"
                            f"tell the user that scripts/clean-worktrees.py on {machine} could not write "
                            f"its log of removals at {place}, quoting both the error above and the one the "
                            f"printf command printed; a subagent tells the agent that dispatched it instead.",
@@ -697,9 +697,9 @@ def delete_orphaned_branch_ref(branch, repo):
     # Keep -d: git's merged-branch check is independent of our containment test.
     deletion = run_git(repo, "branch", "-d", branch)
     if deletion.returncode != 0:
-        print(outcome_line(f"branch {branch}: deletion FAILED — {deletion.stderr.strip()[:120]}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deletion FAILED — {deletion.stderr.strip()[:120]}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         return False
-    print(outcome_line(f"branch {branch}: deleted (no worktree, nothing beyond origin/main)", WORKTREE_BRANCH_DELETED_HASHTAG))
+    print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deleted (no worktree, nothing beyond origin/main)", WORKTREE_BRANCH_DELETED_HASHTAG))
     return append_removed_worktree_or_deleted_branch_log_lines(
         [("deleted-branch", {"branch": branch, "commit": commit})], repo, f"branch {branch}")
 
@@ -815,26 +815,26 @@ def force_delete_finished_pull_request_head_branch(branch, tip, pull_request, re
                               capture_output=True, text=True, check=False,
                               env={**os.environ, "LC_ALL": "C"})
     if deletion.returncode != 0:
-        print(outcome_line(f"branch {branch}: deletion FAILED — git branch -D exited {deletion.returncode}: "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deletion FAILED — git branch -D exited {deletion.returncode}: "
               f"{deletion.stderr.strip()[:120] or 'no error text'}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         return False
     was = re.search(r"\(was ([0-9a-f]+)\)", deletion.stdout)
     deleted = was and run_git(repo, "rev-parse", "--verify", "--quiet",
                               f"{was.group(1)}^{{commit}}").stdout.strip()
     if deleted == tip:
-        print(outcome_line(f"branch {branch}: deleted with git branch -D, its last commit {tip} being the head of "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deleted with git branch -D, its last commit {tip} being the head of "
               f"{pull_request_text(pull_request)}", WORKTREE_BRANCH_FORCE_DELETED_HASHTAG))
         return append_removed_worktree_or_deleted_branch_log_lines(
             [("deleted-branch", {"branch": branch, "commit": tip})], repo, f"branch {branch}")
     # One line each, so the handoff-supervisor's summary, which keeps the step-failed lines, keeps the restore command.
     restore = f"git -C {shlex.quote(str(repo))} branch {shlex.quote(branch)} {deleted or tip}"
     if not deleted:
-        print(outcome_line(f"branch {branch}: deletion FAILED to be confirmed — git branch -D deleted it without "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deletion FAILED to be confirmed — git branch -D deleted it without "
               f"saying which commit it pointed at, so commits made on it after its tip {tip} was "
               f"checked may have no branch now; restore the checked tip with: {restore}, and look "
               f"for newer commits with: git -C {shlex.quote(str(repo))} fsck --lost-found", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
     else:
-        print(outcome_line(f"branch {branch}: deletion FAILED — it had moved after its check, so git branch -D "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"branch {branch}: deletion FAILED — it had moved after its check, so git branch -D "
               f"deleted its commit {deleted}, not the checked tip {tip} of "
               f"{pull_request_text(pull_request)}; restore it with: {restore}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
     append_removed_worktree_or_deleted_branch_log_lines(
@@ -868,7 +868,7 @@ def worktree_kept_line(name, reason):
     """The line for a worktree kept for reason, marked when the vacancy check could not be trusted."""
     line = f"{name}: kept — {reason}"
     if LSOF_NOT_INSTALLED_KEEP_REASON in reason or VACANCY_CHECK_NOT_TRUSTED_KEEP_REASON_START in reason:
-        return outcome_line(line, WORKTREE_KEPT_VACANCY_NOT_CHECKED_HASHTAG)
+        return worktree_cleaner_outcome_line_from_words_and_hashtags(line, WORKTREE_KEPT_VACANCY_NOT_CHECKED_HASHTAG)
     return line
 
 
@@ -1011,7 +1011,7 @@ def ship_log_store_records(worktree):
         if shipment.returncode:
             # Printed now, not after the loop: a later shipment can hang until the handoff's timeout kills this run.
             # The shipper's line appears only inside this FAILED line, so a reader counts it once.
-            print(outcome_line(f"{worktree.name}: record shipment FAILED, worktree kept — removing it would delete "
+            print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: record shipment FAILED, worktree kept — removing it would delete "
                   f"a record the log-store does not hold: {record.relative_to(worktree)} ({line})", WORKTREE_KEPT_FOR_RECORDS_HASHTAG))
             unshipped.append((shipper, line))
         else:
@@ -1527,7 +1527,7 @@ def keep_what_removal_would_lose(worktree, repo, verdict, one_named=False):
         else:
             made = run_git(repo, "branch", name, verdict.detached_commit)
         if made is not None and made.returncode != 0:
-            print(outcome_line(f"{worktree.name}: branch for its commits on no branch FAILED, worktree kept — "
+            print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: branch for its commits on no branch FAILED, worktree kept — "
                   f"git branch {name} {verdict.detached_commit} exited {made.returncode}: "
                   f"{made.stderr.strip()[:160] or 'no error text'}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             print_next_remove_run_line(
@@ -1552,7 +1552,7 @@ def keep_what_removal_would_lose(worktree, repo, verdict, one_named=False):
                 existing = (work_snapshots.work_snapshot_ref(owner_key, worktree)
                             if outcome in ("written", "unchanged") else None)
         except Exception as error:
-            print(outcome_line(f"{worktree.name}: work-snapshot FAILED, worktree kept — its uncommitted and "
+            print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: work-snapshot FAILED, worktree kept — its uncommitted and "
                   f"untracked files could not be copied: {type(error).__name__}: {error}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             print_next_remove_run_line(
                 WORKTREE_KEPT_AFTER_FAILURE_NEXT_REMOVE_RUN_RETRIES_LINE_TEMPLATE.format(name=worktree.name),
@@ -1645,7 +1645,7 @@ def remove_worktree(worktree, branch, repo, verdict, one_named=False):
     # Named before the removal too: a removal that fails or is killed partway may already have deleted some.
     discarded = verdict.discarded
     if discarded:
-        print(outcome_line(f"{worktree.name}: removing it will discard {len(discarded)} uncommitted, "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: removing it will discard {len(discarded)} uncommitted, "
               f"untracked or ignored file(s): {discarded_files_text(discarded)}", WORKTREE_REMOVAL_WILL_DISCARD_FILES_HASHTAG))
     head = commit_of(worktree, "HEAD")
     git_directory = os.fsdecode(git_output.run_git(worktree, ["rev-parse", "--absolute-git-dir"]))
@@ -1658,7 +1658,7 @@ def remove_worktree(worktree, branch, repo, verdict, one_named=False):
         written.write_text(json.dumps(record), encoding="utf-8")
         os.replace(written, record_file)
     except OSError as error:
-        print(outcome_line(f"{worktree.name}: removal FAILED, worktree kept — scripts/clean-worktrees.py could "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: removal FAILED, worktree kept — scripts/clean-worktrees.py could "
               f"not write its removal record {record_file}: {error}. It writes that record before "
               f"every removal, so that a later run can finish a removal stopped partway", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         print_next_remove_run_line(
@@ -1669,7 +1669,7 @@ def remove_worktree(worktree, branch, repo, verdict, one_named=False):
     removal = run_git(repo, "worktree", "remove", "--force", str(worktree))
     if removal.returncode != 0:
         # A refusal that deleted nothing leaves a record the next run drops as never begun.
-        print(outcome_line(f"{worktree.name}: removal FAILED — {removal.stderr.strip()[:120]}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: removal FAILED — {removal.stderr.strip()[:120]}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         return False
     record["file"] = record_file
     return report_removal_and_delete_branch_then_delete_unfinished_worktree_removal_record(record, repo, one_named)
@@ -1687,7 +1687,7 @@ def finish_recorded_removal(record, repo, one_named):
         if registration.exists() and registration_points_to_worktree_or_has_no_gitdir_file(registration, worktree):
             shutil.rmtree(registration)
     except OSError as error:
-        print(outcome_line(f"{worktree.name}: removal FAILED — an earlier scripts/clean-worktrees.py --remove "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: removal FAILED — an earlier scripts/clean-worktrees.py --remove "
               f"was stopped partway through removing this worktree, and deleting what that run "
               f"left of its directory and of its registration directory {registration} "
               f"failed: {error}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
@@ -1704,7 +1704,7 @@ def finish_recorded_removal(record, repo, one_named):
         if lookup.returncode == 1:
             branch = None
         elif lookup.returncode != 0:
-            print(outcome_line(f"{worktree.name}: removal FAILED — an earlier scripts/clean-worktrees.py "
+            print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: removal FAILED — an earlier scripts/clean-worktrees.py "
                   f"--remove was stopped partway through removing this worktree, and git "
                   f"rev-parse could not tell whether its branch {branch} is still there (exit "
                   f"{lookup.returncode}): {lookup.stderr.strip()[:120]}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
@@ -1740,7 +1740,7 @@ def report_removal_and_delete_branch_then_delete_unfinished_worktree_removal_rec
     try:
         record["file"].unlink()
     except OSError as error:
-        print(outcome_line(f"{worktree.name}: deleting its removal record {record['file']} FAILED: {error}; "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: deleting its removal record {record['file']} FAILED: {error}; "
               f"the next scripts/clean-worktrees.py --remove finds the worktree gone and "
               f"deletes the record then", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         return False
@@ -1754,7 +1754,7 @@ def finish_or_drop_recorded_removals(repo, main_checkout, remove):
     records, unreadable = unfinished_worktree_removal_records(repo)
     failures = 0
     for record_file, error in unreadable:
-        print(outcome_line(f"{record_file.name}: FAILED — scripts/clean-worktrees.py cannot read this removal "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{record_file.name}: FAILED — scripts/clean-worktrees.py cannot read this removal "
               f"record in {record_file.parent}: {error}. Read it; finish the removal it names by "
               f"hand, or delete the file if it names none", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         failures += 1
@@ -1768,7 +1768,7 @@ def finish_or_drop_recorded_removals(repo, main_checkout, remove):
                 try:
                     record["file"].unlink()
                 except OSError as error:
-                    print(outcome_line(f"{worktree.name}: deleting its removal record {record['file']}, "
+                    print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: deleting its removal record {record['file']}, "
                           f"whose removal never began, FAILED: {error}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
                     failures += 1
             continue
@@ -1815,9 +1815,9 @@ def report_removal_and_delete_branch(worktree, branch, repo, head, discarded, on
             else:
                 line += f", branch {branch} left in place (git branch -d refused)"
                 hashtags.append(WORKTREE_BRANCH_LEFT_IN_PLACE_HASHTAG)
-    print(outcome_line(line, *hashtags))
+    print(worktree_cleaner_outcome_line_from_words_and_hashtags(line, *hashtags))
     if discarded:
-        print(outcome_line(f"{worktree.name}: discarded with it {len(discarded)} uncommitted, untracked "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{worktree.name}: discarded with it {len(discarded)} uncommitted, untracked "
               f"or ignored file(s): {discarded_files_text(discarded)}", WORKTREE_FILES_DISCARDED_HASHTAG))
     events = [("removed-worktree", {"path": worktree, "branch": branch or "none", "head": head,
                                     "discarded-files": "unknown" if discarded is None
@@ -1911,7 +1911,7 @@ def clean_worktrees_and_branch_refs(repo, main_checkout, remove, only_done):
     if not_judged and not only_done:
         print(f"branches: none deleted with git branch -D, since {not_judged}")
     if task_lists_unreadable:
-        print(outcome_line(f"FAILED: no branch judged for deletion with git branch -D, since {task_lists_unreadable}; "
+        print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: no branch judged for deletion with git branch -D, since {task_lists_unreadable}; "
               f"every merged or closed pull request's head branch is kept, and the next "
               f"scripts/clean-worktrees.py --remove judges those branches again once every task "
               f"list can be read in full", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
@@ -1975,14 +1975,14 @@ def open_restored_branch_tasks(task_lists_directory, out):
         list_directories = agent_seat_task_list_directory_paths_in_claude_code_tasks_directory_collect(
             task_lists_directory)
     except OSError as error:
-        out(outcome_line(f"FAILED: the task lists' directory {task_lists_directory} could not be listed "
+        out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: the task lists' directory {task_lists_directory} could not be listed "
             f"({type(error).__name__}: {error}), so no restored branch's task in it was judged", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
         return tasks, 1
     for list_directory in list_directories:
         try:
             task_files = sorted(list_directory.iterdir())
         except OSError as error:
-            out(outcome_line(f"FAILED: the task list {list_directory} could not be read ({type(error).__name__}: "
+            out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: the task list {list_directory} could not be read ({type(error).__name__}: "
                 f"{error}), so its restored branches' tasks are left as they were", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             failures += 1
             continue
@@ -1992,7 +1992,7 @@ def open_restored_branch_tasks(task_lists_directory, out):
             try:
                 task = json.loads(task_file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
-                out(outcome_line(f"FAILED: the task file {task_file} could not be read ({type(error).__name__}: "
+                out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: the task file {task_file} could not be read ({type(error).__name__}: "
                     f"{error}), so whether it is a restored branch's task to close is unknown; "
                     f"it is left as it was", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
                 failures += 1
@@ -2049,7 +2049,7 @@ def close_restored_branch_tasks(repo, remove, only_done, task_lists_directory=No
             fetch_failure = (f"ran past {RESTORED_BRANCH_TASKS_CLOSE_GIT_FETCH_TIMEOUT_SECONDS} "
                              f"seconds")
         if fetch_failure:
-            out(outcome_line(f"FAILED: git fetch --prune origin {fetch_failure}, so the restored branches' "
+            out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: git fetch --prune origin {fetch_failure}, so the restored branches' "
                 f"tasks were not judged and are left as they were: "
                 + ", ".join(str(task_file) for task_file, _task in tasks), WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             return failures + 1
@@ -2057,14 +2057,14 @@ def close_restored_branch_tasks(repo, remove, only_done, task_lists_directory=No
         name = f"task {task_file.parent.name}/{task_file.stem} ({task.get('subject')})"
         commit = restore_commit_of_task(task)
         if commit is None:
-            out(outcome_line(f"FAILED: {name} has no line opening "
+            out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: {name} has no line opening "
                 f"\"{work_snapshots.RESTORED_BRANCH_TASK_DESCRIPTION_RESTORE_COMMIT_LINE_PREFIX}\", "
                 f"so its restore commit is unknown; it is left as it was", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             failures += 1
             continue
         reason, git_failure = restore_commit_done_reason(repo, commit)
         if git_failure:
-            out(outcome_line(f"FAILED: {name} could not be judged ({git_failure}); it is left as it was", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
+            out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: {name} could not be judged ({git_failure}); it is left as it was", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             failures += 1
             continue
         if reason is None:
@@ -2083,7 +2083,7 @@ def close_restored_branch_tasks(repo, remove, only_done, task_lists_directory=No
         try:
             agent_seat_task_list_task_file_rewrite(task_file, task)
         except OSError as error:
-            out(outcome_line(f"FAILED: {name} could not be rewritten as completed ({type(error).__name__}: "
+            out(worktree_cleaner_outcome_line_from_words_and_hashtags(f"FAILED: {name} could not be rewritten as completed ({type(error).__name__}: "
                 f"{error}); it is left as it was", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             failures += 1
         else:
@@ -2243,7 +2243,7 @@ def remove_one_named_worktree(repo, main_checkout, path):
         try:
             record["file"].unlink()
         except OSError as error:
-            print(outcome_line(f"{Path(path).name}: deleting its removal record {record['file']}, whose "
+            print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{Path(path).name}: deleting its removal record {record['file']}, whose "
                   f"removal never began, FAILED: {error}", WORKTREE_CLEANER_STEP_FAILED_HASHTAG))
             return False
     found = [(worktree, branch, record)
@@ -2315,7 +2315,7 @@ def delete_one_named_branch(repo, branch):
         print(f"{name}: kept — git branch -D exited {deletion.returncode}: "
               f"{deletion.stderr.strip()[:160] or 'no error text'}")
         return False
-    print(outcome_line(f"{name}: deleted, its last commit {tip}, with {count} commit(s) origin/main lacks", WORKTREE_BRANCH_FORCE_DELETED_HASHTAG))
+    print(worktree_cleaner_outcome_line_from_words_and_hashtags(f"{name}: deleted, its last commit {tip}, with {count} commit(s) origin/main lacks", WORKTREE_BRANCH_FORCE_DELETED_HASHTAG))
     return append_removed_worktree_or_deleted_branch_log_lines(
         [("deleted-branch", {"branch": branch, "commit": tip,
                              "commits-not-on-origin-main": count})], repo, name)

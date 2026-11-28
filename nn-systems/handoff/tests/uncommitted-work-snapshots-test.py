@@ -1608,7 +1608,7 @@ def close_tasks(main, remove, only_done=False):
     lines = []
 
     def out(text):
-        hashtags, words = cleaner.outcome_line_hashtags_and_words(text)
+        hashtags, words = cleaner.worktree_cleaner_outcome_line_hashtags_and_words(text)
         if "FAILED" in words and cleaner.WORKTREE_CLEANER_STEP_FAILED_HASHTAG not in hashtags:
             words = f"(no {cleaner.WORKTREE_CLEANER_STEP_FAILED_HASHTAG}) {words}"
         lines.append(words)

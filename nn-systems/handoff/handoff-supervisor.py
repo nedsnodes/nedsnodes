@@ -2014,15 +2014,15 @@ def remove_finished_worktrees_at_handoff(
         stdout, stderr = cleaner.communicate(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
         partial = stop_worktree_cleaner_process_group(cleaner)
-        return (worktree_cleanup_output_summary_or_why_not(partial.splitlines(),
-                                                           *worktree_cleaner_module_or_why_not())
+        return (worktree_cleanup_output_summary_or_why_it_cannot_be_summarized(partial.splitlines(),
+                                                           *load_worktree_cleaner_module_or_why_it_failed())
                 + f"; clean-worktrees.py --remove did not finish in {timeout_seconds} s "
                   f"and was stopped, so the counts cover only what it did before the stop")
     except (OSError, subprocess.SubprocessError) as error:
         return (f"worktree cleanup: clean-worktrees.py could not be run: "
                 f"{type(error).__name__}: {error}")
-    cleaner_tags, why_not = worktree_cleaner_module_or_why_not()
-    report = worktree_cleanup_output_summary_or_why_not(stdout.splitlines(), cleaner_tags, why_not)
+    cleaner_tags, why_not = load_worktree_cleaner_module_or_why_it_failed()
+    report = worktree_cleanup_output_summary_or_why_it_cannot_be_summarized(stdout.splitlines(), cleaner_tags, why_not)
     # Only a run that finished prints this line; any other nonzero exit aborted or was refused.
     finished = (cleaner_tags is not None
                 and cleaner_tags.FINISHED_WITH_FAILURES_LINE in stdout.splitlines())
@@ -2030,9 +2030,9 @@ def remove_finished_worktrees_at_handoff(
         # A stopped run's cause line is followed by next-step lines; any other failure's cause is last.
         lines = stderr.strip().splitlines()
         stopped = ([] if cleaner_tags is None else
-                   [cleaner_tags.outcome_line_hashtags_and_words(line)[1] for line in lines
+                   [cleaner_tags.worktree_cleaner_outcome_line_hashtags_and_words(line)[1] for line in lines
                     if cleaner_tags.WORKTREE_CLEANER_STOPPED_HASHTAG
-                    in cleaner_tags.outcome_line_hashtags_and_words(line)[0]])
+                    in cleaner_tags.worktree_cleaner_outcome_line_hashtags_and_words(line)[0]])
         detail = (stopped or lines[-1:] or ["no detail"])[0]
         report += f"; clean-worktrees.py exited {cleaner.returncode}: {detail}"
     return report
@@ -2056,7 +2056,7 @@ def stop_worktree_cleaner_process_group(cleaner) -> str:
     return partial
 
 
-def worktree_cleaner_module_or_why_not():
+def load_worktree_cleaner_module_or_why_it_failed():
     """Return (clean-worktrees.py loaded as a module, for the hashtags its lines carry, None), or
     (None, why it could not be loaded)."""
     # Loaded when a cleanup ends, not at import: a supervisor runs for days, and the cleaner it
@@ -2071,7 +2071,7 @@ def worktree_cleaner_module_or_why_not():
     return module, None
 
 
-def worktree_cleanup_output_summary_or_why_not(lines, cleaner, why_not) -> str:
+def worktree_cleanup_output_summary_or_why_it_cannot_be_summarized(lines, cleaner, why_not) -> str:
     """Return summarize_worktree_cleanup_output's line, or why the output could not be summed up."""
     if cleaner is None:
         return (f"worktree cleanup: its {len(lines)} line(s) of output could not be summed up, "
@@ -2082,7 +2082,7 @@ def worktree_cleanup_output_summary_or_why_not(lines, cleaner, why_not) -> str:
 def summarize_worktree_cleanup_output(lines, cleaner) -> str:
     """Return one report line from the cleaner's output, counted by the hashtags its lines carry."""
     ws = cleaner.work_snapshots
-    tagged = [cleaner.outcome_line_hashtags_and_words(line) for line in lines]
+    tagged = [cleaner.worktree_cleaner_outcome_line_hashtags_and_words(line) for line in lines]
 
     def words_of_lines_tagged(hashtag):
         return [words for hashtags, words in tagged if hashtag in hashtags]

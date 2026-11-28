@@ -1010,7 +1010,7 @@ WORK_SNAPSHOT_DUPLICATE_DELETED_HASHTAG = "#work_snapshot_duplicate_deleted#"
 WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG = "#work_snapshot_cleanup_failed#"
 
 
-def leftover_cleanup_line(hashtag, words):
+def work_snapshot_cleanup_outcome_line_from_hashtag_and_words(hashtag, words):
     return f"{LEFTOVER_CLEANUP_LINE_START}{hashtag} {words}"
 
 
@@ -1031,7 +1031,7 @@ def clean_leftover_work_snapshots(repo, remove, only_due, handoff_directory, now
         leftovers = leftover_work_snapshots(repo, is_alive=is_alive, everything=everything)
         listed = first_listing_times(handoff_directory)
     except Exception as error:
-        out(leftover_cleanup_line(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
+        out(work_snapshot_cleanup_outcome_line_from_hashtag_and_words(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
                                   f"work-snapshots: could not be listed: {type(error).__name__}: {error}"))
         return 1
     failures = 0
@@ -1046,7 +1046,7 @@ def clean_leftover_work_snapshots(repo, remove, only_due, handoff_directory, now
             duplicate = newer_duplicate(repo, snapshot, leftovers, cache)
             state = None if duplicate else leftover_state(repo, snapshot)
         except WorkSnapshotError as error:
-            out(leftover_cleanup_line(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
+            out(work_snapshot_cleanup_outcome_line_from_hashtag_and_words(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
                                       f"work-snapshot {ref}: could not be checked, kept: {error}"))
             failures += 1
             continue
@@ -1060,11 +1060,11 @@ def clean_leftover_work_snapshots(repo, remove, only_due, handoff_directory, now
                       "same content" if duplicate else
                       f"first listed {utc_text(first_listed)} and not restored")
             if result.returncode == 0:
-                out(leftover_cleanup_line(
+                out(work_snapshot_cleanup_outcome_line_from_hashtag_and_words(
                     WORK_SNAPSHOT_DUPLICATE_DELETED_HASHTAG if duplicate else WORK_SNAPSHOT_DELETED_HASHTAG,
                     f"work-snapshot {ref}: deleted, {reason} ({where})"))
             else:
-                out(leftover_cleanup_line(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
+                out(work_snapshot_cleanup_outcome_line_from_hashtag_and_words(WORK_SNAPSHOT_CLEANUP_FAILED_HASHTAG,
                                           f"work-snapshot {ref}: deletion failed: {result.stderr.strip()} ({where})"))
                 failures += 1
             continue

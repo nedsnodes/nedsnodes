@@ -339,7 +339,7 @@ CLEANER = load_clean_worktrees_module()
 
 def outcome_words(line):
     """A line's words without the program's name and the hashtags an outcome line opens with."""
-    return CLEANER.outcome_line_hashtags_and_words(line)[1]
+    return CLEANER.worktree_cleaner_outcome_line_hashtags_and_words(line)[1]
 
 
 def outcome_words_lines(text):
