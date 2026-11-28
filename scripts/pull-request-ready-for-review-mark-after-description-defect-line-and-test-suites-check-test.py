@@ -180,16 +180,24 @@ def record_written(home, suites):
     return path
 
 
-def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True):
-    """A test suite run that exits 1 with each (suite, case) failing, writing its report and
-    junit.xml into the --log-dir the command names."""
+def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True,
+                   closing_line=True, fail_line_extra=""):
+    """A test suite run that exits 1 with each (suite, case) failing, writing its report, each
+    suite's log, ending in its closing count of failed cases when closing_line, and junit.xml
+    into the --log-dir the command names."""
     def behaviour(command):
         log_dir = Path(command[command.index("--log-dir") + 1])
         log_dir.mkdir(parents=True, exist_ok=True)
         suites = sorted({suite for suite, _ in cases})
+        for suite in suites:
+            failed = [case for named, case in cases if named == suite]
+            log = log_dir / f"{suite}.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text("PASS: a passing case\n" + "".join(f"FAIL: {case}\n" for case in failed)
+                           + (f"\n{len(failed)} case(s) failed\n" if closing_line else ""))
         (log_dir / program.test_suite_runner.REPORT_FILE_NAME).write_text(
-            "".join(f"{program.test_suite_runner.FAILED_SUITE_LINE_PREFIX}{suite} exit 1 — log "
-                    f"{log_dir}/{suite}.log\n" for suite in suites)
+            "".join(f"{program.test_suite_runner.FAILED_SUITE_LINE_PREFIX}{suite} exit 1"
+                    f"{fail_line_extra} — log {log_dir}/{suite}.log\n" for suite in suites)
             + report_extra
             + f"{program.test_suite_runner.SUMMARY_LINE_PREFIX} 0 passed, {len(suites)} failed\n")
         if write_junit:
@@ -201,6 +209,31 @@ def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True
                               for named, case in cases if named == suite)
                     + '<testcase name="a passing case"/></testsuite>' for suite in suites)
                 + "</testsuites>")
+        return completed(command, 1)
+    return behaviour
+
+
+def sh_e_suite_cut_short_at_recorded_case_by_the_runner():
+    """A test suite run of one sh -e suite that prints its recorded failing case and stops at
+    the failing command after it, its log and junit.xml written by the runner's own code."""
+    def behaviour(command):
+        log_dir = Path(command[command.index("--log-dir") + 1])
+        log = log_dir / f"{SUITE}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        suite = subprocess.Popen(
+            ["sh", "-ec", f'echo "PASS: a passing case"; echo "FAIL: {RECORDED_CASE}"; false; '
+                          'echo "FAIL: a later case"; echo "2 case(s) failed"'],
+            stdout=subprocess.PIPE)
+        cases = []
+        with open(log, "wb") as log_file:
+            program.test_suite_runner.copy_lines_of_suite_output(suite.stdout, log_file, 0.0, cases)
+        exit_code = suite.wait()
+        program.test_suite_runner.write_case_times_suite_resources_and_junit_xml_of_run(
+            log_dir, [{"suite": SUITE, "exit": exit_code, "seconds": 1.0, "log": log,
+                       "skips": [], "cases": cases}])
+        (log_dir / program.test_suite_runner.REPORT_FILE_NAME).write_text(
+            f"{program.test_suite_runner.FAILED_SUITE_LINE_PREFIX}{SUITE} exit {exit_code} — log "
+            f"{log}\n{program.test_suite_runner.SUMMARY_LINE_PREFIX} 0 passed, 1 failed\n")
         return completed(command, 1)
     return behaviour
 
@@ -277,6 +310,27 @@ def main():
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"{SUITE} did not run to the end, so its later cases have no verdict."]),
+            ("a recorded failing test case in a suite whose log has no closing count of its "
+             "failed cases",
+             FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], closing_line=False),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+             [f"{SUITE} printed no closing count of its failed cases after its last case line"]),
+            ("a recorded failing test case in a sh -e suite cut short at it, judged by the "
+             "runner's own junit.xml",
+             FakeRunner(suites=sh_e_suite_cut_short_at_recorded_case_by_the_runner(),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+             [f"{SUITE} printed no closing count of its failed cases after its last case line"]),
+            ("a recorded failing test case in a suite with a process killed at its memory ceiling",
+             FakeRunner(suites=suites_failing(
+                 [(SUITE, RECORDED_CASE)],
+                 fail_line_extra=", OUT OF MEMORY: the kernel killed 1 of its processes at its "
+                                 "memory ceiling of 4 GB"),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+             [f"the kernel killed processes of {SUITE} at the suite's memory ceiling (OUT OF "
+              "MEMORY)"]),
             ("a recorded failing test case in a run that also has a suite NOT RUN",
              FakeRunner(suites=suites_failing(
                  [(SUITE, RECORDED_CASE)],
