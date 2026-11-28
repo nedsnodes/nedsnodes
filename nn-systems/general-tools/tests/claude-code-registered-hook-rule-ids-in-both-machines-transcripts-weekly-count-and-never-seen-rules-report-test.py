@@ -360,7 +360,7 @@ with tempfile.TemporaryDirectory() as scratch:
         mtime=datetime.datetime(2026, 11, 1).timestamp())
     write_transcript(transcripts / "-seat" / "empty.jsonl", [])
     (transcripts / "-seat" / "empty.jsonl").write_text("", encoding="utf-8")
-    counts, unknown, read, problems = program.count_firings([transcripts], rules)
+    counts, unknown, _, read, problems = program.count_firings([transcripts], rules)
     check("firings count once each, in subagents' transcripts too, and not before the ID was added",
           counts == {"fixture-deny": 2}, counts)
     check("an ID no registered hook writes is counted apart, and an ID quoted in a hook's text is not counted",
@@ -369,7 +369,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a clean scan reports no problem", problems == [], problems)
 
     missing = base / "no-such-directory"
-    _, _, _, problems = program.count_firings([missing], rules)
+    _, _, _, _, problems = program.count_firings([missing], rules)
     check("a missing transcript directory is reported, not taken as no firings",
           len(problems) == 1 and str(missing) in problems[0], problems)
 
@@ -378,7 +378,7 @@ with tempfile.TemporaryDirectory() as scratch:
     os.chmod(unreadable, 0)
     try:
         readable_anyway = os.access(unreadable, os.R_OK)
-        _, _, _, problems = program.count_firings([transcripts], rules)
+        _, _, _, _, problems = program.count_firings([transcripts], rules)
         check("a transcript that cannot be read is reported",
               readable_anyway or any(str(unreadable) in problem for problem in problems), problems)
     finally:
@@ -656,6 +656,200 @@ with tempfile.TemporaryDirectory() as scratch:
           f"Make {blocked} a directory that user" in errors.getvalue()
           and "if a file that is not a directory is there, find out what wrote it" in errors.getvalue()
           and f"Then run, on {socket.gethostname()}:\n    {rerun}" in errors.getvalue(), errors.getvalue())
+
+
+# The agents' ratings: only a tag line the agent wrote, one answer per transcript and rule.
+def assistant(when, text, **fields):
+    return record("assistant", when, sessionId="session-1", **fields, message={"content": [{"type": "text", "text": text}]})
+
+
+def hook_note(when, text):
+    return record("attachment", when, attachment={"type": "hook_additional_context", "content": [text]})
+
+
+def question(rule_id):
+    return program.RATING_QUESTION_TEMPLATE.format(rule_id=rule_id)
+
+
+def answer(relevant, reason="", timestamp=AFTER):
+    return {"relevant": relevant, "reason": reason, "transcript": "t", "timestamp": timestamp, "message": "[rule r] m",
+            "text_before_message": "before", "text_with_rating": "with"}
+
+
+def fake_claude(directory, name, body):
+    """A stand-in for claude: a Python program that reads the prompt on stdin and then runs body."""
+    path = Path(directory) / name
+    path.write_text(f"#!{sys.executable}\nimport json, sys, time\nprompt = sys.stdin.read()\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return str(path)
+
+
+def result_body(structured_output, **fields):
+    event = {"type": "result", "subtype": "success", "is_error": False, "structured_output": structured_output, **fields}
+    return f"print(json.dumps({{'type': 'system'}}))\nprint(json.dumps({event!r}))"
+
+
+check("a tag line in the agent's text is a rating, with its reason, and a tag further into a line is not",
+      program.hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(json.loads(assistant(AFTER, "Done.\n#hint_not_relevant# a-b: already knew\n"
+                                                             "  #hint_relevant# c-d: caught a stale branch\n"
+                                                             "see #hint_relevant# e-f: quoted")))
+      == [("a-b", False, "already knew"), ("c-d", True, "caught a stale branch")])
+check("a tag with no reason is still a rating, with an empty reason",
+      program.hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(json.loads(assistant(AFTER, "#hint_relevant# a-b"))) == [("a-b", True, "")])
+check("a tag in a hook's text, a tool's input, the agent's thinking or a user's message is not a rating",
+      program.hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(json.loads(hook_note(AFTER, "#hint_relevant# a-b: x"))) == []
+      and program.hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(json.loads(record("assistant", AFTER, message={"content": [
+          {"type": "tool_use", "input": {"command": "echo '#hint_relevant# a-b: x'"}},
+          {"type": "thinking", "thinking": "#hint_relevant# a-b: x"}]}))) == []
+      and program.hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(json.loads(record("user", AFTER, message={"content": "#hint_relevant# a-b: x"})))
+      == [])
+
+with tempfile.TemporaryDirectory() as directory:
+    transcripts = Path(directory) / "transcripts"
+    program.SPOT_CHECK_WORKING_DIRECTORY = Path(directory) / "spot-check-working-directory"
+    rated_rules = [{"id": rule_id, "hook": "hooks/a.py", "line": line, "added": None, "seat": None,
+                    "pull_request": None, "origin_note": ""}
+                   for line, rule_id in enumerate(("noisy-rule", "useful-rule", "quiet-rule",
+                                                   program.RATING_REQUEST_RULE_ID), start=1)]
+    for number in range(20):
+        when = f"2026-11-{12 + number % 10:02d}T{number:02d}:00:00Z"
+        verdict = "hint_relevant" if number == 0 else "hint_not_relevant"
+        write_transcript(transcripts / "-seat" / f"noisy-{number}.jsonl", [
+            assistant(when, f"working on step {number}"),
+            hook_note(when, f"[rule noisy-rule] message {number}\n"
+                            f"[rule {program.RATING_REQUEST_RULE_ID}] {question('noisy-rule')}. "
+                            f"{question(program.RATING_REQUEST_RULE_ID)}."),
+            assistant(when, f"#{verdict}# noisy-rule: answer {number}\n"
+                            f"#hint_not_relevant# {program.RATING_REQUEST_RULE_ID}: asked again")])
+    write_transcript(transcripts / "-seat" / "repeat.jsonl", [
+        assistant(AFTER, "#hint_relevant# quiet-rule: rated before any question"),
+        hook_note(AFTER, f"[rule useful-rule] note\n{question('useful-rule')}\n{question('gone-rule')}"),
+        assistant(AFTER, "#hint_relevant# useful-rule: first"),
+        assistant("2026-11-13T00:00:00Z", "#hint_not_relevant# useful-rule: second\n"
+                                          "#hint_not_relevant# gone-rule: removed since\n"
+                                          "#hint_relevant# quiet-rule: never asked")])
+    # A subagent's transcript carries the sessionId of the agent-session that started it.
+    write_transcript(transcripts / "-seat" / "repeat" / "subagents" / "agent-1.jsonl", [
+        hook_note(AFTER, question("useful-rule")),
+        assistant(AFTER, "#hint_not_relevant# useful-rule: the subagent's", agentId="1")])
+    write_transcript(transcripts / "-seat" / "unrated.jsonl", [
+        hook_note(AFTER, f"[rule useful-rule] note\n{question('useful-rule')}"), assistant(AFTER, "carried on")])
+    _, _, ratings, read, problems = program.count_firings([transcripts], rated_rules)
+    check("every transcript is read", read == 23 and problems == [], (read, problems))
+    check("only the first answer per transcript and rule counts, and a subagent's transcript answers apart",
+          {Path(key[0]).name: value and value["reason"] for key, value in ratings.items() if key[1] == "useful-rule"}
+          == {"repeat.jsonl": "first", "agent-1.jsonl": "the subagent's", "unrated.jsonl": None}, ratings)
+    check("a rating of a rule no hook asked about earlier in its transcript does not count",
+          not any(key[1] == "quiet-rule" for key in ratings), ratings)
+    noisy_five = ratings[(str(transcripts / "-seat" / "noisy-5.jsonl"), "noisy-rule")]
+    check("an answer carries the rule's last message before it, the agent's text before that message, and its own text",
+          noisy_five["message"].startswith("[rule noisy-rule] message 5\n")
+          and noisy_five["text_before_message"] == "working on step 5"
+          and noisy_five["text_with_rating"].startswith("#hint_not_relevant# noisy-rule: answer 5"), noisy_five)
+    rates = program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings)
+    check("answers and questions about the rule that asks for the ratings are left out of the rates",
+          program.RATING_REQUEST_RULE_ID not in rates
+          and any(key[1] == program.RATING_REQUEST_RULE_ID for key in ratings), sorted(rates))
+    check("a question with no rating after it in its transcript counts as unrated",
+          rates["useful-rule"]["unrated"] == 1 and rates["useful-rule"]["answers"] == 2, rates["useful-rule"])
+    check("a rule with 19 of 20 answers not relevant, 95%, is flagged for review with ten samples spread over them",
+          rates["noisy-rule"]["group"] == "review" and rates["noisy-rule"]["not_relevant"] == 19
+          and len(rates["noisy-rule"]["samples"]) == program.SAMPLE_ANSWERS_PER_FLAGGED_RULE
+          and len({sample["reason"] for sample in rates["noisy-rule"]["samples"]}) == 10, rates["noisy-rule"])
+    check("a rule with fewer than 20 answers is not flagged, however many call it not relevant",
+          rates["useful-rule"]["group"] is None and rates["useful-rule"]["samples"] == [], rates["useful-rule"])
+    check("a rule with 17 of 20 answers not relevant, 85%, is not flagged",
+          program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples({(str(n), "r"): answer(n < 3) for n in range(20)})["r"]["group"] is None)
+    check("a rule with exactly 90% of exactly 20 answers not relevant is flagged",
+          program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples({(str(n), "r"): answer(n < 2) for n in range(20)})["r"]["group"] == "review")
+
+    # The spot-check, each run against a stand-in for claude.
+    def spot_checked(body):
+        program.SPOT_CHECK_CLAUDE_PROGRAM = fake_claude(directory, "claude", body)
+        checked = program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings)
+        return checked, program.spot_check_flagged_rules(checked)
+
+    all_right = {"answers": [{"number": n, "state": "RATING_RIGHT", "why": f"fits {n}"} for n in range(1, 11)]}
+    prompt_copy = Path(directory) / "prompt.txt"
+    checked, failures = spot_checked(f"open({str(prompt_copy)!r}, 'w').write(prompt)\n"
+                                     f"import os\nopen({str(Path(directory) / 'argv.txt')!r}, 'w').write("
+                                     f"json.dumps([os.getcwd(), sys.argv]))\n" + result_body(all_right))
+    check("a spot-check whose every answer has a listed state sets each sample's state and fails nothing",
+          failures == [] and [sample["spot_check_state"] for sample in checked["noisy-rule"]["samples"]]
+          == ["RATING_RIGHT"] * 10 and checked["noisy-rule"]["samples"][3]["spot_check_why"] == "fits 4"
+          and "spot_check_state" not in str(checked["useful-rule"]), (failures, checked["noisy-rule"]))
+    prompt = prompt_copy.read_text(encoding="utf-8")
+    working_directory, argv = json.loads((Path(directory) / "argv.txt").read_text(encoding="utf-8"))
+    check("the spot-check session is given each sample's message and the agent's texts, and no tools",
+          "## Answer 10" in prompt and "[rule noisy-rule] message 0" in prompt and "working on step 0" in prompt
+          and "#hint_relevant# noisy-rule: answer 0" in prompt and argv[argv.index("--tools") + 1] == ""
+          and "--strict-mcp-config" in argv
+          and Path(working_directory).resolve() == program.SPOT_CHECK_WORKING_DIRECTORY.resolve(), (argv, prompt[:300]))
+    text = program.report_text("2026-11-16", rated_rules, {}, {}, [transcripts], read, [], checked)
+    check("the report gives each rated rule's rate and counts the rules with no answer",
+          "| `noisy-rule` | 20 | 19 | 95% | 0 | review | `hooks/a.py` |" in text
+          and "| `useful-rule` | 2 | 1 | 50% | 1 |  | `hooks/a.py` |" in text
+          and "2 of 4 rules have no answer and no question." in text, text)
+    flagged_section = text.split('## Rules flagged "review" (1)')[1] if '## Rules flagged "review" (1)' in text else ""
+    check("the report lists the flagged rule with the spot-check's counts and each sample's state, for review only",
+          program.REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL in flagged_section
+          and "### `noisy-rule`, 95% of 20 answers not relevant" in flagged_section
+          and "Spot-check of the samples: RATING_RIGHT 10, RATING_WRONG 0, CANNOT_TELL 0." in flagged_section
+          and flagged_section.count("\n- ") == 10
+          and f"- relevant: answer 0 ({transcripts / '-seat' / 'noisy-0.jsonl'}, " in flagged_section
+          and ". RATING_RIGHT: fits 1" in flagged_section, text)
+    check("the report lists a rated ID that no registered hook writes apart",
+          "## Rated IDs that no registered hook writes" in text and "| `gone-rule` | 1 | 1 | 0 |" in text, text)
+    check("a report with no ratings says no rule is flagged",
+          '## Rules flagged "review" (0)\n\nNone.' in program.report_text("2026-11-16", rated_rules, {}, {}, [], 0, []))
+
+    unlisted = {"answers": [*all_right["answers"][:9], {"number": 10, "state": "MAYBE", "why": ""}]}
+    duplicated = {"answers": [*all_right["answers"], all_right["answers"][0]]}
+    out_of_range = {"answers": [*all_right["answers"], {"number": 11, "state": "RATING_RIGHT", "why": ""}]}
+    failing_sessions = {
+        "an unlisted state": (result_body(unlisted), "the state 'MAYBE', which is not listed"),
+        "a missing answer": (result_body({"answers": all_right["answers"][:8]}), "gave no state for answer 9, 10"),
+        "two states for one answer": (result_body(duplicated), "gave answer 1 more than one state"),
+        "an answer for a sample that does not exist": (result_body(out_of_range), "other than answers 1 to 10"),
+        "no list of answers": (result_body({"verdict": "fine"}), "holds no list of answers"),
+        "no structured answer": (result_body(None), "gave no structured answer"),
+        "an error result": (result_body(all_right, is_error=True), "claude reported an error"),
+        "no result event": ("print('not json')", "claude gave no result event"),
+        "a nonzero exit": ("print('Not logged in', file=sys.stderr)\nsys.exit(1)", "claude exited 1: Not logged in"),
+    }
+    for case, (body, expected) in failing_sessions.items():
+        checked, failures = spot_checked(body)
+        check(f"a spot-check session with {case} is a failure of that rule's spot-check",
+              len(failures) == 1 and failures[0].startswith("noisy-rule: ") and expected in failures[0]
+              and expected in checked["noisy-rule"]["spot_check_failure"]
+              and "spot_check_state" not in str(checked["noisy-rule"]["samples"]), failures)
+    timeout = program.SPOT_CHECK_TIMEOUT_SECONDS
+    program.SPOT_CHECK_TIMEOUT_SECONDS = 1
+    try:
+        _, failures = spot_checked("time.sleep(30)")
+    finally:
+        program.SPOT_CHECK_TIMEOUT_SECONDS = timeout
+    check("a spot-check session that runs past its time limit is stopped and is a failure",
+          len(failures) == 1 and "stopped after 1 seconds" in failures[0], failures)
+    program.SPOT_CHECK_CLAUDE_PROGRAM = str(Path(directory) / "no-such-claude")
+    failures = program.spot_check_flagged_rules(program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings))
+    check("a claude that cannot be started is a failure", len(failures) == 1 and "could not start" in failures[0],
+          failures)
+    checked, _ = spot_checked("sys.exit(1)")
+    check("the report says beside the rule that its spot-check failed",
+          "Spot-check FAILED: claude exited 1" in program.report_text("2026-11-16", rated_rules, {}, {}, [], 0, [],
+                                                                       checked))
+
+    # The whole program: a failed spot-check still writes the report, prints FAILED with a next step, and exits 1.
+    program.SPOT_CHECK_CLAUDE_PROGRAM = fake_claude(directory, "claude", "sys.exit(1)")
+    program.REPOSITORY = fixture_repository(Path(directory))
+    reports = Path(directory) / "reports"
+    status, output, errors = run_program(["--transcript-directory", str(transcripts), "--report-directory",
+                                          str(reports)], datetime.datetime(2026, 11, 16, tzinfo=datetime.timezone.utc))
+    check("a run whose spot-check fails still writes the report, prints FAILED with a next step, and exits 1",
+          status == 1 and Path(output.strip()).is_file()
+          and "FAILED: the spot-check of the rule noisy-rule: claude exited 1" in errors
+          and "For each spot-check FAILED line above" in errors and "Then run, on " in errors, (status, errors))
 
 print()
 if FAILURES:
