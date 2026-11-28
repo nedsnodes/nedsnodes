@@ -1605,7 +1605,7 @@ def approve(pairs, cwd: Path):
                       "the exception on the approval page the change falls under, or `on neither "
                       "list`, so it approves nothing. Put that on its second line and run this "
                       "command again")
-    fix_words = guard().obvious_fix_marker_fix_words(words)
+    fix_words = guard().obvious_fix_marker_read_fix_words_or_none(words)
     obvious_fix = fix_words is not None
     if pre_approved:
         # One log field: a tab in the agent's words would split it.

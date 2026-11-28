@@ -69,7 +69,7 @@ OBVIOUS_FIX_MARKER_OPENING_FORMS = (OBVIOUS_FIX_MARKER_HASHTAG, OBVIOUS_FIX_MARK
                                     "Obvious fix under CLAUDE.md's standing approval:")
 
 
-def obvious_fix_marker_fix_words(marker_words):
+def obvious_fix_marker_read_fix_words_or_none(marker_words):
     """The words after an obvious-fix marker's opening, or None when the marker words are not an
     obvious-fix marker."""
     for opening in OBVIOUS_FIX_MARKER_OPENING_FORMS:
