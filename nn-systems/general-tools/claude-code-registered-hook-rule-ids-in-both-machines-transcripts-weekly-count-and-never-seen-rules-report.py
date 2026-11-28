@@ -103,8 +103,9 @@ was read. 1 when a transcript directory, a transcript or a git lookup could not 
 still written, and says which, since its never-seen list may then be wrong; when a registered hook
 writes an ID that no commit's diff in `git log -p` adds and whose rule the .json file named under "Who
 wrote the rule" does not list, so who wrote the rule cannot be found: the report is still written, and a
-FAILED line on stderr names each such ID; or when the report could not be written, which is printed
-on stderr. 2 for a bad command line.
+FAILED line on stderr names each such ID; when the spot-check of a rule flagged "review" failed: the
+report is still written, says so beside the rule, and a FAILED line on stderr names the rule; or when
+the report could not be written, which is printed on stderr. 2 for a bad command line.
 
 What to do about each problem is printed on stderr after the problem lines: one block after all the
 `not read:` lines, covering each kind of `not read:` line; and one block after all the FAILED lines that
@@ -146,9 +147,9 @@ HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID = "hook-rule-firing-r
 # The question the rating hook writes, once per rule per agent-session, into its message.
 HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE = ("Rate `[rule {rule_id}]` in your reply with `#hint_relevant# {rule_id}: <reason>` or "
                             "`#hint_not_relevant# {rule_id}: <reason>`")
-# Loose on purpose, as a line holding them is parsed before it is used.
-ASSISTANT_RECORD_TYPE_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"assistant"'
-TEXT_CONTENT_BLOCK_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"text"'
+# Claude Code writes each transcript record as compact JSON, with no space after a colon.
+ASSISTANT_RECORD_TYPE_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"type":"assistant"'
+TEXT_CONTENT_BLOCK_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"type":"text"'
 # Each group, in order: (label, minimum answers, minimum share of them not relevant).
 HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE = (
     ("review", 20, 0.90),
@@ -158,7 +159,7 @@ SAMPLE_ANSWERS_PER_FLAGGED_RULE = 10
 REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL = (
     "Each rule below is flagged for review, never for automatic removal: a hint may rightly be needed "
     "only now and then, and how much it matters is the reviewer's to weigh.")
-REPORT_NOTE_SPOT_CHECKED_SAMPLES = (
+REPORT_NOTE_SAYING_REVIEW_FLAGGED_HOOK_RULES_HINT_RATING_SAMPLES_WERE_SPOT_CHECKED_BY_FRESH_HEADLESS_CLAUDE_SESSION = (
     "A fresh headless session spot-checked each rule's sample answers, since the agent a hint interrupted "
     "is the one that rated it.")
 HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED = "review"
@@ -616,8 +617,13 @@ def hook_rule_hint_rating_report_section_markdown_lines(rules, rates):
     lines = ["", "## Each rule's rating by the agents it was shown to", "",
              "One answer per transcript and rule, `#hint_relevant#` or `#hint_not_relevant#`, counted only after a "
              "hook asked for it there; a question with no answer after it is unrated. "
-             + ", ".join(f'"{label}": at least {minimum_answers} answers, {minimum_share:.0%} or more not relevant'
-                         for label, minimum_answers, minimum_share in HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE) + "."]
+             + "; ".join(f'"{label}": at least {minimum_answers} answers, {minimum_share:.0%} or more not relevant'
+                         + (f", under {upper:.0%}" if upper is not None else "")
+                         for (label, minimum_answers, minimum_share), upper in zip(
+                             HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE,
+                             [None] + [group[2] for group in
+                                       HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE[:-1]]))
+             + "."]
     rated = [rule["id"] for rule in rules if rule["id"] in rates]
     if rated:
         lines += ["", "| Rule ID | Answers | Not relevant | Share not relevant | Unrated | Flagged | Hook |",
@@ -634,7 +640,7 @@ def hook_rule_hint_rating_report_section_markdown_lines(rules, rates):
             lines.append("None.")
             continue
         lines.append(REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL
-                     + (" " + REPORT_NOTE_SPOT_CHECKED_SAMPLES if label == HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED else ""))
+                     + (" " + REPORT_NOTE_SAYING_REVIEW_FLAGGED_HOOK_RULES_HINT_RATING_SAMPLES_WERE_SPOT_CHECKED_BY_FRESH_HEADLESS_CLAUDE_SESSION if label == HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED else ""))
         for rule_id in flagged:
             rate = rates[rule_id]
             lines += ["", f"### `{rule_id}`, {rate['share']:.0%} of {rate['answers']} answers not relevant", ""]

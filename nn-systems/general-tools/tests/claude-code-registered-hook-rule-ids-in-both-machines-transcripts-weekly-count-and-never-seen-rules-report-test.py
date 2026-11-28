@@ -196,7 +196,8 @@ def run_program(arguments, now):
 
 
 def record(kind, when, **fields):
-    return json.dumps({"type": kind, "timestamp": when, **fields})
+    # Compact, as Claude Code writes a transcript record.
+    return json.dumps({"type": kind, "timestamp": when, **fields}, separators=(",", ":"))
 
 
 def write_transcript(path, records, mtime=None):
@@ -732,13 +733,22 @@ with tempfile.TemporaryDirectory() as directory:
     write_transcript(transcripts / "-seat" / "repeat" / "subagents" / "agent-1.jsonl", [
         hook_note(AFTER, question("useful-rule")),
         assistant(AFTER, "#hint_not_relevant# useful-rule: the subagent's", agentId="1")])
+    # A kept agent line that is not JSON gives no text before the message, and the rating still counts.
+    write_transcript(transcripts / "-seat" / "broken.jsonl", [
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"cut off',
+        hook_note(AFTER, f"[rule useful-rule] note\n{question('useful-rule')}"),
+        assistant(AFTER, "#hint_relevant# useful-rule: after a broken line")])
     write_transcript(transcripts / "-seat" / "unrated.jsonl", [
         hook_note(AFTER, f"[rule useful-rule] note\n{question('useful-rule')}"), assistant(AFTER, "carried on")])
     _, _, ratings, read, problems = program.count_firings([transcripts], rated_rules)
-    check("every transcript is read", read == 23 and problems == [], (read, problems))
+    check("every transcript is read", read == 24 and problems == [], (read, problems))
+    broken = ratings[(str(transcripts / "-seat" / "broken.jsonl"), "useful-rule")]
+    check("an agent line kept before a message that is not JSON gives no text before the message",
+          broken["text_before_message"] == "" and broken["message"].startswith("[rule useful-rule] note"), broken)
     check("only the first answer per transcript and rule counts, and a subagent's transcript answers apart",
           {Path(key[0]).name: value and value["reason"] for key, value in ratings.items() if key[1] == "useful-rule"}
-          == {"repeat.jsonl": "first", "agent-1.jsonl": "the subagent's", "unrated.jsonl": None}, ratings)
+          == {"repeat.jsonl": "first", "agent-1.jsonl": "the subagent's", "unrated.jsonl": None,
+              "broken.jsonl": "after a broken line"}, ratings)
     check("a rating of a rule no hook asked about earlier in its transcript does not count",
           not any(key[1] == "quiet-rule" for key in ratings), ratings)
     noisy_five = ratings[(str(transcripts / "-seat" / "noisy-5.jsonl"), "noisy-rule")]
@@ -751,7 +761,7 @@ with tempfile.TemporaryDirectory() as directory:
           program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID not in rates
           and any(key[1] == program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID for key in ratings), sorted(rates))
     check("a question with no rating after it in its transcript counts as unrated",
-          rates["useful-rule"]["unrated"] == 1 and rates["useful-rule"]["answers"] == 2, rates["useful-rule"])
+          rates["useful-rule"]["unrated"] == 1 and rates["useful-rule"]["answers"] == 3, rates["useful-rule"])
     check("a rule with 19 of 20 answers not relevant, 95%, is flagged for review with ten samples spread over them",
           rates["noisy-rule"]["group"] == "review" and rates["noisy-rule"]["not_relevant"] == 19
           and len(rates["noisy-rule"]["samples"]) == program.SAMPLE_ANSWERS_PER_FLAGGED_RULE
@@ -773,7 +783,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("a rule flagged worth a look is listed with its samples and is not spot-checked",
           program.hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(looked) == []
           and '## Rules flagged "worth a look" (1)' in looked_text and "Spot-check" not in looked_text
-          and program.REPORT_NOTE_SPOT_CHECKED_SAMPLES not in looked_text
+          and program.REPORT_NOTE_SAYING_REVIEW_FLAGGED_HOOK_RULES_HINT_RATING_SAMPLES_WERE_SPOT_CHECKED_BY_FRESH_HEADLESS_CLAUDE_SESSION not in looked_text
           and looked_text.count("\n- ") == 10, looked_text)
     check("a rule with exactly 90% of exactly 20 answers not relevant is flagged",
           program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples({(str(n), "r"): answer(n < 2) for n in range(20)})["r"]["group"] == "review")
@@ -803,7 +813,7 @@ with tempfile.TemporaryDirectory() as directory:
     text = program.report_text("2026-11-16", rated_rules, {}, {}, [transcripts], read, [], checked)
     check("the report gives each rated rule's rate and counts the rules with no answer",
           "| `noisy-rule` | 20 | 19 | 95% | 0 | review | `hooks/a.py` |" in text
-          and "| `useful-rule` | 2 | 1 | 50% | 1 |  | `hooks/a.py` |" in text
+          and "| `useful-rule` | 3 | 1 | 33% | 1 |  | `hooks/a.py` |" in text
           and "2 of 4 rules have no answer and no question." in text, text)
     flagged_section = text.split('## Rules flagged "review" (1)')[1] if '## Rules flagged "review" (1)' in text else ""
     check("the report lists the flagged rule with the spot-check's counts and each sample's state, for review only",
@@ -815,6 +825,9 @@ with tempfile.TemporaryDirectory() as directory:
           and ". RATING_CORRECT: fits 1" in flagged_section, text)
     check("the report lists a rated ID that no registered hook writes apart",
           "## Rated IDs that no registered hook writes" in text and "| `gone-rule` | 1 | 1 | 0 |" in text, text)
+    check("the report's legend gives each group's range",
+          '"review": at least 20 answers, 90% or more not relevant; "worth a look": at least 20 answers, 80% or '
+          'more not relevant, under 90%.' in text, text)
     check("a report with no ratings says no rule is flagged",
           '## Rules flagged "review" (0)\n\nNone.' in program.report_text("2026-11-16", rated_rules, {}, {}, [], 0, []))
 
