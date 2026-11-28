@@ -24,7 +24,7 @@ Cold reads also protect the user's attention. The user does not hold the whole p
 
 **Any confusion counts, from a reviewer like the text's reader**, such as a model of the reader's kind given only what the reader would have. A misreading by a reviewer unlike that reader may not matter. The list of problems is the union of what the reviewers report, not the intersection. If one reader in ten is confused, that is a lot of confusion, and busy, distracted agents do worse than a reviewer does.
 
-**Fix by clarifying, and be careful about adding.** Every word subtracts attention and adds complexity. Before fixing a passage, ask whether the passage is needed at all. Act on a finding that something is missing only when the missing information is important, and known to you but not to other agents. When it is important and you do not know it either, ask the user or defer it, as steps 4 and 7 of the /cold-read skill say.
+**Fix by clarifying, and be careful about adding.** Every word subtracts attention and adds complexity. Before fixing a passage, ask whether the passage is needed at all. Act on a finding that something is missing only when the missing information is important, and known to you but not to other agents. When it is important and you do not know it either, ask the user, as step 4 of the /cold-read skill says, or, in a design, defer it where step 7 allows.
 
 ## What cold reads are good and bad at
 
@@ -36,7 +36,7 @@ A cold read is bad at two things:
 
 ## How to use cold reads
 
-A cold-read-fast-read is cheaper and quicker than a cold-read-full-run, so use it freely. A cold-read-full-run runs seven reviewers, and an eighth that asks Question 4, and often takes twenty minutes or more, so run one only where step 2 of the /cold-read skill calls for it or the user asks for one.
+A cold-read-fast-read is cheaper and quicker than a cold-read-full-run, so use it freely. A cold-read-full-run runs seven reviewers, and an eighth that asks Question 4, What should be code, and often takes twenty minutes or more, so run one only where step 2 of the /cold-read skill calls for it or the user asks for one.
 
 The reviewer must not share the writer's conversation. A subagent forked from the writer reads as the writer does, so it cannot show how a reader without that conversation reads the text. Where the /cold-read skill calls for a cold read, run its programs, which start fresh reviewers; a reviewer you start yourself for any other reason must start fresh too, not as a fork.
 
