@@ -699,11 +699,15 @@ try:
 
 
     def agent_launch(agent_id, tool_input, at, tool_id):
-        """The Agent call that starts a background subagent, and its result naming the subagent."""
+        """The Agent call that starts a background subagent, and its result naming the subagent,
+        which, as Claude Code writes it, repeats the call's description when the call gave one."""
+        launched = {"status": "async_launched", "agentId": agent_id}
+        if "description" in tool_input:
+            launched["description"] = tool_input["description"]
         return [assistant(tool=("Agent", {**tool_input, "run_in_background": True}), at=at,
                           tool_id=tool_id),
                 user([{"type": "tool_result", "tool_use_id": tool_id, "content": "Async agent launched"}],
-                     at=at, tool_result={"status": "async_launched", "agentId": agent_id})]
+                     at=at, tool_result=launched)]
 
     machine = Machine()
     machine.seat("alpha", [user("go"),
@@ -720,6 +724,21 @@ try:
               {"id": "agent-1", "started": "2026-11-02T11:20:00Z", "description": "Write the fix"},
               {"id": "agent-2", "started": "2026-11-02T11:21:00Z"},
               {"id": "agent-3", "started": "2026-11-02T11:22:00Z"}], verdicts["alpha"])
+
+    machine = Machine()
+    machine.seat("alpha", [user("go"),
+                           user([{"type": "tool_result", "tool_use_id": "ta9",
+                                  "content": "Async agent launched"}],
+                                at="2026-11-02T11:20:00Z",
+                                tool_result={"status": "async_launched", "agentId": "agent-9",
+                                             "description": "Write the fix"}),
+                           assistant("Waiting on the subagent."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a running subagent carries the description its launch result repeats, when the Agent "
+          "call that started it is not in the records read",
+          verdicts["alpha"]["running"]["subagents"] == [
+              {"id": "agent-9", "started": "2026-11-02T11:20:00Z", "description": "Write the fix"}],
+          verdicts["alpha"])
 
 
     def background_bash_launch(task_id, tool_input, at, tool_id):
