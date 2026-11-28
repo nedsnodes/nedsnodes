@@ -1051,10 +1051,11 @@ def build_blob_report(blob_id, repo, box_ssh_host, snapshot_root, skip=(), runne
     return reports
 
 
-def search_local_snapshots(wanted, repo, runner=run_command, mount_point=LOCAL_SNAPSHOT_MOUNT_POINT):
+def search_local_snapshots(wanted, repo, runner=run_command, mount_point=LOCAL_SNAPSHOT_MOUNT_POINT,
+                           spelling_as_written=False):
     # Resolve /tmp to /private/tmp so comparisons use the mount table's spelling.
     mount_point = os.path.realpath(mount_point)
-    probe_path, unavailable_lines = _local_snapshot_probe_path(wanted, repo, runner)
+    probe_path, unavailable_lines = _local_snapshot_probe_path(wanted, repo, runner, spelling_as_written)
     if probe_path is None:
         return SurfaceReport("local snapshots", UNAVAILABLE, unavailable_lines)
 
@@ -1353,12 +1354,13 @@ def _local_snapshots_already_mounted(runner):
     return mounted
 
 
-def _local_snapshot_probe_path(wanted, repo, runner):
-    """Return (absolute snapshot path, why-not lines)."""
+def _local_snapshot_probe_path(wanted, repo, runner, spelling_as_written=False):
+    """Return (absolute snapshot path, why-not lines). spelling_as_written keeps every symlink below the
+    top-level directory, or below the repository's top level, unread."""
     # A bare filename would require a whole-volume find, not a single path test.
     stripped = _strip_dot_slash(wanted)
     if stripped.startswith("/"):
-        return _below_data_volume(stripped), []
+        return _below_data_volume(stripped, spelling_as_written), []
     if "/" not in stripped:
         return None, [
             "%r is a bare filename, and locating one inside a snapshot needs a find over the whole "
@@ -1380,13 +1382,20 @@ def _local_snapshot_probe_path(wanted, repo, runner):
             "against and no absolute path to test inside a snapshot" % (wanted, repo),
             "re-run with the absolute path, or with --repo pointing at the repository it belongs to",
         ]
+    if spelling_as_written:
+        return _below_data_volume(os.path.join(os.path.realpath(top_level), stripped), True), []
     return _below_data_volume(os.path.join(top_level, stripped)), []
 
 
-def _below_data_volume(path):
-    """Return the absolute path as a Data-volume snapshot spells it."""
+def _below_data_volume(path, spelling_as_written=False):
+    """Return the absolute path as a Data-volume snapshot spells it. spelling_as_written resolves only the
+    top-level directory, so a symlink made below it after the snapshot is not followed."""
     # /tmp, /etc and /var symlinks are on System; realpath does not strip the Data firmlink prefix.
-    path = os.path.realpath(path)
+    if spelling_as_written:
+        top, _, rest = path.lstrip("/").partition("/")
+        path = os.path.join(os.path.realpath("/" + top), rest) if rest else os.path.realpath(path)
+    else:
+        path = os.path.realpath(path)
     if path == MAC_DATA_VOLUME:
         return "/"
     if path.startswith(MAC_DATA_VOLUME + "/"):
@@ -1430,13 +1439,13 @@ def _path_exists_outcome(path, runner):
 
 
 
-def search_git(wanted, repo, runner=run_command):
+def search_git(wanted, repo, runner=run_command, spelling_as_written=False):
     """Search all refs without pruning history for deleted paths."""
     report = _search_git_revisions(
         wanted, repo, runner, "git", GIT_REVISIONS_EVERY_REF,
         "no ref in %s has ever contained a path matching %r",
         "matching paths appear in history, but neither the commits that touched them nor those commits' "
-        "parents hold the content")
+        "parents hold the content", spelling_as_written=spelling_as_written)
     if report.status == FOUND:
         report.newest_date_held = max(report.dates_held) if report.dates_held else None
     return report
@@ -1447,7 +1456,7 @@ GIT_REVISIONS_REFLOG_ONLY = ("--reflog", "--not", "--all")
 
 
 def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contained_template, none_held_line,
-                          parents_outside_every_ref=False):
+                          parents_outside_every_ref=False, spelling_as_written=False):
     """Search revisions and return a report for the named surface."""
     code, _, stderr = runner(["git", "-C", repo, "rev-parse", "--git-dir"])
     if code != 0:
@@ -1457,7 +1466,7 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     versions = []
     dates_held = []
     try:
-        wanted, toplevel = _repo_relative_form(wanted, repo, runner)
+        wanted, toplevel = _repo_relative_form(wanted, repo, runner, spelling_as_written)
         if wanted.startswith("/"):
             return SurfaceReport(
                 surface,
@@ -1491,8 +1500,10 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     return report
 
 
-def _repo_relative_form(wanted, repo, runner=run_command):
-    """Return (normalized query, repository top level or None); raises _GitCommandFailed when git fails."""
+def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=False):
+    """Return (normalized query, repository top level or None); raises _GitCommandFailed when git fails.
+    spelling_as_written keeps every symlink below the top level unread, as a commit made before it spells
+    the path."""
     # git log accepts absolute paths, but git ls-tree matches repo-relative paths only.
     if not wanted.startswith("/"):
         return wanted, None
@@ -1500,6 +1511,13 @@ def _repo_relative_form(wanted, repo, runner=run_command):
     if toplevel is None:
         return wanted, None
     toplevel = os.path.realpath(toplevel)
+    if spelling_as_written:
+        ancestor = os.path.dirname(wanted)
+        while ancestor != os.path.dirname(ancestor):
+            if os.path.realpath(ancestor) == toplevel:
+                return os.path.relpath(wanted, ancestor), toplevel
+            ancestor = os.path.dirname(ancestor)
+        return wanted, toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
         return real[len(toplevel) + 1:], toplevel
@@ -1604,13 +1622,13 @@ def _git_some_ref_reaches(sha, repo, runner):
 
 
 
-def search_git_reflog(wanted, repo, runner=run_command):
+def search_git_reflog(wanted, repo, runner=run_command, spelling_as_written=False):
     report = _search_git_revisions(
         wanted, repo, runner, "git reflog", GIT_REVISIONS_REFLOG_ONLY,
         "no commit that only a reflog names in %s has ever contained a path matching %r",
         "commits that only a reflog names touched a matching path, but none of them, and no parent of theirs "
         "that a branch or tag does not reach, holds it; history a branch or tag reaches is the git surface's",
-        parents_outside_every_ref=True)
+        parents_outside_every_ref=True, spelling_as_written=spelling_as_written)
     if report.status == FOUND:
         report.lines.append("(no branch or tag reaches these commits, and git prunes reflog entries for "
                             "unreachable commits after 30 days by default — copy the file out now)")
@@ -2447,7 +2465,7 @@ def _combine(statuses):
 
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, search_roots, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
-                 on_surface_done=None, on_ned_box=None):
+                 on_surface_done=None, on_ned_box=None, spelling_as_written=False):
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2462,12 +2480,12 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, sea
 
     if "localsnapshots" not in skip:
         # Local snapshots are cheap, unprivileged and can hold files deleted minutes ago.
-        finished(search_local_snapshots(wanted, repo, runner))
+        finished(search_local_snapshots(wanted, repo, runner, spelling_as_written=spelling_as_written))
     if "git" not in skip:
-        git_report = finished(search_git(wanted, repo, runner))
+        git_report = finished(search_git(wanted, repo, runner, spelling_as_written))
         newest_date_held = getattr(git_report, "newest_date_held", None)
     if "reflog" not in skip:
-        finished(search_git_reflog(wanted, repo, runner))
+        finished(search_git_reflog(wanted, repo, runner, spelling_as_written))
     if "box" in skip:
         # --skip box must also avoid transcript ssh waits when the box is asleep.
         box_ssh_host = ""
@@ -2651,34 +2669,39 @@ def main(argv=None, runner=run_command):
         parser.error(str(refusal))
     try:
         wanted, _ = _repo_relative_form(named, args.repo, runner)
+        written_wanted = _repo_relative_form(as_written, args.repo, runner, spelling_as_written=True)[0]
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
         repo_rerun = rerun_command(["--repo", REPO_PLACEHOLDER]
                                    + arguments_without_repo(sys.argv[1:] if argv is None else argv))
         print(build_tool_message_to_agent_printed_when_git_cannot_find_the_repository_top_level_from_surfaces_skip_left_in_exit_codes_and_repo_rerun_command(args.repo, named, failure, set(args.skip), repo_rerun)
               + "\n" + git_failure_next_steps(rerun, failure), file=sys.stderr, flush=True)
-        wanted = named
-    shown = wanted if wanted == args.path else "%s (given as %s)" % (wanted, args.path)
-
-    print(render_header(shown) + "\n", flush=True)
-    if as_written != named:
+        wanted, written_wanted = named, as_written
+    spellings = [(wanted, False)]
+    if written_wanted != wanted:
         # A backup made before the symlink existed holds the file under the spelling as written.
-        print("%s runs through a symlink, so this searches %s, where the symlink leads now. A copy saved "
-              "before the symlink was made sits under %s; to search there too, run this again with that path "
-              "in place of %s.\n" % (args.path, named, as_written, args.path), flush=True)
-    reports = build_report(
-        wanted,
-        args.repo,
-        args.transcripts_dir,
-        args.box_ssh_host,
-        args.timeshift_snapshot_root,
-        DEFAULT_BOX_SEARCH_ROOTS,
-        skip=set(args.skip),
-        runner=runner,
-        prompt_for_root=args.prompt_for_root,
-        log_store_root=args.log_store_root,
-        on_surface_done=print_surface_as_it_finishes,
-    )
+        spellings.append((written_wanted, True))
+        print("%s runs through a symlink, so this run searches it twice: as %s, where the symlink leads now, "
+              "and then as %s, the spelling as written, under which a copy saved before the symlink was made "
+              "sits.\n" % (args.path, wanted, written_wanted), flush=True)
+    reports = []
+    for spelled, kept in spellings:
+        shown = spelled if spelled == args.path else "%s (given as %s)" % (spelled, args.path)
+        print(render_header(shown) + "\n", flush=True)
+        reports += build_report(
+            spelled,
+            args.repo,
+            args.transcripts_dir,
+            args.box_ssh_host,
+            args.timeshift_snapshot_root,
+            DEFAULT_BOX_SEARCH_ROOTS,
+            skip=set(args.skip),
+            runner=runner,
+            prompt_for_root=args.prompt_for_root,
+            log_store_root=args.log_store_root,
+            on_surface_done=print_surface_as_it_finishes,
+            spelling_as_written=kept,
+        )
     print(render_summary(reports), flush=True)
     return exit_status(reports)
 

@@ -3545,6 +3545,49 @@ check("cited query: ... and the summary says where the copy went, and that nothi
 check("cited query: ... and the header shows the path searched and the form it was given in",
       "Searching every history the Mac and ned-box keep for: %s (given as %s)" % (minutes, cited) in text, text)
 
+# A directory that became a symlink after the commit that held the file: git holds a/b.md, and a/ now leads
+# to real-a/, so the search where the symlink leads finds nothing and the search as written must find it.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(repo, "a").symlink_to("real-a")
+    os.chdir(str(repo))
+    try:
+        captured = io.StringIO()
+        recorded = RunsLocallyRefusesSsh([])
+        with contextlib.redirect_stdout(captured):
+            code = finder.main(["./a/b.md", "--repo", ".", "--skip", "localsnapshots", "--skip", "reflog",
+                                "--skip", "logstore", "--skip", "transcripts", "--skip", "box",
+                                "--skip", "timemachine"], runner=recorded)
+        text = captured.getvalue()
+    finally:
+        os.chdir(directory_before)
+    git_lines = [l for l in text.splitlines() if l.startswith("git ")]
+    check("search through a directory that became a symlink: git is searched where the symlink leads, NOT "
+          "FOUND, and then as written, FOUND, exit 0",
+          code == 0 and len(git_lines) == 2 and "NOT FOUND" in git_lines[0] and "FOUND" in git_lines[1]
+          and "NOT FOUND" not in git_lines[1]
+          and "Searching every history the Mac and ned-box keep for: real-a/b.md (given as ./a/b.md)" in text
+          and "Searching every history the Mac and ned-box keep for: a/b.md (given as ./a/b.md)" in text,
+          "exit=%s\n%s" % (code, text))
+
+    # The snapshot surface keeps the spelling as written below the top-level directory, and below the
+    # repository's top level, and still resolves /tmp's kind of top-level symlink.
+    top_level = os.path.realpath(str(repo))
+    kept_relative = finder._local_snapshot_probe_path("a/b.md", str(repo), finder.run_command, True)[0]
+    check("snapshot probe, spelling as written: a repo-relative path keeps a symlink below the top level unread",
+          kept_relative == finder._below_data_volume(os.path.join(top_level, "a", "b.md"), True)
+          and kept_relative.endswith("/a/b.md"), repr(kept_relative))
+    absolute = os.path.join(str(repo), "a", "b.md")
+    first, _, rest = absolute.lstrip("/").partition("/")
+    kept_absolute = finder._local_snapshot_probe_path(absolute, str(repo), finder.run_command, True)[0]
+    check("snapshot probe, spelling as written: an absolute path resolves only its top-level directory",
+          kept_absolute == finder._below_data_volume(os.path.realpath("/" + first)).rstrip("/") + "/" + rest,
+          "%r, from %r" % (kept_absolute, absolute))
+    check("snapshot probe, symlinks read: the same path is tested where the symlink leads",
+          finder._local_snapshot_probe_path(absolute, str(repo), finder.run_command)[0].endswith("/real-a/b.md"),
+          repr(finder._local_snapshot_probe_path(absolute, str(repo), finder.run_command)))
+
 with tempfile.TemporaryDirectory() as tmp:
     repo = git_fixture_repo(tmp)
     subdirectory = Path(repo, "sub")
@@ -4486,7 +4529,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.chdir(directory_before)
     check("--restore of a path through a symlink to a file and then .. is a usage error, exit 2, naming the "
           "file the system cannot pass through, and writes nothing",
-          code == 2 and "Not a directory" in errors and str(tmp / "real" / "f.md") in os.path.realpath(
+          code == 2 and "Not a directory" in errors and os.path.realpath(str(tmp / "real" / "f.md")) in os.path.realpath(
               errors.split("Not a directory: ", 1)[-1].split(". Give", 1)[0])
           and not (tmp / "real" / "e.md").exists() and not (tmp / "e.md").exists() and calls == [],
           "exit=%s calls=%s\n%s\n%s" % (code, calls, out, errors))
@@ -4495,7 +4538,7 @@ with tempfile.TemporaryDirectory() as tmp:
           in not_a_directory_refusal, repr(not_a_directory_refusal))
 
     # A search placed through a symlink reads where the symlink leads now; a backup from before the symlink
-    # was made holds the file under the spelling as written, so the run names that spelling.
+    # was made holds the file under the spelling as written, so the run searches that spelling too.
     every_surface = []
     for surface in ("localsnapshots", "git", "reflog", "logstore", "transcripts", "box", "timemachine"):
         every_surface += ["--skip", surface]
@@ -4506,14 +4549,16 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.chdir(directory_before)
     cwd_seen = os.path.realpath(str(tmp))
-    check("search through a symlinked directory names the spelling as written, and how to search it too",
-          "./link/s.md runs through a symlink, so this searches %s, where the symlink leads now. A copy saved "
-          "before the symlink was made sits under %s; to search there too, run this again with that path in "
-          "place of ./link/s.md." % (os.path.join(cwd_seen, "real", "inner", "s.md"),
-                                    os.path.join(cwd_seen, "link", "s.md")) in through_link,
+    check("search through a symlinked directory says it searches both spellings, and heads each search",
+          "./link/s.md runs through a symlink, so this run searches it twice: as %s, where the symlink leads "
+          "now, and then as %s, the spelling as written, under which a copy saved before the symlink was made "
+          "sits." % (os.path.join(cwd_seen, "real", "inner", "s.md"), os.path.join(cwd_seen, "link", "s.md"))
+          in through_link and through_link.count("Searching every history the Mac and ned-box keep for: ") == 2,
           "exit=%s\n%s\n%s" % (code, through_link, errors))
-    check("search with no symlink on the way says nothing about one",
-          "runs through a symlink" not in plain_dir, "exit=%s\n%s\n%s" % (code_plain, plain_dir, errors_plain))
+    check("search with no symlink on the way says nothing about one, and searches once",
+          "runs through a symlink" not in plain_dir
+          and plain_dir.count("Searching every history the Mac and ned-box keep for: ") == 1,
+          "exit=%s\n%s\n%s" % (code_plain, plain_dir, errors_plain))
 
     finder.locator.KNOWN_HOST_HOMES["ned-box"] = str(home)
     try:
