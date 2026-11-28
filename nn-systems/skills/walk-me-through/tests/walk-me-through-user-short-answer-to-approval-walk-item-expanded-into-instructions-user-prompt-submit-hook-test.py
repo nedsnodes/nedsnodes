@@ -302,7 +302,7 @@ def is_only_the_own_words_message(result):
 def test_retired_letters_o_and_other_prompts_print_nothing_with_no_walk_and_only_the_settled_line_on_one():
     case = Case(next_to_present="item 3 of 9")
     no_walk = Case()
-    for prompt in ("y", "next", "g", "G", "go on", "l", "L.", "1 l", "l, later", "Y.", "1 o2", "o4", "oo", "all y", "1 y 2 n", "5 n, 6 y", "y but quickly",
+    for prompt in ("y", "next", "continue", "go", "l", "L.", "1 l", "l, later", "Y.", "1 o2", "o4", "oo", "all y", "1 y 2 n", "5 n, 6 y", "y but quickly",
                    "yes", "a a", "aaa", "A..", "X", "", ".", "a lot of things to do", "I think a",
                    "4", "1a2d", "1 c", "1 ab", "1 b", "5 s", "explain", "repeater", "deferred", "aol"):
         result = no_walk.run(prompt)
@@ -386,6 +386,40 @@ def test_c_runs_the_check_step_with_after_advisor():
               f"lines {lines!r}")
 
 
+def test_h_approves_and_marks_the_work_high_priority_through_the_check_step():
+    case = Case(next_to_present="item 4 of 9")
+    lines = case.lines("h")
+    check("'h' approves the recommendation, marks the work high priority and runs the check step with "
+          "--high-priority",
+          lines is not None
+          and lines[1].startswith("H means approve and mark the work high priority: the user agrees with the "
+                                  "recommendation of item 4 of 9 (leave the filter out), and wants its work done first.")
+          and "the work the answer approves starts before any other ready work." in lines[1]
+          and f"Whether or not that makes a change, first run `{CHECK} --high-priority`, which marks the answer, "
+              f"{CLOSE_END}" in lines
+          and not writes_minutes_by_hand(lines), f"lines {lines!r}")
+    lines = Case().lines("H")
+    check("H with no approval-walk acts as for A and starts the work first",
+          lines is not None and lines[1].startswith("H means approve and mark the work high priority")
+          and lines[1].endswith("start that work before any other ready work."), f"lines {lines!r}")
+
+
+def test_g_goes_on_through_the_check_step_only_from_an_item_that_asks_no_decision():
+    case = Case(next_to_present="item 4 of 9")
+    for prompt in ("g", "G.", "go on", "Go on"):
+        lines = case.lines(prompt)
+        check(f"{prompt!r} goes on: it records nothing on an item with a recommendation, and otherwise runs check "
+              "--moved-on-no-decision",
+              lines is not None
+              and lines[1].startswith("G means go on: the user moves on from item 4 of 9 without deciding it")
+              and lines[2].startswith("If item 4 of 9 ends with a recommendation, it asks for a decision: record "
+                                      "nothing")
+              and lines[3] == (f"Otherwise run `{CHECK} --moved-on-no-decision`, {CLOSE_END}"), f"lines {lines!r}")
+    lines = Case().lines("g")
+    check("G with no approval-walk carries on",
+          lines is not None and lines[1].startswith("G means go on: the user has nothing to decide"), f"lines {lines!r}")
+
+
 def test_n_does_the_do_nothing_line_after_the_check_step():
     case = Case(next_to_present="item 4 of 9")
     for prompt in ("n", "do nothing", "disapproved", "Disapprove"):
@@ -410,8 +444,10 @@ def test_n_does_the_do_nothing_line_after_the_check_step():
                                     "close prints; write nothing in the minutes by hand."), f"lines {lines!r}")
 
 
-MORE_RESPONSES = ("O approve as obvious · C approve after an advisor check · S simpler alternative, when the item "
-                  "has one · B bold alternative, when the item has one · Z defer · E explain")
+MORE_RESPONSES = ("A: approve · O: approve as obvious · C: approve after an advisor check · H: approve and mark the "
+                  "work high priority · N: do nothing · S: simpler alternative · B: bold alternative · G: go on past "
+                  "an item that asks no decision · Z: defer · E: explain · R: repeat the item's closing line · "
+                  "M: more responses")
 
 
 def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing():
@@ -421,16 +457,12 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
         check(f"{prompt!r} on an open walk hands the agent the responses the closing line leaves out",
               lines is not None
               and lines[1].endswith("asks for more responses: the user is not answering item 4 of 9 yet, and wants "
-                                    "to see the responses its closing line leaves out.")
+                                    "to see the key of every response he can give it.")
               and lines[2].endswith(": " + MORE_RESPONSES)
               and not any(" check" in line and "--" in line for line in lines[:3]), f"lines {lines!r}")
     lines = Case().lines("m")
-    check("M with no approval-walk shows every response but M, A and N included, since no closing line shows them",
-          lines is not None and lines[-1].endswith(": A approve · O approve as obvious · C approve after an advisor "
-                                                   "check · N do nothing · S simpler alternative, when the item "
-                                                   "has one · B bold alternative, when the item has one · Z defer · "
-                                                   "E explain"),
-          f"lines {lines!r}")
+    check("M with no approval-walk shows the whole key",
+          lines is not None and lines[-1].endswith(": " + MORE_RESPONSES), f"lines {lines!r}")
     for prompt in ("m", "more responses"):
         result = case.run(prompt)
         check(f"{prompt!r} on an open walk gets no line about running the check step",
@@ -465,11 +497,23 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
           and lines[7].startswith("Then give this closing line for item 6 of 9 in your reply")
           and lines[7].endswith("[Item 6 of 9, two small corrections](<page link>) · A approve · N do nothing · "
                                 "M more responses"), f"lines {lines!r}")
-    check("every response is on the closing line or in M's list, once",
-          sorted((LETTERS_AFTER_LINK + " · " + MORE_RESPONSES).split(" · "))
-          == sorted(["A approve", "O approve as obvious", "C approve after an advisor check", "N do nothing",
-                     "S simpler alternative, when the item has one", "B bold alternative, when the item has one",
-                     "Z defer", "E explain", "M more responses"]))
+    check("the closing line's responses are each in the key too",
+          all(f"{code}: {phrase}" in MORE_RESPONSES
+              for code, phrase in (part.split(" ", 1) for part in LETTERS_AFTER_LINK.split(" · "))))
+
+
+def test_a_letter_is_an_answer_exactly_when_the_table_holds_it_and_the_key_lists_every_letter_of_the_table():
+    letters = {code for code, _, _ in HOOK_MODULE.RESPONSES}
+    for letter in "abcdefghijklmnopqrstuvwxyz":
+        parsed = HOOK_MODULE.parsed_answer(letter)
+        check(f"{letter!r} is read as an answer exactly when RESPONSES holds {letter.upper()}",
+              (parsed is not None and parsed["form"] == "single" and parsed["code"] == letter.upper())
+              == (letter.upper() in letters), repr(parsed))
+    check("the key lists every letter of RESPONSES, beside its phrase, once each",
+          all(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ").count(f"{code}: {phrase}") == 1 for code, phrase, _ in HOOK_MODULE.RESPONSES)
+          and len(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ")) == len(HOOK_MODULE.RESPONSES), HOOK_MODULE.MORE_RESPONSES_TEXT)
+    check("every word of RESPONSES reads as its own letter",
+          all(HOOK_MODULE.parsed_answer(word)["code"] == code for code, _, words in HOOK_MODULE.RESPONSES for word in words))
 
 
 def test_a_shared_bold_count_with_no_line_per_item_gives_each_item_the_whole_unit():
@@ -2927,8 +2971,10 @@ def test_an_answer_to_a_no_decision_sub_step_records_nothing():
     check("R on a no-decision sub-step repeats the no-decision line", NO_DECISION_LINE in text
           and "A approve" not in text, text)
     lines = context_lines(case.run("g", transcript_path=case.transcript("Here.")))
-    check("G is left to the agent as a navigation word: it gets only what a reply in the user's own words gets",
-          len(lines) == 2 and lines[0].startswith(OWN_WORDS_RULE_OPENING) and lines[1] == SETTLED_LINE, lines)
+    check("G on a no-decision sub-step goes on through check --moved-on-no-decision, with the user's reply",
+          len(lines) > 3 and lines[1].startswith("G means go on: the user moves on from item 4.1 of 9")
+          and any("check --moved-on-no-decision`" in line for line in lines)
+          and lines[-1] == USER_REPLY_LINE.format(reply="g"), lines)
 
 
 def test_an_answer_to_a_sub_step_that_asks_a_decision_still_counts():

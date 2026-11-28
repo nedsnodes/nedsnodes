@@ -528,7 +528,7 @@ NEW_IF_D_TEXT = "A note says why the sentence stays.\n"
 
 
 def test_each_answer_fast_reads_only_the_texts_it_adds():
-    for flags, read in ((("--obvious",), NEW_TEXTS), (("--after-advisor",), NEW_TEXTS),
+    for flags, read in ((("--obvious",), NEW_TEXTS), (("--after-advisor",), NEW_TEXTS), (("--high-priority",), NEW_TEXTS),
                         (("--disapproved",), NEW_IF_D_TEXT),
                         (("--part-answer", "1=O"), NEW_TEXTS),
                         (("--part-answer", "1=D", "--part-answer", "2=D"), NEW_IF_D_TEXT),
@@ -2801,6 +2801,8 @@ def test_each_answer_is_recorded_as_its_word():
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
             (("--after-advisor",), "the user answered approved #approved_after_advisor #case_against_none (",
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
+            (("--high-priority",), "the user answered approved #approved_high_priority #case_against_none (",
+             "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
             (("--disapproved",), "the user answered disapproved #case_against_none (",
              "item 4 of 9: disapproved; every text the change adds has had a fast read. <rejected>")):
         case = Case(next_to_present="item 4 of 9")
@@ -2815,7 +2817,8 @@ def test_each_answer_is_recorded_as_its_word():
 def test_answer_flags_exclude_each_other_and_option_is_gone():
     for flags in (("--obvious", "--disapproved"), ("--disapproved", "--bold-alternative"), ("--option", "2"),
                   ("--after-advisor", "--obvious"), ("--after-advisor", "--disapproved"),
-                  ("--after-advisor", "--deferred"), ("--simpler-alternative", "--bold-alternative")):
+                  ("--after-advisor", "--deferred"), ("--simpler-alternative", "--bold-alternative"),
+                  ("--high-priority", "--obvious")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, writing nothing",
@@ -6152,7 +6155,7 @@ def test_moving_on_is_refused_writing_nothing_while_the_item_holds_a_recommendat
               and "If it does not, ask him to answer item 3 of 3" in checked.stderr
               and all(f"{answer}: {check_command_for(case, *flags)} --user-reply-as-typed REPLY" in checked.stderr
                       for answer, flags in (("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)),
-                                            ("N", ("--do-nothing",)),
+                                            ("H", ("--high-priority",)), ("N", ("--do-nothing",)),
                                             ("S, for an item with a simpler-alternative line",
                                              ("--simpler-alternative",)),
                                             ("B, for an item with a bold-alternative line",
@@ -6302,7 +6305,7 @@ def test_a_check_without_the_users_reply_is_refused_writing_nothing():
 # Each answer flag that takes a reply, with the values it is given. --not-asked, --already-decided,
 # --now-over-later-already-decided and --moved-on take no reply, so no refusal that asks for one repeats them;
 # --bump records no answer and runs none of the refusals that print a rerun command.
-ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--disapproved": (), "--do-nothing": (),
+ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--high-priority": (), "--disapproved": (), "--do-nothing": (),
                                "--deferred": (),
                                "--moved-on-no-decision": (), "--part-answer": ("1=A",)}
 

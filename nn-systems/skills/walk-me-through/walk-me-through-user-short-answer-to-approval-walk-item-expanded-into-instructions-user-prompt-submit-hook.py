@@ -7,9 +7,10 @@ Wired as a UserPromptSubmit hook in .claude/settings.json. The prompt is
 stripped of surrounding whitespace, and of one trailing period for every form
 but a rider, then read, ignoring case, as the first of these forms it matches:
 
-  SINGLE      one answer, a letter of RESPONSE_LABELS, or a word of WORDS,
-              such as approve, approve as obvious, do nothing, simpler
-              alternative, bold alternative, defer, repeat or more responses.
+  SINGLE      one answer, a letter of RESPONSES, or one of its words, such
+              as approve, approve as obvious, do nothing, simpler
+              alternative, bold alternative, go on, defer, repeat or more
+              responses.
   ALL         `all a`, `a to all`, `all o`, `o to all`.
   NUMBERED    one or more pairs of a number and A, O, N, Z or R:
               `8a`, `6 - a`, `1 a 2 n`, `5 n, 6 z`, `item 3 o`, `37.4 r`; or a
@@ -29,8 +30,7 @@ but a rider, then read, ignoring case, as the first of these forms it matches:
               title, which shows that item next and the waiting item after it;
               with no walk open, the hook prints nothing.
 Every other prompt is a reply in the user's own words, the old letters AO,
-Aa, D, O2 and O3 included; G, like go on or next, is a navigation word the
-agent reads.
+Aa, D, O2 and O3 and the words next, continue and go included.
 
 ONLY A PROMPT THE USER TYPED IS AN ANSWER. Before it expands a short answer or
 a bump, the hook asks who wrote the prompt, as the pending-user-alerts hook's
@@ -72,17 +72,18 @@ words on it, which the check step records only for a reply that answers the
 item. When the append fails, the text says why and gives the line for the
 agent to add.
 
-A, O, C, N, S and B answer the item's options: A, O and C approve its
+A, O, C, H, N, S and B answer the item's options: A, O, C and H approve its
 recommendation, C only after an advisor check, which the agent makes as
-AA_SKILL_TEXT, the walk-me-through skill's text for C, says; N does its
-do-nothing line, S its simpler-alternative line and B its bold-alternative
-line. An answer that makes a change sends the agent to CHECK_PROGRAM's check
-step, with --obvious for O, --after-advisor for C, --do-nothing for N,
---simpler-alternative for S and --bold-alternative for B. M asks the agent to
-show MORE_RESPONSES_TEXT, the responses the closing line leaves out, with each
-waiting item's closing line, or, with no approval-walk open, the entries of
-RESPONSE_LABELS but M, though the hook also accepts R; it records nothing, so
-it takes no item number and gets no --user-reply-as-typed line.
+AA_SKILL_TEXT, the walk-me-through skill's text for C, says, and H marking its
+work high priority; N does its do-nothing line, S its simpler-alternative line
+and B its bold-alternative line. An answer that makes a change sends the agent
+to CHECK_PROGRAM's check step, with --obvious for O, --after-advisor for C,
+--high-priority for H, --do-nothing for N, --simpler-alternative for S and
+--bold-alternative for B. G moves on from an item that asks for no decision,
+through the check step with --moved-on-no-decision. M asks the agent to show
+MORE_RESPONSES_TEXT, the key of every letter beside its phrase, with each
+waiting item's closing line; it records nothing, so it takes no item number and
+gets no --user-reply-as-typed line.
 
 THE OPEN APPROVAL-WALK is found with WALK_FINDER_FILE, the module the
 walk-me-through Stop hook uses too, loaded by path: the one
@@ -212,15 +213,29 @@ CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-c
 TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
 EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 
-# Longer forms first, so `approve as obvious` is not read as `approve`. Disapprove was the do-nothing answer before
-# N, and still reads as N; the letters AO, Aa, D, O2 and O3 are no answers now, so a reply of them is the user's own
+# Each response the user can give an item: its letter, the phrase M's key shows beside it, and the words that mean it
+# too, in the order the key lists them. The letters and words the hook reads, the key and the closing line are all
+# built from this one table, so none of them can fall behind the others. Disapprove was the do-nothing answer before
+# N and still reads as N; the letters AO, Aa, D, O2 and O3 are no answers now, so a reply of one is the user's own
 # words.
-WORDS = {"approve as obvious": "O", "approve after an advisor check": "C", "approved": "A", "approve": "A",
-         "do nothing": "N", "disapproved": "N",
-         "disapprove": "N", "simpler alternative": "S", "bold alternative": "B", "defer": "Z", "later": "Z", "repeat": "R",
-         "more responses": "M"}
+RESPONSES = (
+    ("A", "approve", ("approve", "approved")),
+    ("O", "approve as obvious", ("approve as obvious",)),
+    ("C", "approve after an advisor check", ("approve after an advisor check",)),
+    ("H", "approve and mark the work high priority", ()),
+    ("N", "do nothing", ("do nothing", "disapprove", "disapproved")),
+    ("S", "simpler alternative", ("simpler alternative",)),
+    ("B", "bold alternative", ("bold alternative",)),
+    ("G", "go on past an item that asks no decision", ("go on",)),
+    ("Z", "defer", ("defer", "later")),
+    ("E", "explain", ()),
+    ("R", "repeat the item's closing line", ("repeat",)),
+    ("M", "more responses", ("more responses",)),
+)
+# Longer forms first, so `approve as obvious` is not read as `approve`.
+WORDS = dict(sorted(((word, code) for code, _, words in RESPONSES for word in words), key=lambda pair: -len(pair[0])))
 NUMBER = r"\d+(?:\.\d+)*"
-LETTER = r"[aocnsbzrem]"
+LETTER = "[" + "".join(code.lower() for code, _, _ in RESPONSES) + "]"
 SINGLE_LETTER = re.compile(rf"^(?:{LETTER})$", re.I)
 WORD = "|".join(word.replace(" ", r"\s+") for word in WORDS)
 ANSWER = rf"(?P<answer>{WORD}|{LETTER})"
@@ -241,19 +256,11 @@ WORD_RIDER = re.compile(rf"^(?P<answer>{WORD})\b[\s,;:.\-]+{NOT_AN_ITEM_NUMBER}(
 PART_START = re.compile(r"^Part (\d+)\.(?=\s|$)")
 MOST_PARTS = 5
 HEADING_POINT = re.compile(r"^[#\s*]*items?\s[^:]*:\s*(.*?)[\s*]*$", re.I)
-# Each response the user can give an item, with its label, in the order the walk shows them.
-RESPONSE_LABELS = (("A", "approve"), ("O", "approve as obvious"), ("C", "approve after an advisor check"),
-                   ("N", "do nothing"), ("S", "simpler alternative, when the item has one"),
-                   ("B", "bold alternative, when the item has one"), ("Z", "defer"),
-                   ("E", "explain"),
-                   ("M", "more responses"))
 CLOSING_LINE_RESPONSES = ("A", "N", "M")
 # The walk-me-through skill's closing line after its link, word for word; the hook's test checks SKILL.md holds it.
-ANSWER_LETTERS_TEXT = " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS
-                                 if code in CLOSING_LINE_RESPONSES)
-# What M shows: every response the closing line leaves out.
-MORE_RESPONSES_TEXT = " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS
-                                 if code not in CLOSING_LINE_RESPONSES)
+ANSWER_LETTERS_TEXT = " · ".join(f"{code} {phrase}" for code, phrase, _ in RESPONSES if code in CLOSING_LINE_RESPONSES)
+# What M shows: the key, every letter beside the phrase it stands for.
+MORE_RESPONSES_TEXT = " · ".join(f"{code}: {phrase}" for code, phrase, _ in RESPONSES)
 NO_RECOMMENDATION_PROBLEM = "no line starting \"Recommendation:\""
 PARTS_NOT_TOLD_APART_PROBLEM = (
     "it is one of the items under the walk-document's heading `{heading}`, which holds more than one line "
@@ -262,7 +269,7 @@ PARTS_NOT_TOLD_APART_PROBLEM = (
     "top-level list item that starts with the item's label in bold, the number followed by `:`, `.` or `,` "
     "inside or right after the bold, as in `**Item 5: the label.**` or `- **Item 5, step 1.**`, or on the "
     "first line of a top-level paragraph that starts `Item 5:`, `Item 5.` or the full count `Item 5 of 9`")
-CHANGE_MAKING_ANSWERS = ("A", "O", "C", "N", "S", "B")
+CHANGE_MAKING_ANSWERS = ("A", "O", "C", "H", "N", "S", "B")
 
 OPEN_WALK_OPENING_LINE = "[rule walk-me-through-short-answer-expanded-into-instructions] The user answered \"{answer}\" to {item} of approval-walk {walk}."
 NO_WALK_OPENING_LINE = "[rule walk-me-through-short-answer-expanded-into-instructions] The user answered \"{answer}\"; no approval-walk is open."
@@ -349,7 +356,7 @@ WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAG
     "this agent-session's transcript, so it could not check that you typed `{prompt}`, and nothing was counted. A new "
     "agent-session, which a session-handoff starts, can count your answers again.\"",
 )
-ANSWERS_THAT_APPROVE = ("A", "O", "C")
+ANSWERS_THAT_APPROVE = ("A", "O", "C", "H")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
 # Each answer's lines: (lines while an approval-walk is open, lines while none is).
@@ -418,6 +425,24 @@ MEANINGS = {
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("S means the user approves the simpler alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
+    "H": (("H means approve and mark the work high priority: the user agrees with the recommendation of "
+           "{item}{recommended}, and wants its work done first. Act as for A, with two differences: the minutes "
+           "must mark the answer as high priority, and the work the answer approves starts before any other ready "
+           "work.",
+           "Whether or not that makes a change, first run "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --high-priority`, which marks the "
+           "answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
+          ("H means approve and mark the work high priority: the user agrees with your last recommendation or "
+           "proposal, and wants its work done first. With no approval-walk open there are no minutes to mark, so act "
+           "as for A, and start that work before any other ready work.",)),
+    "G": (("G means go on: the user moves on from {item} without deciding it, which only an item that asks for no "
+           "decision allows.",
+           "If {item} ends with a recommendation, it asks for a decision: record nothing, and ask him to answer it "
+           "with one of the letters its closing line or M's key offers.",
+           "Otherwise run `python3 {checkout}/nn-systems/skills/walk-me-through/{program} check "
+           "--moved-on-no-decision`, then the close command it prints, and do what close prints; write nothing in "
+           "the minutes by hand."),
+          ("G means go on: the user has nothing to decide on your last message; carry on with your next point.",)),
     "Z": (("Z means defer: move {item} as the walk-me-through skill's sentence on Z says.",
            "Then run the check step with --deferred, then close, and do what close prints."),
           ("Z means defer: postpone your last question or proposal and record it as a task.",)),
@@ -431,14 +456,13 @@ MEANINGS = {
            "and wait for his answer.",)),
     "E": (("E means explain: run the explain skill, {explain_skill}, on {item}.",),
           ("E means explain: run the explain skill, {explain_skill}, on your last message.",)),
-    "M": (("{word} asks for more responses: the user is not answering {item} yet, and wants to see the responses "
-           "its closing line leaves out.",
+    "M": (("{word} asks for more responses: the user is not answering {item} yet, and wants to see the key of "
+           "every response he can give it.",
            "Reply with only this line, word for word, then, on a line of its own, {item}'s closing line, and wait "
            "for his answer; record nothing in the minutes: " + MORE_RESPONSES_TEXT),
           ("{word} asks for more responses: the user wants to see every response he can give your last question "
            "or proposal.",
-           "Reply with only this line, word for word, and wait for his answer: "
-           + " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS if code != "M"))),
+           "Reply with only this line, word for word, and wait for his answer: " + MORE_RESPONSES_TEXT)),
 }
 REPEAT_PAGE_LINE = (
     "\"{answer}\" asks to see {item} again. Its page shows it in full, so reply with only this closing line, "
@@ -653,7 +677,7 @@ def load_walk_finder():
 
 
 def answer_code(answer):
-    """The answer's code, one of RESPONSE_LABELS' letters, from a letter or a word in any case and spacing."""
+    """The answer's code, one of RESPONSES' letters, from a letter or a word in any case and spacing."""
     lowered = " ".join(answer.lower().split())
     return WORDS.get(lowered) or lowered.upper()
 

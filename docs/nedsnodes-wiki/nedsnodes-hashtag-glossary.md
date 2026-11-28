@@ -17,6 +17,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#approval_walk_item_waits_on#` — the walk-document line under an approval-walk item that names, by its heading, an item it must be shown after.
 - `#approval_walk_paused#` — the walk-minutes line that pauses an approval-walk, with the user's words; until a later `#next_to_present#` line, the walk has no item waiting.
 - `#approved_after_advisor#` — written in the walk-minutes right after "approved" when the user answered C, approving after an advisor check.
+- `#approved_high_priority#` — written in the walk-minutes right after "approved" when the user answered H, approving an item and marking its work high priority.
 - `#approved_obvious#` — written in the walk-minutes right after "approved" when the user answered O, approving an item he found obvious.
 - `#canary_fail#` — the last line an nn-canary-test prints, with exit 1, when the outside program it checks did not behave as the project relies on.
 - `#canary_no_answer#` — the last line an nn-canary-test prints, with exit 2, when it could not tell whether the outside program behaves as relied on.

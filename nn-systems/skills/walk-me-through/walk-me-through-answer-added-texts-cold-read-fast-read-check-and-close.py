@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Carry out the user's A, O, C, N, S, B or Z answer to the waiting item of an
+"""Carry out the user's A, O, C, H, N, S, B or Z answer to the waiting item of an
 open approval-walk, or his A, O or N answer to each part of it, or his moving on
 from an item that asks no decision: give each text
 the answer adds a cold-read-fast-read, then record the answer in the
@@ -8,7 +8,7 @@ the waiting item as settled without showing it to him.
 
 Usage, from the agent-session's checkout:
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check
-      [--obvious | --after-advisor | --do-nothing | --disapproved | --simpler-alternative
+      [--obvious | --after-advisor | --high-priority | --do-nothing | --disapproved | --simpler-alternative
        | --bold-alternative | --deferred
        | --part-answer N=ANSWER ... | --moved-on-no-decision
        | --not-asked KIND|adds-nothing|none|weak-cost-only|weak-alters-earlier-approved-text-only
@@ -26,7 +26,7 @@ Usage, from the agent-session's checkout:
       [--approval-walk-item-fresh-agent-rewrite-file FILE]
 
 The answer is an approval, A, unless a flag says otherwise: --obvious for O,
---after-advisor for C, --do-nothing for N, or --disapproved for D on an older
+--after-advisor for C, --high-priority for H, --do-nothing for N, or --disapproved for D on an older
 walk whose items still offer it, --simpler-alternative for S and
 --bold-alternative for B, which approve the item's simpler-alternative or
 bold-alternative line instead of its recommendation, and --deferred for Z. R, E
@@ -97,7 +97,7 @@ outstanding.
 
 The texts an answer adds are the item's lines that begin with the answer's
 mark, `#new`, `#new_if_d`, `#new_if_s` or `#new_if_b`, as CHECK below describes
-them. A, O and C add the `#new` texts; N adds only the `#new_if_d` texts, the
+them. A, O, C and H add the `#new` texts; N adds only the `#new_if_d` texts, the
 texts of the do-nothing line that N does instead of the item's recommendation;
 S and B add only the `#new_if_s` or `#new_if_b` texts. A line's mark belongs to
 the whole item, not to a part, so answers to parts add the `#new` texts when any
@@ -656,7 +656,7 @@ QUOTATION_LINE = re.compile(r"^\s*>")
 QUOTATION_MARKERS = re.compile(r"^\s*(?:>\s?)*")
 ANSWER_LINE = re.compile(r"^(?P<item>items? .+?): (?P<settled>the user answered|settled without asking the user,|"
                          r"shown to the user,) "
-                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor)#?)?(?: #case_against_[a-z_]+#?)? "
+                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor|high_priority)#?)?(?: #case_against_[a-z_]+#?)? "
                          r"\([^)]*\)(?: in his words \".*\")?, which makes (?:its change\. Fast reads:|no change\.)$",
                          re.I)
 # A marker is read with or without the closing `#` a hashtag takes.
@@ -981,6 +981,7 @@ GLOSSARY_FILES = "*-glossary.md"
 STATUS_LINE_PREFIX = "- "
 OBVIOUS_HASHTAG = " #approved_obvious"
 AFTER_ADVISOR_HASHTAG = " #approved_after_advisor"
+HIGH_PRIORITY_HASHTAG = " #approved_high_priority"
 APPROVED, DISAPPROVED, DEFERRED, MOVED_ON = "approved", "disapproved", "deferred", "moved on, no decision"
 # S and B approve the item's simpler-alternative or bold-alternative line; the walk-minutes write each with the
 # outcome of an approval.
@@ -1351,7 +1352,7 @@ USER_WORDS_NOT_ASKED = (
 NAVIGATION_WORD_REFUSED = (
     "nothing written: the user's reply \"{words}\" is a navigation word alone, which does not approve, disapprove "
     "or defer {item}, so check does not record it as {answered}.\n"
-    "If {item} ends with a recommendation, ask the user to answer it with A, O, C, N, S, B or Z, because the "
+    "If {item} ends with a recommendation, ask the user to answer it with A, O, C, H, N, S, B or Z, because the "
     "walk-me-through skill lets a navigation word alone advance only when no recommendation is outstanding.\n"
     "If {item} asks for no decision, such as a summary item, run `{command}`, then close.")
 MOVED_ON_NO_DECISION_REFUSED = (
@@ -1373,7 +1374,8 @@ MOVED_ON_NO_DECISION_HIDDEN_RECOMMENDATION = (
     "If the recommendation is a hidden note: put it inside a comment that opens with `<!--` outside any tag and "
     "closes with `-->`, then run `{command}` again.")
 MOVED_ON_NO_DECISION_ANSWER_COMMANDS = (
-    ("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)), ("N", ("--do-nothing",)),
+    ("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)), ("H", ("--high-priority",)),
+    ("N", ("--do-nothing",)),
     ("S, for an item with a simpler-alternative line", ("--simpler-alternative",)),
     ("B, for an item with a bold-alternative line", ("--bold-alternative",)), ("Z", ("--deferred",)))
 MOVED_ON_NO_DECISION_ANSWER_LINE = "{answer}: {command} --user-reply-as-typed REPLY"
@@ -2506,11 +2508,13 @@ def marks_the_answer_adds(arguments):
 
 
 def answer_hashtag(arguments):
-    """The hashtag the walk-minutes write right after an O or C approval, or nothing."""
+    """The hashtag the walk-minutes write right after an O, C or H approval, or nothing."""
     if arguments.obvious:
         return OBVIOUS_HASHTAG
     if arguments.after_advisor:
         return AFTER_ADVISOR_HASHTAG
+    if arguments.high_priority:
+        return HIGH_PRIORITY_HASHTAG
     return ""
 
 
@@ -2570,6 +2574,8 @@ def check_words(arguments):
         words.append("--obvious")
     if arguments.after_advisor:
         words.append("--after-advisor")
+    if arguments.high_priority:
+        words.append("--high-priority")
     # --already-decided carries its own D, which it set on these arguments.
     ruled = arguments.already_decided is not None
     if arguments.disapproved and not ruled:
@@ -5231,6 +5237,8 @@ def main(argv=None):
     answer.add_argument("--obvious", action="store_true", help="check: the answer was O, approve as obvious")
     answer.add_argument("--after-advisor", action="store_true",
                         help="check: the answer was C, approve after an advisor check")
+    answer.add_argument("--high-priority", action="store_true",
+                        help="check: the answer was H, approve and mark the work high priority")
     # Both flags set `disapproved` to the flag's own name, so a rerun command repeats the flag the agent gave.
     answer.add_argument("--do-nothing", dest="disapproved", action="store_const", const="do-nothing",
                         help="check: the answer was N, do nothing; reads only the `#new_if_d` texts")

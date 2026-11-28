@@ -283,7 +283,7 @@ NEDSNODES_SESSION_DIRECTORY = re.compile(
 AGENT_SEAT_DIRECTORY = re.compile(r"/agents/(?P<seat>[^/]+)/docs/walk/[^/]+$")
 # The answer line walk-me-through's check program writes (its CHECK_MINUTES); "deferred" has no such line.
 ANSWER_LINE_WITH_TIME = re.compile(
-    r"^(?P<item>items? .+?): the user answered (?P<answered>.+?)(?: #approved_(?:obvious|after_advisor))?"
+    r"^(?P<item>items? .+?): the user answered (?P<answered>.+?)(?: #approved_(?:obvious|after_advisor|high_priority))?"
     r"(?: #case_against_[a-z_]+)? \((?P<when>\d{4}-\d\d-\d\d \d\d:\d\d)(?P<utc>Z)?\)(?: in his words \".*\")?, "
     r"which makes its change\. Fast reads:$", re.IGNORECASE)
 USER_RULED_CITATION = re.compile(r"\buser-ruled (?P<date>\d{4}-\d\d-\d\d)(?P<time>T\d\d:\d\d(?::\d\d)?Z)?")
