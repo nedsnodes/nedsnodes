@@ -604,6 +604,39 @@ def earlier_review_grade_cases(scratch):
     check("a settled finding the findings record matches as NEW, since round 1 added its row at this head, "
           "posts without asking the findings record to add it again",
           result.code == 0 and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                                                "add": (0, json.dumps(
+                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+    sent = result.match_calls[1] if len(result.match_calls) == 2 else None
+    check("a settled finding the findings record matches as NEW with no row, since round 1's report answered "
+          "#defect_already_on_main no, goes to add with round 1's grade before the review posts",
+          result.code == 0 and result.posted is not None and sent is not None and sent[0][0] == "add"
+          and [(entry["finding_id"], entry["grade"]) for entry in sent[1]] == [(finding_id, "must-fix-now")],
+          result.detail)
+    posting_program = load_posting_program()
+    try:
+        posting_program.findings_record_add(
+            Path("unused"), 7, HEAD, {finding_id: ("P1", text, [], [text])},
+            {finding_id: {"answer": "NEW", "record_id": None}}, {}, lambda: {})
+        refusal = ""
+    except posting_program.CodexRunRecordUnusable as error:
+        refusal = str(error)
+    check("a NEW finding with no row and no grade in the file or an earlier review is refused, not skipped",
+          refusal.startswith("review not posted:") and finding_id in refusal, refusal)
+    pending = [earlier_review(6090833372, round_one_body) | {"state": "PENDING"}]
+    result = posting(pending)
+    check("a PENDING review's grades are not read as an earlier review's",
+          result.code == 2 and result.posted is None and "1 Codex finding(s)" in result.stderr
+          and "have no answer" not in result.stderr, result.detail)
+    quoted = [earlier_review(5, round_one_body.replace(
+        "Posted by merge-lane-3.", f"Quoting:\n**Codex findings graded:**\n- {finding_id} (P1): fix-next: {text}\n"))]
+    result = posting(quoted)
+    check("only the last graded-findings heading of an earlier review is read, so a quoted fix-next grade cannot "
+          "hide the program's own must-fix-now grade",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr, result.detail)
     fix_next_body = round_one_body.replace("REQUEST_CHANGES", "APPROVE").replace("must-fix-now", "fix-next")
     result = posting([earlier_review(5, fix_next_body)])
     check("a finding an earlier review graded fix-next needs no new grade and no answer, and the body lists its "
