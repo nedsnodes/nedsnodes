@@ -10,7 +10,9 @@ The seams are flags the tests use; cron passes none, so each takes its default:
   --clone                       the clone this program is in
   --state-file                  ~/.local/state/nedsnodes/no-sandbox-test-suites-run-on-main-in-a-quiet-gap.json
   --log-store-root              /home/nedlern/nedsnodes-logs
-  --temporary-directory         Python's tempfile.gettempdir(), /tmp on ned-box
+  --temporary-directory         where the runner makes its own log directories: TMPDIR
+                                when set, else ~/.cache/run-all-test-suites-temporary-log-directories,
+                                on disk, since ned-box's /tmp is a tmpfs that holds RAM
   --runner-lock-file            ~/.claude/.run-all-test-suites.lock, the runner's own default
   --test-suite-runner-program   scripts/run-all-test-suites.py in the worktree of step 6
 
@@ -417,8 +419,6 @@ def run(arguments):
 
 
 def run_under_lock(arguments, state_file):
-    import tempfile
-
     started = utc_now()
     try:
         state = read_state(state_file)
@@ -452,7 +452,8 @@ def run_under_lock(arguments, state_file):
     quiet.close()
     print(f"{PROGRAM}: running, because {why_due}")
     passing = state.get("passing_commit")
-    base = Path(arguments.temporary_directory or tempfile.gettempdir()) / PROGRAM
+    base = Path(arguments.temporary_directory
+                or runner.temporary_log_directories_parent_from_tmpdir_or_home_cache()) / PROGRAM
     worktree, log_dir = base / "worktree-of-main", base / "logs"
     base.mkdir(parents=True, exist_ok=True)
     if worktree.exists():
@@ -660,7 +661,8 @@ def parse_arguments(argv):
     parser.add_argument("--clone", default=str(REPOSITORY_ROOT))
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE))
     parser.add_argument("--log-store-root", default=DEFAULT_LOG_STORE_ROOT)
-    # Read only when a run makes its worktree: gettempdir() raises when no temporary directory is writable.
+    # Read only when a run makes its worktree: with TMPDIR set, the default is gettempdir(), which
+    # raises when no temporary directory is writable.
     parser.add_argument("--temporary-directory")
     parser.add_argument("--runner-lock-file",
                         default=str(Path.home() / ".claude" / ".run-all-test-suites.lock"))

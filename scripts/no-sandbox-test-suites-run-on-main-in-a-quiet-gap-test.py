@@ -629,5 +629,38 @@ with tempfile.TemporaryDirectory() as directory:
           code == program.EXIT_RUN_STOPPED_BY_A_FAILED_STEP and "git fetch origin failed" in printed
           and "could not be written either" in printed, (code, printed))
 
+# --- With no --temporary-directory and TMPDIR unset, as under cron, the run is on disk -------
+with tempfile.TemporaryDirectory() as directory:
+    s = Scratch(Path(directory))
+    parent = s.root / "home-cache-run-all-test-suites-temporary-log-directories"
+    # Stands in for /tmp, so a program that still used it would not touch the machine's real
+    # worktree of main there.
+    system_temporary = s.root / "system-temporary-directory"
+    system_temporary.mkdir()
+    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = parent
+    tempfile.tempdir = str(system_temporary)
+    arguments = s.arguments()
+    del arguments[arguments.index("--temporary-directory"):arguments.index("--temporary-directory") + 2]
+    os.environ["QUIET_GAP_TEST_RUNNER"] = "pass"
+    try:
+        # The program loads the runner afresh on each run; this one carries the stand-in parent.
+        with constants(runner_module=lambda: runner), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = program.main(arguments)
+    finally:
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+        tempfile.tempdir = saved_tempfile_tempdir
+        if saved_tmpdir is not None:
+            os.environ["TMPDIR"] = saved_tmpdir
+    calls = [json.loads(line) for line in s.calls.read_text().splitlines() if line]
+    check("with no --temporary-directory and TMPDIR unset, the worktree and the runner's "
+          "--log-dir are in the parent the runner makes its own log directories in, on disk, "
+          "not the tmpfs /tmp",
+          code == 0 and len(calls) == 1
+          and calls[0][calls[0].index("--log-dir") + 1] == str(parent / program.PROGRAM / "logs")
+          and not any(system_temporary.iterdir()), (code, calls))
+
 print(f"{len(failures)} failed" if failures else "all cases passed")
 sys.exit(1 if failures else 0)
