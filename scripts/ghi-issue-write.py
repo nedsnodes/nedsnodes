@@ -1876,10 +1876,11 @@ def land_file(repo: str, number: int, title: str, source: Path,
     so the commit is never made against stale or dirty disk. Returns the
     path the issue's file has, or will have once step 4's pull request
     merges: main's file for the issue when it is already this file, or,
-    when a resumed filing's pull request merged, the first of main's files
-    for the issue, or None when main holds none, or,
     when the branch was already pushed, the file that branch holds
-    (`ghi_md_path_on_pushed_filing_branch`), or else the destination.
+    (`ghi_md_path_on_pushed_filing_branch`), or else the destination. None
+    when a resumed filing's pull request merged: step 5 then reads main's
+    files for the issue from its own fetch, so a merge that lands after this
+    fetch is still linked.
 
     Safe to run twice through main's files for the issue, compared with
     what this run would land before any branch is looked at: see the module
@@ -1905,13 +1906,7 @@ def land_file(repo: str, number: int, title: str, source: Path,
     if resumed and filing_pull_request_merged_into_main(repo, branch, runner):
         report(f"step 4 already done: the filing pull request on {branch} "
                "has merged")
-        if not on_main:
-            report(f"step 5 not done: main holds no file for issue {number}, "
-                   "though its filing pull request merged, so its body keeps "
-                   "the placeholder and no rerun can link it.")
-            return None
-        # Any of main's files for the issue resumes a rerun at step 5.
-        return on_main[0]
+        return None
 
     on_remote = runner(
         ["git", "ls-remote", "--heads", "origin", branch],
@@ -2179,9 +2174,13 @@ class DatedHeading(Exception):
 
 
 def link_body(repo: str, number: int, repository_root: Path, runner, report,
-              rerun_on: str):
+              rerun_on):
     """Step 5. Nothing happens until the file is on main: until then the body
     keeps its placeholder, which tells the next reader to rerun.
+
+    `rerun_on` is None when the filing pull request has merged, which
+    `land_file` reports that way: then main holding no file for the issue
+    means no rerun can link it, and a rerun is given main's first file.
 
     `rerun_on` is the path the rerun must be given, which is not always the
     path this run was given: filing moves a source that was already tracked
@@ -2199,6 +2198,13 @@ def link_body(repo: str, number: int, repository_root: Path, runner, report,
     main_commit = origin_main_commit_hash(repository_root, runner)
     paths = ghi_md_paths_for_issue(number, repository_root, runner,
                                    revision=main_commit)
+    if not paths and rerun_on is None:
+        report(f"step 5 not done: main holds no file for issue {number}, "
+               "though its filing pull request merged, so its body keeps "
+               "the placeholder and no rerun can link it.")
+        return False
+    if rerun_on is None:
+        rerun_on = paths[0]
     if not paths:
         report(f"step 5 not done: no file for issue {number} is on main yet, "
                "so its body keeps the placeholder.")
@@ -2298,15 +2304,19 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
 
     destination = land_file(repo, number, title, path, repository_root,
                             runner, report, resumed=bool(existing))
-    finished = destination is not None and link_body(
-        repo, number, repository_root, runner, report, destination)
-    # Named from this run's source, not from `destination`, which on a
-    # resumed filing is whichever of main's files for the issue is listed
-    # first.
-    landed_name = Path(create_ghi_landing_path_for_ghi_md(
-        number, title, path.name)).name
+    finished = link_body(repo, number, repository_root, runner, report,
+                         destination)
+    # A question raised before the issue had a number is saved under the
+    # name this run's source lands at; `destination`, the file land_file
+    # matched or the pushed branch holds, may carry an older naming rule's.
+    names = {Path(create_ghi_landing_path_for_ghi_md(
+        number, title, path.name)).name}
+    if destination is not None:
+        names.add(Path(destination).name)
     report_open_ruling_questions(
-        number, "filed", ghi_guide_agent_prefixes(landed_name, number),
+        number, "filed",
+        [prefix for name in sorted(names)
+         for prefix in ghi_guide_agent_prefixes(name, number)],
         runner, report)
     return number, finished
 
