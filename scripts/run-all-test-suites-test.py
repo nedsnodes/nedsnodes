@@ -405,8 +405,9 @@ with tempfile.TemporaryDirectory() as scratch:
           result.returncode == 1
           and any(line.startswith("FAIL") and "fails-test.py" in line
                   for line in lines(result.stdout))
-          and any(line.startswith("raw input trace of fails-test.py left at ")
-                  and "Permission denied" in line for line in lines(result.stdout)),
+          and any(line.startswith("could not delete ") and "fails-test.py read" in line
+                  and "Permission denied" in line and "result is unaffected" in line
+                  for line in lines(result.stdout)),
           (result.returncode, result.stdout, result.stderr))
 
 
@@ -443,6 +444,21 @@ with tempfile.TemporaryDirectory() as scratch:
           result.returncode == 2 and str(parent) in result.stderr
           and "Run this again with a --log-dir" in result.stderr,
           (result.returncode, result.stderr))
+
+# --- Off Linux, a run with no --log-dir and no TMPDIR uses the system temp directory ---
+module = load_program_module()
+saved = os.environ.pop("TMPDIR", None)
+try:
+    check("off Linux, with TMPDIR unset, the log directories' parent is the system temp "
+          "directory, which the OS clears, not ~/.cache, which no cleanup sweeps there",
+          module.temporary_log_directories_parent_from_tmpdir_or_home_cache("darwin")
+          == pathlib.Path(tempfile.gettempdir())
+          and module.temporary_log_directories_parent_from_tmpdir_or_home_cache("linux")
+          == module.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET,
+          module.temporary_log_directories_parent_from_tmpdir_or_home_cache("darwin"))
+finally:
+    if saved is not None:
+        os.environ["TMPDIR"] = saved
 
 # --- An all-passing checkout exits 0 -----------------------------------------
 with tempfile.TemporaryDirectory() as scratch:

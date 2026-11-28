@@ -26,8 +26,9 @@ Usage:
                 ceiling, and otherwise the machine's core count, or the number
                 of suites to run when that is fewer
   --log-dir     where each suite's output and the report are written;
-                default, a new directory under TMPDIR when it is set, and
-                otherwise under ~/.cache/run-all-test-suites-temporary-log-directories,
+                default, a new directory under TMPDIR when it is set or off
+                Linux, and otherwise under
+                ~/.cache/run-all-test-suites-temporary-log-directories,
                 on Linux removed two days after its run ends. Two runs cannot share
                 one --log-dir: the second exits 3
   --lock-file   default ~/.claude/.run-all-test-suites.lock. Where each suite
@@ -2215,9 +2216,12 @@ def remove_old_suite_temporary_directories_left_by_killed_runners(
     return removed, failures
 
 
-def temporary_log_directories_parent_from_tmpdir_or_home_cache():
+def temporary_log_directories_parent_from_tmpdir_or_home_cache(platform=None):
     """Where a run given no --log-dir makes its log directory."""
-    return (Path(tempfile.gettempdir()) if os.environ.get("TMPDIR")
+    platform = sys.platform if platform is None else platform
+    # Off Linux, cleanup never sweeps ~/.cache, while the OS clears the system temp directory.
+    return (Path(tempfile.gettempdir())
+            if os.environ.get("TMPDIR") or not platform.startswith("linux")
             else TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET)
 
 
@@ -5444,8 +5448,10 @@ def main(argv=None, platform=None):
             try:
                 hook_log.unlink(missing_ok=True)
             except OSError as error:
-                # The suite's verdict stands; only the space the trace takes is lost.
-                report.line(f"raw input trace of {suite} left at {hook_log}: {error}")
+                report.line(f"could not delete {hook_log}, the trace of the files {suite} read "
+                            f"({error}). {suite}'s result is unaffected and no later run reads "
+                            f"the file, so nothing needs doing; it will be deleted when its log "
+                            f"directory is.")
             shutil.rmtree(strace_dir, ignore_errors=True)
             return result
 
