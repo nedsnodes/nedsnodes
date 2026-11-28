@@ -2262,6 +2262,21 @@ def test_a_bold_running_count_under_a_withdrawn_heading_starts_no_live_unit():
           [(unit[0], unit[3] + 1) for unit in waiting] == [(["4.1"], 11)], repr(waiting))
 
 
+def test_a_bold_sub_step_count_under_a_withdrawn_item_or_a_nested_withdrawn_heading_starts_no_live_unit():
+    walk_finder = load_program().load_walk_finder()
+    live = "## Item {0} of 9: The live item\n\nText.\n\n### Item {0}.1 of 9: The live sub-step\n\nSub-step text.\n"
+    for withdrawn, item, live_line in (
+            ("## Withdrawn: Item 3 of 9\n\n**Item 3.1 of 9:** The withdrawn sub-step.\n\n", "3", 7),
+            ("## Withdrawn: Item 4 of 9\n\nOld.\n\n### Withdrawn: Item 4.1 of 9\n\n"
+             "**Item 4.1 of 9:** The withdrawn sub-step.\n\n", "4", 11)):
+        document = "# A walk\n\n" + withdrawn + live.format(item)
+        spans = walk_finder.item_unit_spans(document, walk_finder.markdown_parser())
+        units = [(unit[0], unit[3] + 1) for unit in spans]
+        check(f"a bold `{item}.1` count in the section of `{withdrawn.splitlines()[0]}` starts no unit, so the live "
+              f"item {item} and its sub-step are each one unit",
+              units == [([item], live_line), ([f"{item}.1"], live_line + 4)], repr(units))
+
+
 def test_a_bold_running_count_naming_another_item_after_a_withdrawn_heading_starts_its_unit():
     walk_finder = load_program().load_walk_finder()
     document = ("# A walk\n\n**Item 4 of 9:** The live item 4.\n\n#### Withdrawn version 1 of item 4\n\n"
