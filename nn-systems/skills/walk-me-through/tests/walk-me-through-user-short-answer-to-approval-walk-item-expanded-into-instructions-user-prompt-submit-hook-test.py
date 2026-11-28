@@ -2590,9 +2590,13 @@ def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_
 
 OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
 APPROVED_SENTENCE = (
-    "When the discussion of an item settles on any option but its recommendation, even its alternative, rewrite the "
-    "item's recommendation as that option, its alternative as the old recommendation and its heading as what A does "
-    "under the new recommendation, show the revised item, and record only an answer given to the revised item.")
+    "When the discussion of an item settles on any option but its recommendation, rewrite the item's recommendation "
+    "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
+    "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
+    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Keep the do-nothing line; "
+    "when the discussion settles on doing nothing, the recommendation is to do nothing and takes the do-nothing "
+    "line's text, as for any item whose recommendation is to do nothing. Show the revised item, and record only "
+    "an answer given to the revised item.")
 
 
 def context_lines(result):
