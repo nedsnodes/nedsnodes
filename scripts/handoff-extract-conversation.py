@@ -461,6 +461,24 @@ def first_pending_position_shown(pending: list, shown_forms: list):
     return None
 
 
+def discard_queue_replay(events, shown_forms):
+    """Ignore a replay of the preceding attachment across an interrupt and its optional dequeue."""
+    has_dequeue = bool(events and isinstance(events[-1], dict) and events[-1]["operation"] == "dequeue")
+    notice_at = len(events) - (2 if has_dequeue else 1)
+    if notice_at < 1:
+        return False
+    notice = events[notice_at]
+    attachment = events[notice_at - 1]
+    if (not isinstance(attachment, QueuedCommandAttachmentShownForms)
+            or type(notice) is not list or not text_is_whole_interrupt_notice(notice[0])
+            or attachment[0] not in shown_forms):
+        return False
+    if has_dequeue:
+        events.pop()
+    events.pop()
+    return True
+
+
 def queue_events_of_transcript(transcript_path: Path) -> list:
     """Return queue operations as dicts with their line index, each record's shown texts as a list, and one None per run of agent records."""
     events = []
@@ -482,9 +500,10 @@ def queue_events_of_transcript(transcript_path: Path) -> list:
                     events.append(None)
             else:
                 shown_forms = [text for text in texts_shown_to_agent(record) if text]
-                if shown_forms:
-                    events.append(QueuedCommandAttachmentShownForms(shown_forms)
-                                  if record.get("type") == "attachment" else shown_forms)
+                if record.get("type") == "attachment" and shown_forms:
+                    events.append(QueuedCommandAttachmentShownForms(shown_forms))
+                elif shown_forms and not discard_queue_replay(events, shown_forms):
+                    events.append(shown_forms)
     return events
 
 
