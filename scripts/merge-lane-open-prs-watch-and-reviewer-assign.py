@@ -1256,12 +1256,14 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
         return failure_reported(task_list_directory, "the merge queue file cannot be read",
                                 f"{arguments.merge_queue_file}: {error}. No merge batch starts "
                                 f"until it can be read; repair it, and the next run starts one.")
-    if not waiting:
+    in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
+                   / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
+    # A batch that died after its last waiting line merged leaves only its in-progress file;
+    # merge-batch-start is what reports DIED MID-MERGE for it.
+    if not waiting and not in_progress:
         return 0
     inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
-    if (state.get("merge_batch_started_for") == inputs
-            and not (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
-                     / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()):
+    if state.get("merge_batch_started_for") == inputs and not in_progress:
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),

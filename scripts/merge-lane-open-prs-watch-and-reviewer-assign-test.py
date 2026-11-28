@@ -2593,6 +2593,14 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           not machine.merge_queue_program_call_lines() and silent(machine, code),
           f"{code} {machine.merge_queue_program_call_lines()} {machine.tasks_read()} {machine.output!r}")
 
+    machine = machine_for("merge-batch-died-after-its-last-line-merged", f"MERGED 7 {'b' * 40}\n")
+    machine.merge_batches.mkdir(exist_ok=True)
+    (machine.merge_batches / "merge-batch-merge-in-progress.txt").write_text("pull request 7\n")
+    machine.run()
+    check("with no line waiting, a merge batch's in-progress file still makes the poll run "
+          "merge-batch-start, so a batch that died after its last line merged reports DIED MID-MERGE",
+          len(machine.merge_queue_program_call_lines()) == 1, machine.merge_queue_program_call_lines())
+
     machine = machine_for("merge-batch-already-running", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_program = watcher_module.MERGE_QUEUE_PROGRAM
     machine.merge_batches.mkdir()
