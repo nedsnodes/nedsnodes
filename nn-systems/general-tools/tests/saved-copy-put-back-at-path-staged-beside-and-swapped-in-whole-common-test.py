@@ -8,6 +8,7 @@ Prints one line per case and exits non-zero if any case fails.
 import errno
 import importlib.util
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -135,15 +136,16 @@ with tempfile.TemporaryDirectory() as scratch:
     if os.geteuid() == 0:
         print("SKIP  a read-only file at the path is refused: root can write any file")
     else:
-        read_only = scratch / "read-only" / "r.md"
+        read_only = scratch / "read only" / "r.md"
         read_only.parent.mkdir()
         read_only.write_bytes(b"kept\n")
         read_only.chmod(0o444)
         error = raised_by(copy, read_only)
-        check("a read-only file at the path raises PermissionError, says how to make it writable and then "
-              "read-only again, and is left as it was",
-              isinstance(error, PermissionError) and "chmod u+w %s" % read_only in str(error)
-              and "chmod u-w %s" % read_only in str(error)
+        quoted = shlex.quote(str(read_only))
+        check("a read-only file at a path holding a space raises PermissionError, says how to make it "
+              "writable and then read-only again with the path quoted for the shell, and is left as it was",
+              isinstance(error, PermissionError) and "chmod u+w %s," % quoted in str(error)
+              and "chmod u-w %s " % quoted in str(error) and quoted != str(read_only)
               and read_only.read_bytes() == b"kept\n", error)
 
     long_name = "n" * 250 + ".md"
@@ -193,6 +195,72 @@ with tempfile.TemporaryDirectory() as scratch:
           and "PermissionError" in str(left_behind) and "Permission denied" in str(left_behind)
           and existing.read_bytes() == b"what was there before\n",
           (left_behind, staged))
+    for name in staged:
+        (existing.parent / name).unlink()
+
+    def unlink_finds_nothing(target, *rest, **keywords):
+        real_unlink(target)
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+
+    shutil.copyfileobj, os.unlink = copy_then_fail, unlink_finds_nothing
+    try:
+        already_gone = raised_by(copy, existing)
+    finally:
+        shutil.copyfileobj, os.unlink = real_copyfileobj, real_unlink
+    check("a failed write whose temporary file is already gone at cleanup raises the write's own OSError",
+          isinstance(already_gone, OSError)
+          and not isinstance(already_gone, put_back.SavedCopyPutBackFailedWithStagedFileLeftBehind)
+          and "No space left on device" in str(already_gone) and names_in(existing.parent) == ["e.md"],
+          (already_gone, names_in(existing.parent)))
+
+    def copy_then_interrupt(source, target, *rest):
+        target.write(source.read(4))
+        raise KeyboardInterrupt
+
+    def interrupted_by(unlink):
+        shutil.copyfileobj, os.unlink = copy_then_interrupt, unlink
+        try:
+            put_back.saved_copy_put_back_at_path(copy, existing)
+        except KeyboardInterrupt as raised:
+            return raised
+        finally:
+            shutil.copyfileobj, os.unlink = real_copyfileobj, real_unlink
+        return None
+
+    interrupted = interrupted_by(real_unlink)
+    check("a write stopped by an exception that is not an OSError raises that exception, with no note and "
+          "no temporary file beside the path",
+          isinstance(interrupted, KeyboardInterrupt) and not getattr(interrupted, "__notes__", None)
+          and names_in(existing.parent) == ["e.md"], (interrupted, names_in(existing.parent)))
+
+    interrupted = interrupted_by(unlink_fails)
+    staged = [name for name in names_in(existing.parent) if name.startswith(put_back.STAGED_FILE_PREFIX)]
+    notes = " ".join(getattr(interrupted, "__notes__", None) or [])
+    check("a write stopped by an exception that is not an OSError, whose temporary file cannot be removed, "
+          "raises that exception with a note naming the temporary file and the removal's error",
+          isinstance(interrupted, KeyboardInterrupt) and len(staged) == 1
+          and str(existing.parent / staged[0]) in notes and "PermissionError" in notes
+          and existing.read_bytes() == b"what was there before\n", (interrupted, notes, staged))
+    for name in staged:
+        (existing.parent / name).unlink()
+
+    real_chmod = os.chmod
+    chmodded = []
+
+    def recording_chmod(target, *rest, **keywords):
+        chmodded.append(str(target))
+        real_chmod(target, *rest, **keywords)
+
+    os.chmod = recording_chmod
+    try:
+        error = raised_by(copy, scratch / "kept" / "created.md")
+    finally:
+        os.chmod = real_chmod
+    check("a new file takes its mode from its creation, so the umask and a directory's default ACL apply, "
+          "and no chmod afterwards overrides them",
+          error is None and chmodded == []
+          and stat.S_IMODE((scratch / "kept" / "created.md").stat().st_mode) == 0o666 & ~umask(),
+          (error, chmodded))
 
 print()
 if failures:
