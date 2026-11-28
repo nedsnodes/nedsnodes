@@ -616,6 +616,33 @@ def earlier_review_grade_cases(scratch):
           result.code == 0 and result.posted is not None and sent is not None and sent[0][0] == "add"
           and [(entry["finding_id"], entry["grade"]) for entry in sent[1]] == [(finding_id, "must-fix-now")],
           result.detail)
+    held_lines = main_lines.replace("`#pull_request_triggers_the_defect` `yes`",
+                                    "`#pull_request_triggers_the_defect` `no`")
+    held_runs = ((HEAD, 0, f"<!-- provenance -->\nSummary.\n\n- [P1] {text}\n"
+                  + "\n".join("  " + line for line in held_lines.splitlines()) + "\n"),)
+    same = {"match": (0, json.dumps({finding_id: {"answer": "SAME", "possible_regression": False, "record": {
+        "record_id": 17, "state": "open", "grade": "fix-in-maintenance", "decision": None}}}), "")}
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=held_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same)
+    check("GHI 5443's case: a round-2 APPROVE on the same head that answers nothing for round 1's must-fix-now "
+          "Codex finding is refused though the findings record holds the finding as SAME and every entry answers "
+          "#pull_request_triggers_the_defect no, since the row's grade is for main",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr
+          and f"- {finding_id}: graded in review 6090833372" in result.stderr, result.detail)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=held_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same)
+    body = (result.posted or {}).get("body", "")
+    check("that finding answered settled posts as APPROVE, listed with its earlier grade and answer and not as "
+          "a findings record row needing no grade",
+          result.code == 0 and (result.posted or {}).get("event") == "APPROVE"
+          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, settled in this round" in body
+          and "findings record row 17" not in body, result.detail)
+    fix_next_round_one = [earlier_review(5, round_one_body.replace("must-fix-now", "fix-next"))]
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=held_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([fix_next_round_one]), findings_record_match=same)
+    check("a SAME finding an earlier review graded fix-next still needs no grade and no answer, and the body "
+          "quotes its findings record row",
+          result.code == 0 and "findings record row 17" in (result.posted or {}).get("body", ""), result.detail)
     posting_program = load_posting_program()
     try:
         posting_program.findings_record_add(

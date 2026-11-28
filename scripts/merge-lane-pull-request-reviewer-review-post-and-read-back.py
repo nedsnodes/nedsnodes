@@ -106,10 +106,12 @@ object is refused too; the agent then asks merge-lane-2. Then:
 - a finding with no grade in the file and no findings record row needing none needs no grade
   when a review the merge-lane account posted earlier on the same commit graded it, as when
   a description edit settles a must-fix-now finding and the next round has no new commit;
-  the program reads the pull request's reviews only when such a finding, or an answer below,
-  is in view. A file may grade such a finding again, and its grade replaces the earlier one.
+  the program reads the pull request's reviews only when a finding the file does not grade,
+  or an answer below, is in view. A file may grade such a finding again, and its grade replaces the earlier one.
   Such a finding that the match answers NEW with no row is added with its earlier grade, and
-  the program refuses one that has no grade at all.
+  the program refuses one that has no grade at all. A finding a findings record row needs no
+  grade for is still treated this way when an earlier review on the commit graded it
+  must-fix-now, since the row's grade is for main.
   For each one the earlier review graded must-fix-now, the file's optional
   "merge_lane_codex_review_earlier_must_fix_now_finding_answers" lists
   {"finding": <id>, "answer": "settled" or "still-open"}: the program refuses a file that
@@ -701,8 +703,8 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
     or raise CodexRunRecordUnusable with the whole refusal when an answer is missing or does not fit the run
     records. plan, review_tier_of_commit()'s answer, is None unless findings is None. recorded holds, by
     finding id, the match program's SAME answer for each finding the findings record already holds, which
-    needs no grade. earlier_grades_read, called only when a finding has neither or the file answers an earlier
-    must-fix-now finding, returns
+    needs no grade unless an earlier review on this commit graded it must-fix-now. earlier_grades_read, called
+    only when a finding has no grade in the file or the file answers an earlier must-fix-now finding, returns
     codex_grades_of_earlier_reviews_on_commit's answer; a finding an earlier review on this commit graded needs no
     grade either, since a later round on the same commit, such as one settled by a description edit, has no new
     Codex run to grade; for one graded must-fix-now, the file answers whether this round settled it, and a
@@ -728,8 +730,13 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} grades {', '.join(unknown)}, which no Codex "
             f"report on commit {head} holds.\nRemove or correct each, then run the same command again.")
-    missing = [finding for finding in findings if finding not in grades and finding not in recorded]
-    earlier = earlier_grades_read() if (missing or settled_or_open) and earlier_grades_read else {}
+    ungraded = [finding for finding in findings if finding not in grades]
+    earlier = earlier_grades_read() if (ungraded or settled_or_open) and earlier_grades_read else {}
+    # A row needing no grade does not excuse an earlier must-fix-now grade on this commit: the row's grade is for
+    # main, and this round must still answer whether it settled the finding.
+    recorded = {finding: answer for finding, answer in recorded.items()
+                if earlier.get(finding, ("",))[0] != BLOCKING_CATEGORY}
+    missing = [finding for finding in ungraded if finding not in recorded]
     graded_before = {finding: earlier[finding] for finding in missing if finding in earlier}
     missing = [finding for finding in missing if finding not in graded_before]
     must_fix_now_before = [finding for finding, (grade, _) in graded_before.items() if grade == BLOCKING_CATEGORY]
