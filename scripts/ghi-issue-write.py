@@ -807,7 +807,7 @@ def _slug_cut_within(joined: str, limit: int) -> str:
 def placeholder_body(key: str, repo: str) -> str:
     return (f"Filing in progress, pairing key {key}. This body becomes the "
             "links to this issue's files once they land on main. If it still "
-            f"reads this way, rerun `{ghi_issue_write_command("create", repo)}` on the "
+            f"reads this way, rerun `{ghi_issue_write_command('create', repo)}` on the "
             "file and it will continue from where it stopped. If that file is "
             f"gone, rerun it on this issue's file under {GHI_MD_DIRECTORY}/.")
 
@@ -2019,7 +2019,7 @@ def ghi_md_path_on_pushed_filing_branch(repo: str, number: int, branch: str,
             f"Tell the user two facts: branch {branch} holds {held} for "
             f"issue {number}; and filing issue {number} stays stopped until "
             "the branch holds exactly one file for it, after which "
-            f"`{ghi_issue_write_command("create", repo, source)}` continues it. "
+            f"`{ghi_issue_write_command('create', repo, source)}` continues it. "
             "Then leave this filing until the user answers.\n"
             "If you are a subagent, pass those two facts to the agent that "
             "dispatched you instead.", 1)
@@ -2203,7 +2203,7 @@ def link_body(repo: str, number: int, repository_root: Path, runner, report,
         report(f"step 5 not done: no file for issue {number} is on main yet, "
                "so its body keeps the placeholder.")
         report("Once the pull request from step 4 merges, pull main and "
-               f"rerun: {ghi_issue_write_command("create", repo, rerun_on)}")
+               f"rerun: {ghi_issue_write_command('create', repo, rerun_on)}")
         return False
     # The title goes in the same call as the body: the body edit removes
     # the pairing key, after which no rerun can come back to set it.
@@ -2221,7 +2221,7 @@ def link_body(repo: str, number: int, repository_root: Path, runner, report,
         report(f"step 5 not done: origin/main moved from {main_commit} to "
                f"{tip} while this run read issue {number}'s files, so its "
                "body keeps the placeholder.")
-        report(f"Rerun: {ghi_issue_write_command("create", repo, rerun_on)}")
+        report(f"Rerun: {ghi_issue_write_command('create', repo, rerun_on)}")
         return False
     command = ["gh", "issue", "edit", str(number), "--repo", repo,
                "--body", links_body(repo, paths)]

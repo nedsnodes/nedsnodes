@@ -97,11 +97,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import tokenize
 import traceback
 from pathlib import Path
 
@@ -6144,6 +6146,49 @@ def run_adjudication_question_file_cases(scratch: Path):
                                   "answer") and "No space left" in line
                   for line in unwritable_lines), unwritable_lines)
 
+def string_literals_nested_in_a_same_quoted_f_string(source):
+    """Lines where a string literal sits inside an f-string's replacement
+    field and opens with the f-string's own quote. Python before 3.12 ends the
+    f-string at that quote, so the module does not compile there, while 3.12
+    and later parse it: compiling on a newer machine does not catch it. Only
+    3.12's tokenizer splits an f-string into tokens; before 3.12 a compile of
+    the whole module answers the same question."""
+    if sys.version_info < (3, 12):
+        try:
+            compile(source, "ghi-issue-write.py", "exec")
+        except SyntaxError as error:
+            return [error.lineno]
+        return []
+    open_quotes, nested = [], []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if open_quotes and token.type in (tokenize.STRING, tokenize.FSTRING_START):
+            if string_literal_quote(token.string).startswith(open_quotes[-1]):
+                nested.append(token.start[0])
+        if token.type == tokenize.FSTRING_START:
+            open_quotes.append(string_literal_quote(token.string))
+        elif token.type == tokenize.FSTRING_END:
+            open_quotes.pop()
+    return nested
+
+
+def string_literal_quote(text):
+    return re.match(r"[A-Za-z]*('''|\"\"\"|'|\")", text).group(1)
+
+
+def run_source_compiles_before_python_3_12_cases(scratch: Path):
+    # The project's minimum is Python 3.11, and the Mac's system python3 is 3.9.
+    source = Path(__file__).resolve().with_name("ghi-issue-write.py").read_text(encoding="utf-8")
+    nested = string_literals_nested_in_a_same_quoted_f_string(source)
+    check("ghi-issue-write.py nests no string in an f-string of the same quote, "
+          "so it compiles on Python 3.11", not nested,
+          f"lines {nested} put a string inside an f-string that opens with the same quote")
+    if sys.version_info >= (3, 12):
+        check("the nested-quote finder names the line of a same-quoted string "
+              "in an f-string, and not one of the other quote",
+              string_literals_nested_in_a_same_quoted_f_string(
+                  "x = f\"a {g('b')} c\"\ny = f\"{g(\"b\")}\"\n") == [2])
+
+
 def main():
     # Every tempfile name the tool picks, mkstemp's question files included,
     # lands in this run's own directory: a check for leftovers sees only this
@@ -6154,6 +6199,7 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-store-") as store:
                 log_store_at(Path(store) / "store")
+                run_group(run_source_compiles_before_python_3_12_cases, Path(run_directory))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-pull-request-description-test-") as name:
                     run_group(run_pull_request_description_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-") as name:
