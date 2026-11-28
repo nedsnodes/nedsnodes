@@ -383,7 +383,7 @@ def main():
                   == "PR 9 head test run: exit 1; SUMMARY: fake summary for pr9-merged",
                   f"exit {both.returncode}\n{stdout}")
         else:
-            print("SKIP  a failing write to <outputs>/stderr: /dev/full does not exist here")
+            print("SKIP  [this machine cannot run it] a failing write to <outputs>/stderr: /dev/full does not exist here")
 
         # The program's stderr is a pipe whose reading end is closed, so each write to it
         # fails; the run prints far more than a pipe holds.
