@@ -143,25 +143,46 @@ def record_text(record):
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(block.get("text", "") for block in content
-                       if isinstance(block, dict) and block.get("type") == "text")
+        texts = [block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"]
+        if not all(isinstance(text, str) for text in texts):
+            raise AttributeError("a transcript record's text block holds a text that is not a string")
+        return "".join(texts)
     return None
 
 
-def typed_by_user(payload):
+PROMPT_AUTHOR_USER, PROMPT_AUTHOR_NOT_USER, PROMPT_AUTHOR_UNCONFIRMED = "user", "not user", "unconfirmed"
+
+
+def prompt_author(payload):
+    """PROMPT_AUTHOR_USER or PROMPT_AUTHOR_NOT_USER when the transcript's record of this prompt says who wrote it,
+    else, as before Claude Code writes that record on an agent-session's first or resumed prompt,
+    PROMPT_AUTHOR_UNCONFIRMED, or PROMPT_AUTHOR_NOT_USER for a prompt that opens as a program's or another
+    agent-seat's message. The record is found by the payload's prompt_id when both carry an id, and by its text
+    only when one does not, so an earlier prompt of the same text cannot decide."""
     prompt = payload.get("prompt") or ""
     speaker_test = load_module("search_user_messages_in_transcripts", SPEAKER_TEST_FILE)
     if speaker_test.user_turn_text_is_compaction_summary_or_launch_prompt(prompt):
-        return False
+        return PROMPT_AUTHOR_NOT_USER
     transcript = payload.get("transcript_path")
     if transcript and Path(transcript).expanduser().is_file():
         reader = load_module("claude_code_session_transcript_records_read_backward_common", TRANSCRIPT_READER_FILE)
         for record in reader.records_newest_first(Path(transcript).expanduser()):
             if "turnOrigin" in record:
-                if record_text(record) == prompt:
-                    return record["turnOrigin"] == USER_TURN_ORIGIN
+                if payload.get("prompt_id") and record.get("promptId"):
+                    this_prompt = record["promptId"] == payload["prompt_id"]
+                else:
+                    this_prompt = record_text(record) == prompt
+                if this_prompt:
+                    return PROMPT_AUTHOR_USER if record["turnOrigin"] == USER_TURN_ORIGIN else PROMPT_AUTHOR_NOT_USER
                 break
-    return not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
+    if prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS):
+        return PROMPT_AUTHOR_NOT_USER
+    return PROMPT_AUTHOR_UNCONFIRMED
+
+
+def typed_by_user(payload):
+    """Whether the user typed the prompt, an unconfirmed author counting as his."""
+    return prompt_author(payload) != PROMPT_AUTHOR_NOT_USER
 
 
 def open_walk_name(cwd):
