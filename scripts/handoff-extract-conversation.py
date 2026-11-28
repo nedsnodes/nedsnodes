@@ -399,6 +399,10 @@ CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION = (
     "Queued before the handoff and never read by your predecessor, whose turns below were written without it; "
     "treat each message of this turn as a reply to the dialog above it."
 )
+CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT = (
+    "Queued before the handoff and never read by your predecessor, whose turns below were written without it; "
+    "treat it as a reply to the dialog that came before every turn in this file, which is in {where_that_dialog_is}."
+)
 QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS = ("<task-notification", "<cross-session-message", "<agent-message")
 PEER_MESSAGE_TAG_OPENINGS = ("<cross-session-message", "<agent-message")
 DELIVERED_PEER_MESSAGE_FIRST_LINE = "Another Claude session sent a message:"
@@ -433,7 +437,7 @@ def shown_text_is_queued_text(shown: str, queued: str) -> bool:
     """Match exactly, so that `A` is not read in any text containing it; a peer message may carry the harness's wrapper."""
     if shown == queued:
         return True
-    return (queued.startswith(PEER_MESSAGE_TAG_OPENINGS)
+    return (text_opens_with_tag(queued, PEER_MESSAGE_TAG_OPENINGS)
             and f"{shown}\n".startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n{queued}\n"))
 
 
@@ -489,9 +493,9 @@ def queued_text_sender_kind(text: str) -> str:
     peer_first_line = f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n"
     if text.startswith(peer_first_line):
         text = text[len(peer_first_line):]
-    if text.startswith(PEER_MESSAGE_TAG_OPENINGS):
+    if text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
         return "peer"
-    if text.startswith(QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS):
+    if text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS):
         return "task-notification"
     return "user"
 
@@ -573,7 +577,17 @@ def unread_queued_user_messages_with_enqueue_lines(transcript_path: Path) -> lis
             if position is not None:
                 del pending[position], enqueue_lines[position]
     return [{"text": text, "enqueue_line": line} for text, line in zip(pending, enqueue_lines)
-            if not text.startswith(QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS)]
+            if not text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS)]
+
+
+def text_opens_with_tag(text: str, tag_openings: tuple) -> bool:
+    """Require the tag name to end, so that a user's `<agent-message-id> ...` is not taken for an `<agent-message`."""
+    for opening in tag_openings:
+        if text.startswith(opening):
+            after_name = text[len(opening):]
+            if after_name[:1] == ">" or after_name[:1].isspace() or after_name.startswith("/>"):
+                return True
+    return False
 
 
 def first_line_of(text: str) -> str:
@@ -784,9 +798,15 @@ def render_extraction(turns, report: ExtractionReport) -> str:
     lines += ["", "---", ""]
 
     unread = list(report.queued_user_messages_never_read_by_agent)
-    for turn in turns:
+    before_tail_introduction = CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT.format(
+        where_that_dialog_is=f"the complete dialog, {report.companion_path}" if report.companion_path
+        else f"the full transcript, {report.transcript_path}")
+    for position, turn in enumerate(turns):
         typed_before_turn = [message for message in unread if message["enqueue_line"] < turn.get("line_index", -1)]
-        lines += rendered_unread_queued_messages(typed_before_turn)
+        lines += rendered_unread_queued_messages(
+            typed_before_turn,
+            before_tail_introduction if position == 0
+            else CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION)
         unread = unread[len(typed_before_turn):]
         lines += render_turn(turn)
     lines += rendered_unread_queued_messages(unread)
@@ -797,10 +817,11 @@ def render_extraction(turns, report: ExtractionReport) -> str:
     return "\n".join(lines)
 
 
-def rendered_unread_queued_messages(messages: list) -> list:
+def rendered_unread_queued_messages(
+        messages: list, introduction: str = CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION) -> list:
     if not messages:
         return []
-    lines = ["## User", "", CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION, ""]
+    lines = ["## User", "", introduction, ""]
     for message in messages:
         lines += [message["text"], ""]
     return lines

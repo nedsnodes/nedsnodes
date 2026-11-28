@@ -120,6 +120,14 @@ def run_walk_minutes_cases(workspace):
     check("no `#item_page` line for the waiting item: the line says so and says to publish it",
           lines_for(root) == (without_link_line(WALK, f"2 of 3, {POINT},", "2 of 3"),), repr(lines_for(root)))
 
+    root = workspace / "file-item-page"
+    file_link = "file:///Volumes/nedhome/agents/fixture/docs/walk/item-2.html"
+    walk_in(root, OPEN_MINUTES + f"#item_page item 2 of 3 {file_link}\n")
+    check("a newest `#item_page` line holding a `file:` link: the line keeps it and asks for no Artifact read",
+          lines_for(root) == (supervisor.WAITING_APPROVAL_WALK_ITEM_WITH_FILE_URL_PAGE_LINK_KEPT_WITHOUT_ARTIFACT_READ_INSTRUCTION_TEMPLATE.format(
+              walk=WALK, count_and_point=f"2 of 3, {POINT},", count="2 of 3", link=file_link),)
+          and "Artifact tool's read action" not in lines_for(root)[0], repr(lines_for(root)))
+
     root = workspace / "publish-failed"
     walk_in(root, OPEN_MINUTES + "#item_page item 2 of 3 publish failed: the Artifact tool timed out\n")
     check("a newest `#item_page` line recording a failed publish: the line without a link",
@@ -278,7 +286,7 @@ def run_walk_minutes_cases(workspace):
     with contextlib.redirect_stdout(io.StringIO()):
         no_total = lines_for(root)
     check("several waiting items, no total, a later-named one with no heading: the `#item_page` line still has `of M`",
-          len(no_total) == 1 and no_total[0].startswith(without_link_line(WALK, "1 of 2", "1 of 2"))
+          len(no_total) == 1 and no_total[0].startswith(without_link_line(WALK, "1 of 3", "1 of 3"))
           and "`Item 2`" in no_total[0], repr(no_total))
 
     root = workspace / "several-items-no-total-first-named-one-without-heading"
@@ -288,7 +296,7 @@ def run_walk_minutes_cases(workspace):
     with contextlib.redirect_stdout(io.StringIO()):
         first_missing = lines_for(root)
     check("several waiting items, no total, the first-named one with no heading: the `#item_page` line still has `of M`",
-          len(first_missing) == 1 and first_missing[0].startswith(without_link_line(WALK, "1 of 2", "1 of 2"))
+          len(first_missing) == 1 and first_missing[0].startswith(without_link_line(WALK, "1 of 3", "1 of 3"))
           and "`Item 1`" in first_missing[0], repr(first_missing))
 
     root = workspace / "several-items-no-total-first-named-one-repeated"
