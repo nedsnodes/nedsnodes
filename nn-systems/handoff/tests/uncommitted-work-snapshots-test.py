@@ -77,6 +77,12 @@ ATTENDANCE_CHECK_MODULE_RELATIVE = Path(
     "nn-systems/general-tools/agent-session-unattended-by-user-check-common.py")
 PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE = Path(
     "scripts/project-rename-path-names-before-and-after-common.py")
+# The cleaner handles a repeated --remove-worktree-and-force-delete-its-branch through this module,
+# which loads the stop-signal module.
+REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE = Path(
+    "nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+STOP_SIGNAL_MODULE_RELATIVE = Path(
+    "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
 
 # The cleaner's --remove run below would otherwise append to the real log-store's log of removals.
 _removals_log_directory = tempfile.mkdtemp(prefix="uncommitted-work-snapshots-test-removals-log-")
@@ -172,7 +178,8 @@ def new_clone():
                      LOG_STORE_WRITER_MODULE_RELATIVE, NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE,
                      MERGE_LANE_COMMON_MODULE_RELATIVE, REPOSITORY_NAME_MODULE_RELATIVE, TEST_RUNNER_RELATIVE,
                      GIT_REDIRECTING_REMOVAL_MODULE_RELATIVE, ATTENDANCE_CHECK_MODULE_RELATIVE,
-                     PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE):
+                     PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE, REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE,
+                     STOP_SIGNAL_MODULE_RELATIVE):
         (main / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPOSITORY_ROOT / relative, main / relative)
     (main / "tracked.txt").write_text("one\n")
