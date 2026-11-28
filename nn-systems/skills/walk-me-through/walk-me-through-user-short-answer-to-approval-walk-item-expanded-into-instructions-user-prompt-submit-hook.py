@@ -217,12 +217,12 @@ EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 # Longer forms first, so `ao` is not read as `a` and `approve as obvious` not as `approve`.
 # D and disapprove were the do-nothing answer before N; they still read as N, for walks whose items offer them.
 WORDS = {"approve as obvious": "AO", "approved": "A", "approve": "A", "do nothing": "N", "disapproved": "N",
-         "disapprove": "N", "creative alternative": "C", "defer": "Z", "later": "Z", "repeat": "R",
+         "disapprove": "N", "bold alternative": "B", "defer": "Z", "later": "Z", "repeat": "R",
          "more responses": "M"}
 NUMBER = r"\d+(?:\.\d+)*"
 JOINER = r"(?:\s*-\s*)?"
 AO = rf"a{JOINER}o"
-LETTER = rf"aa|{AO}|o{JOINER}[23]|[adnczreom]"
+LETTER = rf"aa|{AO}|o{JOINER}[23]|[adnbzreom]"
 SINGLE_LETTER = re.compile(rf"^(?:{LETTER})$", re.I)
 WORD = "|".join(word.replace(" ", r"\s+") for word in WORDS)
 ANSWER = rf"(?P<answer>{WORD}|{LETTER})"
@@ -245,7 +245,7 @@ MOST_PARTS = 5
 HEADING_POINT = re.compile(r"^[#\s*]*items?\s[^:]*:\s*(.*?)[\s*]*$", re.I)
 # Each response the user can give an item, with its label, in the order the walk shows them.
 RESPONSE_LABELS = (("A", "approve"), ("AO", "approve as obvious"), ("Aa", "approve after an advisor check"),
-                   ("N", "do nothing"), ("C", "creative alternative, when the item has one"), ("Z", "defer"),
+                   ("N", "do nothing"), ("B", "bold alternative, when the item has one"), ("Z", "defer"),
                    ("E", "explain"), ("O", "other options"),
                    ("M", "more responses"))
 CLOSING_LINE_RESPONSES = ("A", "N", "M")
@@ -263,7 +263,7 @@ PARTS_NOT_TOLD_APART_PROBLEM = (
     "top-level list item that starts with the item's label in bold, the number followed by `:`, `.` or `,` "
     "inside or right after the bold, as in `**Item 5: the label.**` or `- **Item 5, step 1.**`, or on the "
     "first line of a top-level paragraph that starts `Item 5:`, `Item 5.` or the full count `Item 5 of 9`")
-CHANGE_MAKING_ANSWERS = ("A", "AO", "AA", "N", "C")
+CHANGE_MAKING_ANSWERS = ("A", "AO", "AA", "N", "B")
 # How an answer code is written to the agent: Aa's second letter is lower case.
 CODE_NAMES = {"AA": "Aa"}
 
@@ -309,8 +309,8 @@ DISCUSSION_SETTLED_SKILL_TEXT = (
     "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
     "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
     "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
-    "again with the settled option's text as `--recommendation` and the item's do-nothing and creative-alternative "
-    "texts as before: of the do-nothing and creative-alternative lines, it leaves out the one whose text is now the "
+    "again with the settled option's text as `--recommendation` and the item's do-nothing and bold-alternative "
+    "texts as before: of the do-nothing and bold-alternative lines, it leaves out the one whose text is now the "
     "recommendation's, so that the settled option is written once, and keeps the other; a settled option that is "
     "neither keeps both. Show the revised item, and record only an answer given to the revised item."
 )
@@ -405,13 +405,13 @@ MEANINGS = {
           ("{word} means do nothing: the user turns down your last recommendation or proposal. Do not act on it.",
            "If he has said what he wants instead, do that, with a fast read first of any text it adds, as "
            "for an approval; otherwise ask him.")),
-    "C": (("C means the user approves the creative alternative of {item}: its `#approval_walk_item_creative_"
+    "B": (("B means the user approves the bold alternative of {item}: its `#approval_walk_item_bold_"
            "alternative#` line, not your recommendation. Do what that line says.",
            "If the item has no such line, ask the user what he means, and act on nothing yet.",
            "Whether or not it makes a change, first run "
-           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --creative-alternative`, then "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --bold-alternative`, then "
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
-          ("C means the user approves the creative alternative you offered beside your last recommendation; do "
+          ("B means the user approves the bold alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
     "O": (("O asks for other options: the user is not answering {item} yet, and wants to see it again with two "
            "other options beside your recommendation.",

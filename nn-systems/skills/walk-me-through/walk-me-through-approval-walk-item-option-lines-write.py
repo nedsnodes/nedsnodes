@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Write the option lines that end an approval-walk item: the do-nothing line, the creative-alternative line when
+"""Write the option lines that end an approval-walk item: the do-nothing line, the bold-alternative line when
 the item has one, then the recommendation, each opening with its hashtag, followed by a stamp the walk check program
-reads to refuse option lines an agent typed or changed by hand. A do-nothing or creative-alternative line whose text
+reads to refuse option lines an agent typed or changed by hand. A do-nothing or bold-alternative line whose text
 is the recommendation's is left out, so that the option the item recommends is never written twice.
 
     python3 walk-me-through-approval-walk-item-option-lines-write.py <walk-document> --item-title <title>
-        --do-nothing <text> --recommendation <text> [--creative-alternative <text>]
+        --do-nothing <text> --recommendation <text> [--bold-alternative <text>]
 
 <title> is the item's heading, as in `The filter stays out`; a leading `##` and any `Item N of M: ` the walk check
 program wrote are ignored, and a sub-step's `###` heading is matched the same way. The item's own text runs from its
@@ -15,18 +15,18 @@ and `The alternative:` labels, and any earlier stamp, then appends:
 
     #approval_walk_item_do_nothing# <text>               (left out when it is the recommendation's text)
 
-    #approval_walk_item_creative_alternative# <text>      (only with --creative-alternative, and left out when it
-                                                           is the recommendation's text)
+    #approval_walk_item_bold_alternative# <text>         (only with --bold-alternative, and left out when it
+                                                         is the recommendation's text)
 
     #approval_walk_item_recommendation# <text>
 
     <!-- #approval_walk_item_option_lines_written# sha256=<hash of the lines from the first option line to here> -->
 
 Each text is written as one line, line breaks in it becoming spaces, and two texts are the same when they match
-after that. A creative alternative is given only when it solves the problem in a fundamentally different, simpler
+after that. A bold alternative is given only when it solves the problem in a fundamentally different, simpler
 or more powerful way, not as a variation of the recommendation. An item whose recommendation is to do nothing gives
-the same text to --do-nothing and --recommendation, and an item whose discussion settled on its creative
-alternative gives that text to --recommendation and, while it still offers C, to --creative-alternative; the
+the same text to --do-nothing and --recommendation, and an item whose discussion settled on its bold
+alternative gives that text to --recommendation and, while it still offers B, to --bold-alternative; the
 writer then writes the recommendation alone for that option. Exit 0 prints what was written; exit 2 prints why
 nothing was written.
 """
@@ -56,9 +56,9 @@ ITEM_FOUND_TWICE = (
     "title.")
 TEXT_EMPTY = ("--{option} is empty.\n"
               "Run the writer again with --{option} set to what the user's {answer} would do.")
-CREATIVE_ALTERNATIVE_EMPTY = ("--creative-alternative is empty.\n"
-                              "If the item has no creative alternative, run the writer again without "
-                              "--creative-alternative; otherwise give the text of what the user's C would do.")
+BOLD_ALTERNATIVE_EMPTY = ("--bold-alternative is empty.\n"
+                          "If the item has no bold alternative, run the writer again without "
+                          "--bold-alternative; otherwise give the text of what the user's B would do.")
 ANSWER_OF_OPTION = {"do-nothing": "N", "recommendation": "A"}
 DOCUMENT_UNREADABLE = ("the walk-document {document} could not be read: {error}.\n"
                        "Check that the path names the walk's `docs/walk/<walk name>.md` in your checkout, then run the "
@@ -99,19 +99,19 @@ def item_span(lines, title, document):
     return start, end
 
 
-def option_block(finder, do_nothing, recommendation, creative_alternative):
+def option_block(finder, do_nothing, recommendation, bold_alternative):
     lines = []
     if do_nothing != recommendation:
         lines += [f"{finder.APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG} {do_nothing}", ""]
-    if creative_alternative not in (None, recommendation):
-        lines += [f"{finder.APPROVAL_WALK_ITEM_CREATIVE_ALTERNATIVE_HASHTAG} {creative_alternative}", ""]
+    if bold_alternative not in (None, recommendation):
+        lines += [f"{finder.APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_HASHTAG} {bold_alternative}", ""]
     lines += [f"{finder.APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG} {recommendation}", ""]
     stamp = (f"<!-- {finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP} "
              f"sha256={finder.approval_walk_item_option_lines_stamp_hash(lines)} -->")
     return lines + [stamp]
 
 
-def written_text(text, finder, title, document, do_nothing, recommendation, creative_alternative):
+def written_text(text, finder, title, document, do_nothing, recommendation, bold_alternative):
     lines = text.split("\n")
     start, end = item_span(lines, title, document)
     body = [line for line in lines[start:end]
@@ -119,7 +119,7 @@ def written_text(text, finder, title, document, do_nothing, recommendation, crea
                     or finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP_LINE_PATTERN.match(line.strip()))]
     while body and not body[-1].strip():
         body.pop()
-    block = option_block(finder, do_nothing, recommendation, creative_alternative)
+    block = option_block(finder, do_nothing, recommendation, bold_alternative)
     return "\n".join(lines[:start] + body + [""] + block + [""] + lines[end:]), block
 
 
@@ -128,8 +128,8 @@ def checked_text(name, value):
     if value is None:
         return None
     if not value.strip():
-        if name == "creative-alternative":
-            raise Refused(CREATIVE_ALTERNATIVE_EMPTY)
+        if name == "bold-alternative":
+            raise Refused(BOLD_ALTERNATIVE_EMPTY)
         raise Refused(TEXT_EMPTY.format(option=name, answer=ANSWER_OF_OPTION[name]))
     return re.sub(r"\s*[\r\n]+\s*", " ", value.strip())
 
@@ -140,20 +140,20 @@ def main(argv=None):
     parser.add_argument("--item-title", required=True)
     parser.add_argument("--do-nothing", required=True)
     parser.add_argument("--recommendation", required=True)
-    parser.add_argument("--creative-alternative")
+    parser.add_argument("--bold-alternative")
     arguments = parser.parse_args(argv)
     document = Path(arguments.walk_document)
     finder = load_walk_finder()
     try:
         do_nothing = checked_text("do-nothing", arguments.do_nothing)
         recommendation = checked_text("recommendation", arguments.recommendation)
-        creative_alternative = checked_text("creative-alternative", arguments.creative_alternative)
+        bold_alternative = checked_text("bold-alternative", arguments.bold_alternative)
         try:
             text = document.read_text(encoding="utf-8")
         except OSError as error:
             raise Refused(DOCUMENT_UNREADABLE.format(document=document, error=error))
         new_text, block = written_text(text, finder, arguments.item_title, document, do_nothing, recommendation,
-                                       creative_alternative)
+                                       bold_alternative)
         temporary = document.with_name(f".{document.name}.option-lines-write.tmp")
         try:
             temporary.write_text(new_text, encoding="utf-8")

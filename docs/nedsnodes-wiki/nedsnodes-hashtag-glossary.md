@@ -4,7 +4,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 
 `scripts/nedsnodes-hashtag-glossary-lists-every-hashtag-in-use-and-no-other-test.py` fails when a hashtag is used but not listed here, when one is listed here but used nowhere else, or when a one-word hashtag not listed today is added; a pull request that adds a hashtag adds its bullet in the same commit.
 
-- `#approval_walk_item_creative_alternative#` — the walk-document line, written by the option-lines writer, that states an approval-walk item's creative alternative, what the user's C does; the writer leaves it out when the item has none or when its text is the recommendation's.
+- `#approval_walk_item_bold_alternative#` — the walk-document line, written by the option-lines writer, that states an approval-walk item's bold alternative, what the user's B does; the writer leaves it out when the item has none or when its text is the recommendation's.
 - `#approval_walk_item_do_nothing#` — the walk-document line, written by the option-lines writer, that states what the user's N leaves as it is on an approval-walk item; the writer leaves it out when the recommendation is itself to do nothing.
 - `#approval_walk_item_first_entered#` — the walk-document line under an approval-walk item that gives the date the item was first written, which the walk check program uses to order items not yet shown.
 - `#approval_walk_item_in_category_file_an_improvement_feature_or_change#` — the walk-document line that puts an approval-walk item in the category of an improvement, feature or change to file for later.
@@ -47,7 +47,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#nc_test_suite_fail#` — the verdict line a test suite prints last, with exit 1, when a test case failed.
 - `#nc_test_suite_pass#` — the verdict line a test suite prints last, with exit 0, when every test case passed.
 - `#new#` — the walk-document line that holds a text an approval-walk item's recommendation adds, which the walk check program gives a cold-read-fast-read when the user answers A.
-- `#new_if_c#` — the walk-document line that holds a text an approval-walk item's creative alternative adds, which the walk check program gives a cold-read-fast-read when the user answers C.
+- `#new_if_b#` — the walk-document line that holds a text an approval-walk item's bold alternative adds, which the walk check program gives a cold-read-fast-read when the user answers B.
 - `#new_if_d#` — the walk-document line that holds a text an approval-walk item's do-nothing line adds, or, on an item written before the option-lines writer, its alternative, which the walk check program gives a cold-read-fast-read when the user answers N, or D on a walk whose items still offer it.
 - `#next_to_present#` — the walk-minutes line `#next_to_present item N of M` that names the approval-walk item the user has not yet answered; the last such line names it unless a later `#approval_walk_paused#` line pauses the walk, and `#next_to_present none, closed` closes the walk.
 - `#no_defect_fixed#` — the pull request description line saying the pull request fixes no defect.

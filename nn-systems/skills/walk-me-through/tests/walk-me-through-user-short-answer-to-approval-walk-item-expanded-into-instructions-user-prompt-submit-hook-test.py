@@ -422,10 +422,10 @@ def test_d_does_the_alternative_after_the_check_step():
                                "what the recommendation says. If it has no recommendation either, ask the user "
                                "what he wants done, and act on nothing yet.")
               and lines[3].endswith(f"`{CHECK} --do-nothing`, {CLOSE_END}"), f"lines {lines!r}")
-    lines = case.lines("c")
-    check("'c' approves the creative alternative after check --creative-alternative and close",
-          lines is not None and lines[1].startswith("C means the user approves the creative alternative of item 4 of 9")
-          and lines[3].endswith(f"`{CHECK} --creative-alternative`, then the close command it prints, and do what "
+    lines = case.lines("b")
+    check("'b' approves the bold alternative after check --bold-alternative and close",
+          lines is not None and lines[1].startswith("B means the user approves the bold alternative of item 4 of 9")
+          and lines[3].endswith(f"`{CHECK} --bold-alternative`, then the close command it prints, and do what "
                                 "close prints; write nothing in the minutes by hand."), f"lines {lines!r}")
 
 
@@ -463,7 +463,7 @@ def test_o_with_a_condition_or_more_text():
               and any(line.startswith("O asks for other options") for line in lines), f"lines {lines!r}")
 
 
-MORE_RESPONSES = ("AO approve as obvious · Aa approve after an advisor check · C creative alternative, when the item has "
+MORE_RESPONSES = ("AO approve as obvious · Aa approve after an advisor check · B bold alternative, when the item has "
                   "one · Z defer · E explain · O other options")
 
 
@@ -480,7 +480,7 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
     lines = Case().lines("m")
     check("M with no approval-walk shows every response but M, A and N included, since no closing line shows them",
           lines is not None and lines[-1].endswith(": A approve · AO approve as obvious · Aa approve after an advisor "
-                                                   "check · N do nothing · C creative alternative, when the item has "
+                                                   "check · N do nothing · B bold alternative, when the item has "
                                                    "one · Z defer · E explain · O other options"),
           f"lines {lines!r}")
     for prompt in ("m", "more responses"):
@@ -520,7 +520,7 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
     check("every response is on the closing line or in M's list, once",
           sorted((LETTERS_AFTER_LINK + " · " + MORE_RESPONSES).split(" · "))
           == sorted(["A approve", "AO approve as obvious", "Aa approve after an advisor check", "N do nothing",
-                     "C creative alternative, when the item has one", "Z defer", "E explain", "O other options",
+                     "B bold alternative, when the item has one", "Z defer", "E explain", "O other options",
                      "M more responses"]))
 
 
@@ -2606,8 +2606,8 @@ APPROVED_SENTENCE = (
     "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
     "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
     "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
-    "again with the settled option's text as `--recommendation` and the item's do-nothing and creative-alternative "
-    "texts as before: of the do-nothing and creative-alternative lines, it leaves out the one whose text is now the "
+    "again with the settled option's text as `--recommendation` and the item's do-nothing and bold-alternative "
+    "texts as before: of the do-nothing and bold-alternative lines, it leaves out the one whose text is now the "
     "recommendation's, so that the settled option is written once, and keeps the other; a settled option that is "
     "neither keeps both. Show the revised item, and record only an answer given to the revised item.")
 

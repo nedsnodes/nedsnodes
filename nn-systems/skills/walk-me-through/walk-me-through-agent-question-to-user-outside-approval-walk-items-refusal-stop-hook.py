@@ -329,7 +329,7 @@ REFUSAL_INSTRUCTIONS = (
     "End the item with its option lines, which you never type: run `python3 "
     "nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-option-lines-write.py {document} "
     "--item-title '<the heading of the item, without ##>' --do-nothing '<what N leaves as it is>' --recommendation "
-    "'<what you recommend doing, stated as an action>'`, adding `--creative-alternative '<what C does>'` only when an "
+    "'<what you recommend doing, stated as an action>'`, adding `--bold-alternative '<what B does>'` only when an "
     "option solves the problem in a fundamentally different, simpler or more powerful way, as the walk-me-through "
     "skill's section \"Each item\" says.",
     "2. Do not show the new item now: the walk shows it when its turn comes.",

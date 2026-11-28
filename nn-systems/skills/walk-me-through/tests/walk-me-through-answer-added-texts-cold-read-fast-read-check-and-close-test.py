@@ -6162,8 +6162,8 @@ def test_moving_on_is_refused_writing_nothing_while_the_item_holds_a_recommendat
               and all(f"{answer}: {check_command_for(case, *flags)} --user-reply-as-typed REPLY" in checked.stderr
                       for answer, flags in (("A", ()), ("AO", ("--obvious",)), ("Aa", ("--after-advisor",)),
                                             ("N", ("--do-nothing",)),
-                                            ("C, for an item with a creative-alternative line",
-                                             ("--creative-alternative",)), ("Z", ("--deferred",))))
+                                            ("B, for an item with a bold-alternative line",
+                                             ("--bold-alternative",)), ("Z", ("--deferred",))))
               and f"{check_command_for(case, '--option', '2')} --user-reply-as-typed REPLY" in checked.stderr
               and f"{check_command_for(case, '--option', '3')} --user-reply-as-typed REPLY" in checked.stderr
               and f"{check_command_for(case, '--part-answer', '1=A', '--part-answer', '2=N')} --user-reply-as-typed "
@@ -6442,7 +6442,7 @@ def test_every_answer_flag_is_covered_by_the_rerun_command_cases():
     flags = set(re.findall(r"--[\w-]+", group[1])) if group else set()
     check("the rerun command cases cover every answer flag of check's --help",
           usage.returncode == 0 and flags == {*ANSWER_FLAGS_TAKING_A_REPLY, "--not-asked", "--already-decided", NOW_OVER_LATER,
-                                                         "--moved-on", "--bump", "--creative-alternative"},
+                                                         "--moved-on", "--bump", "--bold-alternative"},
           f"--help answer flags {sorted(flags)}, {described(usage)}")
 
 
@@ -9609,7 +9609,7 @@ def written_by_writer(document, title, *arguments):
 
 
 WRITTEN_ITEM_DOCUMENT = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\nThe sentence changes.\n\n"
-                         "#new \"The page lists one poem per job.\"\n\n#new_if_c \"Each poem has its own page.\"\n\n"
+                         "#new \"The page lists one poem per job.\"\n\n#new_if_b \"Each poem has its own page.\"\n\n"
                          "#case_against weak: the page grows by one line.\n")
 
 
@@ -9636,26 +9636,26 @@ def test_check_and_the_read_step_refuse_option_lines_the_writer_did_not_write():
           result.returncode == 1 and "typed or changed by hand" in result.stderr, described(result))
 
 
-def test_c_approves_the_creative_alternative_and_reads_only_its_texts():
+def test_b_approves_the_bold_alternative_and_reads_only_its_texts():
     written = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
-                                "--recommendation", "change the sentence.", "--creative-alternative",
+                                "--recommendation", "change the sentence.", "--bold-alternative",
                                 "give each poem its own page.")
     case = Case(document=written)
-    result = case.run("check", "--creative-alternative", reply="c")
-    check("C fast-reads only the `#new_if_c` texts",
+    result = case.run("check", "--bold-alternative", reply="b")
+    check("B fast-reads only the `#new_if_b` texts",
           result.returncode == 0 and case.calls.read_text() == "Each poem has its own page.\n", described(result))
     result = case.run("close")
-    check("close records C as an approval of the creative alternative",
-          result.returncode == 0 and "the user answered approved creative alternative" in case.minutes.read_text(),
+    check("close records B as an approval of the bold alternative",
+          result.returncode == 0 and "the user answered approved bold alternative" in case.minutes.read_text(),
           described(result) + case.minutes.read_text())
     without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
                                 "--recommendation", "change the sentence.")
     case = Case(document=without)
     before = case.minutes.read_text()
-    result = case.run("check", "--creative-alternative", reply="c")
-    check("C on an item with no creative-alternative line is refused, naming the answers it could be, and writes "
+    result = case.run("check", "--bold-alternative", reply="b")
+    check("B on an item with no bold-alternative line is refused, naming the answers it could be, and writes "
           "nothing", result.returncode == 1
-          and "has no `#approval_walk_item_creative_alternative#` line" in result.stderr
+          and "has no `#approval_walk_item_bold_alternative#` line" in result.stderr
           and "N: " in result.stderr and case.minutes.read_text() == before, described(result))
 
 

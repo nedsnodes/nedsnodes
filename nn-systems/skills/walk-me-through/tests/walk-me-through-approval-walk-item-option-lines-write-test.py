@@ -83,8 +83,8 @@ check("the old Recommendation: and The alternative: lines are gone from the item
 check("the do-nothing line comes before the recommendation",
       own.index("#approval_walk_item_do_nothing# leave the filter as it is.")
       < own.index("#approval_walk_item_recommendation# keep the filter out."), own)
-check("an item with no creative alternative gets no creative-alternative line",
-      not any("#approval_walk_item_creative_alternative#" in line for line in own), own)
+check("an item with no bold alternative gets no bold-alternative line",
+      not any("#approval_walk_item_bold_alternative#" in line for line in own), own)
 check("the item's own text is kept", "The filter drops rows." in own and any("#case_against" in l for l in own), own)
 check("the withdrawn version's recommendation is left alone", "Recommendation: an old recommendation." in text)
 check("the next item is left alone", "Recommendation: something else." in text)
@@ -93,15 +93,15 @@ check("the finder reads the recommendation from the hashtag line",
       finder.approval_walk_item_last_recommendation_text_from_item_lines(own) == "keep the filter out")
 
 result, text = run(text, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
-                   "--recommendation", "keep the filter out.", "--creative-alternative",
+                   "--recommendation", "keep the filter out.", "--bold-alternative",
                    "drop the step that needs the filter.")
 own = item_lines(text, "## Item 3 of 9: The filter stays out")
 check("a second run replaces the lines rather than adding more",
       sum("#approval_walk_item_recommendation#" in line for line in own) == 1
       and sum("#approval_walk_item_option_lines_written#" in line for line in own) == 1, own)
-check("the creative-alternative line sits between the do-nothing line and the recommendation",
+check("the bold-alternative line sits between the do-nothing line and the recommendation",
       own.index("#approval_walk_item_do_nothing# leave the filter as it is.")
-      < own.index("#approval_walk_item_creative_alternative# drop the step that needs the filter.")
+      < own.index("#approval_walk_item_bold_alternative# drop the step that needs the filter.")
       < own.index("#approval_walk_item_recommendation# keep the filter out."), own)
 check("the finder passes the rewritten lines", finder.approval_walk_item_option_lines_problem(own) is None)
 
@@ -127,15 +127,15 @@ check("a recommendation to do nothing is written alone, with no do-nothing line 
 check("the finder passes a recommendation written without a do-nothing line",
       finder.approval_walk_item_option_lines_problem(own) is None)
 result, text = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
-                   "--creative-alternative", "drop the rows upstream.", "--recommendation", "drop the rows upstream.")
+                   "--bold-alternative", "drop the rows upstream.", "--recommendation", "drop the rows upstream.")
 own = item_lines(text, "## Item 3 of 9: The filter stays out")
-check("a recommendation settled on the creative alternative leaves out the creative-alternative line and keeps "
+check("a recommendation settled on the bold alternative leaves out the bold-alternative line and keeps "
       "the do-nothing line",
       result.returncode == 0
       and [l for l in own if l.startswith("#approval_walk_item_")]
       == ["#approval_walk_item_do_nothing# leave the filter as it is.",
           "#approval_walk_item_recommendation# drop the rows upstream."], own)
-check("the finder passes a recommendation written without its creative-alternative line",
+check("the finder passes a recommendation written without its bold-alternative line",
       finder.approval_walk_item_option_lines_problem(own) is None)
 result, untouched = run(DOCUMENT, "--item-title", "No such item", "--do-nothing", "x", "--recommendation", "y")
 check("an unknown title exits 2 and writes nothing",
@@ -154,9 +154,9 @@ result, text = run(DOCUMENT, "--item-title", "Item 3 of 9: The filter stays out"
 check("a title given with its running count still finds the item, and a text's line break becomes a space",
       result.returncode == 0 and "#approval_walk_item_recommendation# two lines" in text, result.stderr)
 result, untouched = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "x", "--recommendation",
-                        "y", "--creative-alternative", " ")
-check("an empty creative alternative exits 2, says to leave the flag out, and writes nothing",
-      result.returncode == 2 and "without --creative-alternative" in result.stderr and untouched == DOCUMENT,
+                        "y", "--bold-alternative", " ")
+check("an empty bold alternative exits 2, says to leave the flag out, and writes nothing",
+      result.returncode == 2 and "without --bold-alternative" in result.stderr and untouched == DOCUMENT,
       result.stderr)
 result, _ = run(None, "--item-title", "The filter stays out", "--do-nothing", "x", "--recommendation", "y")
 check("a missing walk-document exits 2 and says it could not be read",

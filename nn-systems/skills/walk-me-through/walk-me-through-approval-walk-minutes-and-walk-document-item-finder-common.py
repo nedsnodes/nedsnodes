@@ -153,18 +153,18 @@ from pathlib import Path
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 # The three option lines that end a walk item, as walk-me-through-approval-walk-item-option-lines-write.py writes
-# them: the do-nothing line, the creative-alternative line when the item has one, then the recommendation; the
-# writer leaves out a do-nothing or creative-alternative line whose text is the recommendation's.
+# them: the do-nothing line, the bold-alternative line when the item has one, then the recommendation; the
+# writer leaves out a do-nothing or bold-alternative line whose text is the recommendation's.
 APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG = "#approval_walk_item_recommendation#"
 APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG = "#approval_walk_item_do_nothing#"
-APPROVAL_WALK_ITEM_CREATIVE_ALTERNATIVE_HASHTAG = "#approval_walk_item_creative_alternative#"
+APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_HASHTAG = "#approval_walk_item_bold_alternative#"
 # The HTML comment the writer puts after the lines it writes, holding the SHA-256 of those lines joined by newlines,
 # so the walk check program can refuse option lines an agent typed or changed by hand.
 APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP = "#approval_walk_item_option_lines_written#"
 APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP_LINE_PATTERN = re.compile(
     r"^<!-- " + re.escape(APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP) + r" sha256=([0-9a-f]{64}) -->$")
 APPROVAL_WALK_ITEM_OPTION_HASHTAGS = (APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG,
-                                      APPROVAL_WALK_ITEM_CREATIVE_ALTERNATIVE_HASHTAG,
+                                      APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_HASHTAG,
                                       APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG)
 # A walk-document written before the writer existed opens these lines with the plain labels below, an old
 # `The alternative:` line counting as the do-nothing line; both forms are read until item 32's one-time conversion
@@ -176,12 +176,12 @@ APPROVAL_WALK_ITEM_OPTION_LINE_PATTERN = re.compile(
 # One list or quotation mark that can open a Markdown source line, with the spacing after it, as regular-expression
 # text to repeat after `^\s*`.
 MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT = r"(?:(?:[-*+]|\d+[.)]|>)\s+)"
-# Recognises `#new`, `#new_if_d` and `#new_if_c` mark lines, the walk-document lines holding a text an answer adds:
-# after any list or quotation marks and a part's opening `Part N.`, the mark `#new`, `#new_if_d` or `#new_if_c`,
+# Recognises `#new`, `#new_if_d` and `#new_if_b` mark lines, the walk-document lines holding a text an answer adds:
+# after any list or quotation marks and a part's opening `Part N.`, the mark `#new`, `#new_if_d` or `#new_if_b`,
 # spelled exactly, then the text. The walk check program and the short-answer hook both read marks with this one
 # pattern, so that a line one of them takes for a mark the other cannot skip.
 APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
-    rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_[dc])?)\b#?[:\s]*(.*)$")
+    rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_[db])?)\b#?[:\s]*(.*)$")
 
 REPOSITORY_TOP = Path(__file__).resolve().parents[3]
 SUITE_RUNNER_FILE = REPOSITORY_TOP / "scripts" / "run-all-test-suites.py"
