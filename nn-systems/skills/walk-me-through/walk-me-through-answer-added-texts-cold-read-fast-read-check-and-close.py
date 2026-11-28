@@ -997,7 +997,7 @@ STATUS_FAST_READ_NOTE = " The fast read also said: {note}"
 # nn-systems/cold-read/cold-read-fast-read.py's own openings, which its run from the Mac also gives the lines an
 # older ned-box clone relays.
 FAST_READ_RECORD_NOT_SHIPPED_MARKERS = ("cold-read-fast-read: #cold_read_record_not_shipped#",)
-FAST_READ_FAILED_LINE_OPENING = "cold-read-fast-read: #cold_read_fast_read_failed# FAILED ("
+COLD_READ_FAST_READ_FAILED_LINE_PREFIX = "cold-read-fast-read: #cold_read_fast_read_failed# FAILED ("
 FAST_READ_NOTE_MARKERS = FAST_READ_RECORD_NOT_SHIPPED_MARKERS + ("#cold_read_target_changed_during_run",)
 HOLD_ANSWER_FLAG = "--hold-answer-until-new-item-answered"
 CHECK_JUDGEMENT_LINES = (
@@ -2385,7 +2385,7 @@ def run_fast_read(text, name, fast_read_program, after_removal):
         result = subprocess.run([sys.executable, str(fast_read_program), "--target", str(target),
                                  FAST_READ_WITHOUT_QUESTION_4_OPTION], capture_output=True, text=True)
     lines = result.stdout.strip().split("\n")
-    failed = [line for line in lines if line.startswith(FAST_READ_FAILED_LINE_OPENING)]
+    failed = [line for line in lines if line.startswith(COLD_READ_FAST_READ_FAILED_LINE_PREFIX)]
     if failed:
         raise FastReadFailed(failed[0])
     notes = [line.strip() for line in result.stderr.split("\n")

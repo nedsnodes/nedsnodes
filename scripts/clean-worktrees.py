@@ -456,14 +456,14 @@ LOG_STORE_RECORD_SHIPPERS = (
     ("sanity-check-records", REPO_ROOT / "scripts" / "sanity-check-record-ship.py"),
 )
 COLD_READ_RECORD_SHIPPER = LOG_STORE_RECORD_SHIPPERS[0][1]
-# The cold-read shipper's REFUSED_LINE_OPENING; the other shippers' refusals open with REFUSED_LINE_OPENING.
-COLD_READ_RECORD_SHIP_REFUSED_LINE_OPENING = "cold-read-record-ship: #cold_read_record_ship_refused# REFUSED: "
-REFUSED_LINE_OPENING = "REFUSED:"
+# The cold-read shipper's COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX; the other shippers' refusals open with LOG_STORE_RECORD_SHIPPER_REFUSED_LINE_PREFIX.
+COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX = "cold-read-record-ship: #cold_read_record_ship_refused# REFUSED: "
+LOG_STORE_RECORD_SHIPPER_REFUSED_LINE_PREFIX = "REFUSED:"
 
 
 def shipper_line_is_a_refusal(shipper, line):
-    return line.startswith(COLD_READ_RECORD_SHIP_REFUSED_LINE_OPENING if shipper == COLD_READ_RECORD_SHIPPER
-                           else REFUSED_LINE_OPENING)
+    return line.startswith(COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX if shipper == COLD_READ_RECORD_SHIPPER
+                           else LOG_STORE_RECORD_SHIPPER_REFUSED_LINE_PREFIX)
 
 # Each file git keeps in a worktree's git directory while an operation is stopped partway, with the operation.
 IN_PROGRESS_GIT_OPERATION_FILES = (

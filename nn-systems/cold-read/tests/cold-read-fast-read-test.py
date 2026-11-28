@@ -1024,13 +1024,13 @@ with tempfile.TemporaryDirectory() as scratch:
     shipper = module_at("nn-systems/cold-read/cold-read-record-ship.py")
     check("the walk check program and the explain reply program match the failure and unshipped-record openings "
           "this program prints, and the shipper's refusal hashtag",
-          walk_check.FAST_READ_FAILED_LINE_OPENING == module.FAST_READ_FAILED_LINE_OPENING
-          == explain_reply.FAST_READ_FAILED_LINE_OPENING
+          walk_check.COLD_READ_FAST_READ_FAILED_LINE_PREFIX == module.COLD_READ_FAST_READ_FAILED_LINE_PREFIX
+          == explain_reply.COLD_READ_FAST_READ_FAILED_LINE_PREFIX
           and walk_check.FAST_READ_RECORD_NOT_SHIPPED_MARKERS
           == (f"{module.PROGRAM}: {module.COLD_READ_RECORD_NOT_SHIPPED_HASHTAG}",)
-          and explain_reply.RECORD_NOT_SHIPPED_LINE_PREFIX == module.record_line_for_stderr("FAILED: x")[
+          and explain_reply.RECORD_NOT_SHIPPED_LINE_PREFIX == module.record_ship_line_with_not_shipped_hashtag_for_stderr("FAILED: x")[
               :-len(" FAILED: x")]
-          and explain_reply.RECORD_SHIP_REFUSED_HASHTAG == shipper.COLD_READ_RECORD_SHIP_REFUSED_HASHTAG)
+          and explain_reply.COLD_READ_RECORD_SHIP_REFUSED_HASHTAG == shipper.COLD_READ_RECORD_SHIP_REFUSED_HASHTAG)
     for refusal, expected in (
             ("Resets in 95h3m42s.", "Ultra quota used up; Sonnet read this; Gemini resets in 95h3m."),
             ("Resets in 5m.", "Ultra quota used up; Sonnet read this; Gemini resets in 5m."),

@@ -47,8 +47,8 @@ QUESTION_2_MARKER = "Question 2"
 # print; the fast read's run from the Mac gives an older ned-box clone's lines these forms too.
 RECORD_SHIP_LINE_PREFIX = "cold-read-fast-read: record:"
 RECORD_NOT_SHIPPED_LINE_PREFIX = "cold-read-fast-read: #cold_read_record_not_shipped# record:"
-RECORD_SHIP_REFUSED_HASHTAG = "#cold_read_record_ship_refused#"
-FAST_READ_FAILED_LINE_OPENING = "cold-read-fast-read: #cold_read_fast_read_failed# FAILED ("
+COLD_READ_RECORD_SHIP_REFUSED_HASHTAG = "#cold_read_record_ship_refused#"
+COLD_READ_FAST_READ_FAILED_LINE_PREFIX = "cold-read-fast-read: #cold_read_fast_read_failed# FAILED ("
 RECORD_SHIP_FAILED_INSTRUCTION = (
     "Tell the user what the record line above says, remedy included, before "
     "your closing line.")
@@ -199,7 +199,7 @@ def main() -> int:
     only_the_record_not_shipped = exit_code == 1 and any(
         line.startswith(RECORD_NOT_SHIPPED_LINE_PREFIX) for line in record_ship_lines(stderr))
     if ((exit_code != 0 and not only_the_record_not_shipped)
-            or not report_line or report_line.startswith(FAST_READ_FAILED_LINE_OPENING)):
+            or not report_line or report_line.startswith(COLD_READ_FAST_READ_FAILED_LINE_PREFIX)):
         return print_failure(report_line or last_nonempty_line(stderr), stderr)
     report_path = pathlib.Path(report_line)
     try:
@@ -212,7 +212,7 @@ def main() -> int:
     print(f"Report: {report_path}")
     for line in record_ship_lines(stderr):
         print(line)
-        if RECORD_SHIP_REFUSED_HASHTAG in line:
+        if COLD_READ_RECORD_SHIP_REFUSED_HASHTAG in line:
             print(RECORD_SHIP_REFUSED_INSTRUCTION.format(
                 record_directory=report_path.parent))
         elif line.startswith(RECORD_NOT_SHIPPED_LINE_PREFIX):

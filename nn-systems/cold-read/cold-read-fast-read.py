@@ -485,7 +485,7 @@ PROGRAM = "cold-read-fast-read"
 COLD_READ_FAST_READ_FAILED_HASHTAG = "#cold_read_fast_read_failed#"
 COLD_READ_RECORD_NOT_SHIPPED_HASHTAG = "#cold_read_record_not_shipped#"
 # The one stdout line of a read that wrote no report opens with this.
-FAST_READ_FAILED_LINE_OPENING = f"{PROGRAM}: {COLD_READ_FAST_READ_FAILED_HASHTAG} FAILED ("
+COLD_READ_FAST_READ_FAILED_LINE_PREFIX = f"{PROGRAM}: {COLD_READ_FAST_READ_FAILED_HASHTAG} FAILED ("
 RECORD_LINE_OPENING = f"{PROGRAM}: record: "
 # A ned-box clone older than this program prints these, without the hashtags; the run from the Mac relays
 # its lines, so it rewrites them into the forms above and no reader keeps the older ones.
@@ -734,7 +734,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
                   f"the document has no cold-read-fast-read result yet; if a complete "
                   f"report appears at {report_place}, that is its result.",
                   holds_a_command=False), file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}no fast read result: the fast read on ned-box did not finish "
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}no fast read result: the fast read on ned-box did not finish "
               f"within {minutes} minutes)")
         return 1
     except OSError as error:
@@ -748,7 +748,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
               f"this program could not:\n"
               f"ssh {NED_BOX_SSH_TARGET} {shlex.quote(command_for_a_person)}",
               file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}no fast read ran: ssh could not be started to reach ned-box)")
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}no fast read ran: ssh could not be started to reach ned-box)")
         return 1
     if completed.returncode == SSH_EXIT_CONNECTION_FAILED:
         ssh_words = completed.stderr.strip() or "nothing"
@@ -763,7 +763,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
                   f"command fails with 'Permission denied', ned-box refused this Mac's key; "
                   f"if it fails another way, check that ned-box is on and on the LAN.",
                   holds_a_command=True), file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}no fast read ran: ned-box could not be reached)")
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}no fast read ran: ned-box could not be reached)")
         return 1
     sys.stderr.write(older_clone_record_lines_rewritten(
         text_with_ned_box_paths_rewritten_as_mac_mount_paths(completed.stderr)))
@@ -793,7 +793,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
               f"subagent, tell the agent that dispatched you instead; then go on with "
               f"your task without the result. When the second run fails in any other "
               f"way, follow the message it prints.", file=sys.stderr)
-    elif stdout.strip() and not stdout.lstrip().startswith(FAST_READ_FAILED_LINE_OPENING):
+    elif stdout.strip() and not stdout.lstrip().startswith(COLD_READ_FAST_READ_FAILED_LINE_PREFIX):
         print(f"{PROGRAM}: the fast read on ned-box wrote its report, whose path is "
               f"the result line on stdout, and exited {completed.returncode}; its "
               f"`record:` line, above, says why its record did not reach the log-store.",
@@ -803,7 +803,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
                    f"and printed no result line")
         print(f"{PROGRAM}: the fast read on ned-box failed (exit {completed.returncode}); "
               f"its own lines, above, say why.", file=sys.stderr)
-    sys.stdout.write(stdout if stdout.strip() else f"{FAST_READ_FAILED_LINE_OPENING}{failure})\n")
+    sys.stdout.write(stdout if stdout.strip() else f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}{failure})\n")
     return max(completed.returncode, 1)
 
 
@@ -1512,7 +1512,7 @@ def fast_clarify_prompt_template_changed_sentence_ids_removed_text_and_text_inte
                      or NOTHING_IN_THE_EDIT))
 
 
-def record_line_for_stderr(record_line: str) -> str:
+def record_ship_line_with_not_shipped_hashtag_for_stderr(record_line: str) -> str:
     """The line this program prints on stderr for the shipper's line: marked
     #cold_read_record_not_shipped# when the record did not reach the log-store."""
     if record_line.startswith(RECORD_SHIPPED_LINE_PREFIX):
@@ -1523,7 +1523,7 @@ def record_line_for_stderr(record_line: str) -> str:
 def older_clone_record_lines_rewritten(stderr: str) -> str:
     """stderr relayed from ned-box, with each unmarked record line of an older clone given its mark."""
     return "".join(
-        record_line_for_stderr(line[len(RECORD_LINE_OPENING):].rstrip("\n"))
+        record_ship_line_with_not_shipped_hashtag_for_stderr(line[len(RECORD_LINE_OPENING):].rstrip("\n"))
         + line[len(line.rstrip("\n")):]
         if line.startswith(RECORD_LINE_OPENING) else line
         for line in stderr.splitlines(keepends=True))
@@ -1532,7 +1532,7 @@ def older_clone_record_lines_rewritten(stderr: str) -> str:
 def older_clone_failed_line_rewritten(stdout: str) -> str:
     """stdout relayed from ned-box, with an older clone's failure line put in this program's form."""
     return "".join(
-        FAST_READ_FAILED_LINE_OPENING + line[len(OLDER_FAILED_LINE_OPENING):]
+        COLD_READ_FAST_READ_FAILED_LINE_PREFIX + line[len(OLDER_FAILED_LINE_OPENING):]
         if line.startswith(OLDER_FAILED_LINE_OPENING) else line
         for line in stdout.splitlines(keepends=True))
 
@@ -1853,7 +1853,7 @@ def fast_read_report_finish_and_print_path(
     shipped = True
     if on_records_route:
         record_line = ship_record(report.parent)
-        print(record_line_for_stderr(record_line), file=sys.stderr)
+        print(record_ship_line_with_not_shipped_hashtag_for_stderr(record_line), file=sys.stderr)
         shipped = record_line.startswith(RECORD_SHIPPED_LINE_PREFIX)
         print(finding_outcomes_to_record_lines(report.parent), file=sys.stderr)
     print(report)
@@ -1920,7 +1920,7 @@ def finding_outcomes_record(record_dir: pathlib.Path, values: list) -> int:
             report.read_bytes(), outcomes,
             datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")))
     record_line = ship_record(record_dir)
-    print(record_line_for_stderr(record_line), file=sys.stderr)
+    print(record_ship_line_with_not_shipped_hashtag_for_stderr(record_line), file=sys.stderr)
     print(outcomes_file)
     if record_line.startswith(RECORD_SHIPPED_LINE_PREFIX):
         return 0
@@ -1968,7 +1968,7 @@ def main() -> int:
     target = pathlib.Path(args.target).resolve()
     if not target.is_file():
         print(f"{PROGRAM}: target not found: {target}", file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}target not found: {target})")
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}target not found: {target})")
         return EXIT_BAD_INVOCATION
 
     try:
@@ -1990,7 +1990,7 @@ def main() -> int:
                  if error.origin_main_unresolved else "Give this whole message ")
               + "to the user, or, if you are a subagent, "
               "to the agent that dispatched you.", file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}no fast read ran: a git command failed while finding what the "
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}no fast read ran: a git command failed while finding what the "
               f"edit changed: {error})")
         return 1
     except NedBoxWorktreeUnreadableThroughMacMount as error:
@@ -2003,7 +2003,7 @@ def main() -> int:
         print(f"{PROGRAM}: no fast read ran and no report was written: could "
               f"not tell which checkout holds the target, so could not tell "
               f"where its report goes: {error}", file=sys.stderr)
-        print(f"{FAST_READ_FAILED_LINE_OPENING}no fast read ran and no report was written: could not "
+        print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}no fast read ran and no report was written: could not "
               f"tell which checkout holds {target})")
         return 1
     if full_run_class_name is not None:
@@ -2117,7 +2117,7 @@ def main() -> int:
               "file lists them. They are:", file=sys.stderr)
         for line_number, reference in bare_references:
             print(f"{PROGRAM}:   line {line_number}: {reference}", file=sys.stderr)
-    print(f"{FAST_READ_FAILED_LINE_OPENING}the fast-clarify cell failed on Gemini, {gemini_cause}, and on "
+    print(f"{COLD_READ_FAST_READ_FAILED_LINE_PREFIX}the fast-clarify cell failed on Gemini, {gemini_cause}, and on "
           f"the Sonnet backup {SONNET_BACKUP_MODEL}, {sonnet_cause}; no report at {report})")
     return 1
 

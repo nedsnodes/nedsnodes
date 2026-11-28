@@ -1722,8 +1722,8 @@ with tempfile.TemporaryDirectory() as scratch:
     shipper_module = importlib.util.module_from_spec(shipper_spec)
     shipper_spec.loader.exec_module(shipper_module)
     check("the cold-read shipper's refusal opening that clean-worktrees.py matches is the one the shipper prints",
-          load_clean_worktrees_module().COLD_READ_RECORD_SHIP_REFUSED_LINE_OPENING
-          == shipper_module.REFUSED_LINE_OPENING)
+          load_clean_worktrees_module().COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX
+          == shipper_module.COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX)
 
     # A shipper that dies before printing its line: a record file it cannot read raises, uncaught.
     silent_wt = worktree_holding_records("silent-wt")
