@@ -498,9 +498,9 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
           lines is not None and lines[2].endswith(": " + MORE_RESPONSES)
           and lines[3:5] == [
               "item 5 of 9's closing line: [Item 5 of 9, two small corrections]"
-              "(https://claude.ai/artifact/PageOfItem5) · A approve · D disapprove · M more responses",
+              "(https://claude.ai/artifact/PageOfItem5) · A approve · N do nothing · M more responses",
               "item 6 of 9's closing line: [Item 6 of 9, two small corrections]"
-              "(https://claude.ai/artifact/PageOfItem6) · A approve · D disapprove · M more responses"],
+              "(https://claude.ai/artifact/PageOfItem6) · A approve · N do nothing · M more responses"],
           f"lines {lines!r}")
     several.minutes("#item_page item 5 of 9 https://claude.ai/artifact/PageOfItem5\n\n"
                     "#next_to_present items 5 and 6 of 9")
@@ -511,7 +511,7 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
           and "`#item_page item 6 of 9 <page link>`" in lines[5]
           and "`#item_page item 6 of 9 publish failed: <what the Artifact tool said>`" in lines[6]
           and lines[7].startswith("Then give this closing line for item 6 of 9 in your reply")
-          and lines[7].endswith("[Item 6 of 9, two small corrections](<page link>) · A approve · D disapprove · "
+          and lines[7].endswith("[Item 6 of 9, two small corrections](<page link>) · A approve · N do nothing · "
                                 "M more responses"), f"lines {lines!r}")
     check("every response is on the closing line or in M's list, once",
           sorted((LETTERS_AFTER_LINK + " · " + MORE_RESPONSES).split(" · "))
