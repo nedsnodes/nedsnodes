@@ -1982,8 +1982,16 @@ def main() -> int:
                   f"{frontmatter_category}, and the fast read reads only for "
                   f"{', '.join(TEXT_INTENDED_READER_CATEGORIES)}: the glossary gives "
                   f"self-readable text no check, and machine-readable text a test instead.\n"
-                  f"If the text is in fact written for one of those three readers, run the same "
-                  f"command again with {TEXT_INTENDED_READER_CATEGORY_OPTION} naming that reader.",
+                  f"If the field is wrong, change it to the category the file is written for, then "
+                  f"run the same command again.\n"
+                  f"If the field is right but the user, an agent or both also read the text, as "
+                  f"they read a GHI-MD heading a program parses, leave the field as it is and run "
+                  f"the same command again with {TEXT_INTENDED_READER_CATEGORY_OPTION} "
+                  f"human-readable, agent-readable or human-and-agent-readable, whichever names "
+                  f"those readers.\n"
+                  f"If the field is right and only its writer or a program reads the text, it "
+                  f"needs no fast read: run none, and treat this read as done; a machine-readable "
+                  f"text's check is its test.",
                   file=sys.stderr)
             print(f"FAILED (no fast read ran: {target} is {frontmatter_category}, a category "
                   f"the fast read does not read for)")
