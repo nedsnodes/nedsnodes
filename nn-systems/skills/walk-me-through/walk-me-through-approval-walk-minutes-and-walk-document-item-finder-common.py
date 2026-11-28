@@ -689,9 +689,11 @@ def heading_ends_unit(level, labelled, unit_level, unit_numbers):
 def item_unit_starts(tokens, lines):
     """Return [(token index, item numbers, M, problem, revised, first line)] for each running count that
     starts a unit, as item_unit_spans' docstring says, before it leaves out the units a later revised heading
-    replaces; a Withdrawn heading starts none, and neither does a heading below it in its section, one deeper than it
-    before the next heading as high or higher, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
-    withdrawn version's own and no live item's sub-step. item_opening_lines reads the same starts, so a Withdrawn
+    replaces; a Withdrawn heading starts none, and neither does anything in its section, before the next heading as
+    high or higher: a heading deeper than it, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
+    withdrawn version's own and no live item's sub-step, or a bold running-count paragraph, such as
+    `**Item 4.1 of 9:**` under `### Withdrawn: Item 4.1 of 9`, unless the paragraph's count is marked revised,
+    as `**Items 6 and 7 of 9 revised: ...**` is, which starts a live unit and ends the section. item_opening_lines reads the same starts, so a Withdrawn
     version's labels stop being dropped exactly where a unit starts."""
     starts = []
     group = None
@@ -722,6 +724,12 @@ def item_unit_starts(tokens, lines):
         content = tokens[index + 1].content.split("\n")[0] if index + 1 < len(tokens) else ""
         content = approval_walk_item_heading_with_deferred_note_removed(content)
         match = HEADING_COUNT.match(content)
+        if token.type == "paragraph_open" and withdrawn_level is not None:
+            # Inside a Withdrawn section only a revised count is live, and it ends that section; any other bold
+            # count is the withdrawn version's own opening.
+            if not (match and REVISED.match(content[match.end():])):
+                continue
+            withdrawn_level = None
         # A heading that ends the shared heading's unit in item_unit_spans ends the group too, so a count below it
         # starts a unit of its own.
         if token.type == "heading_open" and group and heading_ends_unit(

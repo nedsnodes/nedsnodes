@@ -2243,6 +2243,18 @@ def test_a_sub_step_under_a_withdrawn_item_heading_is_no_live_item_s_sub_step():
           f"{withdrawn!r} {live!r}")
 
 
+def test_a_bold_running_count_under_a_withdrawn_heading_starts_no_live_unit():
+    walk_finder = load_program().load_walk_finder()
+    document = ("# A walk\n\n## Item 4 of 9: The parent item\n\nParent text.\n\n### Withdrawn: Item 4.1 of 9\n\n"
+                "**Item 4.1 of 9:** The withdrawn sub-step's text, opened with its bold running count.\n\n"
+                "### Item 4.1 of 9: The replacement sub-step\n\nThe live sub-step's text.\n\nRecommendation: A.\n\n"
+                "## Item 5 of 9: The next item\n\nItem 5 text.\n")
+    units = [(unit[0], unit[3] + 1) for unit in walk_finder.item_unit_spans(document, walk_finder.markdown_parser())]
+    check("a `**Item 4.1 of 9:**` paragraph under `### Withdrawn: Item 4.1 of 9` starts no unit, so the live "
+          "`### Item 4.1 of 9` on line 11 is item 4.1's only unit",
+          units == [(["4"], 3), (["4.1"], 11), (["5"], 17)], repr(units))
+
+
 def test_close_order_moves_an_unnumbered_item_past_a_sub_step_the_finder_gives_an_earlier_item():
     program = load_program()
     walk_finder = program.load_walk_finder()
