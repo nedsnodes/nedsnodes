@@ -66,8 +66,12 @@ def job_owner():
 def newest_snapshot(snapshot_root):
     if not os.path.isdir(snapshot_root):
         raise SnapshotRootMissing("%s does not exist — is the backup drive mounted?" % snapshot_root)
+    # The search's probe passes over the same entries: a symlink in place of a snapshot or its localhost could
+    # lead to live files.
     names = sorted(name for name in os.listdir(snapshot_root)
-                   if os.path.isfile(os.path.join(snapshot_root, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)))
+                   if not os.path.islink(os.path.join(snapshot_root, name))
+                   and not os.path.islink(os.path.join(snapshot_root, name, "localhost"))
+                   and os.path.isfile(os.path.join(snapshot_root, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)))
     if not names:
         raise ListWriteFailure("%s holds no complete snapshot, one with %s"
                                % (snapshot_root, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER))

@@ -1727,9 +1727,10 @@ list_writer = importlib.util.module_from_spec(_list_writer_spec)
 _list_writer_spec.loader.exec_module(list_writer)
 
 timeshift_hit = FakeRunner([
-    ("ssh", (0, "NEWEST 2026-08-14_11-35-50\n"
-               "HIT /mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/agents/seat-b/a/b.md\n"
-               "HIT /mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/Projects/nedsnodes/a/b.md\n", "")),
+    ("ssh", (0, "NEWEST\x002026-08-14_11-35-50\x00" + "".join(
+        "HIT\x00%s\x00%s\x00" % (path, path) for path in (
+            "/mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/agents/seat-b/a/b.md",
+            "/mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/Projects/nedsnodes/a/b.md")), "")),
 ])
 report = finder.search_timeshift("a/b.md", "nedlern@ned-box", "/mnt/backup/timeshift/snapshots",
                                  finder.TIMESHIFT_FILE_NAME_LIST_DIRECTORY, timeshift_hit)
@@ -1946,6 +1947,94 @@ with tempfile.TemporaryDirectory() as tmp:
     check("timeshift, real shell: a listed file that is an absolute symlink in the snapshot is not recovered from "
           "its live target", status == NOT_FOUND, "%s %r %s" % (status, text, lines))
 
+# A path the snapshot resolves to is read whole: a shorter path, cut at a trailing space or at a character Python
+# splits lines on, can be a symlink out to the live file. Bytes are read the way a found copy is.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    box = Path(tmp, "box")
+    box.mkdir()
+    snapshots = Path(tmp, "snaps")
+    lists = Path(tmp, "lists")
+    lists.mkdir()
+    older, newest = Path(snapshots, "2026-08-13_10-00-00"), Path(snapshots, "2026-08-14_11-35-50")
+    for each in (older, newest):
+        Path(each, "localhost").mkdir(parents=True)
+        Path(each, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+    live_secret = tmp + "/live/secret"
+    Path(live_secret).parent.mkdir(parents=True)
+    Path(live_secret).write_text("LIVE")
+
+    def held_in(snapshot, path, text=None, link=None):
+        target = Path(str(Path(snapshot, "localhost")) + path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if link is not None:
+            os.symlink(link, target)
+        else:
+            target.write_text(text)
+
+    def recovered(wanted, exact_path=None):
+        report = finder.search_timeshift(wanted, "nedlern@ned-box", str(snapshots), str(lists),
+                                         LocalShellRunner([], box), exact_path=exact_path)
+        if report.status != FOUND:
+            return report.status, None
+        content, why = finder._version_bytes(report.versions[0], finder.fetch_bytes)
+        return FOUND, content if content is not None else why
+
+    held_in(newest, "/a/target ", "SNAP-ASKED")
+    held_in(newest, "/a/target", link=live_secret)
+    held_in(newest, "/a/plain.md", link="target ")
+    check("timeshift, real shell: a full path whose snapshot symlink points to a name ending in a space recovers that "
+          "name, not the shorter name, a symlink out to the live file",
+          recovered("/a/plain.md") == (FOUND, b"SNAP-ASKED"), repr(recovered("/a/plain.md")))
+    held_in(newest, "/b/foo", link=live_secret)
+    for name, character in (("a newline", "\n"), ("a carriage return", "\r"), ("U+2028", " "),
+                            ("\\x1c", "\x1c"), ("U+0085", "\x85")):
+        held_in(newest, "/b/foo%sbar" % character, "SNAP-ASKED")
+        check("timeshift, real shell: a full path holding %s is recovered whole, not cut to a symlink out to the live "
+              "file" % name, recovered("/b/foo%sbar" % character) == (FOUND, b"SNAP-ASKED"),
+              repr(recovered("/b/foo%sbar" % character)))
+    seat = tmp + "/seat-a"
+    held_in(newest, seat + "/t/real ", "SNAP-ASKED")
+    held_in(newest, seat + "/t/real", link=live_secret)
+    held_in(newest, seat + "/t/w.md", link="real ")
+    list_writer.write_list(str(snapshots), newest.name, str(lists), (seat,))
+    check("timeshift, real shell: a listed name whose snapshot symlink points to a name ending in a space recovers "
+          "that name, not a symlink out to the live file", recovered("w.md") == (FOUND, b"SNAP-ASKED"),
+          repr(recovered("w.md")))
+
+    repo, other = tmp + "/repo", tmp + "/zz-other"
+    held_in(newest, tmp + "/a-target.md", "SNAP-REPO")
+    held_in(newest, repo + "/docs/y.md", link=tmp + "/a-target.md")
+    held_in(newest, other + "/docs/y.md", "SNAP-OTHER")
+    list_writer.write_list(str(snapshots), newest.name, str(lists), (repo, other))
+    check("timeshift, real shell: a repo file that is a symlink in the snapshot still ranks as the exact path, over "
+          "another checkout's file whose path sorts after its target's",
+          recovered("docs/y.md", exact_path=repo + "/docs/y.md") == (FOUND, b"SNAP-REPO"),
+          repr(recovered("docs/y.md", exact_path=repo + "/docs/y.md")))
+
+    held_in(older, "/c/s.md", "SNAP-OLDER")
+    shutil.rmtree(Path(newest, "localhost"))
+    Path(tmp, "elsewhere", "localhost", "c").mkdir(parents=True)
+    Path(tmp, "elsewhere", "localhost", "c", "s.md").write_text("LIVE")
+    os.symlink(Path(tmp, "elsewhere", "localhost"), Path(newest, "localhost"))
+    check("timeshift, real shell: a snapshot whose localhost is a symlink is not searched, so its live target is not "
+          "recovered", recovered("/c/s.md") == (FOUND, b"SNAP-OLDER"), repr(recovered("/c/s.md")))
+    os.symlink(Path(tmp, "elsewhere"), Path(snapshots, "2099-01-01_00-00-00"))
+    Path(tmp, "elsewhere", finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+    check("timeshift, real shell: a snapshot entry that is a symlink is not searched, so its live target is not "
+          "recovered", recovered("/c/s.md") == (FOUND, b"SNAP-OLDER"), repr(recovered("/c/s.md")))
+    list_writer.write_list(str(snapshots), older.name, str(lists), ("/c",))
+    report = finder.search_timeshift("s.md", "nedlern@ned-box", str(snapshots), str(lists), LocalShellRunner([], box))
+    check("timeshift, real shell: a bare-name search passes over symlinked snapshots for the newest real one, as the "
+          "list writer does", report.status == FOUND and older.name in report.versions[0].source,
+          "%s %s" % (report.status, report.lines))
+
+fetched_argv = []
+finder._version_bytes(finder.FoundVersion("x", "box-file", "/snaps/s/localhost/a/b \n", host="nedlern@ned-box"),
+                      lambda argv: fetched_argv.append(argv) or (0, b"", ""))
+check("a Timeshift copy read over ssh cats the whole resolved path, trailing space and newline included",
+      fetched_argv and fetched_argv[0][-1] == "cat -- " + shlex.quote("/snaps/s/localhost/a/b \n"), repr(fetched_argv))
+
 timeshift_timeout = FakeRunner([("ssh", (124, "", "timed out after 120s: ssh ..."))])
 report = finder.search_timeshift("a/b.md", "nedlern@ned-box", "/mnt/backup/timeshift/snapshots",
                                  finder.TIMESHIFT_FILE_NAME_LIST_DIRECTORY, timeshift_timeout)
@@ -1958,7 +2047,7 @@ report = finder.search_timeshift("/home/nedlern/a/b.md", "nedlern@ned-box", "/mn
                                  finder.TIMESHIFT_FILE_NAME_LIST_DIRECTORY, timeshift_empty)
 check("timeshift reports NOT FOUND only after a real search", report.status == NOT_FOUND)
 
-timeshift_no_root = FakeRunner([("ssh", (0, "NOROOT\n", ""))])
+timeshift_no_root = FakeRunner([("ssh", (0, "NOROOT\x00", ""))])
 report = finder.search_timeshift("a/b.md", "nedlern@ned-box", "/mnt/backup/timeshift/snapshots",
                                  finder.TIMESHIFT_FILE_NAME_LIST_DIRECTORY, timeshift_no_root)
 check("an unmounted backup drive on the box is UNAVAILABLE", report.status == UNAVAILABLE)

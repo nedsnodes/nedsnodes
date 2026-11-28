@@ -140,6 +140,17 @@ with tempfile.TemporaryDirectory() as tmp:
     spec = importlib.util.spec_from_file_location("timeshift_list_writer", PROGRAM)
     writer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(writer)
+
+    linked_root = Path(tmp, "linked-root")
+    snapshot(linked_root, "2026-08-13_10-00-00", ["agents/seat-a/held.md"])
+    snapshot(Path(tmp, "live"), "elsewhere", ["agents/seat-a/live.md"])
+    os.symlink(Path(tmp, "live", "elsewhere"), Path(linked_root, "2099-01-01_00-00-00"))
+    Path(linked_root, "2099-01-02_00-00-00").mkdir()
+    Path(linked_root, "2099-01-02_00-00-00", "info.json").write_text("{}\n")
+    os.symlink(Path(tmp, "live", "elsewhere", "localhost"), Path(linked_root, "2099-01-02_00-00-00", "localhost"))
+    check("a snapshot entry, or a snapshot's localhost, that is a symlink is passed over for the newest real snapshot",
+          writer.newest_snapshot(str(linked_root)) == "2026-08-13_10-00-00", writer.newest_snapshot(str(linked_root)))
+
     writer.SCHEDULED_JOBS_TABLE = Path(tmp, "no-such-table.json")
     check("an unreadable scheduled-jobs table makes the failure message name the job and the table instead of an owner",
           writer.job_owner() == "the owner of job %s in %s" % (writer.JOB_NAME, writer.SCHEDULED_JOBS_TABLE),
