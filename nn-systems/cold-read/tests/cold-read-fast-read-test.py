@@ -1789,6 +1789,20 @@ with tempfile.TemporaryDirectory() as scratch:
               and not suggestions.exists(),
               f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
 
+    for frontmatter_value in ("agent-readible", "machine-readable"):
+        repository = build_scratch_repository(scratch)
+        (repository / "docs" / "drafts" / "a-design.md").write_text(
+            f"---\ntext-intended-reader-category: {frontmatter_value}\n---\n# A design\n", encoding="utf-8")
+        records_report = (repository / "cold-read-records" / f"a-design-{record_stamp}"
+                          / "cold-read-fast-read.md")
+        result = run_fast_read(repository, stubs, {"*": {"report": "STUB FAST READ\n"}},
+                               records_report, "docs/drafts/a-design.md", counter)
+        check(f"a frontmatter value of {frontmatter_value} on the records route stops the read "
+              "before it creates a cold-read-record",
+              result.returncode == 64 and launches_counted(counter) == 0
+              and not (repository / "cold-read-records").exists(),
+              f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
     # --- The embedded instructions are current ----------------------------
     # This case reads the real checkout, not a scratch one, because both
     # files it compares live there. REPO_ROOT comes from this test file's own
