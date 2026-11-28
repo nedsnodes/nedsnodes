@@ -68,6 +68,7 @@ for number, send in enumerate(answer.get("sends", [])):
     emit({{"type": "user", "message": {{"content": [
         {{"type": "tool_result", "tool_use_id": f"t{{number}}", "content": "sent",
          "is_error": send.get("is_error", False)}}]}}}})
+time.sleep(answer.get("sleep_after_sends", 0))
 sys.stderr.write(answer.get("stderr", ""))
 sys.stderr.flush()
 if answer.get("garbage"):
@@ -4311,6 +4312,36 @@ machine.run(0)
 check("rule 3: a message whose send failed logs no reminder", not machine.events("reminder_sent"),
       machine.events())
 
+for case, answer, timeout in (
+        ("exits nonzero", {"sends": [send_to("alpha")], "exit": 1}, ()),
+        ("gives no JSON answer", {"sends": [send_to("alpha")],
+                                  "result": {"subtype": "success", "is_error": False}}, ()),
+        ("runs past its time", {"sends": [send_to("alpha")], "sleep_after_sends": 5,
+                                "answer": {"sent": True, "reason": "r"}},
+         ("--headless-timeout-seconds", "1"))):
+    machine = Machine()
+    machine.seat("alpha", DONE_TURN)
+    machine.handoff_put_off()
+    machine.script(answer)
+    machine.run(0, *timeout)
+    check(f"a sender that {case} after its SendMessage succeeded: the failure is logged and the "
+          "send is recorded for the delivery check",
+          len(machine.events("headless_failed")) == 1
+          and [event["step"] for event in machine.events("message_sent")] == ["nudge"],
+          (machine.events("headless_failed"), machine.events("message_sent")))
+
+machine = Machine()
+machine.seat("alpha", [user("go"), assistant(tool=("Bash", {"command": "ls"})), turn_end()])
+machine.handoff_put_off()
+machine.script(sent_ok())
+machine.run(0)
+machine.script(sent_ok())
+machine.run(16)
+check("rule 3: an escalation, which lists no open task, logs no empty reminder",
+      [event["step"] for event in machine.events("message_sent")] == ["nudge", "escalate"]
+      and all(event["subjects"] for event in machine.events("reminder_sent")),
+      (machine.events("message_sent"), machine.events("reminder_sent")))
+
 # --- marking a reminder irrelevant, and the texts naming automatic tracking ----------------------
 RUNNING_WORK_TRACKED_AUTOMATICALLY = (
     "A background command or subagent you started tells you itself when it ends. If you are "
@@ -4404,6 +4435,22 @@ import importlib.util
 _spec = importlib.util.spec_from_file_location("idle_sweep_program", PROGRAM)
 idle_sweep_program = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(idle_sweep_program)
+
+
+
+
+def listed(*texts, task_ids=("1", "2")):
+    return idle_sweep_program.open_tasks_listed_in(
+        {"text": texts[-1], idle_sweep_program.EARLIER_TEXTS_SENT: list(texts[:-1])}, list(task_ids))
+
+
+DROPPED_ENTRY_TEXT = "You have open tasks." + idle_sweep_program.open_tasks_raised_listing(
+    [{"id": "2", "subject": 'Rerun; #1 "old output"'}])
+check("rule 5: a listed subject quoting another task's entry does not list that task",
+      listed(DROPPED_ENTRY_TEXT) == ["2"], (DROPPED_ENTRY_TEXT, listed(DROPPED_ENTRY_TEXT)))
+check("rule 5: a listing whose heading the sender wrapped across lines still lists its first task",
+      listed('You have open tasks. Open tasks\nnothing holds: #1 "task 1"; #2 "task 2".')
+      == ["1", "2"], listed('You have open tasks. Open tasks\nnothing holds: #1 "task 1".'))
 
 
 def reminded(events, typed=None, held=None):

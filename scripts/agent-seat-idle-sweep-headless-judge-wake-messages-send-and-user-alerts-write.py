@@ -938,15 +938,20 @@ def entry_seat(to, refs):
     return next((seat for seat, ref in refs.items() if match and ref.startswith(match["ref"])), None)
 
 
+def seats_sent_to(outcome, refs):
+    """The agent-seats in refs that a SendMessage of the sender reached."""
+    return [seat for seat in refs
+            if any(send["succeeded"] and entry_seat(send["to"], refs) == seat
+                   for send in outcome.sends)]
+
+
 def send_problems(outcome, refs):
     """What is wrong with where a sender sent: each send must go to one of the agent-seats in
     refs, and a send to each must succeed."""
     problems = [f"sent to {send['to']!r}, which is not {', '.join(refs)}"
                 for send in outcome.sends if entry_seat(send["to"], refs) is None]
-    for seat in refs:
-        if not any(send["succeeded"] and entry_seat(send["to"], refs) == seat
-                   for send in outcome.sends):
-            problems.append(f"no SendMessage to {seat} succeeded")
+    reached = seats_sent_to(outcome, refs)
+    problems += [f"no SendMessage to {seat} succeeded" for seat in refs if seat not in reached]
     return problems
 
 
@@ -1168,7 +1173,10 @@ class Sweep:
         if outcome.error:
             self.headless_failed(seat, f"send its {step} message", outcome.error,
                                  outcome.error_kind, outcome)
-            return False
+            # A sender can fail after its SendMessage succeeded, such as at its time limit; the
+            # message reached the agent-seat, so the send is recorded for the delivery check.
+            if not seats_sent_to(outcome, refs):
+                return False
         self.sent_texts_differ(outcome, refs, text, step)
         problems = send_problems(outcome, refs)
         if problems:
@@ -1235,7 +1243,8 @@ class Sweep:
         if outcome.error:
             self.headless_failed(", ".join(refs), "send the account-change notice", outcome.error,
                                  outcome.error_kind, outcome)
-            return
+            if not seats_sent_to(outcome, refs):
+                return
         self.sent_texts_differ(outcome, refs, text, ACCOUNT_NOTICE)
         wrong = [problem for problem in send_problems(outcome, refs)
                  if not problem.startswith("no SendMessage")]
@@ -1703,7 +1712,7 @@ class Sweep:
                                                  open_tasks_listed_in(sent, task_ids)] if sent else [])
 
     def reminder_sent(self, seat, verdict, sent, subjects):
-        if sent:
+        if sent and subjects:
             self.record({"event": REMINDER_SENT, "agent_seat": seat,
                          "session_id": verdict[fields.SESSION_ID], "subjects": subjects,
                          "message_id": sent["message_id"],
@@ -1939,20 +1948,28 @@ def open_task_subject(task_id):
     return f"open task: {task_id}"
 
 
+OPEN_TASKS_LISTING_HEADING = "Open tasks nothing holds:"
+
+
 def open_tasks_raised_listing(tasks):
     """The sentence code adds to a rule 5 message naming every open task the judge raised, or ""."""
     if not tasks:
         return ""
-    return " Open tasks nothing holds: " + "; ".join(
-        f'#{task["id"]} "{task.get("subject") or ""}"' for task in tasks) + "."
+    # A subject's own double quotes become single ones, so a quote in the listing always bounds an
+    # entry and open_tasks_listed_in can tell where one ends.
+    return f" {OPEN_TASKS_LISTING_HEADING} " + "; ".join(
+        f'#{task["id"]} "{(task.get("subject") or "").replace(chr(34), chr(39))}"'
+        for task in tasks) + "."
 
 
 def open_tasks_listed_in(sent, task_ids):
     """The ids among task_ids that an entry of open_tasks_raised_listing names in any text of the
     message_sent event sent; an id inside another entry's quoted subject is no entry."""
-    texts = [sent["text"], *sent.get(EARLIER_TEXTS_SENT, [])]
+    # Whitespace is collapsed as the send comparison collapses it: a sender may reflow the lines.
+    texts = [" ".join(text.split()) for text in [sent["text"], *sent.get(EARLIER_TEXTS_SENT, [])]]
     return [task_id for task_id in task_ids if any(re.search(
-        rf'(?:Open tasks nothing holds:|;)\s+#{re.escape(task_id)}\s+"', text) for text in texts)]
+        rf'(?:{re.escape(OPEN_TASKS_LISTING_HEADING)}|";) #{re.escape(task_id)} "', text)
+        for text in texts)]
 
 
 def idle_judge_answer_problem(answer, open_task_ids):
