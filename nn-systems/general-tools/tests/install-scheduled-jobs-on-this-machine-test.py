@@ -157,6 +157,11 @@ NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE = (
     "30 5 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
     "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py >> "
     "/home/nedlern/.claude/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.log 2>&1")
+# The weekly count of the reminder-cooldown's events, on ned-box alone.
+NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE = (
+    "0 6 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
+    "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py >> "
+    "/home/nedlern/.claude/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.log 2>&1")
 # The one count of cold-read-fast-read finding outcomes, 14 days after its first run, on ned-box alone.
 NED_BOX_FINDING_OUTCOMES_COUNT_LINE = (
     "15 8 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
@@ -347,7 +352,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
       "user-rulings store's each-minute add, the hourly file-name list of the newest "
-      "Timeshift snapshot, and no other",
+      "Timeshift snapshot, the weekly count of the reminder-cooldown's events, and no other",
       sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
                             "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
@@ -364,6 +369,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "nn-shared-database-newest-backup-copy-to-mac",
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
+                            "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write",
                             "scheduled-full-test-run-of-main",
                             "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
                             "timeshift-newest-snapshot-file-name-list-write",
@@ -440,6 +446,18 @@ check("the count of cold-read-fast-read finding outcomes runs on ned-box alone, 
       and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
       in (REPOSITORY_ROOT / finding_outcomes_count["program"]).read_text(encoding="utf-8"),
       installer.cron_line(ned_box, finding_outcomes_count, finding_outcomes_count["on"]["ned-box"]))
+reminder_cooldown_weekly_count = real_jobs["reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write"]
+reminder_cooldown_weekly_count_documentation = (
+    REPOSITORY_ROOT / reminder_cooldown_weekly_count["program"]).read_text(encoding="utf-8")
+check("the weekly count of the reminder-cooldown's events runs on ned-box alone, Mondays at 06:00, and its "
+      "program documents the table's line and names this installer",
+      list(reminder_cooldown_weekly_count["on"]) == ["ned-box"]
+      and installer.cron_line(ned_box, reminder_cooldown_weekly_count, reminder_cooldown_weekly_count["on"]["ned-box"])
+      == NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE
+      and f"    {NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE}\n" in reminder_cooldown_weekly_count_documentation
+      and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
+      in reminder_cooldown_weekly_count_documentation,
+      installer.cron_line(ned_box, reminder_cooldown_weekly_count, reminder_cooldown_weekly_count["on"]["ned-box"]))
 terminal_captures_delete = real_jobs["agent-seat-terminal-captures-older-than-seven-days-delete"]
 terminal_captures_delete_documentation = (
     REPOSITORY_ROOT / terminal_captures_delete["program"]).read_text(encoding="utf-8")
@@ -550,7 +568,9 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "agent-seat-terminal-captures-older-than-seven-days-delete — cron line:",
           NED_BOX_TERMINAL_CAPTURES_DELETE_LINE,
           "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job — cron line:",
-          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE],
+          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE,
+          "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write — cron line:",
+          NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE],
       (exit_code, printed.getvalue(), errors.getvalue()))
 printed, errors = io.StringIO(), io.StringIO()
 with redirect_stdout(printed), redirect_stderr(errors):

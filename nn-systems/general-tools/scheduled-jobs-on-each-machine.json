@@ -255,6 +255,16 @@
       "on": {
         "ned-box": {"scheduler": "cron", "schedule": "* * * * *"}
       }
+    },
+    {
+      "name": "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write",
+      "owner": "MD-skills-2",
+      "program": "nn-systems/general-tools/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py",
+      "arguments": [],
+      "output": ".claude/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.log",
+      "on": {
+        "ned-box": {"scheduler": "cron", "schedule": "0 6 * * 1"}
+      }
     }
   ]
 }
