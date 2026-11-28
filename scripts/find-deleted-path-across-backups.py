@@ -2482,7 +2482,9 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
                  on_surface_done=None, on_ned_box=None, timeshift_wanted=None):
     """timeshift_wanted is the path Timeshift is searched for, when it is not wanted: a full path given inside
-    --repo, which wanted holds repo-relative, so that Timeshift tests it in every snapshot as its messages say."""
+    --repo, which wanted holds repo-relative, joined back to the top level with its symlinks resolved, so that
+    Timeshift tests it in every snapshot as its messages say and never through a snapshot's symlink to the live
+    file."""
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2685,14 +2687,14 @@ def main(argv=None, runner=run_command):
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
-        wanted, _ = _repo_relative_form(named, args.repo, runner)
+        wanted, toplevel = _repo_relative_form(named, args.repo, runner)
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
         repo_rerun = rerun_command(["--repo", REPO_PLACEHOLDER]
                                    + arguments_without_repo(sys.argv[1:] if argv is None else argv))
         print(build_tool_message_to_agent_printed_when_git_cannot_find_the_repository_top_level_from_surfaces_skip_left_in_exit_codes_and_repo_rerun_command(args.repo, named, failure, set(args.skip), repo_rerun)
               + "\n" + git_failure_next_steps(rerun, failure), file=sys.stderr, flush=True)
-        wanted = named
+        wanted, toplevel = named, None
     shown = wanted if wanted == args.path else "%s (given as %s)" % (wanted, args.path)
 
     print(render_header(shown) + "\n", flush=True)
@@ -2708,7 +2710,7 @@ def main(argv=None, runner=run_command):
         prompt_for_root=args.prompt_for_root,
         log_store_root=args.log_store_root,
         on_surface_done=print_surface_as_it_finishes,
-        timeshift_wanted=named if named.startswith("/") else None,
+        timeshift_wanted=os.path.join(toplevel, wanted) if toplevel and not wanted.startswith("/") else None,
     )
     print(render_summary(reports), flush=True)
     return exit_status(reports)

@@ -2983,12 +2983,21 @@ try:
         run_main([checkout + "/scripts/x.py", "--repo", checkout, "--transcripts-dir", "/nonexistent",
                   "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                  FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
+        Path(checkout, "real").mkdir()
+        os.symlink(checkout + "/real", checkout + "/link")
+        run_main([checkout + "/link/x.md", "--repo", checkout, "--transcripts-dir", "/nonexistent",
+                  "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
+                 FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
 finally:
     finder.search_timeshift = real_search_timeshift
 check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot as the NOLIST and "
       "NOT FOUND lines say, while the git surfaces get it repo-relative",
-      len(searched_by_timeshift) == 1 and searched_by_timeshift[0].endswith("/scripts/x.py")
-      and searched_by_timeshift[0].startswith("/"), str(searched_by_timeshift))
+      len(searched_by_timeshift) == 2 and searched_by_timeshift[0] == checkout + "/scripts/x.py",
+      str(searched_by_timeshift))
+check("a full path inside --repo that crosses an absolute symlink reaches Timeshift with the symlink resolved, so "
+      "the probe reads the snapshot's own file and not the live one the snapshot's symlink points to",
+      len(searched_by_timeshift) == 2 and searched_by_timeshift[1] == checkout + "/real/x.md",
+      str(searched_by_timeshift))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
                        "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                       FakeRunner([NOT_A_REPO]))
