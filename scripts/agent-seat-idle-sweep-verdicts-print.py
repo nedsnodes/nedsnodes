@@ -785,19 +785,19 @@ def sets_prerequisites_or_blocked_by(task_tool_input):
                 or task_tool_input.get("addBlockedBy"))
 
 
-def code_reading_of_sentence(sentence, kind, from_promise_phrase, turn_started_at, task_tool_calls,
-                             open_waiting_tasks):
+def code_reading_of_sentence(sentence, kind, sentence_kind_is_from_a_promise_phrase, turn_started_at,
+                             task_tool_calls, open_waiting_tasks):
     """What code settles about one matched sentence: not_raised, unbacked, or judge.
 
     A task created or updated in the sentence's turn or after it may back the sentence, and so may
     any open task that waits on something, however old. Code settles a sentence unbacked only when
-    a promise phrase gave it its kind, from_promise_phrase, and it holds no "if you": one that the
-    announced-action phrases matched beside a word such as "tomorrow" may only decline an action, as
-    "I'll open no more pull requests today or tomorrow." does, and one with an "if you" may leave the
-    next move to the user; both are the judge's to decide."""
+    a promise phrase gave it its kind, sentence_kind_is_from_a_promise_phrase, and it holds no
+    "if you": one that the announced-action phrases matched beside a word such as "tomorrow" may
+    only decline an action, as "I'll open no more pull requests today or tomorrow." does, and one
+    with an "if you" may leave the next move to the user; both are the judge's to decide."""
     if kind == CONDITIONAL_ON_USER:
         return fields.NOT_RAISED
-    if (kind not in (PROMISE_AFTER_EVENT, HOLD) or not from_promise_phrase
+    if (kind not in (PROMISE_AFTER_EVENT, HOLD) or not sentence_kind_is_from_a_promise_phrase
             or RX_IF_YOU.search(sentence) or open_waiting_tasks):
         return fields.JUDGE
     if any(call[0] and turn_started_at and call[0] >= turn_started_at
@@ -815,14 +815,16 @@ def matched_sentences(facts, since, open_waiting_tasks):
     found = []
     for record, moment, turn_started_at in messages:
         for sentence in sentences(message_text(record)):
-            kind, from_promise_phrase = sentence_kind_and_whether_a_promise_phrase_gave_it(sentence)
+            kind, sentence_kind_is_from_a_promise_phrase = (
+                sentence_kind_and_whether_a_promise_phrase_gave_it(sentence))
             if kind is None:
                 continue
             found.append({"record_uuid": record.get("uuid"), "time": iso(moment),
                           "sentence": sentence, "kind": kind,
                           "code_reading": code_reading_of_sentence(
-                              sentence, kind, from_promise_phrase, turn_started_at or moment,
-                              facts.task_tool_calls, open_waiting_tasks)})
+                              sentence, kind, sentence_kind_is_from_a_promise_phrase,
+                              turn_started_at or moment, facts.task_tool_calls,
+                              open_waiting_tasks)})
     return found
 
 
