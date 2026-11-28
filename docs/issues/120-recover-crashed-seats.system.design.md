@@ -113,7 +113,7 @@ the last check and the launch:
   handoff, because a reboot or a power cut ends one the same way. The same prompt goes to a successor the
   supervisor started at boot from a handoff with no dialog to hand over, if it
   never replied. This is from the 2026-09-10 Mac reboot,
-  recorded on issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedschorus/nedschorus/issues/116).
+  recorded on issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/116-fleet-survives-machine-restart.system.design.md).
   Not covered: a successor whose launch failed before the harness wrote its
   transcript, where the retired parent is still the newest transcript.
 - **No usable transcript** → ignite: launch fresh, with a first prompt pointing
@@ -412,7 +412,7 @@ intact.
 `--dry-run` prints the command each window would run. **Not verified live:**
 that a real iTerm2 window delivers the quoted `NAME=value` words to
 `/usr/bin/env` intact. The opener's own measurement — a quoted `'seat a'`
-arriving as one argument — stands in until the test seat of issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedschorus/nedschorus/issues/116)'s build step 4
+arriving as one argument — stands in until the test seat of issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/116-fleet-survives-machine-restart.system.design.md)'s build step 4
 runs with the user present.
 
 **The problem.** The tool leaves a recovered seat headless. The launcher is
@@ -465,7 +465,7 @@ including the non-macOS branch.
 
 ## Relations
 
-issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedschorus/nedschorus/issues/116) is the fleet-restart
+issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/116-fleet-survives-machine-restart.system.design.md) is the fleet-restart
 design that consumes this tool at boot; the proposed change above is its build
 step 2. issue [Run named agents on the Ubuntu box, reachable from iTerm2 by name: launch-claude with tmux attach-or-create, and the migration it requires](https://github.com/nedschorus/nedschorus/issues/45) owns seat
 supervision and the launchers.

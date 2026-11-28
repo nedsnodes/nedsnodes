@@ -31,7 +31,7 @@ When a prerequisite is missing, an agent learns of it only when some program fai
 Each of these covers one prerequisite or one start path, and the program this GHI proposes would sit beside or under them:
 
 - GHI [Run named agents on the Ubuntu box, reachable from iTerm2 by name: launch-claude with tmux attach-or-create, and the migration it requires](https://github.com/nedsnodes/nedsnodes/issues/45): the launchers this program would gate.
-- GHI [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/issues/116): the restart path, which also starts agent-sessions.
+- GHI [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/116-fleet-survives-machine-restart.system.design.md): the restart path, which also starts agent-sessions.
 - GHI [Tell the user when ned-box's claude is logged out or ned-box's subscription has run out](https://github.com/nedsnodes/nedsnodes/issues/337): one prerequisite, `claude` being usable.
 - GHI [A crash-recovered ned-box seat runs without its own GitHub token, and the Mac launcher warns of a missing token when it only attaches](https://github.com/nedsnodes/nedsnodes/issues/759): one prerequisite, the agent-seat's GitHub token.
 
