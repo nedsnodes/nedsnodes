@@ -1758,6 +1758,7 @@ with tempfile.TemporaryDirectory() as tmp:
             records = Path(snapshots, snap, "localhost", seat, "md-review-records", "x")
             records.mkdir(parents=True)
             Path(records, "dispositions.md").write_text("eleven deferred findings\n")
+        Path(snapshots, snap, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
     Path(snapshots, "2026-08-13_10-00-00", "localhost", "seat-a", "only-in-the-older-snapshot.md").write_text("x\n")
     Path(snapshots, "2026-08-14_11-35-50", "localhost", "seat-a", "name with 'quote' and [glob].md").write_text("x\n")
     lists = Path(box, "lists")
@@ -1799,12 +1800,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check("timeshift, real shell: a missing snapshot root is UNAVAILABLE",
           report.status == UNAVAILABLE and any("is the backup drive mounted" in l for l in report.lines),
           "%s %s" % (report.status, report.lines))
-    Path(box, "empty-root").mkdir()
+    Path(box, "empty-root", "2026-08-16_09-00-00", "localhost").mkdir(parents=True)
     report = timeshift("dispositions.md", root=str(Path(box, "empty-root")))
-    check("timeshift, real shell: a snapshot root with no snapshot is UNAVAILABLE",
-          report.status == UNAVAILABLE and any("holds no snapshot" in l for l in report.lines),
+    check("timeshift, real shell: a snapshot root with no complete snapshot is UNAVAILABLE",
+          report.status == UNAVAILABLE and any("holds no complete snapshot, one with info.json" in l
+                                               for l in report.lines),
           "%s %s" % (report.status, report.lines))
     Path(snapshots, "2026-08-15_09-00-00", "localhost").mkdir(parents=True)
+    report = timeshift("md-review-records/x/dispositions.md")
+    check("timeshift, real shell: a newest snapshot Timeshift is still writing, with no info.json, is passed over "
+          "for the newest complete one, whose list is read",
+          report.status == FOUND and "2026-08-14" in report.versions[0].source, "%s %s" % (report.status, report.lines))
+    Path(snapshots, "2026-08-15_09-00-00", finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
     report = timeshift("dispositions.md")
     check("timeshift, real shell: a newest snapshot with no list yet is UNAVAILABLE, not NOT FOUND, and names the "
           "writer and the full-path search",
@@ -2289,6 +2296,8 @@ with tempfile.TemporaryDirectory() as tmp:
     kept.mkdir(parents=True)
     Path(kept, "b.md").write_text("content Timeshift kept\n")
     Path(box, "snapshots", "2026-08-13_10-00-00", "localhost", "seat-a").mkdir(parents=True)
+    for snap in ("2026-08-13_10-00-00", "2026-08-14_11-35-50"):
+        Path(box, "snapshots", snap, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
     Path(box, "lists").mkdir()
     list_writer.write_list(str(Path(box, "snapshots")), "2026-08-14_11-35-50", str(Path(box, "lists")), ("/seat-a",))
     projects = Path(box, ".claude", "projects", "p")
@@ -2963,6 +2972,23 @@ def run_main(argv, runner):
 
 
 NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))
+
+searched_by_timeshift = []
+real_search_timeshift = finder.search_timeshift
+finder.search_timeshift = lambda wanted, *arguments, **keywords: (
+    searched_by_timeshift.append(wanted) or finder.SurfaceReport("timeshift", NOT_FOUND, ["searched"]))
+try:
+    with tempfile.TemporaryDirectory() as checkout:
+        checkout = os.path.realpath(checkout)
+        run_main([checkout + "/scripts/x.py", "--repo", checkout, "--transcripts-dir", "/nonexistent",
+                  "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
+                 FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
+finally:
+    finder.search_timeshift = real_search_timeshift
+check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot as the NOLIST and "
+      "NOT FOUND lines say, while the git surfaces get it repo-relative",
+      len(searched_by_timeshift) == 1 and searched_by_timeshift[0].endswith("/scripts/x.py")
+      and searched_by_timeshift[0].startswith("/"), str(searched_by_timeshift))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
                        "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                       FakeRunner([NOT_A_REPO]))

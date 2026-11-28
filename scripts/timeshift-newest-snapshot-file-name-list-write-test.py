@@ -36,11 +36,13 @@ def run(snapshot_root, list_directory, path_prefix=None):
                           capture_output=True, text=True, env=environment)
 
 
-def snapshot(root, name, files):
+def snapshot(root, name, files, complete=True):
     for relative in files:
         path = Path(root, name, "localhost", "home", "nedlern", relative)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x\n")
+    if complete:
+        Path(root, name, "info.json").write_text("{}\n")
 
 
 def listed(path):
@@ -81,6 +83,12 @@ with tempfile.TemporaryDirectory() as tmp:
           result.returncode == 0 and sorted(os.listdir(lists)) == ["2026-08-15_09-00-00.paths.gz"],
           "%s %r %s" % (result.returncode, result.stderr, sorted(os.listdir(lists))))
 
+    snapshot(root, "2026-08-15_10-00-00", ["agents/seat-a/still-being-written.md"], complete=False)
+    result = run(root, lists)
+    check("a newest snapshot Timeshift is still writing, with no info.json, is passed over for the newest complete one",
+          result.returncode == 0 and sorted(os.listdir(lists)) == ["2026-08-15_09-00-00.paths.gz"],
+          "%s %r %s" % (result.returncode, result.stderr, sorted(os.listdir(lists))))
+
     fake_bin = Path(tmp, "fake-bin")
     fake_bin.mkdir()
     fake_find = Path(fake_bin, "find")
@@ -93,6 +101,22 @@ with tempfile.TemporaryDirectory() as tmp:
           in result.stderr and "Send the FAILED line above to the agent-seat pr-review-maintenance-findings-batch-fix-agent" in result.stderr, "%s %r" % (result.returncode, result.stderr))
     check("a failed find keeps the previous list and leaves no partial file",
           sorted(os.listdir(lists)) == ["2026-08-15_09-00-00.paths.gz"], str(sorted(os.listdir(lists))))
+
+    flooding_bin = Path(tmp, "flooding-bin")
+    flooding_bin.mkdir()
+    Path(flooding_bin, "find").write_text("#!/bin/sh\ni=0\nwhile [ $i -lt 20000 ]; do "
+                                          "echo \"find: '/x/$i': Permission denied\" >&2; i=$((i+1)); done\n"
+                                          "echo /listed/path\nexit 1\n")
+    Path(flooding_bin, "find").chmod(0o755)
+    try:
+        result = subprocess.run([sys.executable, str(PROGRAM), "--snapshot-root", str(root), "--list-directory",
+                                 str(lists)], capture_output=True, text=True, timeout=60,
+                                env=dict(os.environ, PATH=str(flooding_bin) + os.pathsep + os.environ["PATH"]))
+        flooded = result.returncode == 1 and "find: '/x/0': Permission denied" in result.stderr
+        detail = "%s %r" % (result.returncode, result.stderr[-300:])
+    except subprocess.TimeoutExpired:
+        flooded, detail = False, "the run hung for 60 s"
+    check("a find whose errors overflow a pipe buffer still finishes and reports its first error", flooded, detail)
 
     Path(lists, "2026-08-15_09-00-00.paths.gz").unlink()
     Path(lists, "2026-08-15_09-00-00.paths.gz").mkdir()
@@ -107,9 +131,10 @@ with tempfile.TemporaryDirectory() as tmp:
           and "Tell the user the backup drive is not mounted on ned-box" in result.stderr,
           "%s %r" % (result.returncode, result.stderr))
 
-    Path(tmp, "empty").mkdir()
+    Path(tmp, "empty", "2026-08-17_09-00-00").mkdir(parents=True)
     result = run(Path(tmp, "empty"), lists)
-    check("a snapshot root with no snapshot exits 1", result.returncode == 1 and "holds no snapshot" in result.stderr,
+    check("a snapshot root with no complete snapshot exits 1",
+          result.returncode == 1 and "holds no complete snapshot, one with info.json" in result.stderr,
           "%s %r" % (result.returncode, result.stderr))
 
     spec = importlib.util.spec_from_file_location("timeshift_list_writer", PROGRAM)

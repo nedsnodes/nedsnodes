@@ -5,7 +5,8 @@ Usage:
   scripts/timeshift-newest-snapshot-file-name-list-write.py [--snapshot-root DIR] [--list-directory DIR]
 
 Run every hour on ned-box by the scheduled-jobs table. It finds the newest
-snapshot under the snapshot root. When the list directory already holds that
+complete snapshot under the snapshot root: the newest one holding Timeshift's
+info.json, which Timeshift writes only once the snapshot is finished. When the list directory already holds that
 snapshot's list, it does nothing. Otherwise it runs `find` over the
 directories scripts/find-deleted-path-across-backups.py searches by bare name,
 inside that snapshot, and writes every path, one per line, gzip-compressed, to
@@ -17,7 +18,7 @@ A `find` over one snapshot takes about 8 minutes on the backup disk, which is
 why the search reads this list instead of walking the snapshot's trees.
 
 Prints nothing when it succeeds. Prints what failed and exits 1 when the
-snapshot root is missing or empty, when `find` fails, or when a list cannot be
+snapshot root is missing or holds no complete snapshot, when `find` fails, or when a list cannot be
 written or an older one deleted; the previous list is then left as it was.
 """
 
@@ -65,9 +66,11 @@ def job_owner():
 def newest_snapshot(snapshot_root):
     if not os.path.isdir(snapshot_root):
         raise SnapshotRootMissing("%s does not exist — is the backup drive mounted?" % snapshot_root)
-    names = sorted(name for name in os.listdir(snapshot_root) if os.path.isdir(os.path.join(snapshot_root, name)))
+    names = sorted(name for name in os.listdir(snapshot_root)
+                   if os.path.isfile(os.path.join(snapshot_root, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)))
     if not names:
-        raise ListWriteFailure("%s holds no snapshot" % snapshot_root)
+        raise ListWriteFailure("%s holds no complete snapshot, one with %s"
+                               % (snapshot_root, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER))
     return names[-1]
 
 
@@ -87,10 +90,14 @@ def write_list(snapshot_root, snapshot, list_directory, search_roots):
     try:
         with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as compressed:
             if bases:
-                process = subprocess.Popen(["find", *bases], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                shutil.copyfileobj(process.stdout, compressed)
-                stderr = process.stderr.read().decode(errors="replace")
-                if process.wait() != 0:
+                # stderr goes to a file: a pipe nobody reads while stdout is copied fills, and find then blocks.
+                with tempfile.TemporaryFile() as errors:
+                    process = subprocess.Popen(["find", *bases], stdout=subprocess.PIPE, stderr=errors)
+                    shutil.copyfileobj(process.stdout, compressed)
+                    process.wait()
+                    errors.seek(0)
+                    stderr = errors.read().decode(errors="replace")
+                if process.returncode != 0:
                     first = stderr.strip().splitlines()[0] if stderr.strip() else "no error text"
                     raise ListWriteFailure("find over snapshot %s failed (exit %s) — %s"
                                            % (snapshot, process.returncode, first))

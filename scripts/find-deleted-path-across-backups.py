@@ -58,8 +58,8 @@ THE SEVEN SURFACES, in the order they are searched:
                     Ordinary world-readable directories: no privilege needed.
                     Searched over ssh from the Mac, in place on the box. A
                     full path is tested in every snapshot; any other path
-                    is looked up only in the newest snapshot's file-name
-                    list, which scripts/timeshift-newest-snapshot-file-name-
+                    is looked up only in the newest complete snapshot's
+                    file-name list, which scripts/timeshift-newest-snapshot-file-name-
                     list-write.py writes each hour.
   7. Time Machine — snapshots on the Mac's EXTERNAL backup disk. Enumerating
                     them needs no privilege; READING INSIDE ONE NEEDS ROOT
@@ -431,6 +431,8 @@ TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH = "scripts/timeshift-newest-snapshot
 TIMESHIFT_FILE_NAME_LIST_WRITE_LOG = "~/.claude/timeshift-newest-snapshot-file-name-list-write.log"
 TIMESHIFT_FILE_NAME_LIST_DIRECTORY = "~/.cache/nedsnodes-timeshift-newest-snapshot-file-name-list"
 TIMESHIFT_FILE_NAME_LIST_SUFFIX = ".paths.gz"
+# Timeshift writes this file into a snapshot's directory only once the snapshot is finished.
+TIMESHIFT_SNAPSHOT_COMPLETE_MARKER = "info.json"
 DEFAULT_TRANSCRIPTS_DIR = "~/.claude/projects"
 DEFAULT_LOG_STORE_ROOT = "/home/nedlern/nedsnodes-logs"
 MAC_TRANSCRIPTS_COPY_UNDER_LOG_STORE = (
@@ -2003,7 +2005,8 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
     if "NOROOT" in records:
         return SurfaceReport("timeshift", UNAVAILABLE, ["%s does not exist on %s — is the backup drive mounted?" % (snapshot_root, where)])
     if "NOSNAPSHOT" in records:
-        return SurfaceReport("timeshift", UNAVAILABLE, ["%s on %s holds no snapshot" % (snapshot_root, where)])
+        return SurfaceReport("timeshift", UNAVAILABLE, ["%s on %s holds no complete snapshot, one with %s"
+                                                        % (snapshot_root, where, TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)])
     newest = next((line[len("NEWEST "):].strip() for line in records if line.startswith("NEWEST ")), "")
     if "NOLIST" in records:
         return SurfaceReport(
@@ -2060,9 +2063,11 @@ def _timeshift_probe_script(wanted, snapshot_root, file_name_list_directory):
         script.append('  if [ -e "$target" ]; then echo "HIT $target"; fi')
         script.append("done")
         return "\n".join(script)
-    # Snapshot names are their dates, which the glob sorts, so the last directory is the newest.
+    # Snapshot names are their dates, which the glob sorts, so the last complete one is the newest; the list
+    # writer picks the same one.
     script.append('newest=""')
-    script.append('for snap in "$ROOT"/*; do if [ -d "$snap" ]; then newest="${snap##*/}"; fi; done')
+    script.append('for snap in "$ROOT"/*; do if [ -f "$snap"/%s ]; then newest="${snap##*/}"; fi; done'
+                  % shlex.quote(TIMESHIFT_SNAPSHOT_COMPLETE_MARKER))
     script.append('if [ -z "$newest" ]; then echo "NOSNAPSHOT"; exit 0; fi')
     script.append('echo "NEWEST $newest"')
     script.append('list=%s/"$newest"%s' % (_box_shell_path(file_name_list_directory),
@@ -2475,7 +2480,9 @@ def _combine(statuses):
 
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, file_name_list_directory, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
-                 on_surface_done=None, on_ned_box=None):
+                 on_surface_done=None, on_ned_box=None, timeshift_wanted=None):
+    """timeshift_wanted is the path Timeshift is searched for, when it is not wanted: a full path given inside
+    --repo, which wanted holds repo-relative, so that Timeshift tests it in every snapshot as its messages say."""
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2507,8 +2514,8 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
         finished(search_transcripts(wanted, transcripts_dir, box_ssh_host, runner, on_ned_box=on_ned_box,
                                     mac_copy_dir=mac_copy_dir))
     if "box" not in skip and "timeshift" not in skip:
-        finished(search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directory, runner,
-                                   on_ned_box=on_ned_box))
+        finished(search_timeshift(timeshift_wanted or wanted, box_ssh_host, snapshot_root, file_name_list_directory,
+                                  runner, on_ned_box=on_ned_box))
     if "timemachine" not in skip:
         finished(search_time_machine(wanted, newest_date_held, runner=runner,
                                      prompt_for_root=prompt_for_root))
@@ -2701,6 +2708,7 @@ def main(argv=None, runner=run_command):
         prompt_for_root=args.prompt_for_root,
         log_store_root=args.log_store_root,
         on_surface_done=print_surface_as_it_finishes,
+        timeshift_wanted=named if named.startswith("/") else None,
     )
     print(render_summary(reports), flush=True)
     return exit_status(reports)
