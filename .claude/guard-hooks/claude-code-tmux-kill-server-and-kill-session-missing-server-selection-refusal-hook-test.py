@@ -59,7 +59,7 @@ def run_main(command, tool_name="Bash"):
 
 def premise_case():
     if shutil.which("tmux") is None:
-        print("SKIP  premise: tmux is not installed here")
+        print("SKIP  [this machine cannot run it] premise: tmux is not installed here")
         return
     # A short directory: tmux socket paths have a length limit.
     scratch = Path(tempfile.mkdtemp(prefix="tkg-", dir="/tmp"))
