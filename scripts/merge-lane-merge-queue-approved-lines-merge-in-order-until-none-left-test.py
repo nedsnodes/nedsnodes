@@ -3,7 +3,11 @@
 
 Each case runs the program on a merge queue file in a temporary directory, with a fake gh
 and a fake merge program that read and change one JSON state file, so no case reads or
-writes GitHub, the live merge queue file or the merge-helpers directory.
+writes GitHub, the live merge queue file or the merge-helpers directory. Given the merge
+program's record file option and an outcome with "background", the fake merge program
+starts its after-merge test run in a process of its own as the real one does, which ends
+once the outcome's conditions hold, and exits 5. The checks between merges are 0.02
+seconds apart.
 """
 import contextlib
 import fcntl
@@ -86,7 +90,7 @@ else:
     sys.stderr.write(f"fake gh has no route for {argv}\n"); sys.exit(1)
 '''
 
-FAKE_MERGE_PROGRAM = r'''import json, os, sys
+FAKE_MERGE_PROGRAM = r'''import fcntl, glob, json, os, sys, time
 state_file = os.environ["FAKE_STATE"]
 state = json.load(open(state_file))
 number, head, since = sys.argv[1:4]
@@ -103,6 +107,60 @@ if outcome.get("merged"):
         state["prs"][other]["baseRefName"] = "main"
 json.dump(state, open(state_file, "w"))
 print(outcome.get("output", "SUMMARY: 1 suite passed"))
+
+
+def runs_ended():
+    return sorted(path.rsplit("-", 1)[-1] for path in glob.glob(state_file + ".run-ended-*"))
+
+
+def wait_until(condition):
+    deadline = time.time() + 30
+    while not condition() and time.time() < deadline:
+        time.sleep(0.02)
+
+
+record_option = "--after-merge-test-run-in-background-record-file"
+with open(state_file + ".merge-call-details", "a") as log:
+    log.write(json.dumps({"number": number, "in_background": record_option in sys.argv,
+                          "runs_ended": runs_ended()}) + "\n")
+background = outcome.get("background")
+if background is not None and record_option in sys.argv:
+    record_file = sys.argv[sys.argv.index(record_option) + 1]
+    output_file = record_file[:-len(".json")] + ".out"
+    output = open(output_file, "w")
+    fcntl.flock(output, fcntl.LOCK_EX)
+    process_id = os.fork()
+    if process_id == 0:
+        def record_whole():
+            try:
+                return json.load(open(record_file))
+            except (OSError, ValueError):
+                return None
+        wait_until(lambda: len(open(state_file + ".merge-calls").read().splitlines())
+                   >= background.get("waits_for_merge_calls", 0)
+                   and set(background.get("waits_for_runs_of", [])) <= set(runs_ended()))
+        wait_until(lambda: record_whole() is not None or background.get("garbled_record"))
+        time.sleep(background.get("then_seconds", 0))
+        in_progress = os.path.join(os.path.dirname(os.path.dirname(record_file)),
+                                   "merge-batch-merge-in-progress.txt")
+        open(f"{state_file}.in-progress-seen-by-run-{number}", "w").write(
+            open(in_progress).read() if os.path.exists(in_progress) else "")
+        if background.get("killed"):
+            os.kill(os.getpid(), 9)
+        output.write(background.get("output", "SUMMARY: 1 suite passed") + "\n")
+        output.flush()
+        if not background.get("garbled_record"):
+            json.dump({**record_whole(), "exit_code": background["exit"]}, open(record_file, "w"))
+        open(f"{state_file}.run-ended-{number}", "w").close()
+        os._exit(0)
+    output.close()
+    if background.get("garbled_record"):
+        open(record_file, "w").write("not a record\n")
+    else:
+        json.dump({"pull_request": int(number), "merge_commit": number.rjust(40, "e"),
+                   "process_id": process_id, "output_file": output_file}, open(record_file, "w"))
+    wait_until(lambda: set(outcome.get("merge_waits_for_runs_of", [])) <= set(runs_ended()))
+    sys.exit(5)
 if outcome["exit"] in (3, 4):
     open(os.path.join(outputs, "merge-queue-stopped.txt"), "w").write(
         f"pull request {number}'s merge program exited {outcome['exit']}\n")
@@ -177,6 +235,8 @@ class Case:
         output = io.StringIO()
         runner = program.MergeQueuePullRequestMergeBatchRunner
         real_check = getattr(runner, "changes_only_docs_prose", None)
+        real_seconds = program.SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS
+        program.SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS = 0.02
         if self.prose_only_heads is not None:
             # As the real check: from a head to itself nothing changes, so it reads prose-only.
             runner.changes_only_docs_prose = (
@@ -186,6 +246,7 @@ class Case:
             with contextlib.redirect_stdout(output):
                 exit_code = program.main(self.argv(*subcommand))
         finally:
+            program.SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS = real_seconds
             os.environ.clear()
             os.environ.update(saved)
             if self.prose_only_heads is not None:
@@ -206,6 +267,19 @@ class Case:
     def merge_calls(self):
         log = Path(str(self.state) + ".merge-calls")
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def merge_call_details(self):
+        log = Path(str(self.state) + ".merge-call-details")
+        return ({entry["number"]: entry for entry in map(json.loads, log.read_text().splitlines())}
+                if log.exists() else {})
+
+    def in_progress_seen_by_run_of(self, number):
+        seen = Path(f"{self.state}.in-progress-seen-by-run-{number}")
+        return seen.read_text() if seen.exists() else None
+
+    def records_left(self):
+        records = self.batches / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+        return sorted(str(path.relative_to(records)) for path in records.rglob("*.json"))
 
     def notices(self):
         directory = self.batches / program.MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME
@@ -953,9 +1027,9 @@ def next_merge_decision_cases(scratch):
     with open(lock_path, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         held = queue.next_merge_may_start()
-    check("the next merge waits while a merge program holds its lock, so main's after-merge "
-          "test run is still running",
-          held[0] == program.NEXT_MERGE_WAITS and "still running" in held[1], held)
+    check("the next merge waits while a merge program holds its lock, so a merge or an "
+          "after-merge test run it waits for is still going",
+          held[0] == program.NEXT_MERGE_WAITS and "is still going" in held[1], held)
     check("the next merge starts once that lock is free again",
           queue.next_merge_may_start()[0] == program.NEXT_MERGE_STARTS)
     (case.outputs / STOP_FILE_NAME).write_text("pull request 9's merge program exited 3\n")
@@ -989,6 +1063,116 @@ def next_merge_decision_cases(scratch):
           "merges",
           waits == [program.SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS]
           and [call[0] for call in case.merge_calls()] == ["10"], (waits, case.merge_calls()))
+
+
+def in_background(exit_code=0, **conditions):
+    return {"exit": 0, "merged": True, "background": {"exit": exit_code, **conditions}}
+
+
+def stopped_notices(case):
+    return [text for name, text in case.notices().items() if name.startswith("stopped-")]
+
+
+def after_merge_test_run_in_background_cases(scratch):
+    case = Case(scratch, "background-runs-overlap", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)},
+                merge_outcomes={"10": in_background(waits_for_merge_calls=2),
+                                "11": in_background()})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    details = case.merge_call_details()
+    notices = case.notices()
+    check("the merge batch merges the next pull request while the previous one's after-merge "
+          "test run goes on in the background, passing the record file option to each",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["10", "11"]
+          and details["11"]["runs_ended"] == []
+          and all(entry["in_background"] for entry in details.values()),
+          f"{details}\n{output}")
+    check("each run that passes gets its MERGED notice once it has ended, and the batch ends "
+          "only once every run has, leaving no in-progress file and no record",
+          sorted(name.split("-")[1] for name in notices if name.startswith("merged-")) == ["10", "11"]
+          and not stopped_notices(case) and "MERGED 10 " in case.queue_text()
+          and "MERGED 11 " in case.queue_text() and case.records_left() == []
+          and not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
+          f"{notices}\n{case.records_left()}\n{output}")
+    check("while a run goes on, the in-progress file names its record",
+          "-pr10.json" in (case.in_progress_seen_by_run_of("10") or ""),
+          case.in_progress_seen_by_run_of("10"))
+
+    case = Case(scratch, "two-merges-after-the-oldest-run-still-going",
+                [approved(number, head(number)) for number in (10, 11, 12, 13)],
+                {str(number): pr(head(number)) for number in (10, 11, 12, 13)},
+                merge_outcomes={"10": in_background(waits_for_merge_calls=3, then_seconds=0.3),
+                                **{str(number): in_background() for number in (11, 12, 13)}})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    details = case.merge_call_details()
+    check("once 2 merges have been made after the merge whose run is the oldest still going, "
+          "the next merge waits for that run, counting a later run that has already passed",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["10", "11", "12", "13"]
+          and "10" not in details["12"]["runs_ended"] and "11" in details["12"]["runs_ended"]
+          and "10" in details["13"]["runs_ended"]
+          and "waiting: 2 merges were made after pull request 10's" in output,
+          f"{details}\n{output}")
+
+    case = Case(scratch, "background-run-fails",
+                [approved(10, A), approved(11, B), approved(12, C)],
+                {"10": pr(A), "11": pr(B), "12": pr(C)},
+                merge_outcomes={"10": in_background(3, waits_for_merge_calls=2,
+                                                    output="SUMMARY: 1 failed\nFAIL x-test.py"),
+                                "11": {**in_background(waits_for_runs_of=["10"], then_seconds=0.2),
+                                       "merge_waits_for_runs_of": ["10"]}})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    stopped = stopped_notices(case)
+    check("a run that fails stops the merge batch with a STOPPED notice naming it, its report "
+          "lines and its merge notice, and writes the stop file, so nothing more merges",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["10", "11"]
+          and len(stopped) == 1 and "pull request 10: the merge program merged it" in stopped[0]
+          and "exited 3: it merged, but a step after the merge" in stopped[0]
+          and "FAIL x-test.py" in stopped[0] and "Send that agent-seat its merge notice" in stopped[0]
+          and case.stop_text() is not None and "MERGED 12" not in case.queue_text(),
+          f"{stopped}\n{output}")
+    check("after the stop, the batch waits for the run still going, keeping the in-progress file, "
+          "and writes its MERGED notice once it passes",
+          any(name.startswith("merged-11-") for name in case.notices())
+          and not any(name.startswith("merged-10-") for name in case.notices())
+          and "-pr11.json" in (case.in_progress_seen_by_run_of("11") or "")
+          and not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+          and case.records_left() == [],
+          f"{case.notices()}\n{case.in_progress_seen_by_run_of('11')}\n{output}")
+
+    case = Case(scratch, "background-run-killed", [approved(10, A)], {"10": pr(A)},
+                merge_outcomes={"10": in_background(killed=True)})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    stopped = stopped_notices(case)
+    check("a run that ends with no exit code recorded, as when killed, counts as failed",
+          exit_code == 0 and len(stopped) == 1
+          and program.RUN_ENDED_WITH_NO_RESULT_MEANING in stopped[0]
+          and case.stop_text() is not None
+          and not any(name.startswith("merged-") for name in case.notices()),
+          f"{stopped}\n{output}")
+
+    case = Case(scratch, "background-record-unreadable", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)},
+                merge_outcomes={"10": in_background(garbled_record=True)})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    stopped = stopped_notices(case)
+    check("a record that cannot be read stops the merge batch, exit 1, and the batch ends "
+          "rather than waiting on it, naming the record for the next batch",
+          exit_code == 1 and [call[0] for call in case.merge_calls()] == ["10"]
+          and len(stopped) == 1 and "could not be read" in stopped[0]
+          and "-pr10.json" in stopped[0] and case.records_left() != []
+          and not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
+          f"{stopped}\n{case.records_left()}\n{output}")
+
+    case = Case(scratch, "merge-only-waits-for-its-run", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)},
+                merge_outcomes={"10": in_background(), "11": in_background()})
+    exit_code, output = case.run("merge-batch-run-in-queue-order", "--merge-only", "11")
+    details = case.merge_call_details()
+    check("the pull request --merge-only names merges with its after-merge test run waited for, "
+          "and the rest in the background",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["11", "10"]
+          and not details["11"]["in_background"] and details["10"]["in_background"],
+          f"{details}\n{output}")
 
 
 def starting_cases(scratch):
@@ -1265,6 +1449,7 @@ def main():
         stopping_cases(scratch)
         one_directory_alone_cases(scratch)
         next_merge_decision_cases(scratch)
+        after_merge_test_run_in_background_cases(scratch)
         starting_cases(scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

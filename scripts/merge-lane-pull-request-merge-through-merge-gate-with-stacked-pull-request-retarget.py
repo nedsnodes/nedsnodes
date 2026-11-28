@@ -5,6 +5,7 @@ Usage:
   scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py <pull request number>
       <nn-head-commit, all 40 characters> <reviewed-since>
       [--merge-lane-worktrees-and-outputs-directory DIR] [--merge-lane-review-worktrees-directory DIR] [--review-tools-worktree-at-main DIR]
+      [--after-merge-test-run-in-background-record-file FILE]
 
 Runs --review-tools-worktree-at-main's scripts/merge-gate.sh, never the pull
 request's own copy, with the three arguments. While the gate
@@ -139,14 +140,30 @@ refuses the checkout and the program stops. A review whose Codex cell runs
 from the same worktree at the same time may fail when the checkout moves
 files under it; such a review is run again.
 
-One run of this program at a time merges and tests main: each run first takes
+One run of this program at a time merges: each run first takes
 merge-program.lock in --merge-lane-worktrees-and-outputs-directory, waiting for
-it, and holds it until it exits, so no merge starts while another run's
-after-merge test run is still running. When the program exits 3 or 4, it writes
+it, and holds it until it exits, so no merge starts while another run is merging
+or waiting for its after-merge test run. When the program exits 3 or 4, it writes
 merge-queue-stopped.txt in that directory, naming the pull request and the exit
 code; the merge queue program starts no merge while that file exists, and this
 program, once it holds the lock, merges nothing and exits 2 while it exists. When
 the lock file cannot be opened, the program merges nothing and exits 2.
+
+Only the merge queue program gives --after-merge-test-run-in-background-record-file;
+without it the program waits for the after-merge test run, as above. With it, once the
+pull request has merged and the steps before the test run are done, the program starts a
+process of its own that runs every step from the after-merge test run on, the go-ahead
+program below included, writing all it prints to FILE with .out in place of FILE's
+suffix, and holding an flock on that output file until it ends. The program writes FILE,
+JSON with the pull request, the merge commit, that process's id and the output file, then
+prints where the run's output goes and exits 5, which frees merge-program.lock while the
+run goes on. When the run ends, its process adds to FILE the exit code this program would
+have exited with, from 0 to 4 as below, but writes no merge-queue-stopped.txt: the merge
+queue program, which reads FILE, handles that exit code. A FILE with no exit code once
+the flock is free means the run ended with no result, as when it was killed. When the
+output file cannot be opened or FILE cannot be written, the program says so, runs the
+after-merge test run itself instead, and exits 3, or the run's own code when that is not
+0.
 
 Last, once the pull request has merged, the program runs
 merge-lane-open-prs-not-changes-requested-count-then-next-agent-seat-go-ahead-to-open-surviving-mutant-test-prs.py,
@@ -176,7 +193,8 @@ or written, its suites could not be run again, a repair task could not be opened
 merge commit could not be recorded as the suite selection main commit;
 stdout names which; 4 the merge command exited nonzero and the pull request's state
 could not be read, so whether it merged is unknown: read its state before doing
-anything else.
+anything else; 5 merged, and the after-merge test run goes on in the background, with
+--after-merge-test-run-in-background-record-file alone.
 """
 
 import argparse
@@ -190,6 +208,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 _common_spec = importlib.util.spec_from_file_location(
@@ -247,6 +266,7 @@ EXIT_REFUSED = 1
 EXIT_COULD_NOT_RUN = 2
 EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE = 3
 EXIT_MERGE_OUTCOME_UNKNOWN = 4
+EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND = 5
 # Outcomes after which main may be failing or untested, so the merge queue must not go on.
 EXITS_THAT_STOP_THE_MERGE_QUEUE = (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE,
                                    EXIT_MERGE_OUTCOME_UNKNOWN)
@@ -271,6 +291,9 @@ def parse_arguments(argv):
     parser.add_argument("reviewed_since",
                         help="the reviewed-since time merge-gate.sh takes, YYYY-MM-DDTHH:MM:SSZ")
     common.add_directory_options(parser, "the after-merge test runs' logs")
+    parser.add_argument("--after-merge-test-run-in-background-record-file", type=Path,
+                        help="run the after-merge test run in the background and record it "
+                             "in this file; only the merge queue program gives it")
     return common.resolve_path_options(parser.parse_args(argv))
 
 
@@ -1645,7 +1668,7 @@ def main(argv=None, wait=time.sleep):
                   f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
                   f"SendMessage tool, naming pull request {arguments.pull_request}.")
             return EXIT_COULD_NOT_RUN
-        exit_code = merged_and_main_tested(arguments, wait)
+        exit_code = merged_and_main_tested(arguments, wait, lock)
         if exit_code in EXITS_THAT_STOP_THE_MERGE_QUEUE:
             merge_queue_stopped(outputs / MERGE_QUEUE_STOP_FILE_NAME, arguments.pull_request,
                                 exit_code)
@@ -1669,7 +1692,110 @@ def merge_queue_stopped(stop_file, pull_request, exit_code):
     print(f"merge queue stopped: {stop_file} says: {reason}")
 
 
-def merged_and_main_tested(arguments, wait):
+def after_merge_test_run_in_background_record_read(record_file):
+    """Return the record of an after-merge test run started in the background, with
+    "still_going" added; raise OSError or ValueError when it cannot be read or is malformed."""
+    def read():
+        record = json.loads(record_file.read_text())
+        if (not isinstance(record, dict) or not isinstance(record.get("pull_request"), int)
+                or not isinstance(record.get("process_id"), int)
+                or not isinstance(record.get("merge_commit"), str)
+                or not isinstance(record.get("output_file"), str)
+                or not isinstance(record.get("exit_code", 0), int)):
+            raise ValueError(f"it holds no record of an after-merge test run: {record!r:.300}")
+        return record
+    record = read()
+    with open(record["output_file"]) as output:
+        try:
+            fcntl.flock(output, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {**record, "still_going": True}
+    # Read again: the flock is free only once the run's process, which writes the exit code
+    # last, has ended.
+    return {**read(), "still_going": False}
+
+
+def json_file_written_whole(path, data):
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data) + "\n")
+    os.replace(temporary, path)
+
+
+def after_merge_test_run_started_in_background(record_file, pull_request, merge_commit, lock,
+                                               steps_from_the_test_run_on):
+    """Run steps_from_the_test_run_on in a process of its own, as the docstring says; return
+    exit 5 once it is started and recorded, or the exit code of running it here instead."""
+    output_file = record_file.with_suffix(".out")
+
+    def run_here_instead(what_failed, error):
+        print(f"STOP: merged, but the after-merge test run could not be started in the "
+              f"background: {what_failed}: {error}\n"
+              f"This program runs it itself instead, below, and exits 3 even when it passes, so "
+              f"that the merge queue stops and the error is seen. If the error names a cause "
+              f"you can fix, fix it; the merge and its test run need nothing more. Otherwise, "
+              f"tell the user this message as printed, from its STOP line, which quotes the "
+              f"error, through this line.", flush=True)
+        exit_code = steps_from_the_test_run_on()
+        return (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE if exit_code == EXIT_MERGED
+                else exit_code)
+
+    try:
+        output = open(output_file, "w")
+        # Taken before the fork, so the run's process holds it from its first moment.
+        fcntl.flock(output, fcntl.LOCK_EX)
+    except OSError as error:
+        return run_here_instead(f"its output file {output_file} could not be opened", error)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    go_ahead_read, go_ahead_write = os.pipe()
+    process_id = os.fork()
+    if process_id == 0:
+        os.close(go_ahead_write)
+        # Without this the run's process would hold merge-program.lock until the run ends.
+        lock.close()
+        go_ahead = os.read(go_ahead_read, 1)
+        os.close(go_ahead_read)
+        if not go_ahead:
+            os._exit(0)
+        os.dup2(output.fileno(), sys.stdout.fileno())
+        os.dup2(output.fileno(), sys.stderr.fileno())
+        exit_code = 1
+        try:
+            exit_code = steps_from_the_test_run_on()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            try:
+                record = json.loads(record_file.read_text())
+                json_file_written_whole(record_file, {**record, "exit_code": exit_code})
+            except (OSError, ValueError) as error:
+                print(f"STOP: this after-merge test run's exit code, {exit_code}, could not be "
+                      f"written to {record_file}: {error}\n"
+                      f"The merge queue reads a record with no exit code as a run that ended "
+                      f"with no result, and stops as for a failed run; handle that stop from "
+                      f"the lines above.")
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(exit_code)
+    os.close(go_ahead_read)
+    output.close()
+    try:
+        json_file_written_whole(record_file, {
+            "pull_request": int(pull_request), "merge_commit": merge_commit,
+            "process_id": process_id, "output_file": str(output_file)})
+    except OSError as error:
+        os.close(go_ahead_write)
+        os.waitpid(process_id, 0)
+        return run_here_instead(f"its record {record_file} could not be written", error)
+    os.write(go_ahead_write, b"1")
+    os.close(go_ahead_write)
+    print(f"the after-merge test run of {merge_commit[:12]} goes on in the background as "
+          f"process {process_id}: its output goes to {output_file}, and its exit code to "
+          f"{record_file}", flush=True)
+    return EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND
+
+
+def merged_and_main_tested(arguments, wait, lock):
     try:
         token = common.read_merge_account_token()
     except common.MergeAccountTokenUnusable as unusable:
@@ -1760,11 +1886,19 @@ def merged_and_main_tested(arguments, wait):
         print(f"pull request {arguments.pull_request} merged although {merge_error}")
         branch_exit = merged_branch_deleted(branch, environment)
     removal_exit = review_worktrees_remove(arguments)
-    test_exit = after_merge_test_run(arguments, read.get("mc") or "", read.get("base") or "",
-                                     removal_exit == branch_exit == EXIT_MERGED)
-    surviving_mutant_test_prs_go_ahead_printed(environment)
-    return next((code for code in (test_exit, removal_exit, branch_exit) if code != EXIT_MERGED),
-                EXIT_MERGED)
+
+    def steps_from_the_test_run_on():
+        test_exit = after_merge_test_run(arguments, read.get("mc") or "", read.get("base") or "",
+                                         removal_exit == branch_exit == EXIT_MERGED)
+        surviving_mutant_test_prs_go_ahead_printed(environment)
+        return next((code for code in (test_exit, removal_exit, branch_exit)
+                     if code != EXIT_MERGED), EXIT_MERGED)
+    record_file = arguments.after_merge_test_run_in_background_record_file
+    if record_file is None:
+        return steps_from_the_test_run_on()
+    return after_merge_test_run_started_in_background(
+        record_file, arguments.pull_request, read.get("mc") or "", lock,
+        steps_from_the_test_run_on)
 
 
 if __name__ == "__main__":

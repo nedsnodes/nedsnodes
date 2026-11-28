@@ -138,9 +138,14 @@ FAKE_RUNNER = r'''#!/usr/bin/env python3
 import json, os, sys
 # The merge program reads this line to tell that the runner compares with every commit given:
 # def suites_selected_since_every_commit(
+import time
 directory = os.environ["MERGE_LANE_MERGE_TEST_DIRECTORY"]
 with open(os.path.join(directory, "runner-calls.log"), "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+hold = os.path.join(directory, "runner-holds-in-" + os.path.basename(os.getcwd()))
+held_since = time.monotonic()
+while os.path.exists(hold) and time.monotonic() - held_since < 120:
+    time.sleep(0.05)
 answer = os.path.join(directory, "runner")
 if "--only-suites-named" in sys.argv and os.path.exists(answer + "-rerun.out"):
     answer += "-rerun"
@@ -195,6 +200,19 @@ while True:
     child.stdin.flush()
 child.stdin.close()
 sys.exit(child.wait())
+'''
+# Runs the program as a process of its own, with the fakes run_case patches into the module,
+# so that a process the program starts in the background has them too.
+MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN = r'''import importlib.util, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("merge_lane_pull_request_merge", sys.argv[1])
+program = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(program)
+directory = Path(os.environ["MERGE_LANE_MERGE_TEST_DIRECTORY"])
+program.common.run_all_test_suites.DEFAULT_RECORDED_INPUTS_DIRECTORY = (
+    directory / "home" / ".cache" / "nedsnodes-test-suite-recorded-inputs")
+program.SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = directory / "bin" / "go-ahead.py"
+sys.exit(program.main(sys.argv[2:], wait=lambda seconds: None))
 '''
 FAKE_GO_AHEAD = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -302,7 +320,8 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
              origin_files=None, before_the_program_runs=None,
              merge_commit_new_to_the_clone=False,
              another_fetch_races_the_after_merge_fetch=False,
-             go_ahead_answer=GO_AHEAD_COUNT_ONLY):
+             go_ahead_answer=GO_AHEAD_COUNT_ONLY, in_a_process_of_its_own=False,
+             extra_arguments=()):
     """Run main() once; return (exit code, output, gh calls, gate calls, waits).
 
     Each "MERGE_COMMIT" in routes becomes origin's commit, and each "ORIGIN"
@@ -329,6 +348,10 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     another_fetch_races_the_after_merge_fetch: as merge_commit_new_to_the_clone, and the
     clone's upload-pack is COMPETING_FETCH_UPLOAD_PACK.
     go_ahead_answer: (output, exit code) of the fake go-ahead program.
+    in_a_process_of_its_own: the program runs as a process of its own, through
+    MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN, its output going to the case's merge-program.out,
+    and the waits are not listed.
+    extra_arguments: given to the program after the directory options.
 
     review_tools_state: "at-main", "behind-main" (origin/main moved on after the
     clone, by a commit that adds new-on-main.txt), "no-origin" (the clone's
@@ -454,13 +477,17 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     output = io.StringIO()
     if before_the_program_runs is not None:
         before_the_program_runs(directory)
+    argv = [PULL_REQUEST, HEAD, SINCE, "--review-tools-worktree-at-main", str(review_tools),
+            "--merge-lane-review-worktrees-directory", str(review_worktrees),
+            "--merge-lane-worktrees-and-outputs-directory", str(directory / "outputs"),
+            *extra_arguments]
     try:
-        with contextlib.redirect_stdout(output):
-            exit_code = program.main([PULL_REQUEST, HEAD, SINCE, "--review-tools-worktree-at-main",
-                                      str(review_tools), "--merge-lane-review-worktrees-directory",
-                                      str(review_worktrees),
-                                      "--merge-lane-worktrees-and-outputs-directory",
-                                      str(directory / "outputs")], wait=waits.append)
+        if in_a_process_of_its_own:
+            exit_code = merge_program_process_run(directory, argv)
+            output.write((directory / "merge-program.out").read_text())
+        else:
+            with contextlib.redirect_stdout(output):
+                exit_code = program.main(argv, wait=waits.append)
     finally:
         runner.DEFAULT_RECORDED_INPUTS_DIRECTORY = saved_default
         program.SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = saved_go_ahead
@@ -475,6 +502,17 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     gate_log = directory / "gate-calls.log"
     gate_calls = gate_log.read_text().splitlines() if gate_log.exists() else []
     return exit_code, output.getvalue(), gh_calls, gate_calls, waits
+
+
+def merge_program_process_run(directory, argv, output_name="merge-program.out"):
+    """Run the program as a process of its own, in run_case's environment; return its exit
+    code, its output in directory/output_name."""
+    wrapper = directory / "bin" / "merge-program-in-a-process-of-its-own.py"
+    wrapper.write_text(MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN)
+    with open(directory / output_name, "w") as output:
+        return subprocess.run([sys.executable, str(wrapper), str(PROGRAM.resolve()), *argv],
+                              stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              env=dict(os.environ), timeout=120).returncode
 
 
 def head_test_run_record(commit, exit_code, started="2026-11-07T21:07:48Z"):
@@ -1347,6 +1385,150 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
           words[1:] == [str(queue_program), "merge-batch-start"]
           and parsed.merge_program_outputs_directory == saved_default
           and parsed.merge_batches_directory == queue.DEFAULT_MERGE_BATCHES_DIRECTORY, str(words))
+
+
+def background_run_record_once_ended(record_file):
+    """Return the record once its run has ended, or the last one read after 60 seconds."""
+    deadline = time.monotonic() + 60
+    while True:
+        record = program.after_merge_test_run_in_background_record_read(record_file)
+        if not record["still_going"] or time.monotonic() > deadline:
+            return record
+        time.sleep(0.05)
+
+
+def lock_free(lock_path):
+    with open(lock_path, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def after_merge_test_run_in_background_cases(scratch):
+    name = "two-merge-programs-at-once"
+    directory = scratch / name
+    record_file = directory / "records" / "1-pr10.json"
+    hold = directory / "runner-holds-in-pr10-merge-commit-on-main-worktree"
+
+    def runner_held(directory):
+        (directory / "records").mkdir()
+        hold.write_text("")
+    exit_code, output, _, gate_calls, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=runner_held)
+    record = program.after_merge_test_run_in_background_record_read(record_file)
+    outputs = directory / "outputs"
+    check("with a record file, the merge program exits 5 once merged, while its after-merge "
+          "test run goes on, and has freed merge-program.lock",
+          exit_code == program.EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND
+          and "goes on in the background as process" in output and record["still_going"]
+          and "exit_code" not in record and record["pull_request"] == 10
+          and record["output_file"] == str(record_file.with_suffix(".out"))
+          and lock_free(outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME),
+          f"exit {exit_code} {record}\n{output}")
+
+    # A second real merge program merges another pull request while the first one's run goes on.
+    (directory / "gate-last.out").write_text(
+        GATE_PASSED.replace("#10", "#11").replace("gh pr merge 10", "gh pr merge 11"))
+    saved = dict(os.environ)
+    os.environ.update(PATH=f"{directory / 'bin'}{os.pathsep}{saved['PATH']}",
+                      HOME=str(directory / "home"), MERGE_LANE_MERGE_TEST_DIRECTORY=str(directory))
+    try:
+        second_exit = merge_program_process_run(
+            directory, ["11", HEAD, SINCE, "--review-tools-worktree-at-main",
+                        str(directory / "review-tools"), "--merge-lane-review-worktrees-directory",
+                        str(directory / "review-worktrees"),
+                        "--merge-lane-worktrees-and-outputs-directory", str(outputs)],
+            output_name="second-merge-program.out")
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    second_output = (directory / "second-merge-program.out").read_text()
+    first_still_going = program.after_merge_test_run_in_background_record_read(record_file)
+    check("a second merge program merges and tests main while the first one's after-merge test "
+          "run is still going",
+          second_exit == 0 and RUNNER_PASSED_SUMMARY in second_output
+          and len((directory / "gate-calls.log").read_text().splitlines()) == 2
+          and first_still_going["still_going"] and hold.exists(),
+          f"exit {second_exit} {first_still_going}\n{second_output}")
+
+    hold.unlink()
+    record = background_run_record_once_ended(record_file)
+    run_output = record_file.with_suffix(".out").read_text()
+    check("the first run, once let go, ends, writes the merge program's exit code 0 to its record "
+          "and all it printed to its output file, and removes its worktree",
+          record.get("exit_code") == 0 and RUNNER_PASSED_SUMMARY in run_output
+          and "removed the worktree" in run_output
+          and not (directory / "review-worktrees" / "pr10-merge-commit-on-main-worktree").exists(),
+          f"{record}\n{run_output}")
+    check("the run in the background runs the go-ahead program, the fake one the case gave",
+          len(go_ahead_calls_of(scratch, name)) == 2 and GO_AHEAD_COUNT_ONLY[0] in run_output,
+          go_ahead_calls_of(scratch, name))
+
+    name = "background-run-fails"
+    directory = scratch / name
+    record_file = directory / "records" / "1-pr10.json"
+    exit_code, output, _, _, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+        in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=lambda directory: (directory / "records").mkdir())
+    record = background_run_record_once_ended(record_file)
+    run_output = record_file.with_suffix(".out").read_text()
+    check("a failed run in the background records exit 3, and leaves the stop file to the merge "
+          "queue program",
+          exit_code == 5 and record.get("exit_code") == 3
+          and "FAIL scripts/broken-test.py" in run_output
+          and not (directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME).exists(),
+          f"exit {exit_code} {record}\n{output}\n{run_output}")
+
+    for name, what_failed, before in (
+            ("background-output-file-unopenable", "its output file",
+             lambda directory: None),
+            ("background-record-unwritable", "its record",
+             lambda directory: (directory / "records" / "1-pr10.json").mkdir(parents=True))):
+        directory = scratch / name
+        record_file = directory / "records" / "1-pr10.json"
+        exit_code, output, _, _, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+            extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+            before_the_program_runs=before)
+        check(f"when {what_failed} cannot be written, the merge program says so, runs the "
+              f"after-merge test run itself, and exits 3 though it passed, writing the stop file",
+              exit_code == 3 and f"could not be started in the background: {what_failed}" in output
+              and RUNNER_PASSED_SUMMARY in output
+              and (directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME).exists()
+              and len(runner_calls(scratch, name)) == 1,
+              f"exit {exit_code}\n{output}")
+
+    name = "background-exit-code-unwritable"
+    directory = scratch / name
+    records = directory / "records"
+    record_file = records / "1-pr10.json"
+    hold = directory / "runner-holds-in-pr10-merge-commit-on-main-worktree"
+
+    def records_made_and_runner_held(directory):
+        records.mkdir()
+        hold.write_text("")
+    exit_code, output, _, _, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=records_made_and_runner_held)
+    records.chmod(0o500)
+    try:
+        hold.unlink()
+        record = background_run_record_once_ended(record_file)
+    finally:
+        records.chmod(0o700)
+    run_output = record_file.with_suffix(".out").read_text()
+    check("a run whose exit code cannot be written says so, and its record reads as ended with "
+          "no exit code",
+          exit_code == 5 and not record["still_going"] and "exit_code" not in record
+          and "STOP: this after-merge test run's exit code, 0, could not be written" in run_output,
+          f"{record}\n{run_output}")
 
 
 def failed_suites_kept_in_view_cases(scratch):
@@ -3353,6 +3535,7 @@ def main():
               and not merge_commit_worktree.exists(), f"exit {exit_code}\n{output}")
 
         merge_program_lock_and_merge_queue_stop_file_cases(scratch)
+        after_merge_test_run_in_background_cases(scratch)
         failed_suites_kept_in_view_cases(scratch)
         suite_selection_main_commit_cases(scratch)
 
