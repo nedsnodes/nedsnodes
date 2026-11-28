@@ -637,7 +637,7 @@ with tempfile.TemporaryDirectory() as directory:
           "anchor list is left as the earlier run wrote it, in step with the index file on disk",
           earlier_run.returncode == 0 and result.returncode == 1
           and f"FAILED: the index file {index_path}:" in result.stderr
-          and f"FAILED: the anchor list {anchor_path}: {program.ANCHOR_LIST_SKIPPED_REASON}" in result.stderr
+          and f"FAILED: the anchor list {anchor_path}: not written, because the index file was not" in result.stderr
           and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr and "not written" in result.stdout
           and sorted(entry[1] for entry in case.entries()) == ["earlier", "kept"]
           and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors

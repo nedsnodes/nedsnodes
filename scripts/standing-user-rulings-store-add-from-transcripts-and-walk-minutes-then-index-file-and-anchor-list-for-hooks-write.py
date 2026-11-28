@@ -314,7 +314,6 @@ OUTPUT_FAILED_INSTRUCTIONS = (
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
 )
-ANCHOR_LIST_SKIPPED_REASON = "not written, because the index file was not, and the two must hold the same entries"
 RUN_HISTORY_FAILED_INSTRUCTIONS = (
     "The store keeps every entry this run added, and the files above are as the lines above say; only this "
     "run's line in the store's run history is missing.",
@@ -847,7 +846,8 @@ def run(log_store, agents_directory, repository_checkout, failures_only=False):
                                            OUTPUT_FAILED_INSTRUCTIONS))
         # The anchor list must hold the anchors of the index file on disk, which is the earlier run's.
         failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
-                                                              error=ANCHOR_LIST_SKIPPED_REASON),
+                                                              error="not written, because the index file was not, "
+                                                                    "and the two must hold the same entries"),
                                            OUTPUT_FAILED_INSTRUCTIONS))
     else:
         try:
