@@ -1430,7 +1430,11 @@ def after_merge_test_run_in_background_cases(scratch):
           and lock_free(outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME),
           f"exit {exit_code} {record}\n{output}")
 
-    # A second real merge program merges another pull request while the first one's run goes on.
+    # A second real merge program merges another pull request while the first one's run goes on,
+    # after main has moved, so it checks out origin/main where the first run's worktree is.
+    seed = directory / "origin-seed"
+    git("commit", "-q", "--allow-empty", "-m", "main moves on", cwd=seed)
+    git("push", "-q", str(directory / "origin.git"), "HEAD:main", cwd=seed)
     (directory / "gate-last.out").write_text(
         GATE_PASSED.replace("#10", "#11").replace("gh pr merge 10", "gh pr merge 11"))
     saved = dict(os.environ)
@@ -1451,6 +1455,7 @@ def after_merge_test_run_in_background_cases(scratch):
     check("a second merge program merges and tests main while the first one's after-merge test "
           "run is still going",
           second_exit == 0 and RUNNER_PASSED_SUMMARY in second_output
+          and "checked out origin/main in " in second_output
           and len((directory / "gate-calls.log").read_text().splitlines()) == 2
           and first_still_going["still_going"] and hold.exists(),
           f"exit {second_exit} {first_still_going}\n{second_output}")
@@ -1478,11 +1483,11 @@ def after_merge_test_run_in_background_cases(scratch):
         before_the_program_runs=lambda directory: (directory / "records").mkdir())
     record = background_run_record_once_ended(record_file)
     run_output = record_file.with_suffix(".out").read_text()
-    check("a failed run in the background records exit 3, and leaves the stop file to the merge "
-          "queue program",
+    stop_file = directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME
+    check("a failed run in the background records exit 3, then writes the stop file",
           exit_code == 5 and record.get("exit_code") == 3
-          and "FAIL scripts/broken-test.py" in run_output
-          and not (directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME).exists(),
+          and "FAIL scripts/broken-test.py" in run_output and stop_file.is_file()
+          and stop_file.read_text().startswith("pull request 10's merge program exited 3, "),
           f"exit {exit_code} {record}\n{output}\n{run_output}")
 
     for name, what_failed, before in (

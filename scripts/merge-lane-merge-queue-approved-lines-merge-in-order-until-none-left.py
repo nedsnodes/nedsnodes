@@ -86,13 +86,16 @@ record moves into that directory's handled/ directory, and is removed once no ol
 still going. Every record in the directory is read, so a run that a merge batch which died
 left going is handled by the next one. The merge batch keeps merge-batch.lock and the
 in-progress file, which names the runs not yet handled, until every run has ended: when
-nothing is left to merge, and also after a stop, merging nothing more meanwhile.
+nothing is left to merge, and also after a stop, merging nothing more meanwhile, and logs
+when they all have; until then merge-batch-resume refuses, saying so.
 
 Before each merge, one function decides whether it may start. It first handles every
 background after-merge test run that has ended. It stops the merge batch when the stop file,
 merge-queue-stopped.txt in the merge program's outputs directory, exists: the merge program
 writes it when it exits 3 or 4, whoever ran it, and this program writes it on each of its
-own stops. It waits, checking every 15 seconds, while any merge program holds
+own stops; while a run in the background is still going, it waits for that run's end
+before reading the stop file, since a run that fails writes it. It waits, checking every 15
+seconds, while any merge program holds
 merge-program.lock, which a merge program holds while it merges, and through its
 after-merge test run when that is not run in the background; and while 2 merges have been
 made after the merge whose after-merge test run is the oldest one still going in the
@@ -489,13 +492,15 @@ class MergeQueuePullRequestMergeBatchRunner:
             "--merge-program-outputs-directory", str(self.arguments.merge_program_outputs_directory),
             "merge-batch-resume")) + " [--merge-only <pull request>]"
 
-    def stopped(self, reason, write_stop_file=True, holds_lock=True):
+    def stopped(self, reason, write_stop_file=True, holds_lock=True, waits_for_the_runs=False):
         """Write the stop file and a STOPPED notice, each failure said in the log; return
         whether every write succeeded.
 
         The in-progress file is removed only once the stop file exists and the notice is
         written, so a start keeps reporting DIED MID-MERGE until both are, and only by a
         process holding merge-batch.lock, since without it the file may be a running batch's.
+        With waits_for_the_runs, a batch that waits next for its runs in the background keeps
+        it while any is not yet handled.
         """
         written = True
         stop_text = f"{reason}, {now()}"
@@ -524,7 +529,10 @@ class MergeQueuePullRequestMergeBatchRunner:
             written = False
             self.log(f"STOPPED, and {unwritable}")
         if written and holds_lock and self.stop_file.exists():
-            self.in_progress_file.unlink(missing_ok=True)
+            if waits_for_the_runs:
+                self.in_progress_file_names_the_runs_not_yet_handled()
+            else:
+                self.in_progress_file.unlink(missing_ok=True)
         self.log(f"STOPPED {reason}")
         return written
 
@@ -570,14 +578,15 @@ class MergeQueuePullRequestMergeBatchRunner:
         except StopFileFound as found:
             self.log(f"the stop file exists, so the merge batch ends: {found}")
             written = self.stopped(f"{self.stop_file}, written outside this merge batch, "
-                                   f"says: {found}", write_stop_file=False)
+                                   f"says: {found}", write_stop_file=False,
+                                   waits_for_the_runs=True)
             return 0 if self.background_runs_waited_for_after_a_stop() and written else 1
         except (ReadOrWriteFailed, OSError) as failed:
-            self.stopped(str(failed))
+            self.stopped(str(failed), waits_for_the_runs=True)
             self.background_runs_waited_for_after_a_stop()
             return 1
         except Stop as stop:
-            written = self.stopped(str(stop))
+            written = self.stopped(str(stop), waits_for_the_runs=True)
             return 0 if self.background_runs_waited_for_after_a_stop() and written else 1
         finally:
             lock.close()
@@ -662,6 +671,11 @@ class MergeQueuePullRequestMergeBatchRunner:
         """
         # First, so that this batch's own failed run is reported as its own.
         going = self.background_runs_ended_handled()
+        if self.stop_file.exists() and going:
+            # A run that failed writes the stop file before it ends.
+            return NEXT_MERGE_WAITS, (f"{self.stop_file} exists while after-merge test runs in "
+                                      f"the background are still going, so their ends are "
+                                      f"handled before it is read")
         if self.stop_file.exists():
             return NEXT_MERGE_STOPS, self.stop_file.read_text().strip()
         lock_path = (self.arguments.merge_program_outputs_directory
@@ -766,10 +780,12 @@ class MergeQueuePullRequestMergeBatchRunner:
             try:
                 going = self.background_runs_ended_handled()
             except Stop as stop:
-                written = self.stopped(str(stop)) and written
+                written = self.stopped(str(stop), waits_for_the_runs=True) and written
                 continue
             self.in_progress_file_names_the_runs_not_yet_handled()
             if not going:
+                self.log("every after-merge test run in the background has ended, so the "
+                         "stopped merge batch ends and merge-batch-resume may run")
                 return written
             self.wait(SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS)
 
@@ -1022,6 +1038,16 @@ class MergeQueuePullRequestMergeBatchRunner:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if self.stop_file.exists():
+                    print(f"REFUSED: the merge batch has stopped, but still holds "
+                          f"{MERGE_BATCH_LOCK_FILE_NAME} while it waits for the after-merge test "
+                          f"runs in the background that {self.in_progress_file} names, and "
+                          f"writes a notice in {self.notices} for each as it ends; the stop file "
+                          f"is left in place.\n"
+                          f"Run merge-batch-resume again once its log, "
+                          f"{self.directory / MERGE_BATCH_LOG_FILE_NAME}, says every after-merge "
+                          f"test run in the background has ended.")
+                    return 2
                 print(f"REFUSED: a merge batch is running, and resume is only for a stopped one; "
                       f"the running batch will merge what is waiting. Read its log, "
                       f"{self.directory / MERGE_BATCH_LOG_FILE_NAME}, and run merge-batch-resume "

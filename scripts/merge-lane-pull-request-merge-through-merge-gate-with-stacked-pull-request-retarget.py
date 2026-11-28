@@ -158,9 +158,10 @@ suffix, and holding an flock on that output file until it ends. The program writ
 JSON with the pull request, the merge commit, that process's id and the output file, then
 prints where the run's output goes and exits 5, which frees merge-program.lock while the
 run goes on. When the run ends, its process adds to FILE the exit code this program would
-have exited with, from 0 to 4 as below, but writes no merge-queue-stopped.txt: the merge
-queue program, which reads FILE, handles that exit code. A FILE with no exit code once
-the flock is free means the run ended with no result, as when it was killed. When the
+have exited with, from 0 to 4 as below, and then, on 3 or 4, writes merge-queue-stopped.txt
+as above; the merge queue program, which reads FILE, handles that exit code. A FILE with no
+exit code once the flock is free means the run ended with no result, as when it was killed.
+When the
 output file cannot be opened or FILE cannot be written, the program says so, runs the
 after-merge test run itself instead, and exits 3, or the run's own code when that is not
 0.
@@ -1722,7 +1723,7 @@ def json_file_written_whole(path, data):
 
 
 def after_merge_test_run_started_in_background(record_file, pull_request, merge_commit, lock,
-                                               steps_from_the_test_run_on):
+                                               stop_file, steps_from_the_test_run_on):
     """Run steps_from_the_test_run_on in a process of its own, as the docstring says; return
     exit 5 once it is started and recorded, or the exit code of running it here instead."""
     output_file = record_file.with_suffix(".out")
@@ -1774,6 +1775,8 @@ def after_merge_test_run_started_in_background(record_file, pull_request, merge_
                       f"The merge queue reads a record with no exit code as a run that ended "
                       f"with no result, and stops as for a failed run; handle that stop from "
                       f"the lines above.")
+            if exit_code in EXITS_THAT_STOP_THE_MERGE_QUEUE:
+                merge_queue_stopped(stop_file, pull_request, exit_code)
             sys.stdout.flush()
             sys.stderr.flush()
             os._exit(exit_code)
@@ -1898,6 +1901,7 @@ def merged_and_main_tested(arguments, wait, lock):
         return steps_from_the_test_run_on()
     return after_merge_test_run_started_in_background(
         record_file, arguments.pull_request, read.get("mc") or "", lock,
+        arguments.merge_lane_worktrees_and_outputs_directory / MERGE_QUEUE_STOP_FILE_NAME,
         steps_from_the_test_run_on)
 
 
