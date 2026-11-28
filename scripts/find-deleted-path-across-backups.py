@@ -95,8 +95,9 @@ the home directory. That day ten files were reaped from a worktree under it,
 this script reported Time Machine UNAVAILABLE, and every one of them came back
 out of the 11:51 local snapshot with no password typed.
 
-A PATH THROUGH A SYMLINK. Every surface searches the path where the symlink
-leads now. A copy saved before the symlink was made sits under the spelling as
+A PATH THROUGH A SYMLINK. A path that starts with ./ or ../, and an absolute
+or ~/ path inside --repo, are searched on every surface where the symlink leads
+now; an absolute or ~/ path outside --repo is searched as written. A copy saved before the symlink was made sits under the spelling as
 written, and git and the git reflog search that spelling too, when it is inside
 --repo. The snapshot surfaces, local snapshots, Timeshift and Time Machine, do
 not handle that pre-symlink copy: every snapshot taken after the symlink holds
