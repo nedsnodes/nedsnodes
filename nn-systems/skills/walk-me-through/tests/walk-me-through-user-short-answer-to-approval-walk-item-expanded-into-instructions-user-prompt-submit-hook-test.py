@@ -2931,7 +2931,7 @@ def test_own_words_output_given_the_walk_state_already_read_does_not_read_it_aga
     def checked_again(*_):
         raise AssertionError("the attendance or the prompt's author was checked a second time")
     hook.agent_session_unattended = checked_again
-    hook.prompt_author_and_transcript_read_error = checked_again
+    hook.prompt_typed_by_user_and_transcript_read_error = checked_again
     try:
         output = hook.own_words_output(payload, walk, (hook.PROMPT_AUTHOR_USER, None))
         context = output["hookSpecificOutput"]["additionalContext"].split("\n")

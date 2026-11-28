@@ -359,7 +359,7 @@ WALK_ME_THROUGH_HOOK_SHORT_ANSWER_PROMPT_AUTHOR_UNCONFIRMED_LINE = (
 # Long enough to name the error and where it struck, short enough to keep a whole record out of the output.
 ERROR_EXCERPT_CHARACTERS = 300
 ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
-# The values the pending-user-alerts hook's prompt_author returns.
+# The values the pending-user-alerts hook's prompt_typed_by_user_yes_no_or_unconfirmed_from_transcript_record returns.
 PROMPT_AUTHOR_USER, PROMPT_AUTHOR_NOT_USER, PROMPT_AUTHOR_UNCONFIRMED = "user", "not user", "unconfirmed"
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
@@ -1278,7 +1278,7 @@ def output_for(payload):
         return own_words_output(payload)
     if agent_session_unattended():
         return None
-    author, transcript_error = prompt_author_and_transcript_read_error(payload)
+    author, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
     if author == PROMPT_AUTHOR_NOT_USER:
         return None
     if transcript_error is not None:
@@ -1344,13 +1344,14 @@ def agent_session_unattended():
     return attendance.agent_session_unattended_by_user(os.environ)
 
 
-def prompt_author_and_transcript_read_error(payload):
-    """(the pending-user-alerts hook's prompt_author for the prompt, the error reading the transcript or None).
+def prompt_typed_by_user_and_transcript_read_error(payload):
+    """(the pending-user-alerts hook's prompt_typed_by_user_yes_no_or_unconfirmed_from_transcript_record for the
+    prompt, the error reading the transcript or None).
     After a failed read, a prompt that opens as a program's or another agent-seat's message is not his, and any
     other's author is unconfirmed."""
     alerts_hook = load_module_by_path("walk_me_through_pending_user_alerts_hook", PENDING_USER_ALERTS_HOOK_FILE)
     try:
-        return alerts_hook.prompt_author(payload), None
+        return alerts_hook.prompt_typed_by_user_yes_no_or_unconfirmed_from_transcript_record(payload), None
     # AttributeError: a record not shaped as Claude Code writes it, which counts as a failed read.
     except (OSError, ValueError, AttributeError) as error:
         opens_as_not_typed = payload["prompt"].lstrip().startswith(alerts_hook.NOT_TYPED_PROMPT_OPENINGS)
@@ -1381,7 +1382,7 @@ def own_words_output(payload, walk=WALK_NOT_READ, author_and_transcript_error=No
     """The output for a prompt that is no short answer: the settled-discussion line while an item waits, else None.
     Reads only the walk-minutes, not the walk-document, whose faults concern the answer forms. walk, when given,
     is what read_walk returned, so the approval-walk state is not read a second time; author_and_transcript_error,
-    when given, is what prompt_author_and_transcript_read_error returned after the attendance check passed, so
+    when given, is what prompt_typed_by_user_and_transcript_read_error returned after the attendance check passed, so
     neither is done a second time."""
     if not (payload.get("prompt") or "").strip():
         return None
@@ -1420,7 +1421,7 @@ def own_words_output(payload, walk=WALK_NOT_READ, author_and_transcript_error=No
 def own_words_context(payload, opening, opening_author_unknown, recorded_item=None, author_and_transcript_error=None):
     """own_words_output's output once the opening for the waiting item, or for a failed read, is known.
     recorded_item, (walk-minutes path, the waiting item's running count) or None, names where his reply is recorded."""
-    author, transcript_error = author_and_transcript_error or prompt_author_and_transcript_read_error(payload)
+    author, transcript_error = author_and_transcript_error or prompt_typed_by_user_and_transcript_read_error(payload)
     if author == PROMPT_AUTHOR_NOT_USER:
         return None
     lines = [opening]

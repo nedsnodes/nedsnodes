@@ -153,7 +153,7 @@ def record_text(record):
 PROMPT_AUTHOR_USER, PROMPT_AUTHOR_NOT_USER, PROMPT_AUTHOR_UNCONFIRMED = "user", "not user", "unconfirmed"
 
 
-def prompt_author(payload):
+def prompt_typed_by_user_yes_no_or_unconfirmed_from_transcript_record(payload):
     """PROMPT_AUTHOR_USER or PROMPT_AUTHOR_NOT_USER when the transcript's record of this prompt says who wrote it,
     else, as before Claude Code writes that record on an agent-session's first or resumed prompt,
     PROMPT_AUTHOR_UNCONFIRMED, or PROMPT_AUTHOR_NOT_USER for a prompt that opens as a program's or another
@@ -182,7 +182,7 @@ def prompt_author(payload):
 
 def typed_by_user(payload):
     """Whether the user typed the prompt, an unconfirmed author counting as his."""
-    return prompt_author(payload) != PROMPT_AUTHOR_NOT_USER
+    return prompt_typed_by_user_yes_no_or_unconfirmed_from_transcript_record(payload) != PROMPT_AUTHOR_NOT_USER
 
 
 def open_walk_name(cwd):
