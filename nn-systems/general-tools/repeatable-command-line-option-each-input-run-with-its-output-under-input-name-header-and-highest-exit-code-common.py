@@ -69,9 +69,11 @@ def _input_output_print(option, value, stdout_bytes=None, stderr_bytes=None):
     _stream_bytes_write(sys.stderr, header + (stderr_bytes or b""))
 
 
+# Messages follow docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 def _did_not_finish_line(option, value, cause, exit_code):
     return (f"{option} {value}: did not finish, because {cause}, so it counts as exit {exit_code}; "
-            f"the other {option} inputs still run.\n")
+            f"the other {option} inputs are not affected.\n"
+            f"To retry it alone, run the same command again with {option} {value} as the only {option}.\n")
 
 
 def each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(

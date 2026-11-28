@@ -990,8 +990,9 @@ def main(argv=None):
                         default=GITHUB_UNKNOWN_SLEEP_SECONDS)
     args = parser.parse_args(argv)
     if len(args.pull_request) > 1 and (args.head is not None or args.branch is not None):
-        parser.error("--head and --branch name one commit and one branch, so give them with one "
-                     "--pull-request at most")
+        parser.error("--head and --branch each name one commit or one branch, so they take one "
+                     "--pull-request at most. To check several pull requests, run again without --head "
+                     "and --branch; to check one commit or branch, give one --pull-request.")
 
     def check_one_pull_request_and_print_report(pull_request):
         status, lines = check(

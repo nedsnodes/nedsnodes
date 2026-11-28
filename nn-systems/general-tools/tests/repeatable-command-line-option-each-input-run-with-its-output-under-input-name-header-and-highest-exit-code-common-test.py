@@ -108,6 +108,7 @@ check("in turn, stderr has each header too, and the raised input's traceback and
       err.startswith(f"{header('raises')}\nerr raises\nTraceback")
       and "RuntimeError: the input's own failure" in err
       and "--item raises: did not finish, because of the unhandled error above, so it counts as exit 2" in err
+      and "To retry it alone, run the same command again with --item raises as the only --item." in err
       and err.endswith(f"{header('zero')}\nerr zero\n{header('one')}\nerr one\n"), err)
 check("in turn, the exit code is the highest any input gave, the raised one's included", result == 2, result)
 
@@ -234,25 +235,9 @@ with tempfile.TemporaryDirectory() as scratch_name:
         empty_refused = True
     check("at once, no input at all is a caller's error", empty_refused)
 
-    # The parent is stopped while both children run; each child wrote its pid as it started.
-    pid_files = [scratch / "first.pid", scratch / "second.pid"]
+    # Each child writes its pid as it starts, then waits to be stopped.
     sleeper = ("import os, sys, time\nopen(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
                "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n")
-    parent = subprocess.Popen(
-        [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({
-            "commands": {str(path): [sys.executable, "-c", sleeper, str(path)] for path in pid_files},
-            "at_most_at_once": 2})],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
-    deadline = time.monotonic() + CHILD_WAIT_SECONDS
-    while not all(path.exists() for path in pid_files) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    child_pids = [int(path.read_text()) for path in pid_files if path.exists()]
-    parent.send_signal(signal.SIGTERM)
-    try:
-        parent.communicate(timeout=CHILD_WAIT_SECONDS)
-    except subprocess.TimeoutExpired:
-        parent.kill()
-        parent.communicate()
 
     def alive(pid):
         try:
@@ -261,15 +246,44 @@ with tempfile.TemporaryDirectory() as scratch_name:
             return False
         return True
 
-    deadline = time.monotonic() + CHILD_WAIT_SECONDS
-    while any(alive(pid) for pid in child_pids) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    check("at once, a parent stopped by SIGTERM ends with 128 plus the signal and stops its children",
-          len(child_pids) == 2 and parent.returncode == 128 + signal.SIGTERM
-          and not any(alive(pid) for pid in child_pids), (child_pids, parent.returncode))
-    for pid in child_pids:
-        if alive(pid):
+    def stopped_while_children_run(pid_files, at_most_at_once, started):
+        """Start the parent on one sleeper per pid file, send it SIGTERM once `started` of them have
+        written their pids, and return (its exit code, the pids written, the pids still alive)."""
+        parent = subprocess.Popen(
+            [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({
+                "commands": {str(path): [sys.executable, "-c", sleeper, str(path)] for path in pid_files},
+                "at_most_at_once": at_most_at_once})],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+        deadline = time.monotonic() + CHILD_WAIT_SECONDS
+        while sum(path.exists() for path in pid_files) < started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        parent.send_signal(signal.SIGTERM)
+        try:
+            parent.communicate(timeout=CHILD_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            parent.kill()
+            parent.communicate()
+        child_pids = [int(path.read_text()) for path in pid_files if path.exists()]
+        deadline = time.monotonic() + CHILD_WAIT_SECONDS
+        while any(alive(pid) for pid in child_pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        still_alive = [pid for pid in child_pids if alive(pid)]
+        for pid in still_alive:
             os.kill(pid, signal.SIGKILL)
+        return parent.returncode, child_pids, still_alive
+
+    exit_code, child_pids, still_alive = stopped_while_children_run(
+        [scratch / "first.pid", scratch / "second.pid"], 2, 2)
+    check("at once, a parent stopped by SIGTERM ends with 128 plus the signal and stops its children",
+          len(child_pids) == 2 and exit_code == 128 + signal.SIGTERM and not still_alive,
+          (child_pids, exit_code, still_alive))
+
+    waiting_pid_file = scratch / "waiting.pid"
+    exit_code, child_pids, still_alive = stopped_while_children_run(
+        [scratch / "running.pid", waiting_pid_file], 1, 1)
+    check("at once, a parent stopped by SIGTERM starts none of the inputs still waiting for a free slot",
+          len(child_pids) == 1 and not waiting_pid_file.exists() and exit_code == 128 + signal.SIGTERM
+          and not still_alive, (child_pids, exit_code, still_alive))
 
 print()
 if failures:

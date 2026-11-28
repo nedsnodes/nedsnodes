@@ -2579,7 +2579,8 @@ case("two --pull-request, the first stopping on an unhandled error: the second i
 for extra in (["--head", "abc"], ["--branch", "topic"]):
     status, out, err, asked = main_run(["--pull-request", "1", "--pull-request", "2"] + extra, {})
     case("two --pull-request with %s is refused, exit 2, checking nothing" % extra[0],
-         status == 2 and asked == [] and "give them with one --pull-request at most" in err)
+         status == 2 and asked == [] and "they take one --pull-request at most" in err
+         and "run again without --head and --branch" in err)
 
 status, out, err, asked = main_run(["--pull-request", "1", "--head", "abc"], {1: CLEAN_REPORT})
 case("one --pull-request with --head is still allowed", status == 0 and asked == [1])

@@ -1939,14 +1939,19 @@ def main() -> int:
     # and the temporary directory's cleanup; the default action runs neither.
     signal.signal(signal.SIGTERM, cell_common.exit_on_sigterm)
     signal.signal(signal.SIGHUP, cell_common.exit_on_sigterm)
-    shared_options = (((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
-                      + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
-                         if args.text_intended_reader_category else ()))
+    shared_options = cold_read_fast_read_options_every_target_is_read_with(args)
     return many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
         "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
         lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
                                  "--target", target_argument, *shared_options],
         COLD_READ_FAST_READS_AT_ONCE_AT_MOST)
+
+
+def cold_read_fast_read_options_every_target_is_read_with(args) -> tuple:
+    """The options given, other than --target, as the command line of one read takes them."""
+    return (((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
+            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
+               if args.text_intended_reader_category else ()))
 
 
 def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
@@ -1981,10 +1986,7 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
         return 1
     except NedBoxWorktreeUnreadableThroughMacMount as error:
         return cold_read_fast_read_run_on_ned_box_over_ssh(
-            error.ned_box_target,
-            ((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
-            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
-               if args.text_intended_reader_category else ()))
+            error.ned_box_target, cold_read_fast_read_options_every_target_is_read_with(args))
     except CheckoutRootUnreadable as error:
         print(f"{PROGRAM}: no fast read ran and no report was written: could "
               f"not tell which checkout holds the target, so could not tell "
