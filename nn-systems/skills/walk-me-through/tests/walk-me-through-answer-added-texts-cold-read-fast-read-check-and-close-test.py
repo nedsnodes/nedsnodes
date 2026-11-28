@@ -1620,6 +1620,95 @@ def test_an_answer_to_the_first_of_two_unnumbered_sub_steps_with_parts_decides_o
           described(closed) + minutes)
 
 
+SUB_STEPS_ADDED_AFTER_ITEM_WAS_SHOWN_DOCUMENT = """# A walk
+
+## Item 1 of 2: one
+
+#case_against none.
+
+Recommendation: approve.
+
+## Item 2 of 2: two
+
+### Item 2.1 of 2: What you asked
+
+You asked why A is slow.
+
+### Item 2.2 of 2: Why A is slow today
+
+Each answer runs several programs in turn.
+
+### Your idea: work ahead as if you will answer A
+
+The walk could do the work an A needs before the answer.
+
+### Where the fix belongs
+
+#case_against weak: a reread could reopen an item already passed.
+
+Recommendation: approve filing the requirement.
+
+#### Withdrawn version 1 of item 2.2
+
+### An older sub-step under the withdrawn version
+
+Old.
+"""
+
+
+def test_close_numbers_and_names_an_unnumbered_sub_step_added_after_the_answered_sub_step_under_the_same_item():
+    # As in fleet-restart-at-login's cold-read-step-9 walk of 2026-11-28: two unnumbered `###` sub-steps were added
+    # under item 2 after the read step had numbered its sub-steps 2.1 and 2.2.
+    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_ADDED_AFTER_ITEM_WAS_SHOWN_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    document = walk_document(case)
+    check("close on sub-step 2.2 numbers the two unnumbered `###` sub-steps after it 2.3 and 2.4, leaves the "
+          "Withdrawn section's heading as it is, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0
+          and marker(case) == "#next_to_present item 2.3 of 2"
+          and "\n### Item 2.3 of 2: Your idea: work ahead as if you will answer A\n" in document
+          and "\n### Item 2.4 of 2: Where the fix belongs\n" in document
+          and "\n### An older sub-step under the withdrawn version\n" in document,
+          described(checked) + described(closed) + document + case.minutes.read_text())
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    check("close on sub-step 2.3 names sub-step 2.4 and numbers nothing again",
+          checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == document
+          and marker(case) == "#next_to_present item 2.4 of 2",
+          described(checked) + described(closed) + case.minutes.read_text())
+
+
+def test_close_refuses_to_number_a_sub_step_after_the_answered_one_with_a_count_another_heading_holds():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\nHow.\n\n"
+                "### added\n\nMore.\n\n### Item 2.3 of 2: third\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes = case.minutes.read_text()
+    closed = case.run("close")
+    check("close refuses to number `### added` Item 2.3, which `### Item 2.3 of 2: third` holds, naming both "
+          "headings and the close command to rerun, and writes nothing",
+          closed.returncode == 1 and "line 19 of the walk-document is the `###` sub-step heading \"### added\""
+          in closed.stderr and "the heading at line 23, \"### Item 2.3 of 2: third\", already holds Item 2.3"
+          in closed.stderr and "write `Item 2.3 of 2: ` right after the `### ` of the heading at line 19"
+          in closed.stderr and "from the heading at line 23 on, add one to the sub-step number" in closed.stderr
+          and f"then run `{shlex.join(['python3', str(PROGRAM), 'close', '--cwd', str(case.checkout.resolve())])}"
+          in closed.stderr
+          and walk_document(case) == document and case.minutes.read_text() == minutes, described(closed))
+    walk_document_spelling_touches(case, "### Item 2.3 of 2: third", "### Item 2.4 of 2: third")
+    walk_document_spelling_touches(case, "### added", "### Item 2.3 of 2: added")
+    again = case.run("close")
+    check("close run again once the headings are renumbered as the refusal says names sub-step 2.3",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 2", described(again))
+
+
 def test_an_unnumbered_sub_step_beside_numbered_ones_is_refused_with_nothing_written():
     # The agent splits sub-step 2.1 and adds an unnumbered sibling.
     document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"

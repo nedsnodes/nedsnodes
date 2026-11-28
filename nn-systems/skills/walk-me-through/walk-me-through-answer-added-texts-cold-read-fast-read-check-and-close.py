@@ -291,7 +291,12 @@ note out again when it records any other answer to the item, or a second
 deferral, which drops the item from the walk. On a first deferral, CLOSE
 leaves the heading as it is when it holds the note already, or when it names more items
 than the deferred ones, such as `Items 3 to 5 of 9`; for the second, CLOSE
-prints that it gave the heading no note. It then writes a `#next_to_present` line as the
+prints that it gave the heading no note. When the answer is to one sub-step, such as 3.2,
+CLOSE first writes `Item 3.3 of M: `, `Item 3.4 of M: ` and so on, M the sub-step's
+heading's, into each titled `###` heading with no running count that follows it, up to
+the next running count, Withdrawn heading or heading above `###`, so that a sub-step
+added after the item was first shown is not passed over; it refuses, writing nothing,
+when another heading already holds one of those counts. It then writes a `#next_to_present` line as the
 minutes' last line, naming the next item: walking the walk-document's items in
 order, unnumbered items included, a once-deferred item placed just before the
 summary item, from the item after the answered one, and round again from the
@@ -3997,6 +4002,67 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     return True
 
 
+def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
+                                                                                    answered_numbers, total, parser):
+    """Write `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on into each unnumbered, titled `###` heading that
+    follows the one answered sub-step K.n, M its heading's, up to the next unit, Withdrawn heading or heading above
+    `###`, so that a sub-step added under item K after the read step numbered K's sub-steps is not passed over.
+    Refuses, writing nothing, when a count it would write is already another heading's."""
+    if len(answered_numbers) != 1 or "." not in answered_numbers[0]:
+        return
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    try:
+        text = document.read_text(encoding="utf-8")
+        all_units = walk_finder.item_unit_spans(text, parser)
+        unit = walk_finder.waiting_item_units(document, value, answered_numbers, total, parser, all_units)[1][0]
+    except (OSError, walk_finder.UnusableRange):
+        return  # walk_document_items refuses it next, with its own message.
+    tokens = parser.parse(text)
+    headings = [(token.map[0], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
+                for index, token in enumerate(tokens)
+                if token.type == "heading_open" and token.level == 0 and token.map is not None
+                and token.map[0] > unit[3]]
+    starts = {each[3] for each in all_units}
+    lines = text.split("\n")
+    stop = min([line for line, level, content, _ in headings
+                if line in starts or level < 3 or walk_finder.WITHDRAWN_HEADING.match(content)] + [len(lines)])
+    following = [(line, parts) for line, _, _, markup in headings
+                 if line < stop and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
+                 for parts in [SUB_STEP_HEADING_PARTS.match(lines[line])] if parts and parts[2]]
+    item, _, last = answered_numbers[0].rpartition(".")
+    for position, (line, parts) in enumerate(following, start=int(last) + 1):
+        number = f"{item}.{position}"
+        held = [each[3] for each in all_units if number in each[0]]
+        if held:
+            raise Failure(CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED.format(
+                number=number, heading=lines[line].strip(), line=line + 1, other=lines[held[0]].strip(),
+                other_line=held[0] + 1, sub_step=answered_numbers[0], total=unit[1] or total,
+                command=step_command_with_cwd(top, "close")))
+        lines[line] = NUMBERED_HEADING.format(marks=parts[1], number=number, total=unit[1] or total, title=parts[2])
+    if following:
+        document.write_text("\n".join(lines), encoding="utf-8")
+
+
+CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
+    "REFUSED: nothing written: after the answered sub-step {sub_step}, line {line} of the walk-document is the "
+    "`###` sub-step heading \"{heading}\", which has no running count. This close step writes a running count into "
+    "such a heading so that the walk shows that sub-step next instead of passing over it, and would make this one "
+    "Item {number}, but the heading at line {other_line}, \"{other}\", already holds Item {number}; with two headings "
+    "for Item {number}, this program could not tell which one the walk-minutes name.\n"
+    "If the heading at line {other_line} is a later sub-step of the same item: write `Item {number} of {total}: ` right "
+    "after the `### ` of the heading at line {line}; then, from the heading at line {other_line} on, add one to the "
+    "sub-step number, the N of `Item N of M`, in each sub-step heading of the item that the walk-minutes record no "
+    "answer to, leaving M, the walk's item count, as it is; then run `{command}` again.\n"
+    "If the heading at line {other_line} belongs to an earlier version of an item: put `Withdrawn: ` just before "
+    "`Item` in it, as in `### Withdrawn: Item {number} of <M>: <the point>`, so that no program counts it, then run "
+    "`{command}` again.\n"
+    "Otherwise, such as when it belongs to another item: ask the user which of the two headings keeps Item "
+    "{number}, quoting both, then take the branch above that his answer makes true; a subagent asks the agent "
+    "that dispatched it.\n"
+    "From now on, when you add a `###` sub-step under an item whose sub-steps have running counts, give it its "
+    "running count when you write it, and renumber the later unanswered sub-steps.")
+
+
 SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED = (
     "REFUSED: nothing written: line {line} of the walk-document is a `###` heading with no title inside waiting item "
     "{item}, so the read step cannot number it as a sub-step.\n"
@@ -5451,6 +5517,9 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                   + [CLOSE_HELD_NEXT.format(item=item, new_item=waiting, command=read_step_command_with_cwd(top))])
         print("\n".join(output))
         return 0
+    # Before walk_document_items, so its order holds the sub-steps numbered here and a refusal writes nothing.
+    approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
+                                                                                    answered_numbers, total, parser)
     count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers, total,
                                                                 parser, "close", top)
     # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
