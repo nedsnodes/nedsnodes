@@ -6036,10 +6036,24 @@ ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--disapp
 
 
 def no_answer_rows_printed(result):
-    """The lines of the read step's stdout that are rows of the no-answer table."""
+    """The lines of the read step's stdout that are rows of the no-answer table. A read that exits nonzero fails a
+    check here, since a case that looks only at the rows would pass on a read that printed them and then failed."""
+    check("the read step that printed the no-answer table exited 0", result.returncode == 0, described(result))
     return [line for line in result.stdout.splitlines()
             if line.startswith("- ") and ("Its evidence passes" in line or "Only evidence is missing" in line
                                           or "needs correcting" in line or "could not be checked" in line)]
+
+
+def test_the_no_answer_rows_of_a_read_that_exits_nonzero_fail_a_check():
+    row = "- kind 5: Only evidence is missing: add a `#not_asked_source` line."
+    for returncode, failed_checks in ((1, 1), (0, 0)):
+        before = len(failures)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = no_answer_rows_printed(subprocess.CompletedProcess([], returncode, stdout=row + "\n", stderr=""))
+        caught = failures[before:]
+        del failures[before:]
+        check(f"the no-answer rows of a read that exits {returncode} are returned and fail {failed_checks} check(s)",
+              rows == [row] and len(caught) == failed_checks, caught)
 
 
 def test_help_prints_every_row_of_the_no_answer_table():
@@ -6110,7 +6124,7 @@ def test_read_step_offers_a_removal_that_lacks_only_its_touches_line_while_the_r
     result = case.run(WAITING_ITEM_READ)
     kind_3 = [row for row in no_answer_rows_printed(result) if row.startswith("- kind 3:")]
     check("a removal with an unused line and no touches line is offered kind 3 as lacking only the touches line",
-          result.returncode == 0 and len(kind_3) == 1 and "Only evidence is missing" in kind_3[0] and "#not_asked_touches" in kind_3[0]
+          len(kind_3) == 1 and "Only evidence is missing" in kind_3[0] and "#not_asked_touches" in kind_3[0]
           and check_command_for(case, "--not-asked", "3") in kind_3[0], described(result))
 
 
@@ -6121,7 +6135,7 @@ def test_read_step_offers_a_rename_that_lacks_only_its_touches_line_while_the_ol
     result = case.run(WAITING_ITEM_READ)
     kind_4 = [row for row in no_answer_rows_printed(result) if row.startswith("- kind 4:")]
     check("a rename with a rename line and no touches line is offered kind 4 as lacking only the touches line",
-          result.returncode == 0 and len(kind_4) == 1 and "Only evidence is missing" in kind_4[0] and "#not_asked_touches" in kind_4[0]
+          len(kind_4) == 1 and "Only evidence is missing" in kind_4[0] and "#not_asked_touches" in kind_4[0]
           and check_command_for(case, "--not-asked", "4") in kind_4[0], described(result))
 
 
