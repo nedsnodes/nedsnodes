@@ -1723,8 +1723,8 @@ class Sweep:
         agent-seat, while the user has not typed since that nudge. Such a wait ends with no
         escalation, and a later nudge may raise its subjects once the user has typed. A nudge whose
         send failed, or that the delivery check did not find, is not withheld, since the
-        escalation is then its only delivery; nor is an events task's wake whose delivered texts
-        leave the task out, since a sender may rewrite the text."""
+        escalation is then its only delivery; nor is an events task's wake whose last text, the
+        one the delivery check looks for, leaves the task out, since a sender may rewrite the text."""
         if PROMISE in wait or ESCALATE in wait:
             return False
         if wait[PULL_REQUEST_EVENTS_TASK_ID]:
@@ -1741,16 +1741,16 @@ class Sweep:
                 if not event["found"]}
 
     def delivered_wake_naming_events_task(self, seat, wait):
-        """The message_sent event of a message sent on the wait, not reported undelivered, one of
-        whose texts names the wait's events task as the wake's text does, or None."""
+        """The message_sent event of a message sent on the wait, not reported undelivered, whose
+        last text names the wait's events task as the wake's text does, or None. Only the last
+        text is matched, because the delivery check looks for that text alone."""
         not_found = self.delivery_not_found(seat)
         named = re.compile(rf"(?<![\w#-])Task {re.escape(wait[PULL_REQUEST_EVENTS_TASK_ID])} on "
                            "your task list")
         return next((event for event in self.log.of_seat(seat, "message_sent")
                      if event["message_id"] in wait[MESSAGE_IDS]
                      and event["message_id"] not in not_found
-                     and any(named.search(text) for text in
-                             [event["text"], *event.get(EARLIER_TEXTS_SENT, [])])), None)
+                     and named.search(event["text"])), None)
 
     def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
         # The listing, not the judge's own words, says which tasks the message covers, and a task

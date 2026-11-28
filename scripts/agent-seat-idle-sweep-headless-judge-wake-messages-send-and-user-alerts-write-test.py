@@ -4493,6 +4493,27 @@ check("an events task's wake whose sent text leaves the task out, answered in te
       and all("open task: 1" not in event["subjects"] for event in machine.events("reminder_sent")),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("reminder_sent")))
 
+machine = Machine()
+machine.seat(EVENTS_SEAT, DONE_TURN)
+events_task(machine)
+machine.script({"sends": [send_to(EVENTS_SEAT),
+                          send_to(EVENTS_SEAT, f"New pull-request events wait for you.\n\n{DO_NOT_REPLY}")],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+machine.script(sent_ok(EVENTS_SEAT))
+machine.run(16)
+check("an events task's wake sent twice, the first text naming the task and the last, which alone "
+      "reached the agent-seat, leaving it out: the escalation goes out, and the task is not "
+      "recorded as reminded",
+      machine.events("message_sent")[0].get("earlier_texts_sent")
+      and [event["step"] for event in machine.events("wait_step")] == ["nudge", "escalate"]
+      and not machine.events("wait_ended")
+      and all("open task: 1" not in event["subjects"] for event in machine.events("reminder_sent")),
+      (machine.events("message_sent"), machine.events("wait_step"), machine.events("wait_ended"),
+       machine.events("reminder_sent")))
+
 machine = one_reminder_of_task_1()
 machine.append("alpha", assistant("I'll report when PR 927 merges.", when=at(11)), turn_end(at(11)))
 machine.script(sent_ok())
