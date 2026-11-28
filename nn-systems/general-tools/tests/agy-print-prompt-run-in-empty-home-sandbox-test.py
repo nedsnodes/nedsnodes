@@ -154,7 +154,7 @@ def real_sandbox_cases(root, home):
         check("the sandbox mounts /run/systemd/resolve read-only, as this machine has it",
               "/run/systemd/resolve" in read_only, repr(sorted(read_only)))
     else:
-        print("SKIP  the /run/systemd/resolve bind: this machine has no /run/systemd/resolve.")
+        print("SKIP  [this machine cannot run it] the /run/systemd/resolve bind: this machine has no /run/systemd/resolve.")
     echoing = root / "echoing-agy"
     stub_agy(echoing, ECHOING_AGY_BODY)
     result = run_program(home, f"{echoing}:{bwrap_directory}", "--model", "gemini-x", "say hi")
