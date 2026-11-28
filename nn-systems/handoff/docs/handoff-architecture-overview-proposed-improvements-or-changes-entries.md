@@ -1257,3 +1257,14 @@ The claim check's evidence:
 > - The writer takes them from the supervisor, not from the module: handoff-write-and-check-supervisor.py:152-154.
 > - Ranked fix-later: renaming one of these fields still takes one edit, in handoff-supervisor.py, and a search finds it.
 State: open
+
+## E108 — possible problem: an assertion of the overview is contradicted
+
+Claim: The successor's initial-agent-instructions give the next step and the launch-time-git-sync's result, except a result saying the fetch of origin succeeded and the checkout is current with main, fast-forwarded to it, or ahead of it with nothing to pull, which only the handoff-supervisor's console prints, and either name the conversation-tail and give the spawned-subagent-roster or, when the extraction failed, say where the outgoing agent-session's transcript is; on the Mac they also carry the day's memory review when one is due, an approval-walk on the notes agents saved in Claude Code's memory; and on either machine, for the agent-seat named agent-instructions-editor alone, they carry an overview refresh reminder for each system whose code has moved past the commit its nn-architecture-overview names, except a system whose nn-architecture-overview GitHub reports an open pull request changes.
+Found by: the overview claim check of 2026-11-28 against commit 6b722b2c5123e6bc584e3817d128b2f788b58ee4; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/95b327fb12ed2ec26622dc1461b998e360ddcfec-2026-11-28T20-52-21-032606Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The "either ... or" assigns the spawned-subagent-roster to the conversation-tail case only. The instructions written after a failed extraction carry it too: nn-systems/handoff/handoff-supervisor.py:1552 `for line in session_handoff_field_lines_for_successor(self.handoff_fields, transcript_directory):`, and :1361 `lines.append(ORPHANED_SUBAGENT_ROSTER_SENTENCE_TEMPLATE.format(` sits inside that shared function.
+> - The rest is borne out: :476-477 `if getattr(launch_time_git_sync_report, "checkout_has_main_after_a_fetch", False):` / `return branch_state_instruction`; :1866-1867 `if mark_module.this_machine_is_ned_box():` / `return ()`; :535 `AGENT_SEAT_GIVEN_OVERVIEW_REFRESH_LINES = "agent-instructions-editor"`; :1850 `if overview_path not in changing_pull_request_by_path:`
+State: open
