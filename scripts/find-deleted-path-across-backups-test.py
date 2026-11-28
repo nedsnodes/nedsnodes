@@ -1977,7 +1977,9 @@ with tempfile.TemporaryDirectory() as tmp:
                                          LocalShellRunner([], box), exact_path=exact_path)
         if report.status != FOUND:
             return report.status, None
-        content, why = finder._version_bytes(report.versions[0], finder.fetch_bytes)
+        # The command the copy sends over ssh runs in a local bash, so its quoting of the whole path is tested.
+        content, why = finder._version_bytes(report.versions[0],
+                                             lambda argv: finder.fetch_bytes(["bash", "-c", argv[-1]]))
         return FOUND, content if content is not None else why
 
     held_in(newest, "/a/target ", "SNAP-ASKED")
