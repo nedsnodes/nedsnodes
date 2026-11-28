@@ -32,16 +32,17 @@ Cold reads also protect the user's attention. The user does not hold the whole p
 
 A cold read is good at finding where a reader without the writer's context misreads a text, is confused by it, or meets a word that the text or the glossaries use another way. A cold-read-full-run also hunts the defects its prompts list, such as a case the document's mechanism will meet that the document does not settle.
 
-A cold read is bad at three things:
+A cold read is bad at two things:
 - **Whether the idea is right.** For what a design or plan does, as distinct from how it reads, use /sanity-check after the document's cold-read-full-run.
 - **Agreement between texts.** A reviewer reads one text, so it cannot see that two texts contradict each other or ask the same thing, such as two items of one approval-walk. Something that reads them together must catch that.
-- **A reviewer that shares the writer's context.** A subagent forked from the writer, or one that inherited its context, reads as the writer does and adds nothing. The cold-read programs launch fresh reviewers; a reviewer you start yourself must be a fresh subagent.
 
 ## How to use them
 
 A cold-read-fast-read is cheap and quick, so use it freely. A cold-read-full-run runs seven reviewers and often takes twenty minutes or more, so run one only where step 2 of the skill calls for it.
 
-Words the user has approved before are not exempt: when a reviewer misreads them, that is still a sign they need clarifying.
+The reviewer must not share the writer's context. A subagent forked from the writer, or one that inherited its context, reads as the writer does and adds nothing. The cold-read programs launch fresh reviewers; a reviewer you start yourself must be a fresh subagent.
+
+Words the user has approved before are not exempt: when a reviewer misreads them, that is still a sign they need clarifying. Whether a clarification needs his approval again is settled by `docs/nedsnodes-wiki/nedsnodes-which-changes-need-the-users-approval.md`.
 
 ## Programs that stay running
 
