@@ -10,7 +10,7 @@ The user asked on 2026-11-21 to "organize as much as possible project into modul
 
 Six principles follow from the user's words and rulings:
 
-- **Every Python script is a strongly typed Unix tool.** A tool can fit into a state-machine without being a state-machine, and it never knows the state-machine or its next state-node (user's direction, 2026-11-23).
+- **Every Python script is a strongly typed Unix tool.** A tool can fit into a state-machine without being a state-machine, and it never knows the state-machine or its next state-node (user's direction, 2026-11-23). The state-runner, the state-machine lint and the process wrapper are the programs that read state-machines; which programs keep a caller's format is entry 6 of [GHI 3065's GHI-MD](https://github.com/nedsnodes/nedsnodes/issues/3065).
 - **Modular.** Each state-node has a typed input, a typed output and a fixed list of output states, so that it can be tested alone and reused.
 - **State-machine concepts define the structure.** Branches, loops, nesting, parallel work and user interaction are all written in the state-machine file, in the standard concepts of a state machine (user-ruling of 2026-11-23).
 - **Interactive agents mostly talk with the user.** The user's hope, 2026-11-22: "the made agents are mostly just interacting with me, and a lot of tasks are being delegated into the state machine". The mix of long-lived agents, specialized agents and fresh-agents is to be learned from use, and this design fixes no ratio.
