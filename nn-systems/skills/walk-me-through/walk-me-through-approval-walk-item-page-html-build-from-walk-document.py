@@ -121,8 +121,8 @@ SHARED_PAGE = (
     "To change the text on that page, build item {owner} instead: run this program with {owner} in place of {number}.\n"
     "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line.")
 SUPERSEDED_SHARED_PAGE = (
-    "REFUSED: no page written: item {number}'s newest `#item_page` line in {minutes} records {link}, an older page of item {owner}, whose newest line now records {owner_link}; a page built for item {number} would replace that older page, which is no longer item {owner}'s and is not item {number}'s own.\n"
-    "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line.")
+    "REFUSED: no page written: item {number}'s newest `#item_page` line in {minutes} records {link}, an older page of item {owner}, whose newest `#item_page` line now records {owner_link}; a page built for item {number} would replace that older page, which is no longer item {owner}'s and is not item {number}'s own.\n"
+    "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line in {minutes}.")
 NEIGHBOUR_SEVERAL_HEADINGS = (
     "Item {neighbour}'s page, {link}, needs rebuilding to link to this one, but {document} has more than one heading for item {neighbour}, so the rebuild would be refused:\n{headings}\n"
     "Put `Withdrawn: ` just before `Item` in each of those headings except the one whose text the user should see. Then, once you have published {output} and recorded its `#item_page` line in {minutes}, run\n"
@@ -202,7 +202,7 @@ def link_owners(item_page_lines, walk_finder):
     return owners
 
 
-def walk_item_pages_of_their_own_in_number_order(item_page_lines, walk_finder, numbers_with_heading):
+def approval_walk_item_numbers_and_own_page_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading):
     """Return [(number, link)] of each item or sub-step in numbers_with_heading whose newest `#item_page` link is a
     page of its own, one no line of a lower number ever recorded, in number order."""
     newest = {number: link for number, link, _ in item_page_lines if link != walk_finder.ITEM_PAGE_PUBLISH_FAILED}
@@ -338,7 +338,7 @@ def main(argv):
                                              owner_link=newest[owner]))
             heading_counts = collections.Counter(number for unit in units for number in unit[0])
             before, after = neighbour_links(
-                walk_item_pages_of_their_own_in_number_order(item_page_lines, walk_finder, heading_counts), arguments.item)
+                approval_walk_item_numbers_and_own_page_links_in_number_order(item_page_lines, walk_finder, heading_counts), arguments.item)
             if before is None:
                 notes.append(NO_PREVIOUS_LINK.format(reason=NO_ITEM_BEFORE.format(number=arguments.item, minutes=minutes)))
             for neighbour, message in ((before, ITEM_BEFORE_NEXT_LINK), (after, ITEM_AFTER_PREVIOUS_LINK)):
