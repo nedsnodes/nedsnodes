@@ -668,7 +668,7 @@ def hook_note(when, text):
 
 
 def question(rule_id):
-    return program.RATING_QUESTION_TEMPLATE.format(rule_id=rule_id)
+    return program.HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE.format(rule_id=rule_id)
 
 
 def answer(relevant, reason="", timestamp=AFTER):
@@ -706,21 +706,21 @@ check("a tag in a hook's text, a tool's input, the agent's thinking or a user's 
 
 with tempfile.TemporaryDirectory() as directory:
     transcripts = Path(directory) / "transcripts"
-    program.SPOT_CHECK_WORKING_DIRECTORY = Path(directory) / "spot-check-working-directory"
+    program.HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY = Path(directory) / "spot-check-working-directory"
     rated_rules = [{"id": rule_id, "hook": "hooks/a.py", "line": line, "added": None, "seat": None,
                     "pull_request": None, "origin_note": ""}
                    for line, rule_id in enumerate(("noisy-rule", "useful-rule", "quiet-rule",
-                                                   program.RATING_REQUEST_RULE_ID), start=1)]
+                                                   program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID), start=1)]
     for number in range(20):
         when = f"2026-11-{12 + number % 10:02d}T{number:02d}:00:00Z"
         verdict = "hint_relevant" if number == 0 else "hint_not_relevant"
         write_transcript(transcripts / "-seat" / f"noisy-{number}.jsonl", [
             assistant(when, f"working on step {number}"),
             hook_note(when, f"[rule noisy-rule] message {number}\n"
-                            f"[rule {program.RATING_REQUEST_RULE_ID}] {question('noisy-rule')}. "
-                            f"{question(program.RATING_REQUEST_RULE_ID)}."),
+                            f"[rule {program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID}] {question('noisy-rule')}. "
+                            f"{question(program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID)}."),
             assistant(when, f"#{verdict}# noisy-rule: answer {number}\n"
-                            f"#hint_not_relevant# {program.RATING_REQUEST_RULE_ID}: asked again")])
+                            f"#hint_not_relevant# {program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID}: asked again")])
     write_transcript(transcripts / "-seat" / "repeat.jsonl", [
         assistant(AFTER, "#hint_relevant# quiet-rule: rated before any question"),
         hook_note(AFTER, f"[rule useful-rule] note\n{question('useful-rule')}\n{question('gone-rule')}"),
@@ -748,8 +748,8 @@ with tempfile.TemporaryDirectory() as directory:
           and noisy_five["text_with_rating"].startswith("#hint_not_relevant# noisy-rule: answer 5"), noisy_five)
     rates = program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings)
     check("answers and questions about the rule that asks for the ratings are left out of the rates",
-          program.RATING_REQUEST_RULE_ID not in rates
-          and any(key[1] == program.RATING_REQUEST_RULE_ID for key in ratings), sorted(rates))
+          program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID not in rates
+          and any(key[1] == program.HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID for key in ratings), sorted(rates))
     check("a question with no rating after it in its transcript counts as unrated",
           rates["useful-rule"]["unrated"] == 1 and rates["useful-rule"]["answers"] == 2, rates["useful-rule"])
     check("a rule with 19 of 20 answers not relevant, 95%, is flagged for review with ten samples spread over them",
@@ -758,25 +758,40 @@ with tempfile.TemporaryDirectory() as directory:
           and len({sample["reason"] for sample in rates["noisy-rule"]["samples"]}) == 10, rates["noisy-rule"])
     check("a rule with fewer than 20 answers is not flagged, however many call it not relevant",
           rates["useful-rule"]["group"] is None and rates["useful-rule"]["samples"] == [], rates["useful-rule"])
-    check("a rule with 17 of 20 answers not relevant, 85%, is not flagged",
-          program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples({(str(n), "r"): answer(n < 3) for n in range(20)})["r"]["group"] is None)
+    check("a rule with 17 of 20 answers not relevant, 85%, is flagged worth a look, with samples",
+          program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(
+              {(str(n), "r"): answer(n < 3) for n in range(20)})["r"]["group"] == "worth a look")
+    check("a rule with exactly 80% of exactly 20 answers not relevant is flagged worth a look, and 75% is not",
+          program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(
+              {(str(n), "r"): answer(n < 4) for n in range(20)})["r"]["group"] == "worth a look"
+          and program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(
+              {(str(n), "r"): answer(n < 5) for n in range(20)})["r"]["group"] is None)
+    looked = program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(
+        {(str(n), "r"): answer(n < 3, f"reason {n}") for n in range(20)})
+    program.HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH = str(Path(directory) / "no-such-claude")
+    looked_text = "\n".join(program.hook_rule_hint_rating_report_section_markdown_lines([], looked))
+    check("a rule flagged worth a look is listed with its samples and is not spot-checked",
+          program.hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(looked) == []
+          and '## Rules flagged "worth a look" (1)' in looked_text and "Spot-check" not in looked_text
+          and program.REPORT_NOTE_SPOT_CHECKED_SAMPLES not in looked_text
+          and looked_text.count("\n- ") == 10, looked_text)
     check("a rule with exactly 90% of exactly 20 answers not relevant is flagged",
           program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples({(str(n), "r"): answer(n < 2) for n in range(20)})["r"]["group"] == "review")
 
     # The spot-check, each run against a stand-in for claude.
     def spot_checked(body):
-        program.SPOT_CHECK_CLAUDE_PROGRAM = fake_claude(directory, "claude", body)
+        program.HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH = fake_claude(directory, "claude", body)
         checked = program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings)
-        return checked, program.spot_check_flagged_rules(checked)
+        return checked, program.hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(checked)
 
-    all_right = {"answers": [{"number": n, "state": "RATING_RIGHT", "why": f"fits {n}"} for n in range(1, 11)]}
+    all_right = {"answers": [{"number": n, "state": "RATING_CORRECT", "why": f"fits {n}"} for n in range(1, 11)]}
     prompt_copy = Path(directory) / "prompt.txt"
     checked, failures = spot_checked(f"open({str(prompt_copy)!r}, 'w').write(prompt)\n"
                                      f"import os\nopen({str(Path(directory) / 'argv.txt')!r}, 'w').write("
                                      f"json.dumps([os.getcwd(), sys.argv]))\n" + result_body(all_right))
     check("a spot-check whose every answer has a listed state sets each sample's state and fails nothing",
           failures == [] and [sample["spot_check_state"] for sample in checked["noisy-rule"]["samples"]]
-          == ["RATING_RIGHT"] * 10 and checked["noisy-rule"]["samples"][3]["spot_check_why"] == "fits 4"
+          == ["RATING_CORRECT"] * 10 and checked["noisy-rule"]["samples"][3]["spot_check_why"] == "fits 4"
           and "spot_check_state" not in str(checked["useful-rule"]), (failures, checked["noisy-rule"]))
     prompt = prompt_copy.read_text(encoding="utf-8")
     working_directory, argv = json.loads((Path(directory) / "argv.txt").read_text(encoding="utf-8"))
@@ -784,7 +799,7 @@ with tempfile.TemporaryDirectory() as directory:
           "## Answer 10" in prompt and "[rule noisy-rule] message 0" in prompt and "working on step 0" in prompt
           and "#hint_relevant# noisy-rule: answer 0" in prompt and argv[argv.index("--tools") + 1] == ""
           and "--strict-mcp-config" in argv
-          and Path(working_directory).resolve() == program.SPOT_CHECK_WORKING_DIRECTORY.resolve(), (argv, prompt[:300]))
+          and Path(working_directory).resolve() == program.HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY.resolve(), (argv, prompt[:300]))
     text = program.report_text("2026-11-16", rated_rules, {}, {}, [transcripts], read, [], checked)
     check("the report gives each rated rule's rate and counts the rules with no answer",
           "| `noisy-rule` | 20 | 19 | 95% | 0 | review | `hooks/a.py` |" in text
@@ -794,10 +809,10 @@ with tempfile.TemporaryDirectory() as directory:
     check("the report lists the flagged rule with the spot-check's counts and each sample's state, for review only",
           program.REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL in flagged_section
           and "### `noisy-rule`, 95% of 20 answers not relevant" in flagged_section
-          and "Spot-check of the samples: RATING_RIGHT 10, RATING_WRONG 0, CANNOT_TELL 0." in flagged_section
+          and "Spot-check of the samples: RATING_CORRECT 10, RATING_INCORRECT 0, RATING_CANNOT_BE_JUDGED 0." in flagged_section
           and flagged_section.count("\n- ") == 10
           and f"- relevant: answer 0 ({transcripts / '-seat' / 'noisy-0.jsonl'}, " in flagged_section
-          and ". RATING_RIGHT: fits 1" in flagged_section, text)
+          and ". RATING_CORRECT: fits 1" in flagged_section, text)
     check("the report lists a rated ID that no registered hook writes apart",
           "## Rated IDs that no registered hook writes" in text and "| `gone-rule` | 1 | 1 | 0 |" in text, text)
     check("a report with no ratings says no rule is flagged",
@@ -805,7 +820,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     unlisted = {"answers": [*all_right["answers"][:9], {"number": 10, "state": "MAYBE", "why": ""}]}
     duplicated = {"answers": [*all_right["answers"], all_right["answers"][0]]}
-    out_of_range = {"answers": [*all_right["answers"], {"number": 11, "state": "RATING_RIGHT", "why": ""}]}
+    out_of_range = {"answers": [*all_right["answers"], {"number": 11, "state": "RATING_CORRECT", "why": ""}]}
     failing_sessions = {
         "an unlisted state": (result_body(unlisted), "the state 'MAYBE', which is not listed"),
         "a missing answer": (result_body({"answers": all_right["answers"][:8]}), "gave no state for answer 9, 10"),
@@ -823,16 +838,16 @@ with tempfile.TemporaryDirectory() as directory:
               len(failures) == 1 and failures[0].startswith("noisy-rule: ") and expected in failures[0]
               and expected in checked["noisy-rule"]["spot_check_failure"]
               and "spot_check_state" not in str(checked["noisy-rule"]["samples"]), failures)
-    timeout = program.SPOT_CHECK_TIMEOUT_SECONDS
-    program.SPOT_CHECK_TIMEOUT_SECONDS = 1
+    timeout = program.HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS
+    program.HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS = 1
     try:
         _, failures = spot_checked("time.sleep(30)")
     finally:
-        program.SPOT_CHECK_TIMEOUT_SECONDS = timeout
+        program.HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS = timeout
     check("a spot-check session that runs past its time limit is stopped and is a failure",
           len(failures) == 1 and "stopped after 1 seconds" in failures[0], failures)
-    program.SPOT_CHECK_CLAUDE_PROGRAM = str(Path(directory) / "no-such-claude")
-    failures = program.spot_check_flagged_rules(program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings))
+    program.HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH = str(Path(directory) / "no-such-claude")
+    failures = program.hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(program.hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings))
     check("a claude that cannot be started is a failure", len(failures) == 1 and "could not start" in failures[0],
           failures)
     checked, _ = spot_checked("sys.exit(1)")
@@ -841,7 +856,7 @@ with tempfile.TemporaryDirectory() as directory:
                                                                        checked))
 
     # The whole program: a failed spot-check still writes the report, prints FAILED with a next step, and exits 1.
-    program.SPOT_CHECK_CLAUDE_PROGRAM = fake_claude(directory, "claude", "sys.exit(1)")
+    program.HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH = fake_claude(directory, "claude", "sys.exit(1)")
     program.REPOSITORY = fixture_repository(Path(directory))
     reports = Path(directory) / "reports"
     status, output, errors = run_program(["--transcript-directory", str(transcripts), "--report-directory",

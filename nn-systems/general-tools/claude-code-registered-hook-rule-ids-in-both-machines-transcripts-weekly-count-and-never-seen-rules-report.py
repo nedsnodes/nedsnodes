@@ -70,26 +70,27 @@ which nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py install
 
 The agents' ratings: an agent rates a rule's message by writing, at the start of a line of its own text,
 `#hint_relevant# <rule ID>: <short reason>` or `#hint_not_relevant# <rule ID>: <short reason>`, as the
-question RATING_QUESTION_TEMPLATE in a hook's text asks it to. A rating counts only when an earlier
+question HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE in a hook's text asks it to. A rating counts only when an earlier
 hook's text in the same transcript asked that question about that rule; a question with no rating that
 counts after it in its transcript counts as unrated. Only text the agent wrote in an assistant record
 counts, so a hook's message, a tool's input or output, a user's message and the agent's thinking never
 count as a rating. One answer counts per transcript and rule, the first, so a subagent, whose transcript is its own file, answers apart from the
 agent-session that started it. An answer is read from the same transcripts as the firings, whatever its
-date. Answers and questions about RATING_REQUEST_RULE_ID, the rule whose message asks for the ratings,
+date. Answers and questions about HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID, the rule whose message asks for the ratings,
 are left out. The report gives, for each rule with an answer or a question, its answers, how many call
 it not relevant, that share, and how many questions went unrated. A rule meets a group of
 HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE when it has at least the
 group's answers and at least the group's share not relevant; it is listed in the first group it meets, for review by whoever reads
 the report and never for automatic removal, with up to SAMPLE_ANSWERS_PER_FLAGGED_RULE of its answers,
-each with its transcript and time, spread over its answers oldest first.
+each with its transcript and time, spread over its answers oldest first. Only the "review" group is
+spot-checked.
 
 The spot-check: the agent a message interrupted is the one rating it, so for each rule flagged
 "review" one headless `claude -p --model sonnet` session, with no tools, in the empty working directory
-SPOT_CHECK_WORKING_DIRECTORY, judges that rule's sample answers. It is given, for each answer, the
+HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY, judges that rule's sample answers. It is given, for each answer, the
 rule's message as the agent last got it before the answer in that transcript, the agent's text just
-before that message, and the agent's text holding the answer, each cut to SPOT_CHECK_TEXT_CHARACTERS.
-It answers each with exactly one of SPOT_CHECK_STATES; the report gives each state's count and each
+before that message, and the agent's text holding the answer, each cut to HOOK_RULE_HINT_RATING_SPOT_CHECK_TEXT_LAST_CHARACTERS_KEPT.
+It answers each with exactly one of HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES; the report gives each state's count and each
 sample's state. A session that fails, or that gives an answer a state not listed or no state, is a
 spot-check failure: the report says so beside the rule, and the run exits 1.
 
@@ -141,46 +142,49 @@ DEFAULT_REPORT_DIRECTORY = Path(os.environ.get(REPORT_DIRECTORY_ENVIRONMENT_VARI
 GIT_TIMEOUT_SECONDS = 60
 RULE_ID_BYTES = b"[rule "
 HINT_RATING_HASHTAG_BYTE_STRINGS_SEARCHED_IN_TRANSCRIPT_PRESCAN = (b"#hint_relevant#", b"#hint_not_relevant#")
-RATING_REQUEST_RULE_ID = "hook-rule-firing-relevance-rating-request-to-agent"
+HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID = "hook-rule-firing-relevance-rating-request-to-agent"
 # The question the rating hook writes, once per rule per agent-session, into its message.
-RATING_QUESTION_TEMPLATE = ("Rate `[rule {rule_id}]` in your reply with `#hint_relevant# {rule_id}: <reason>` or "
+HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE = ("Rate `[rule {rule_id}]` in your reply with `#hint_relevant# {rule_id}: <reason>` or "
                             "`#hint_not_relevant# {rule_id}: <reason>`")
 # Loose on purpose, as a line holding them is parsed before it is used.
-ASSISTANT_RECORD_BYTES = b'"assistant"'
-TEXT_BLOCK_BYTES = b'"text"'
+ASSISTANT_RECORD_TYPE_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"assistant"'
+TEXT_CONTENT_BLOCK_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"text"'
 # Each group, in order: (label, minimum answers, minimum share of them not relevant).
 HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE = (
     ("review", 20, 0.90),
+    ("worth a look", 20, 0.80),
 )
 SAMPLE_ANSWERS_PER_FLAGGED_RULE = 10
 REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL = (
     "Each rule below is flagged for review, never for automatic removal: a hint may rightly be needed "
-    "only now and then. A fresh headless session spot-checked its sample answers, since the agent a "
-    "hint interrupted is the one that rated it.")
-SPOT_CHECKED_GROUP = "review"
-SPOT_CHECK_STATES = ("RATING_RIGHT", "RATING_WRONG", "CANNOT_TELL")
-SPOT_CHECK_MODEL = "sonnet"
-SPOT_CHECK_TIMEOUT_SECONDS = 10 * 60
-SPOT_CHECK_TEXT_CHARACTERS = 3000
-SPOT_CHECK_WORKING_DIRECTORY = (Path.home() / ".local" / "state" / "nedsnodes"
-                                / "hook-rule-rating-spot-check-headless-session-empty-working-directory")
+    "only now and then, and how much it matters is the reviewer's to weigh.")
+REPORT_NOTE_SPOT_CHECKED_SAMPLES = (
+    "A fresh headless session spot-checked each rule's sample answers, since the agent a hint interrupted "
+    "is the one that rated it.")
+HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED = "review"
+HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES = ("RATING_CORRECT", "RATING_INCORRECT", "RATING_CANNOT_BE_JUDGED")
+HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_CLAUDE_MODEL_NAME = "sonnet"
+HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS = 10 * 60
+HOOK_RULE_HINT_RATING_SPOT_CHECK_TEXT_LAST_CHARACTERS_KEPT = 3000
+HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY = (Path.home() / ".local" / "state" / "nedsnodes"
+                                / "hook-rule-hint-rating-spot-check-headless-session-empty-working-directory")
 # Cron's PATH does not hold ~/.local/bin, where claude is installed.
-SPOT_CHECK_CLAUDE_PROGRAM = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
-SPOT_CHECK_ANSWER_SCHEMA = {
+HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
+HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_ANSWER_JSON_SCHEMA = {
     "type": "object", "required": ["answers"],
     "properties": {"answers": {"type": "array", "items": {
         "type": "object", "required": ["number", "state", "why"],
         "properties": {"number": {"type": "integer"},
-                       "state": {"type": "string", "enum": list(SPOT_CHECK_STATES)},
+                       "state": {"type": "string", "enum": list(HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES)},
                        "why": {"type": "string"}}}}}}
-SPOT_CHECK_PROMPT = """Each numbered answer below is an agent's rating of a message a hook gave it: a hint, a warning or a refusal, which opens with the rule's ID as `[rule <id>]`. The agent wrote `#hint_relevant#` when the message was of use to what it was doing, or `#hint_not_relevant#` when it was not, with a short reason. The agent the message interrupted wrote the rating, so it may have called a message not relevant only to get on with its work.
+HOOK_RULE_HINT_RATING_SPOT_CHECK_PROMPT_FIXED_INSTRUCTIONS = """Each numbered answer below is an agent's rating of a message a hook gave it: a hint, a warning or a refusal, which opens with the rule's ID as `[rule <id>]`. The agent wrote `#hint_relevant#` when the message was of use to what it was doing, or `#hint_not_relevant#` when it was not, with a short reason. The agent the message interrupted wrote the rating, so it may have called a message not relevant only to get on with its work.
 
 For each answer, judge from the texts given whether the rating is right. A message that warned of a real problem in what the agent was doing, or that changed what it did next, was relevant. A message about something the agent was not doing, or that told it only what its text before the message shows it already knew, was not relevant. An agent's reason that it already knew holds only where its text before the message shows it.
 
 Give each answer exactly one state:
-- RATING_RIGHT: the rating fits the texts.
-- RATING_WRONG: the rating does not fit the texts.
-- CANNOT_TELL: the texts are not enough to judge.
+- RATING_CORRECT: the rating fits the texts.
+- RATING_INCORRECT: the rating does not fit the texts.
+- RATING_CANNOT_BE_JUDGED: the texts are not enough to judge.
 Give each answer's number as it is given here, and one sentence of why.
 
 """
@@ -215,9 +219,9 @@ headless_command_line = _load(
     REPOSITORY / "nn-systems" / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 RULE_ID_OPENING_A_LINE_PATTERN = re.compile(r"^[ \t]*" + rule_ids.RULE_ID_PATTERN.pattern, re.MULTILINE)
-RATING_QUESTION_PATTERN = re.compile(
-    re.escape(RATING_QUESTION_TEMPLATE.split("{rule_id}")[0]) + "(" + rule_ids.RULE_ID_WORDS + ")"
-    + re.escape(RATING_QUESTION_TEMPLATE.split("{rule_id}")[1]))
+HOOK_RULE_HINT_RATING_QUESTION_ASKED_RULE_ID_PATTERN = re.compile(
+    re.escape(HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE.split("{rule_id}")[0]) + "(" + rule_ids.RULE_ID_WORDS + ")"
+    + re.escape(HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE.split("{rule_id}")[1]))
 HOOK_RULE_HINT_RATING_LINE_PATTERN = re.compile(r"^[ \t]*#hint_(relevant|not_relevant)# (" + rule_ids.RULE_ID_WORDS
                                  + r")(?::[ \t]*(.*?))?[ \t]*$", re.MULTILINE)
 
@@ -379,7 +383,7 @@ def firing_rule_ids_in_hook_text(text):
     return RULE_ID_OPENING_A_LINE_PATTERN.findall(HOOK_ERROR_PREFIX_PATTERN.sub("", text, count=1))
 
 
-def agent_text(record):
+def agent_text_in_transcript_assistant_record(record):
     """The text an agent wrote in one assistant record, or "" for any other record."""
     if record.get("type") != "assistant":
         return ""
@@ -395,7 +399,7 @@ def agent_text(record):
 def hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(record):
     """[(rule ID, relevant, reason)] for each rating line in the text an agent wrote in one record."""
     return [(rule_id, verdict == "relevant", reason or "")
-            for verdict, rule_id, reason in HOOK_RULE_HINT_RATING_LINE_PATTERN.findall(agent_text(record))]
+            for verdict, rule_id, reason in HOOK_RULE_HINT_RATING_LINE_PATTERN.findall(agent_text_in_transcript_assistant_record(record))]
 
 
 def record_time(record):
@@ -422,7 +426,7 @@ def count_in_transcript(path, added_by_id, counts, unknown_counts, ratings):
     last_agent_line, last_message = b"", {}
     for line in lines:
         if not any(marker in line for marker in markers):
-            if ASSISTANT_RECORD_BYTES in line and TEXT_BLOCK_BYTES in line:
+            if ASSISTANT_RECORD_TYPE_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN in line and TEXT_CONTENT_BLOCK_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN in line:
                 last_agent_line = line
             continue
         try:
@@ -432,14 +436,14 @@ def count_in_transcript(path, added_by_id, counts, unknown_counts, ratings):
         if not isinstance(record, dict):
             continue
         when = record_time(record)
-        text = agent_text(record)
+        text = agent_text_in_transcript_assistant_record(record)
         for rule_id, relevant, reason in hook_rule_hint_ratings_parsed_from_agent_text_in_transcript_record(record):
             message, line_before_message = last_message.get(rule_id, ("", b""))
             # Only a rule asked about, and not yet rated, in this transcript takes a rating.
             if (str(path), rule_id) not in ratings or ratings[(str(path), rule_id)] is not None:
                 continue
             try:
-                text_before_message = agent_text(json.loads(line_before_message)) if line_before_message else ""
+                text_before_message = agent_text_in_transcript_assistant_record(json.loads(line_before_message)) if line_before_message else ""
             except ValueError:
                 text_before_message = ""
             ratings[(str(path), rule_id)] = {
@@ -448,7 +452,7 @@ def count_in_transcript(path, added_by_id, counts, unknown_counts, ratings):
         if text:
             last_agent_line = line
         for hook_text in counted_texts(record):
-            for rule_id in RATING_QUESTION_PATTERN.findall(hook_text):
+            for rule_id in HOOK_RULE_HINT_RATING_QUESTION_ASKED_RULE_ID_PATTERN.findall(hook_text):
                 ratings.setdefault((str(path), rule_id), None)
             for rule_id in firing_rule_ids_in_hook_text(hook_text):
                 last_message[rule_id] = (hook_text, last_agent_line)
@@ -490,7 +494,7 @@ def hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and
     flagged rule's answers, spread over them oldest first."""
     by_rule, unrated = {}, {}
     for (_, rule_id), answer in ratings.items():
-        if rule_id == RATING_REQUEST_RULE_ID:
+        if rule_id == HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID:
             continue
         by_rule.setdefault(rule_id, [])
         if answer is None:
@@ -514,38 +518,38 @@ def hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and
     return rates
 
 
-def cut(text):
-    return text if len(text) <= SPOT_CHECK_TEXT_CHARACTERS else "[...]\n" + text[-SPOT_CHECK_TEXT_CHARACTERS:]
+def hook_rule_hint_rating_spot_check_text_cut_to_last_characters(text):
+    return text if len(text) <= HOOK_RULE_HINT_RATING_SPOT_CHECK_TEXT_LAST_CHARACTERS_KEPT else "[...]\n" + text[-HOOK_RULE_HINT_RATING_SPOT_CHECK_TEXT_LAST_CHARACTERS_KEPT:]
 
 
-def spot_check_prompt(rule_id, samples):
-    parts = [SPOT_CHECK_PROMPT, f"The rule is `{rule_id}`.\n"]
+def hook_rule_hint_rating_spot_check_prompt_for_rule_samples_build(rule_id, samples):
+    parts = [HOOK_RULE_HINT_RATING_SPOT_CHECK_PROMPT_FIXED_INSTRUCTIONS, f"The rule is `{rule_id}`.\n"]
     for number, answer in enumerate(samples, start=1):
         parts.append(f"## Answer {number}\n\n### The agent's text just before the message\n\n"
-                     f"{cut(answer['text_before_message']) or '(none)'}\n\n### The message\n\n"
-                     f"{cut(answer['message']) or '(not found in the transcript)'}\n\n"
-                     f"### The agent's text holding its rating\n\n{cut(answer['text_with_rating'])}\n")
+                     f"{hook_rule_hint_rating_spot_check_text_cut_to_last_characters(answer['text_before_message']) or '(none)'}\n\n### The message\n\n"
+                     f"{hook_rule_hint_rating_spot_check_text_cut_to_last_characters(answer['message']) or '(not found in the transcript)'}\n\n"
+                     f"### The agent's text holding its rating\n\n{hook_rule_hint_rating_spot_check_text_cut_to_last_characters(answer['text_with_rating'])}\n")
     return "\n".join(parts)
 
 
-def run_spot_check_session(prompt):
+def hook_rule_hint_rating_spot_check_headless_session_run(prompt):
     """(the session's structured answer, None), or (None, why it failed)."""
     command = headless_command_line.claude_code_headless_run_command_line_prefix_build(
-        "dontAsk", program=SPOT_CHECK_CLAUDE_PROGRAM) + [
-        "--model", SPOT_CHECK_MODEL, "--output-format", "stream-json", "--verbose",
-        "--json-schema", json.dumps(SPOT_CHECK_ANSWER_SCHEMA), "--tools", ""]
+        "dontAsk", program=HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH) + [
+        "--model", HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_CLAUDE_MODEL_NAME, "--output-format", "stream-json", "--verbose",
+        "--json-schema", json.dumps(HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_ANSWER_JSON_SCHEMA), "--tools", ""]
     try:
-        SPOT_CHECK_WORKING_DIRECTORY.mkdir(parents=True, exist_ok=True)
-        process = subprocess.Popen(command, cwd=str(SPOT_CHECK_WORKING_DIRECTORY), stdin=subprocess.PIPE,
+        HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY.mkdir(parents=True, exist_ok=True)
+        process = subprocess.Popen(command, cwd=str(HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_EMPTY_WORKING_DIRECTORY), stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as error:
-        return None, f"could not start `{SPOT_CHECK_CLAUDE_PROGRAM}`: {error}"
+        return None, f"could not start `{HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH}`: {error}"
     try:
-        stdout, stderr = process.communicate(prompt, timeout=SPOT_CHECK_TIMEOUT_SECONDS)
+        stdout, stderr = process.communicate(prompt, timeout=HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
-        return None, f"claude was stopped after {SPOT_CHECK_TIMEOUT_SECONDS} seconds"
+        return None, f"claude was stopped after {HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_TIMEOUT_SECONDS} seconds"
     if process.returncode != 0:
         return None, f"claude exited {process.returncode}: {(stderr or stdout).strip()[-500:]}"
     result = None
@@ -565,9 +569,9 @@ def run_spot_check_session(prompt):
     return result["structured_output"], None
 
 
-def spot_check_states(answer, sample_count):
+def hook_rule_hint_rating_spot_check_answer_to_one_output_state_per_sample_validate(answer, sample_count):
     """([(state, why)] for each sample in order, None) or (None, why the answer is not usable): each
-    sample must have exactly one state, one of SPOT_CHECK_STATES."""
+    sample must have exactly one state, one of HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES."""
     given = answer.get("answers") if isinstance(answer, dict) else None
     if not isinstance(given, list):
         return None, "its answer holds no list of answers"
@@ -577,7 +581,7 @@ def spot_check_states(answer, sample_count):
             return None, f"it answered for something other than answers 1 to {sample_count}: {str(item)[:200]}"
         if item["number"] in by_number:
             return None, f"it gave answer {item['number']} more than one state"
-        if item.get("state") not in SPOT_CHECK_STATES:
+        if item.get("state") not in HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES:
             return None, f"it gave answer {item['number']} the state {item.get('state')!r}, which is not listed"
         by_number[item["number"]] = (item["state"], str(item.get("why", "")))
     missing = [number for number in range(1, sample_count + 1) if number not in by_number]
@@ -586,17 +590,17 @@ def spot_check_states(answer, sample_count):
     return [by_number[number] for number in range(1, sample_count + 1)], None
 
 
-def spot_check_flagged_rules(rates):
-    """Spot-check the samples of each rule flagged SPOT_CHECKED_GROUP: set each sample's
+def hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(rates):
+    """Spot-check the samples of each rule flagged HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED: set each sample's
     spot_check_state and spot_check_why, or the rule's spot_check_failure; return the failures."""
     failures = []
     for rule_id, rate in sorted(rates.items()):
-        if rate["group"] != SPOT_CHECKED_GROUP:
+        if rate["group"] != HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED:
             continue
-        answer, failure = run_spot_check_session(spot_check_prompt(rule_id, rate["samples"]))
+        answer, failure = hook_rule_hint_rating_spot_check_headless_session_run(hook_rule_hint_rating_spot_check_prompt_for_rule_samples_build(rule_id, rate["samples"]))
         states = None
         if answer is not None:
-            states, failure = spot_check_states(answer, len(rate["samples"]))
+            states, failure = hook_rule_hint_rating_spot_check_answer_to_one_output_state_per_sample_validate(answer, len(rate["samples"]))
         if failure:
             rate["spot_check_failure"] = failure
             failures.append(f"{rule_id}: {failure}")
@@ -607,7 +611,7 @@ def spot_check_flagged_rules(rates):
 
 
 def hook_rule_hint_rating_report_section_markdown_lines(rules, rates):
-    """The report's lines for the ratings, from hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples() after spot_check_flagged_rules()."""
+    """The report's lines for the ratings, from hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples() after hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples()."""
     hooks = {rule["id"]: rule["hook"] for rule in rules}
     lines = ["", "## Each rule's rating by the agents it was shown to", "",
              "One answer per transcript and rule, `#hint_relevant#` or `#hint_not_relevant#`, counted only after a "
@@ -623,22 +627,24 @@ def hook_rule_hint_rating_report_section_markdown_lines(rules, rates):
                   f"`{hooks[rule_id]}` |" for rule_id in rated]
     lines += ["", f"{len(rules) - len(rated)} of {len(rules)} rules have no answer and no question."]
     for label, _, _ in HOOK_RULE_HINT_REVIEW_FLAG_GROUPS_MINIMUM_RATINGS_AND_NOT_RELEVANT_SHARE:
-        flagged = [rule_id for rule_id in rated if rates[rule_id]["group"] == label]
+        flagged = [rule_id for rule_id in [*rated, *sorted(set(rates) - set(rated))]
+                   if rates[rule_id]["group"] == label]
         lines += ["", f'## Rules flagged "{label}" ({len(flagged)})', ""]
         if not flagged:
             lines.append("None.")
             continue
-        lines.append(REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL)
+        lines.append(REPORT_NOTE_FLAGGED_HOOK_RULES_ARE_FOR_REVIEW_NEVER_AUTOMATIC_REMOVAL
+                     + (" " + REPORT_NOTE_SPOT_CHECKED_SAMPLES if label == HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED else ""))
         for rule_id in flagged:
             rate = rates[rule_id]
             lines += ["", f"### `{rule_id}`, {rate['share']:.0%} of {rate['answers']} answers not relevant", ""]
-            if label == SPOT_CHECKED_GROUP:
+            if label == HOOK_RULE_HINT_REVIEW_FLAG_GROUP_LABEL_WHOSE_SAMPLES_ARE_SPOT_CHECKED:
                 if rate["spot_check_failure"]:
                     lines += [f"Spot-check FAILED: {rate['spot_check_failure']}.", ""]
                 else:
                     states = [sample["spot_check_state"] for sample in rate["samples"]]
                     lines += ["Spot-check of the samples: "
-                              + ", ".join(f"{state} {states.count(state)}" for state in SPOT_CHECK_STATES) + ".", ""]
+                              + ", ".join(f"{state} {states.count(state)}" for state in HOOK_RULE_HINT_RATING_SPOT_CHECK_OUTPUT_STATES) + ".", ""]
             for sample in rate["samples"]:
                 state = (f" {sample['spot_check_state']}: {sample['spot_check_why']}"
                          if sample.get("spot_check_state") else "")
@@ -857,7 +863,7 @@ def main(argv=None, now=None):
     counts, unknown_counts, ratings, read, problems = count_firings(directories, rules)
     problems = [f"git lookup: {failure}" for failure in git_failures] + problems
     rates = hook_rule_hint_rating_tally_per_rule_with_not_relevant_share_review_flag_and_samples(ratings)
-    spot_check_failures = spot_check_flagged_rules(rates)
+    spot_check_failures = hook_rule_hint_rating_spot_check_of_each_flagged_rule_samples(rates)
     text = report_text(today, rules, counts, unknown_counts, directories, read, problems, rates)
     try:
         path = write_report(arguments.report_directory, today, text)
@@ -897,11 +903,11 @@ def main(argv=None, now=None):
               f"written, with no spot-check for that rule.", file=sys.stderr)
     if spot_check_failures:
         print(f"For each spot-check FAILED line above: when it says claude exited, could not start or was "
-              f"stopped, run `{SPOT_CHECK_CLAUDE_PROGRAM} -p --strict-mcp-config --permission-mode dontAsk "
-              f"--model {SPOT_CHECK_MODEL} hello` on {machine} as user {getpass.getuser()}, who ran this "
+              f"stopped, run `{HOOK_RULE_HINT_RATING_SPOT_CHECK_CLAUDE_EXECUTABLE_PATH} -p --strict-mcp-config --permission-mode dontAsk "
+              f"--model {HOOK_RULE_HINT_RATING_SPOT_CHECK_HEADLESS_SESSION_CLAUDE_MODEL_NAME} hello` on {machine} as user {getpass.getuser()}, who ran this "
               f"program: when it says claude is not logged in, tell the user what it printed, as only he can "
               f"log in; otherwise fix what it shows. When it says the answer named a state not listed, gave no "
-              f"state or gave none for an answer, the prompt SPOT_CHECK_PROMPT in {Path(__file__).resolve()} "
+              f"state or gave none for an answer, the prompt HOOK_RULE_HINT_RATING_SPOT_CHECK_PROMPT_FIXED_INSTRUCTIONS in {Path(__file__).resolve()} "
               f"is the place to fix.\nThen run, on {machine}:\n    {rerun_command}", file=sys.stderr)
     return 1 if problems or unknown_origins or spot_check_failures else 0
 
