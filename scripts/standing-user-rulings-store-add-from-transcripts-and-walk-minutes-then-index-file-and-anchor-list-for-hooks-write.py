@@ -87,7 +87,8 @@ An anchor is a literal string a hook finds in a tool's file path: "/<path>" for 
 "/nn-systems/<system>/" for a tagged system, and "/docs/issues/<number>-<words>.md" for a tagged GHI whose
 GHI-MD is on origin/main; a GHI without one has no anchor, nor has a pull request or a task. The leading
 "/" keeps "scripts/x.py" from matching "other-scripts/x.py". Each file is written beside itself and renamed
-over the old one, so a reader sees a whole file; the index file is written first.
+over the old one, so a reader sees a whole file; the index file is written first, and when it cannot be
+written the anchor list is not written either, so the two stay in step.
 
 OUTPUT AND EXIT. One line on stdout, none with --failures-only: what was added, and the two files' entries, anchors and sizes. Each
 failure prints a line on stderr starting FAILED. Exit 0 when nothing failed; 1 when a transcript or
@@ -309,6 +310,14 @@ OUTPUT_FAILED_INSTRUCTIONS = (
     "The store keeps every entry this run added. Each file a FAILED line above names is left as an earlier run "
     "wrote it whole, since each is renamed into place only once written, and hooks go on reading it; a file no "
     "FAILED line names was replaced with this run's.",
+    "If the error says the disk is full, free space on the log-store's disk first.",
+    "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
+    "agent-seat that owns this program, the FAILED line above with SendMessage.",
+)
+ANCHOR_LIST_SKIPPED_REASON = "not written, because the index file was not, and the two must hold the same entries"
+RUN_HISTORY_FAILED_INSTRUCTIONS = (
+    "The store keeps every entry this run added, and the files above are as the lines above say; only this "
+    "run's line in the store's run history is missing.",
     "If the error says the disk is full, free space on the log-store's disk first.",
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
@@ -760,9 +769,11 @@ def index_lines(connection, repository, built_at):
 def write_whole(path, lines):
     """Write the lines beside the file, then rename over it; return the size written."""
     partial = path.with_name(path.name + ".partial")
-    partial.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    data = "".join(line + "\n" for line in lines).encode("utf-8")
+    partial.write_bytes(data)
+    # Nothing may fail after the rename: a failure reported here must mean the earlier file is still in place.
     os.replace(partial, path)
-    return path.stat().st_size
+    return len(data)
 
 
 def run(log_store, agents_directory, repository_checkout, failures_only=False):
@@ -828,25 +839,40 @@ def run(log_store, agents_directory, repository_checkout, failures_only=False):
     built_at = utc_now_text()
     lines, anchors = index_lines(connection, repository, built_at)
     index_path, anchor_path = store_directory / INDEX_FILE_NAME, store_directory / ANCHOR_LIST_FILE_NAME
-    written_bytes = {}
-    for what, path, its_lines in (("the index file", index_path, lines), ("the anchor list", anchor_path, anchors)):
+    written_bytes = {index_path: "not written", anchor_path: "not written"}
+    try:
+        written_bytes[index_path] = write_whole(index_path, lines)
+    except OSError as error:
+        failures_with_instructions.append((FAILED_LINE.format(what=f"the index file {index_path}", error=error),
+                                           OUTPUT_FAILED_INSTRUCTIONS))
+        # The anchor list must hold the anchors of the index file on disk, which is the earlier run's.
+        failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
+                                                              error=ANCHOR_LIST_SKIPPED_REASON),
+                                           OUTPUT_FAILED_INSTRUCTIONS))
+    else:
         try:
-            written_bytes[path] = write_whole(path, its_lines)
+            written_bytes[anchor_path] = write_whole(anchor_path, anchors)
         except OSError as error:
-            written_bytes[path] = "not written"
-            failures_with_instructions.append((FAILED_LINE.format(what=f"{what} {path}", error=error),
-                                               OUTPUT_FAILED_INSTRUCTIONS))
+            failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
+                                                                  error=error), OUTPUT_FAILED_INSTRUCTIONS))
     failures = [line for line, _ in failures_with_instructions]
-    with connection:
-        connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
-                           "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
-                           (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
-    connection.close()
+    # Printed before the run-history write, so a full disk that fails that write too cannot hide them.
     for instructions in dict.fromkeys(instructions for _, instructions in failures_with_instructions):
         for line, its_instructions in failures_with_instructions:
             if its_instructions == instructions:
                 print(line, file=sys.stderr)
         print("\n".join(instructions), file=sys.stderr)
+    try:
+        with connection:
+            connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
+                               "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
+                               (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
+    except sqlite3.Error as error:
+        failures.append(FAILED_LINE.format(what=f"this run's line in the run history of {store_directory / STORE_FILE_NAME}",
+                                           error=error))
+        print(failures[-1], file=sys.stderr)
+        print("\n".join(RUN_HISTORY_FAILED_INSTRUCTIONS), file=sys.stderr)
+    connection.close()
     if not failures_only:
         print(SUMMARY_LINE.format(user_words=user_words_added, walk=walk_added, set_count=set_count,
                                   cleared_count=cleared_count, index=index_path, entries=len(lines) - 1,
