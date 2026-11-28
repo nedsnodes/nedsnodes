@@ -3215,6 +3215,63 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
           "the filed GHI-MD's name",
           asked_prefixes == [[filed_stem, filed_stem[len("570-"):]]],
           asked_prefixes)
+    older_name = "docs/issues/570-older-naming-rule.md"
+    landing, linking = tool.land_file, tool.link_body
+    asked_prefixes = []
+    tool.report_open_ruling_questions = (
+        lambda number, done, prefixes, runner, report:
+        asked_prefixes.append(list(prefixes)))
+    tool.land_file = lambda *arguments, **keywords: older_name
+    tool.link_body = lambda *arguments, **keywords: True
+    try:
+        rerun_on_original_after_review_renamed(False)
+    finally:
+        tool.report_open_ruling_questions = reporting
+        tool.land_file, tool.link_body = landing, linking
+    older_stem = Path(older_name).stem
+    check("a rerun whose file land_file confirmed on main under an older "
+          "naming rule looks for ruling questions under that name as well as "
+          "the name this run's source lands at",
+          len(asked_prefixes) == 1
+          and {older_stem, older_stem[len("570-"):], filed_stem,
+               filed_stem[len("570-"):]} == set(asked_prefixes[0]),
+          asked_prefixes)
+
+    class LandsAfterFirstRead(Recorder):
+        """Main lists no file for the issue at land_file's read, and lists
+        the filed file at every later read, as when the filing pull request
+        merges between the two."""
+
+        def __init__(self, answers):
+            super().__init__(answers)
+            self.reads = 0
+
+        def __call__(self, arguments, timeout=None, cwd=None, check=True):
+            if "git ls-tree" in " ".join(arguments):
+                self.reads += 1
+                if self.reads == 1:
+                    self.calls.append(list(arguments))
+                    self.timeouts.append(timeout)
+                    return Completed("")
+            return super().__call__(arguments, timeout, cwd, check)
+
+    raced = LandsAfterFirstRead({
+        "gh issue list": Completed(json.dumps([{
+            "number": 570, "title": EDIT_TITLE,
+            "body": tool.placeholder_body(key, REPO)}])),
+        title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+        "git show": Completed(reviewed),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
+        "git ls-remote": Completed(""),
+        "--state merged": Completed(json.dumps([{"number": 5}])),
+    })
+    lines = []
+    outcome = tool.create(original, REPO, scratch, raced, lines.append)
+    check("a rerun whose filing pull request merged, with the file reaching "
+          "main only after land_file's read, links it from step 5's own read",
+          outcome == (570, True) and raced.ran("gh issue edit")
+          and not any("main holds no file" in line for line in lines),
+          (outcome, raced.calls, lines))
     unmerged, lines, outcome = rerun_on_original_after_review_renamed(False)
     check("and with no merged filing pull request the rerun lands the file "
           "as before",
@@ -6151,18 +6208,15 @@ def string_literals_nested_in_a_same_quoted_f_string(source):
     field and opens with the f-string's own quote. Python before 3.12 ends the
     f-string at that quote, so the module does not compile there, while 3.12
     and later parse it: compiling on a newer machine does not catch it. Only
-    3.12's tokenizer splits an f-string into tokens; before 3.12 a compile of
-    the whole module answers the same question."""
+    3.12's tokenizer splits an f-string into tokens; before 3.12 the module
+    already failed to load at import, so there is nothing left to find."""
     if sys.version_info < (3, 12):
-        try:
-            compile(source, "ghi-issue-write.py", "exec")
-        except SyntaxError as error:
-            return [error.lineno]
         return []
     open_quotes, nested = [], []
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if open_quotes and token.type in (tokenize.STRING, tokenize.FSTRING_START):
-            if string_literal_quote(token.string).startswith(open_quotes[-1]):
+            quote = string_literal_quote(token.string)
+            if any(quote.startswith(open_quote) for open_quote in open_quotes):
                 nested.append(token.start[0])
         if token.type == tokenize.FSTRING_START:
             open_quotes.append(string_literal_quote(token.string))
@@ -6187,6 +6241,10 @@ def run_source_compiles_before_python_3_12_cases(scratch: Path):
               "in an f-string, and not one of the other quote",
               string_literals_nested_in_a_same_quoted_f_string(
                   "x = f\"a {g('b')} c\"\ny = f\"{g(\"b\")}\"\n") == [2])
+        check("and names a string that opens with an outer f-string's quote, "
+              "inside an inner f-string of the other quote",
+              string_literals_nested_in_a_same_quoted_f_string(
+                  "z = f\"{f'{g(\"b\")}'}\"\n") == [1])
 
 
 def main():
