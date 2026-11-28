@@ -645,14 +645,16 @@ def cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(h
     checkout's copy opens `<`, and the refusal's "no line opens `>`" then says
     to replace the log-store's rulings with it. A failed `mktemp` or fetch
     exits 2, the code `diff` gives for trouble, never its own code, which can
-    be 1 and would read as "they differ". The subshell keeps `exit` from
-    closing the user's shell.
+    be 1 and would read as "they differ". The temporary file is removed
+    however the fetch or `diff` ends, keeping `diff`'s exit. The subshell keeps
+    `exit` from closing the user's shell.
     """
     if not host:
         return shlex.join(["diff", str(local_triage_path), str(stored_triage_path)])
-    return (f"(stored=$(mktemp) || exit 2; ssh {shlex.quote(host)} cat "
-            f"{shlex.quote(str(stored_triage_path))} > \"$stored\" || exit 2; "
-            f"diff {shlex.quote(str(local_triage_path))} \"$stored\")")
+    return (f"(stored=$(mktemp) || exit 2; if ssh {shlex.quote(host)} cat "
+            f"{shlex.quote(str(stored_triage_path))} > \"$stored\"; then "
+            f"diff {shlex.quote(str(local_triage_path))} \"$stored\"; code=$?; "
+            f"else code=2; fi; rm -f \"$stored\"; exit $code)")
 
 
 def local_first_line(path: pathlib.Path) -> str:
@@ -1525,7 +1527,12 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
         return refuse(outcome["differing"])
     added, stored = outcome["added"], outcome["stored"]
     displaced_triage_digest = outcome["displaced"]
-    if displaced_triage_digest is not None and triage_name in added:
+    # A triage file this shipment found absent and another placed before this
+    # one's link is the store's, kept by rule 4 when it is the newer: it is
+    # judged by the triage refusal below, not as an added file another
+    # shipment took.
+    if ((displaced_triage_digest is not None or outcome.get("triage_newer_in_store"))
+            and triage_name in added):
         added.remove(triage_name)
     if displaced_triage_digest is not None:
         triage_relative = triage_name

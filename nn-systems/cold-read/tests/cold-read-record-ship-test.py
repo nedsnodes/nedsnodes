@@ -1447,6 +1447,33 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
           "REPLACED triage.md" in err
           and hashlib.sha256(theirs.encode()).hexdigest() in err, err)
 
+    # Another shipment lands a newer triage.md after this one's inventory and
+    # just before its link: the store keeps it under rule 4, so the triage refusal is given, never the
+    # rename-and-ship refusal for a file another shipment took.
+    newer_race_store = scratch / "newer-race-store" / "cold-read-records"
+    newer_race_record = make_record(scratch / "newer-race-records", "newer-race-2026-10-01",
+                                    {"a.md": "# shared\n", "triage.md": "# triage, ours\n"})
+    newer_race_triage = newer_race_store / newer_race_record.name / "triage.md"
+
+    def link_after_the_other_lands_newer_triage(source, target, *args, **kwargs):
+        if pathlib.Path(target) == newer_race_triage:
+            newer_race_triage.write_text(theirs, encoding="utf-8")
+            ours_seconds = (newer_race_record / "triage.md").stat().st_mtime
+            os.utime(newer_race_triage, (ours_seconds + 3600, ours_seconds + 3600))
+        return saved_link(source, target, *args, **kwargs)
+
+    os.link = link_after_the_other_lands_newer_triage
+    try:
+        code, out, err = ship_in_process(newer_race_store, newer_race_record)
+    finally:
+        os.link = saved_link
+    check("a newer triage.md another shipment lands just before this one's link "
+          "is kept and gets the triage refusal, not the rename-and-ship refusal",
+          code == 2 and out.startswith("REFUSED:")
+          and "the log-store's triage.md in" in out
+          and newer_race_triage.read_text(encoding="utf-8") == theirs,
+          f"exit {code}: {out}{err}")
+
     # --- A store triage file newer than the local copy is kept, rule 4 ------
     # A worktree's record shipped on removal carried a triage file older than
     # the store's, which had gained a line since, and the old copy replaced it.
@@ -1511,9 +1538,17 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
         for program, stub_body in stubs.items():
             (stub_directory / program).write_text("#!/bin/sh\n" + stub_body, encoding="utf-8")
             (stub_directory / program).chmod(0o755)
+        compare_temporary_directory = scratch / f"compare-tmp-{stub_name}"
+        compare_temporary_directory.mkdir()
         compare_stubs[stub_name] = subprocess.run(
             ["/bin/sh", "-c", command], capture_output=True, text=True,
-            env={**os.environ, "PATH": f"{stub_directory}{os.pathsep}{os.environ['PATH']}"})
+            env={**os.environ, "PATH": f"{stub_directory}{os.pathsep}{os.environ['PATH']}",
+                 "TMPDIR": str(compare_temporary_directory)})
+        if stub_name != "no-mktemp":
+            check(f"from the Mac, the compare command ({stub_name}) leaves no "
+                  f"temporary copy of the log-store's triage behind",
+                  list(compare_temporary_directory.iterdir()) == [],
+                  str(list(compare_temporary_directory.iterdir())))
     reachable, unreachable = compare_stubs["reachable"], compare_stubs["unreachable"]
     check("from the Mac, with ned-box reachable, the compare command shows only the "
           "log-store's appended ruling, opening `>`",
