@@ -95,12 +95,22 @@ the home directory. That day ten files were reaped from a worktree under it,
 this script reported Time Machine UNAVAILABLE, and every one of them came back
 out of the 11:51 local snapshot with no password typed.
 
-A PATH THROUGH A SYMLINK. A path that starts with ./ or ../, and an absolute
-or ~/ path inside --repo, are searched on every surface where the symlink leads
-now; an absolute or ~/ path outside --repo is searched as written. A copy saved before the symlink was made sits under the spelling as
-written, and git and the git reflog search that spelling too, when it is inside
---repo. The snapshot surfaces, local snapshots, Timeshift and Time Machine, do
-not handle that pre-symlink copy: every snapshot taken after the symlink holds
+A PATH THROUGH A SYMLINK. A relative path holding . or .. as a part, such as
+./a/b.md, ../b.md or link/../x.md, and the scp form naming this machine, such
+as nedlern@ned-box:~/x.md run on ned-box, are placed where a symlink on the way
+leads now, and every surface searches that path. When the system refuses a
+directory on the way, a search reads the spelling as written instead and says
+so; --restore, which writes, refuses it. Any other absolute or ~/ path is
+passed on as written: git and the git reflog search it where its symlinks lead
+now when that is inside --repo, the local snapshots test it where its symlinks
+lead now, and Timeshift, Time Machine, the log-store, the transcripts and
+ned-box search it as written. A plain relative path such as a/b.md is searched,
+unresolved, as a trailing fragment, and another machine's path as written,
+since its symlinks cannot be read from here. A copy saved before the symlink
+was made sits under the spelling as written, and git and the git reflog, those
+of them not skipped, search that spelling too, when it is inside --repo and
+differs, leaving out a version the first search already reported. The
+snapshot surfaces, local snapshots, Timeshift and Time Machine, do not handle that pre-symlink copy: every snapshot taken after the symlink holds
 the symlink itself, so testing the spelling as written inside one follows it,
 and offers the newer file as the older one.
 
@@ -726,6 +736,14 @@ class CitedQueryCannotBePlaced(Exception):
     """A cited path cannot be resolved from the available host and directory information."""
 
 
+class CitedQueryCannotBeTraversed(CitedQueryCannotBePlaced):
+    """The system refuses a directory on the cited path's way, so it cannot be placed where it leads now."""
+
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
+
+
 def _plain_path_from_cited_query(query, cwd=None, fragment_allowed=True, place=None):
     """Resolve host, home and dot-relative forms, or raise CitedQueryCannotBePlaced. An unknown host's bare
     name is returned as a search fragment, or refused when fragment_allowed is False. place turns a path on
@@ -775,10 +793,11 @@ def _placed_as_the_system_places_it(path):
             return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
         return os.path.join(os.path.realpath(parent, strict=os.path.ALLOW_MISSING), name)
     except OSError as error:
-        raise CitedQueryCannotBePlaced(
-            "%s cannot be placed, because the system refuses a directory on its way: %s: %s. Give a path "
+        reason = "%s: %s" % (error.strerror or type(error).__name__, error.filename or path)
+        raise CitedQueryCannotBeTraversed(
+            "%s cannot be placed, because the system refuses a directory on its way: %s. Give a path "
             "the system can reach, such as the file's absolute path with no symlink to a file on the way." % (
-                path, error.strerror or type(error).__name__, error.filename or path))
+                path, reason), reason)
 
 
 
@@ -1445,13 +1464,14 @@ def _path_exists_outcome(path, runner):
 
 
 
-def search_git(wanted, repo, runner=run_command, spelling_as_written=False):
+def search_git(wanted, repo, runner=run_command, spelling_as_written=False, versions_already_reported=frozenset()):
     """Search all refs without pruning history for deleted paths."""
     report = _search_git_revisions(
         wanted, repo, runner, "git", GIT_REVISIONS_EVERY_REF,
         "no ref in %s has ever contained a path matching %r",
         "matching paths appear in history, but neither the commits that touched them nor those commits' "
-        "parents hold the content", spelling_as_written=spelling_as_written)
+        "parents hold the content", spelling_as_written=spelling_as_written,
+        versions_already_reported=versions_already_reported)
     if report.status == FOUND:
         report.newest_date_held = max(report.dates_held) if report.dates_held else None
     return report
@@ -1462,8 +1482,10 @@ GIT_REVISIONS_REFLOG_ONLY = ("--reflog", "--not", "--all")
 
 
 def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contained_template, none_held_line,
-                          parents_outside_every_ref=False, spelling_as_written=False):
-    """Search revisions and return a report for the named surface."""
+                          parents_outside_every_ref=False, spelling_as_written=False,
+                          versions_already_reported=frozenset()):
+    """Search revisions and return a report for the named surface. A version whose sha:path is in
+    versions_already_reported is left out, since an earlier pass reported it."""
     code, _, stderr = runner(["git", "-C", repo, "rev-parse", "--git-dir"])
     if code != 0:
         return SurfaceReport(surface, UNAVAILABLE, ["%s is not a git repository (%s)" % (repo, stderr.strip())])
@@ -1471,6 +1493,7 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     lines = []
     versions = []
     dates_held = []
+    already_reported = 0
     try:
         wanted, toplevel = _repo_relative_form(wanted, repo, runner, spelling_as_written)
         if wanted.startswith("/"):
@@ -1490,6 +1513,9 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
             if commit is None:
                 continue
             sha, date, subject = commit
+            if "%s:%s" % (sha, path) in versions_already_reported:
+                already_reported += 1
+                continue
             lines.append("%s" % path)
             lines.append("    last held by %s (%s) %s" % (sha[:9], date, subject[:70]))
             versions.append(FoundVersion("git-%s-%s" % (sha[:8], os.path.basename(path)), "git",
@@ -1498,6 +1524,9 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     except _GitCommandFailed as failure:
         return SurfaceReport(surface, UNAVAILABLE, ["git failed while searching %s — %s" % (repo, failure)])
 
+    if not lines and already_reported:
+        return SurfaceReport(surface, NOT_FOUND, [
+            "every version found under %s is one already reported above, so none is copied again" % wanted])
     if not lines:
         return SurfaceReport(surface, NOT_FOUND, [none_held_line])
 
@@ -1518,11 +1547,16 @@ def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=Fa
         return wanted, None
     toplevel = os.path.realpath(toplevel)
     if spelling_as_written:
+        # The outermost ancestor that leads to the top level, so that a directory inside the repository that
+        # is now a symlink to the top level, such as <repo>/a, stays in the spelling as a/b.md.
         ancestor = os.path.dirname(wanted)
+        outermost = None
         while ancestor != os.path.dirname(ancestor):
             if os.path.realpath(ancestor) == toplevel:
-                return os.path.relpath(wanted, ancestor), toplevel
+                outermost = ancestor
             ancestor = os.path.dirname(ancestor)
+        if outermost is not None:
+            return os.path.relpath(wanted, outermost), toplevel
         return wanted, toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
@@ -1628,13 +1662,15 @@ def _git_some_ref_reaches(sha, repo, runner):
 
 
 
-def search_git_reflog(wanted, repo, runner=run_command, spelling_as_written=False):
+def search_git_reflog(wanted, repo, runner=run_command, spelling_as_written=False,
+                      versions_already_reported=frozenset()):
     report = _search_git_revisions(
         wanted, repo, runner, "git reflog", GIT_REVISIONS_REFLOG_ONLY,
         "no commit that only a reflog names in %s has ever contained a path matching %r",
         "commits that only a reflog names touched a matching path, but none of them, and no parent of theirs "
         "that a branch or tag does not reach, holds it; history a branch or tag reaches is the git surface's",
-        parents_outside_every_ref=True, spelling_as_written=spelling_as_written)
+        parents_outside_every_ref=True, spelling_as_written=spelling_as_written,
+        versions_already_reported=versions_already_reported)
     if report.status == FOUND:
         report.lines.append("(no branch or tag reaches these commits, and git prunes reflog entries for "
                             "unreachable commits after 30 days by default — copy the file out now)")
@@ -2668,13 +2704,23 @@ def main(argv=None, runner=run_command):
         print(render_summary(reports), flush=True)
         return exit_status(reports)
 
+    unreachable = False
     try:
-        named = _plain_path_from_cited_query(args.path)
         as_written = _plain_path_from_cited_query(args.path, place=os.path.normpath)
+        try:
+            named = _plain_path_from_cited_query(args.path)
+        except CitedQueryCannotBeTraversed as refusal:
+            # A search writes nothing, and git can still hold a path the system cannot reach now; only
+            # --restore, which writes, refuses it.
+            print("%s cannot be placed where its symlinks lead now, because the system refuses a directory on "
+                  "its way: %s. Every surface searches it as written, %s.\n" % (args.path, refusal.reason,
+                                                                               as_written), flush=True)
+            named, unreachable = as_written, True
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
-        wanted, _ = _repo_relative_form(named, args.repo, runner)
+        # A path the system cannot reach has no "where its symlinks lead now" to convert it by.
+        wanted, _ = _repo_relative_form(named, args.repo, runner, spelling_as_written=unreachable)
         written_wanted = _repo_relative_form(as_written, args.repo, runner, spelling_as_written=True)[0]
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
@@ -2687,17 +2733,27 @@ def main(argv=None, runner=run_command):
     print(render_header(shown) + "\n", flush=True)
     # Only git and the git reflog search the spelling as written: a snapshot taken after the symlink was
     # made follows it, so a snapshot surface would offer the newer file as the pre-symlink copy.
-    as_written_searched = written_wanted not in (None, wanted) and not written_wanted.startswith("/")
+    spellings_differ = written_wanted not in (None, wanted)
+    as_written_surfaces = [(name, label, search) for name, label, search in (
+        ("git", "git", search_git), ("reflog", "the git reflog", search_git_reflog)) if name not in args.skip]
+    as_written_searched = spellings_differ and not written_wanted.startswith("/") and bool(as_written_surfaces)
     if as_written_searched:
-        print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and git "
-              "and the git reflog then also search %s, the spelling as written, under which a commit made "
-              "before the symlink holds the file. A copy that another surface saved before the symlink was "
-              "made is not searched.\n" % (args.path, wanted, written_wanted), flush=True)
-    elif written_wanted is not None and written_wanted.startswith("/") and as_written != named:
+        labels = [label for _, label, _ in as_written_surfaces]
+        print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and %s "
+              "then also %s %s, the spelling as written, under which a commit made before the symlink holds "
+              "the file. A copy that another surface saved before the symlink was made is not searched.\n"
+              % (args.path, wanted, " and ".join(labels), "search" if len(labels) > 1 else "searches",
+                 written_wanted), flush=True)
+    elif spellings_differ and not written_wanted.startswith("/"):
+        print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
+              "before the symlink was made, under %s, is not searched: only git and the git reflog search the "
+              "spelling as written, and this run skips both.\n" % (args.path, wanted, written_wanted),
+              flush=True)
+    elif spellings_differ:
         print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
               "before the symlink was made, under %s, is not searched: only git and the git reflog search the "
               "spelling as written, and only when it is inside --repo %s.\n"
-              % (args.path, wanted, as_written, args.repo), flush=True)
+              % (args.path, wanted, written_wanted, args.repo), flush=True)
     reports = build_report(
         wanted,
         args.repo,
@@ -2713,11 +2769,13 @@ def main(argv=None, runner=run_command):
     )
     if as_written_searched:
         print(render_header("%s (given as %s)" % (written_wanted, args.path)) + "\n", flush=True)
-        for skipped, search in (("git", search_git), ("reflog", search_git_reflog)):
-            if skipped not in args.skip:
-                report = copy_found_versions(search(written_wanted, args.repo, runner, spelling_as_written=True))
-                print_surface_as_it_finishes(report)
-                reports.append(report)
+        reported = frozenset(version.source for report in reports for version in report.versions
+                             if version.kind == "git")
+        for _, _, search in as_written_surfaces:
+            report = copy_found_versions(search(written_wanted, args.repo, runner, spelling_as_written=True,
+                                                versions_already_reported=reported))
+            print_surface_as_it_finishes(report)
+            reports.append(report)
     print(render_summary(reports), flush=True)
     return exit_status(reports)
 

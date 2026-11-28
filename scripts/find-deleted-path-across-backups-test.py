@@ -4667,6 +4667,126 @@ for raised in ("RuntimeError('a case raised')", "KeyboardInterrupt()"):
               completed.returncode != 0 and left == [] and raised.split("(")[0] in completed.stderr,
               "exit %s, left %s\n%s" % (completed.returncode, left, completed.stderr[-2000:]))
 
+def main_through_symlink_with_other_surfaces_recorded(repo, argv):
+    """Run main() from repo with every surface but git and the git reflog replaced by a NOT FOUND recorder."""
+    replaced = {}
+    for name in ("search_local_snapshots", "search_log_store", "search_transcripts", "search_timeshift",
+                 "search_time_machine"):
+        replaced[name] = getattr(finder, name)
+        setattr(finder, name, lambda wanted, *args, _name=name, **kwargs: finder.SurfaceReport(
+            _name, finder.NOT_FOUND, ["(recorded by the test)"]))
+    os.chdir(str(repo))
+    try:
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            code = finder.main(argv, runner=RunsLocallyRefusesSsh([]))
+    finally:
+        os.chdir(directory_before)
+        for name, function in replaced.items():
+            setattr(finder, name, function)
+    return code, captured.getvalue()
+
+
+# --skip git and --skip reflog, as scripts/locate-file-copies-across-machines.py gives them after its own git
+# search: the run's line, the second header and the second pass name only the git surfaces not skipped.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(repo, "a").symlink_to("real-a")
+    code, both_skipped = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./a/b.md", "--repo", ".", "--skip", "git", "--skip", "reflog", "--skip", "box"])
+    check("search through a symlink with git and the git reflog both skipped prints no as-written pass, and "
+          "says the spelling as written is not searched because both are skipped",
+          "then also search" not in both_skipped
+          and both_skipped.count("Searching every history the Mac and ned-box keep for: ") == 1
+          and "./a/b.md runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. "
+              "A copy saved before the symlink was made, under a/b.md, is not searched: only git and the git "
+              "reflog search the spelling as written, and this run skips both." in both_skipped
+          and not any(l.startswith("git") for l in both_skipped.splitlines()),
+          "exit=%s\n%s" % (code, both_skipped))
+    code, reflog_skipped = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./a/b.md", "--repo", ".", "--skip", "reflog", "--skip", "box"])
+    check("... and with only the git reflog skipped, the line names git alone, and the as-written pass runs git",
+          "and git then also searches a/b.md, the spelling as written" in reflog_skipped
+          and not any(l.startswith("git reflog") for l in reflog_skipped.splitlines())
+          and sum(1 for l in reflog_skipped.splitlines() if l.startswith("git ")) == 2 and code == 0,
+          "exit=%s\n%s" % (code, reflog_skipped))
+
+# A directory inside the repository that is now a symlink to the top level: the spelling as written keeps it,
+# a/b.md, since the walk up stops at the outermost ancestor that leads to the top level, not at a/ itself.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp, "repo")
+    repo.mkdir()
+    Path(repo, "a").symlink_to(".")
+    top_level_runner = FakeRunner([("rev-parse --show-toplevel", (0, "%s\n" % repo, ""))])
+    as_written, top = finder._repo_relative_form(str(Path(repo, "a", "b.md")), str(repo), top_level_runner,
+                                                 spelling_as_written=True)
+    check("the spelling as written of <repo>/a/b.md, where a/ is a symlink to the top level, is a/b.md",
+          as_written == "a/b.md" and top == os.path.realpath(str(repo)), repr((as_written, top)))
+
+# The spelling as written suffix-matches the very path the first pass found: git holds sub/docs/x.md, and
+# docs/ now leads to sub/docs/, so docs/x.md falls back to that path. The version is not reported or copied
+# twice.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp, "repo")
+    Path(repo, "sub", "docs").mkdir(parents=True)
+    Path(repo, "sub", "docs", "x.md").write_text("x\n")
+    for git_arguments in (["init", "-q", "-b", "main"], ["add", "sub/docs/x.md"], ["commit", "-q", "-m", "add x"]):
+        subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@example.com"] + git_arguments, check=True,
+                       env={k: v for k, v in os.environ.items() if k != "GIT_DIR"},
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    Path(repo, "docs").symlink_to("sub/docs")
+    code, text = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./docs/x.md", "--repo", ".", "--skip", "reflog", "--skip", "box"])
+    git_lines = [l for l in text.splitlines() if l.startswith("git ")]
+    check("search through a symlink whose spelling as written finds only the version the first pass found "
+          "reports it once: git FOUND, then git NOT FOUND saying it was already reported, one copy",
+          code == 0 and len(git_lines) == 2 and "NOT FOUND" not in git_lines[0] and "NOT FOUND" in git_lines[1]
+          and "every version found under docs/x.md is one already reported above, so none is copied again" in text
+          and "x-2.md" not in text,
+          "exit=%s\n%s" % (code, text))
+
+# A search for a path the system cannot reach now, through a symlink to a file, reads the spelling as written
+# and says so, since git can still hold it; only --restore refuses it.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    Path(tmp, "real").mkdir()
+    Path(tmp, "real", "f.md").write_text("f\n")
+    Path(tmp, "file-link").symlink_to(tmp / "real" / "f.md")
+    skip_all = []
+    for surface in ("localsnapshots", "git", "reflog", "logstore", "transcripts", "box", "timemachine"):
+        skip_all += ["--skip", surface]
+    os.chdir(str(tmp))
+    try:
+        code, out, errors, _ = run_restore(["./file-link/sub/old.md", "--repo", str(tmp)] + skip_all)
+    finally:
+        os.chdir(directory_before)
+    check("search for a path the system cannot reach now is not a usage error: it says so and searches the "
+          "spelling as written, once",
+          code != 2 and "./file-link/sub/old.md cannot be placed where its symlinks lead now, because the system "
+                        "refuses a directory on its way: Not a directory" in out
+          and "Every surface searches it as written, " in out
+          and out.count("Searching every history the Mac and ned-box keep for: ") == 1
+          and "runs through a symlink" not in out,
+          "exit=%s\n%s\n%s" % (code, out, errors))
+
+# An absolute path outside --repo through a symlink whose target is inside it: git searches where the symlink
+# leads, and the run says the spelling as written, outside --repo, is not searched.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(tmp, "out-link").symlink_to(Path(repo, "real-a"))
+    given = str(Path(tmp, "out-link", "b.md"))
+    code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", ".", "--skip", "box"])
+    check("search for an absolute path outside --repo through a symlink into it says the spelling as written "
+          "is not searched, and searches once",
+          "%s runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. A copy "
+          "saved before the symlink was made, under %s, is not searched: only git and the git reflog search "
+          "the spelling as written, and only when it is inside --repo ." % (given, given) in text
+          and text.count("Searching every history the Mac and ned-box keep for: ") == 1,
+          "exit=%s\n%s" % (code, text))
+
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
 # callback that raises leaves the exit status 0.
 try:
