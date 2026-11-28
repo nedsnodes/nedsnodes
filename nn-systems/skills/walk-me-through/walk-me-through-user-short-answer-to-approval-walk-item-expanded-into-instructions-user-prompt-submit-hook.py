@@ -7,7 +7,7 @@ Wired as a UserPromptSubmit hook in .claude/settings.json. The prompt is
 stripped of surrounding whitespace, and of one trailing period for every form
 but a rider, then read, ignoring case, as the first of these forms it matches:
 
-  SINGLE      one answer, a letter of RESPONSES, or one of its words, such
+  SINGLE      one answer, a letter of APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE, or one of its words, such
               as approve, approve as obvious, do nothing, simpler
               alternative, bold alternative, go on, defer, repeat or more
               responses.
@@ -75,11 +75,11 @@ agent to add.
 A, O, C, H, N, S and B answer the item's options: A, O, C and H approve its
 recommendation, C only after an advisor check, which the agent makes as
 AA_SKILL_TEXT, the walk-me-through skill's text for C, says, and H marking its
-work high priority; N does its do-nothing line, S its simpler-alternative line
+work high priority; N does its `#approval_walk_item_do_nothing_alternative_to_recommendation#` line, S its simpler-alternative line
 and B its bold-alternative line. An answer that makes a change sends the agent
 to CHECK_PROGRAM's check step, with --obvious for O, --after-advisor for C,
---high-priority for H, --do-nothing for N, --simpler-alternative for S and
---bold-alternative for B. G moves on from an item that asks for no decision,
+--approved-high-priority for H, --user-answer-do-nothing for N, --user-answer-simpler-alternative for S and
+--user-answer-bold-alternative-to-recommendation for B. G moves on from an item that asks for no decision,
 through the check step with --moved-on-no-decision. M asks the agent to show
 MORE_RESPONSES_TEXT, the key of every letter beside its phrase, with each
 waiting item's closing line; it records nothing, so it takes no item number and
@@ -218,7 +218,7 @@ EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 # built from this one table, so none of them can fall behind the others. Disapprove was the do-nothing answer before
 # N and still reads as N; the letters AO, Aa, D, O2 and O3 are no answers now, so a reply of one is the user's own
 # words.
-RESPONSES = (
+APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE = (
     ("A", "approve", ("approve", "approved")),
     ("O", "approve as obvious", ("approve as obvious",)),
     ("C", "approve after an advisor check", ("approve after an advisor check",)),
@@ -233,9 +233,9 @@ RESPONSES = (
     ("M", "more responses", ("more responses",)),
 )
 # Longer forms first, so `approve as obvious` is not read as `approve`.
-WORDS = dict(sorted(((word, code) for code, _, words in RESPONSES for word in words), key=lambda pair: -len(pair[0])))
+WORDS = dict(sorted(((word, code) for code, _, words in APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE for word in words), key=lambda pair: -len(pair[0])))
 NUMBER = r"\d+(?:\.\d+)*"
-LETTER = "[" + "".join(code.lower() for code, _, _ in RESPONSES) + "]"
+LETTER = "[" + "".join(code.lower() for code, _, _ in APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE) + "]"
 SINGLE_LETTER = re.compile(rf"^(?:{LETTER})$", re.I)
 WORD = "|".join(word.replace(" ", r"\s+") for word in WORDS)
 ANSWER = rf"(?P<answer>{WORD}|{LETTER})"
@@ -258,9 +258,9 @@ MOST_PARTS = 5
 HEADING_POINT = re.compile(r"^[#\s*]*items?\s[^:]*:\s*(.*?)[\s*]*$", re.I)
 CLOSING_LINE_RESPONSES = ("A", "N", "M")
 # The walk-me-through skill's closing line after its link, word for word; the hook's test checks SKILL.md holds it.
-ANSWER_LETTERS_TEXT = " · ".join(f"{code} {phrase}" for code, phrase, _ in RESPONSES if code in CLOSING_LINE_RESPONSES)
+ANSWER_LETTERS_TEXT = " · ".join(f"{code} {phrase}" for code, phrase, _ in APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE if code in CLOSING_LINE_RESPONSES)
 # What M shows: the key, every letter beside the phrase it stands for.
-MORE_RESPONSES_TEXT = " · ".join(f"{code}: {phrase}" for code, phrase, _ in RESPONSES)
+MORE_RESPONSES_TEXT = " · ".join(f"{code}: {phrase}" for code, phrase, _ in APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE)
 NO_RECOMMENDATION_PROBLEM = "no line starting \"Recommendation:\""
 PARTS_NOT_TOLD_APART_PROBLEM = (
     "it is one of the items under the walk-document's heading `{heading}`, which holds more than one line "
@@ -312,7 +312,7 @@ DISCUSSION_SETTLED_SKILL_TEXT = (
     "When the discussion of an item settles on any option but its recommendation, rewrite the item's recommendation "
     "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
     "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
-    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
+    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` "
     "again with the settled option's text as `--recommendation` and the item's do-nothing, simpler-alternative and "
     "bold-alternative texts as before: of those lines, it leaves out the one whose text is now the recommendation's, "
     "so that the settled option is written once, and keeps the others; a settled option that is none of them keeps "
@@ -398,30 +398,30 @@ MEANINGS = {
             "to the user instead of acting on it; if the call fails, say so, and act only when he answers again.",
             "Otherwise act exactly as for A.")),
     "N": (("{word} means do nothing: the user turns down the recommendation of {item}{recommended} and takes its "
-           "do-nothing line, the `#approval_walk_item_do_nothing#` line, or, on an item written before that line "
+           "`#approval_walk_item_do_nothing_alternative_to_recommendation#` line, or, on an item written before that line "
            "existed, its `The alternative:` line.",
-           "If the item has neither line, its recommendation is itself to do nothing, since the option-lines writer "
-           "leaves out a do-nothing line that would repeat it: N then does what the recommendation says. If it has "
+           "If the item has neither line, its recommendation is itself to do nothing, since `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` "
+           "leaves out a `#approval_walk_item_do_nothing_alternative_to_recommendation#` line that would repeat it: N then does what the recommendation says. If it has "
            "no recommendation either, ask the user what he wants done, and act on nothing yet.",
            "Otherwise do what that line says, which is usually to keep things as they are; whether or not it makes a "
-           "change, first run `python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --do-nothing`, "
+           "change, first run `python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --user-answer-do-nothing`, "
            "then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("{word} means do nothing: the user turns down your last recommendation or proposal. Do not act on it.",
            "If he has said what he wants instead, do that, with a fast read first of any text it adds, as "
            "for an approval; otherwise ask him.")),
-    "B": (("B means the user approves the bold alternative of {item}: its `#approval_walk_item_bold_"
-           "alternative#` line, not your recommendation. Do what that line says.",
+    "B": (("B means the user approves the bold alternative of {item}: its "
+           "`#approval_walk_item_bold_alternative_to_recommendation#` line, not your recommendation. Do what that line says.",
            "If the item has no such line, ask the user what he means, and act on nothing yet.",
            "Whether or not it makes a change, first run "
-           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --bold-alternative`, then "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --user-answer-bold-alternative-to-recommendation`, then "
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("B means the user approves the bold alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
-    "S": (("S means the user approves the simpler alternative of {item}: its `#approval_walk_item_simpler_"
-           "alternative#` line, not your recommendation. Do what that line says.",
+    "S": (("S means the user approves the simpler alternative of {item}: its "
+           "`#approval_walk_item_simpler_alternative_to_recommendation#` line, not your recommendation. Do what that line says.",
            "If the item has no such line, ask the user what he means, and act on nothing yet.",
            "Whether or not it makes a change, first run "
-           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --simpler-alternative`, then "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --user-answer-simpler-alternative`, then "
            "the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("S means the user approves the simpler alternative you offered beside your last recommendation; do "
            "what it says, and if you offered none, ask him what he means.",)),
@@ -430,7 +430,7 @@ MEANINGS = {
            "must mark the answer as high priority, and the work the answer approves starts before any other ready "
            "work.",
            "Whether or not that makes a change, first run "
-           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --high-priority`, which marks the "
+           "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --approved-high-priority`, which marks the "
            "answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand."),
           ("H means approve and mark the work high priority: the user agrees with your last recommendation or "
            "proposal, and wants its work done first. With no approval-walk open there are no minutes to mark, so act "
@@ -519,7 +519,7 @@ ALL_LINES = {
 NUMBERED_LINES = (
     ("The answer gives each item it names its own letter: {pairs}.",
      "A agrees with the item's recommendation; O does the same and marks the approval as obvious, with the "
-     "flag --obvious; N turns it down, so N does the item's do-nothing line, with the flag --do-nothing; Z "
+     "flag --obvious; N turns it down, so N does the item's `#approval_walk_item_do_nothing_alternative_to_recommendation#` line, with the flag --user-answer-do-nothing; Z "
      "defers the item, with the flag --deferred; R shows the item again.",
      "Record the answers one item at a time, in the order given: for each, run the check step with that "
      "answer's flag, then close, and do what close prints, before the next.",
@@ -562,8 +562,8 @@ PARTS_SAME_LETTER_LINE = (
 PARTS_DIFFERENT_LETTERS_LINES = (
     "Each part's letter does for that part what it does for a whole item: A approves the part's recommendation, "
     "so do what it says; O does the same and marks the approval as obvious; N turns it down, so do the "
-    "part's do-nothing line.",
-    "If a part answered N gives no do-nothing line, ask the user what he wants done instead, and act on "
+    "part's `#approval_walk_item_do_nothing_alternative_to_recommendation#` line.",
+    "If a part answered N gives no `#approval_walk_item_do_nothing_alternative_to_recommendation#` line, ask the user what he wants done instead, and act on "
     "nothing yet.",
     "Otherwise, whether or not the parts make a change, first run "
     "`python3 {checkout}/nn-systems/skills/walk-me-through/{program} check {flags}`, which records each part's "
@@ -677,7 +677,7 @@ def load_walk_finder():
 
 
 def answer_code(answer):
-    """The answer's code, one of RESPONSES' letters, from a letter or a word in any case and spacing."""
+    """The answer's code, one of APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE' letters, from a letter or a word in any case and spacing."""
     lowered = " ".join(answer.lower().split())
     return WORDS.get(lowered) or lowered.upper()
 

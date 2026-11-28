@@ -390,12 +390,12 @@ def test_h_approves_and_marks_the_work_high_priority_through_the_check_step():
     case = Case(next_to_present="item 4 of 9")
     lines = case.lines("h")
     check("'h' approves the recommendation, marks the work high priority and runs the check step with "
-          "--high-priority",
+          "--approved-high-priority",
           lines is not None
           and lines[1].startswith("H means approve and mark the work high priority: the user agrees with the "
                                   "recommendation of item 4 of 9 (leave the filter out), and wants its work done first.")
           and "the work the answer approves starts before any other ready work." in lines[1]
-          and f"Whether or not that makes a change, first run `{CHECK} --high-priority`, which marks the answer, "
+          and f"Whether or not that makes a change, first run `{CHECK} --approved-high-priority`, which marks the answer, "
               f"{CLOSE_END}" in lines
           and not writes_minutes_by_hand(lines), f"lines {lines!r}")
     lines = Case().lines("H")
@@ -425,22 +425,24 @@ def test_n_does_the_do_nothing_line_after_the_check_step():
     for prompt in ("n", "do nothing", "disapproved", "Disapprove"):
         lines = case.lines(prompt)
         word = prompt[:1].upper() + prompt[1:].lower()
-        check(f"{prompt!r} does the do-nothing line after check --do-nothing and close",
+        check(f"{prompt!r} does the `#approval_walk_item_do_nothing_alternative_to_recommendation#` line after check --user-answer-do-nothing and close",
               lines is not None
               and lines[1].startswith(f"{word} means do nothing: the user turns down the recommendation of item 4 of 9 "
-                                      "(leave the filter out) and takes its do-nothing line")
-              and lines[2] == ("If the item has neither line, its recommendation is itself to do nothing, since the "
-                               "option-lines writer leaves out a do-nothing line that would repeat it: N then does "
+                                      "(leave the filter out) and takes its `#approval_walk_item_do_nothing_alternative_to_recommendation#` line")
+              and lines[2] == ("If the item has neither line, its recommendation is itself to do nothing, since "
+                               "`walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` leaves out a `#approval_walk_item_do_nothing_alternative_to_recommendation#` line that would repeat it: N then does "
                                "what the recommendation says. If it has no recommendation either, ask the user "
                                "what he wants done, and act on nothing yet.")
-              and lines[3].endswith(f"`{CHECK} --do-nothing`, {CLOSE_END}"), f"lines {lines!r}")
-    for prompt, letter, name in (("b", "B", "bold"), ("s", "S", "simpler"), ("Simpler alternative", "S", "simpler")):
+              and lines[3].endswith(f"`{CHECK} --user-answer-do-nothing`, {CLOSE_END}"), f"lines {lines!r}")
+    for prompt, letter, name, flag in (("b", "B", "bold", "--user-answer-bold-alternative-to-recommendation"),
+                                       ("s", "S", "simpler", "--user-answer-simpler-alternative"),
+                                       ("Simpler alternative", "S", "simpler", "--user-answer-simpler-alternative")):
         lines = case.lines(prompt)
-        check(f"{prompt!r} approves the {name} alternative after check --{name}-alternative and close",
+        check(f"{prompt!r} approves the {name} alternative after check {flag} and close",
               lines is not None
               and lines[1].startswith(f"{letter} means the user approves the {name} alternative of item 4 of 9")
-              and f"`#approval_walk_item_{name}_alternative#` line" in lines[1]
-              and lines[3].endswith(f"`{CHECK} --{name}-alternative`, then the close command it prints, and do what "
+              and f"`#approval_walk_item_{name}_alternative_to_recommendation#` line" in lines[1]
+              and lines[3].endswith(f"`{CHECK} {flag}`, then the close command it prints, and do what "
                                     "close prints; write nothing in the minutes by hand."), f"lines {lines!r}")
 
 
@@ -503,17 +505,17 @@ def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing()
 
 
 def test_a_letter_is_an_answer_exactly_when_the_table_holds_it_and_the_key_lists_every_letter_of_the_table():
-    letters = {code for code, _, _ in HOOK_MODULE.RESPONSES}
+    letters = {code for code, _, _ in HOOK_MODULE.APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE}
     for letter in "abcdefghijklmnopqrstuvwxyz":
         parsed = HOOK_MODULE.parsed_answer(letter)
-        check(f"{letter!r} is read as an answer exactly when RESPONSES holds {letter.upper()}",
+        check(f"{letter!r} is read as an answer exactly when APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE holds {letter.upper()}",
               (parsed is not None and parsed["form"] == "single" and parsed["code"] == letter.upper())
               == (letter.upper() in letters), repr(parsed))
-    check("the key lists every letter of RESPONSES, beside its phrase, once each",
-          all(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ").count(f"{code}: {phrase}") == 1 for code, phrase, _ in HOOK_MODULE.RESPONSES)
-          and len(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ")) == len(HOOK_MODULE.RESPONSES), HOOK_MODULE.MORE_RESPONSES_TEXT)
-    check("every word of RESPONSES reads as its own letter",
-          all(HOOK_MODULE.parsed_answer(word)["code"] == code for code, _, words in HOOK_MODULE.RESPONSES for word in words))
+    check("the key lists every letter of APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE, beside its phrase, once each",
+          all(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ").count(f"{code}: {phrase}") == 1 for code, phrase, _ in HOOK_MODULE.APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE)
+          and len(HOOK_MODULE.MORE_RESPONSES_TEXT.split(" · ")) == len(HOOK_MODULE.APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE), HOOK_MODULE.MORE_RESPONSES_TEXT)
+    check("every word of APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE reads as its own letter",
+          all(HOOK_MODULE.parsed_answer(word)["code"] == code for code, _, words in HOOK_MODULE.APPROVAL_WALK_ANSWER_LETTER_PHRASE_AND_TYPED_WORDS_TABLE for word in words))
 
 
 def test_a_shared_bold_count_with_no_line_per_item_gives_each_item_the_whole_unit():
@@ -969,7 +971,7 @@ def test_numbered_answers():
     check("a numbered answer names each letter's check flag, records one item at a time through close, sets "
           "the `#next_to_present` line to each item before its check, and stops at a refusal",
           all(flag in text for flag in ("O does the same and marks the approval as obvious, with the flag --obvious",
-                                        "do-nothing line, with the flag --do-nothing",
+                                        "`#approval_walk_item_do_nothing_alternative_to_recommendation#` line, with the flag --user-answer-do-nothing",
                                         "Z defers the item, with the flag --deferred"))
           and ("Record the answers one item at a time, in the order given: for each, run the check step with that "
                "answer's flag, then close, and do what close prints, before the next.") in text
@@ -1199,8 +1201,8 @@ def parts_different_letters_lines(flags):
     return [
         "Each part's letter does for that part what it does for a whole item: A approves the part's recommendation, "
         "so do what it says; O does the same and marks the approval as obvious; N turns it down, so do the "
-        "part's do-nothing line.",
-        "If a part answered N gives no do-nothing line, ask the user what he wants done instead, and act on "
+        "part's `#approval_walk_item_do_nothing_alternative_to_recommendation#` line.",
+        "If a part answered N gives no `#approval_walk_item_do_nothing_alternative_to_recommendation#` line, ask the user what he wants done instead, and act on "
         "nothing yet.",
         f"Otherwise, whether or not the parts make a change, first run `{CHECK} {flags}`, which records each part's "
         "answer, then the close command it prints, and do what close prints; write nothing in the minutes by hand."]
@@ -1271,7 +1273,7 @@ def test_a_numbered_answer_within_the_waiting_items_parts_answers_the_parts():
               "own, so a reply that names only the parts still missing would leave the others unanswered."],
           f"lines {lines!r}")
     for prompt, letter, flag in (("1 a 2 a 3 a", "A", " check`"), ("approve 1, 2 and 3", "A", " check`"),
-                                 ("1 n 2 n 3 n", "N", " check --do-nothing`")):
+                                 ("1 n 2 n 3 n", "N", " check --user-answer-do-nothing`")):
         lines = case.lines(prompt)
         check(f"{prompt!r} gives every part {letter}, so it is {letter} to the whole item, with that letter's "
               "check command",
@@ -2573,7 +2575,7 @@ APPROVED_SENTENCE = (
     "When the discussion of an item settles on any option but its recommendation, rewrite the item's recommendation "
     "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
     "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
-    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
+    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` "
     "again with the settled option's text as `--recommendation` and the item's do-nothing, simpler-alternative and "
     "bold-alternative texts as before: of those lines, it leaves out the one whose text is now the recommendation's, "
     "so that the settled option is written once, and keeps the others; a settled option that is none of them keeps "

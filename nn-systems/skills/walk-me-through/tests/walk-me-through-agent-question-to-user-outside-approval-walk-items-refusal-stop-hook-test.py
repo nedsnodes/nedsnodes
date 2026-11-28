@@ -425,7 +425,7 @@ def test_the_block_message_says_what_to_do():
              "Just before the option lines, state the strongest case against the recommendation on one line that "
              "opens with `#case_against` and a rating, none, weak, medium, strong or very strong. "
              "End the item with its option lines, which you never type: run `python3 "
-             "nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-option-lines-write.py "),
+             "nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py "),
             ("the message says not to show the new item now",
              "Do not show the new item now: the walk shows it when its turn comes."),
             ("the message gives the closing line's form when the minutes record no page for the waiting item",
@@ -1457,8 +1457,8 @@ def test_the_closing_line_and_the_item_ending_are_the_walk_skills():
     case.reply("PR 1922 merged.\n\n" + str(example).replace("4 of 9", "2 of 10").replace(
         "<the point>", "the poem page is recommended for the wiki").replace("<page link>", "https://claude.ai/artifact/x"))
     check_silent("SKILL.md's closing line, filled in for the waiting item, passes", case.run(model="yes"))
-    writer = "walk-me-through-approval-walk-item-option-lines-write.py"
-    check("refusal step 1 ends the new item with the option-lines writer, as SKILL.md's section \"Each item\" says",
+    writer = "walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py"
+    check("refusal step 1 ends the new item with `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py`, as SKILL.md's section \"Each item\" says",
           writer in skill and writer in hook.REFUSAL_INSTRUCTIONS[1], hook.REFUSAL_INSTRUCTIONS[1])
     check("SKILL.md's Style paragraph puts the strongest case against just before the option lines",
           "Just before the option lines, state the strongest case against the recommendation" in skill)

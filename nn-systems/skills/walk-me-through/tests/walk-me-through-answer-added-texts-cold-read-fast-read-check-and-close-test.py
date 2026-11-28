@@ -528,7 +528,7 @@ NEW_IF_D_TEXT = "A note says why the sentence stays.\n"
 
 
 def test_each_answer_fast_reads_only_the_texts_it_adds():
-    for flags, read in ((("--obvious",), NEW_TEXTS), (("--after-advisor",), NEW_TEXTS), (("--high-priority",), NEW_TEXTS),
+    for flags, read in ((("--obvious",), NEW_TEXTS), (("--after-advisor",), NEW_TEXTS), (("--approved-high-priority",), NEW_TEXTS),
                         (("--disapproved",), NEW_IF_D_TEXT),
                         (("--part-answer", "1=O"), NEW_TEXTS),
                         (("--part-answer", "1=D", "--part-answer", "2=D"), NEW_IF_D_TEXT),
@@ -2416,7 +2416,7 @@ def test_a_failed_fast_read_stops_the_check():
           case.minutes.read_text())
     check("after a FAILED fast read the scratch directory is removed",
           not case.left_in_temporary_directory(), case.left_in_temporary_directory())
-    for flags in (("--after-advisor",), ("--do-nothing",), ("--part-answer", "1=A", "--part-answer", "2=N")):
+    for flags in (("--after-advisor",), ("--user-answer-do-nothing",), ("--part-answer", "1=A", "--part-answer", "2=N")):
         case = Case()
         result = case.run("check", *flags, mode="failed")
         check(f"after a FAILED fast read, the rerun command keeps {' '.join(flags)}",
@@ -2801,7 +2801,7 @@ def test_each_answer_is_recorded_as_its_word():
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
             (("--after-advisor",), "the user answered approved #approved_after_advisor #case_against_none (",
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
-            (("--high-priority",), "the user answered approved #approved_high_priority #case_against_none (",
+            (("--approved-high-priority",), "the user answered approved #approved_high_priority #case_against_none (",
              "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"),
             (("--disapproved",), "the user answered disapproved #case_against_none (",
              "item 4 of 9: disapproved; every text the change adds has had a fast read. <rejected>")):
@@ -2815,10 +2815,10 @@ def test_each_answer_is_recorded_as_its_word():
 
 
 def test_answer_flags_exclude_each_other_and_option_is_gone():
-    for flags in (("--obvious", "--disapproved"), ("--disapproved", "--bold-alternative"), ("--option", "2"),
+    for flags in (("--obvious", "--disapproved"), ("--disapproved", "--user-answer-bold-alternative-to-recommendation"), ("--option", "2"),
                   ("--after-advisor", "--obvious"), ("--after-advisor", "--disapproved"),
-                  ("--after-advisor", "--deferred"), ("--simpler-alternative", "--bold-alternative"),
-                  ("--high-priority", "--obvious")):
+                  ("--after-advisor", "--deferred"), ("--user-answer-simpler-alternative", "--user-answer-bold-alternative-to-recommendation"),
+                  ("--approved-high-priority", "--obvious")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, writing nothing",
@@ -4526,7 +4526,7 @@ def test_a_part_answer_other_than_a_o_or_n_or_combined_with_another_answer_flag_
                   "N" in result.stderr
               and "the user answered" not in case.minutes.read_text(), described(result))
     for flags in (("--part-answer", "1=A", "--obvious"), ("--deferred", "--part-answer", "1=A"),
-                  ("--part-answer", "1=A", "--bold-alternative")):
+                  ("--part-answer", "1=A", "--user-answer-bold-alternative-to-recommendation")):
         case = Case(next_to_present="item 4 of 9")
         result = case.run("check", *flags)
         check(f"check {' '.join(flags)} is refused as usage, writing nothing",
@@ -5835,7 +5835,7 @@ def test_an_item_whose_only_choice_is_now_or_later_settles_citing_the_users_ruli
 def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_over_later():
     document = (NOW_OVER_LATER_DOCUMENT.replace("Recommendation: change the sentence.\n",
                                                 "Part 1. Change it now.\n\nPart 2. Change the page later.\n\n"
-                                                "#approval_walk_item_bold_alternative# change neither.\n\n"
+                                                "#approval_walk_item_bold_alternative_to_recommendation# change neither.\n\n"
                                                 "Recommendation: change the "
                                                 "sentence.\n", 1)
                 .replace("- #new “Each row", '#new_if_d "Nothing changes."\n\n- #new “Each row', 1))
@@ -5849,7 +5849,7 @@ def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_ove
               f"{walk_document_line(rated_document, 'Part 1. Change it now.')}, "
               f"{walk_document_line(rated_document, 'Part 2. Change the page later.')}",
               f"- a simpler-alternative or bold-alternative line, another option he can pick, on line "
-              f"{walk_document_line(rated_document, '#approval_walk_item_bold_alternative# change neither.')}",
+              f"{walk_document_line(rated_document, '#approval_walk_item_bold_alternative_to_recommendation# change neither.')}",
               f"- a `#new_if_d` text, what his disapproval would do instead, on line "
               f"{walk_document_line(rated_document, '#new_if_d \"Nothing changes.\"')}"])):
         case = Case(document=text)
@@ -6077,7 +6077,7 @@ Recommendation: change the sentence.
 def test_a_navigation_word_alone_is_refused_as_an_answer_writing_nothing():
     for reply in ("next", "Next.", "G", "go on", "continue", "go!", "  NEXT  "):
         for flags in ((), ("--obvious",), ("--after-advisor",), ("--disapproved",), ("--deferred",),
-                      ("--bold-alternative",), ("--part-answer", "1=A")):
+                      ("--user-answer-bold-alternative-to-recommendation",), ("--part-answer", "1=A")):
             case = Case(next_to_present="item 4 of 9")
             before = case.minutes.read_text()
             result = case.run("check", *flags, reply=reply)
@@ -6155,11 +6155,11 @@ def test_moving_on_is_refused_writing_nothing_while_the_item_holds_a_recommendat
               and "If it does not, ask him to answer item 3 of 3" in checked.stderr
               and all(f"{answer}: {check_command_for(case, *flags)} --user-reply-as-typed REPLY" in checked.stderr
                       for answer, flags in (("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)),
-                                            ("H", ("--high-priority",)), ("N", ("--do-nothing",)),
+                                            ("H", ("--approved-high-priority",)), ("N", ("--user-answer-do-nothing",)),
                                             ("S, for an item with a simpler-alternative line",
-                                             ("--simpler-alternative",)),
+                                             ("--user-answer-simpler-alternative",)),
                                             ("B, for an item with a bold-alternative line",
-                                             ("--bold-alternative",)), ("Z", ("--deferred",))))
+                                             ("--user-answer-bold-alternative-to-recommendation",)), ("Z", ("--deferred",))))
               and "--option" not in checked.stderr
               and f"{check_command_for(case, '--part-answer', '1=A', '--part-answer', '2=N')} --user-reply-as-typed "
                   "REPLY" in checked.stderr,
@@ -6305,7 +6305,7 @@ def test_a_check_without_the_users_reply_is_refused_writing_nothing():
 # Each answer flag that takes a reply, with the values it is given. --not-asked, --already-decided,
 # --now-over-later-already-decided and --moved-on take no reply, so no refusal that asks for one repeats them;
 # --bump records no answer and runs none of the refusals that print a rerun command.
-ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--high-priority": (), "--disapproved": (), "--do-nothing": (),
+ANSWER_FLAGS_TAKING_A_REPLY = {"--obvious": (), "--after-advisor": (), "--approved-high-priority": (), "--disapproved": (), "--user-answer-do-nothing": (),
                                "--deferred": (),
                                "--moved-on-no-decision": (), "--part-answer": ("1=A",)}
 
@@ -6437,8 +6437,8 @@ def test_every_answer_flag_is_covered_by_the_rerun_command_cases():
     flags = set(re.findall(r"--[\w-]+", group[1])) if group else set()
     check("the rerun command cases cover every answer flag of check's --help",
           usage.returncode == 0 and flags == {*ANSWER_FLAGS_TAKING_A_REPLY, "--not-asked", "--already-decided", NOW_OVER_LATER,
-                                                         "--moved-on", "--bump", "--bold-alternative",
-                                                         "--simpler-alternative"},
+                                                         "--moved-on", "--bump", "--user-answer-bold-alternative-to-recommendation",
+                                                         "--user-answer-simpler-alternative"},
           f"--help answer flags {sorted(flags)}, {described(usage)}")
 
 
@@ -9591,11 +9591,11 @@ def test_an_earlier_text_whose_source_matches_a_kept_version_is_not_kept_again()
           "again", "Withdrawn version 2" not in after, after)
 
 
-WRITER_FILE = Path(__file__).resolve().parents[1] / "walk-me-through-approval-walk-item-option-lines-write.py"
+WRITER_FILE = Path(__file__).resolve().parents[1] / "walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py"
 
 
 def written_by_writer(document, title, *arguments):
-    """The document with the option-lines writer run on the item titled title, as an agent would run it."""
+    """The document with `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` run on the item titled title, as an agent would run it."""
     SUITE_ROOT.mkdir(parents=True, exist_ok=True)
     path = SUITE_ROOT / f"writer-input-{Case.counter}.md"
     path.write_text(document)
@@ -9605,23 +9605,23 @@ def written_by_writer(document, title, *arguments):
 
 
 WRITTEN_ITEM_DOCUMENT = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\nThe sentence changes.\n\n"
-                         "#new \"The page lists one poem per job.\"\n\n#new_if_b \"Each poem has its own page.\"\n\n"
+                         "#new \"The page lists one poem per job.\"\n\n#new_text_if_bold_alternative_approved \"Each poem has its own page.\"\n\n"
                          "#case_against weak: the page grows by one line.\n")
 
 
 def test_check_and_the_read_step_refuse_option_lines_the_writer_did_not_write():
-    typed = (WRITTEN_ITEM_DOCUMENT + "\n#approval_walk_item_do_nothing# leave the sentence.\n\n"
+    typed = (WRITTEN_ITEM_DOCUMENT + "\n#approval_walk_item_do_nothing_alternative_to_recommendation# leave the sentence.\n\n"
              "#approval_walk_item_recommendation# change the sentence.\n")
     for step in ("check", WAITING_ITEM_READ_STEP_NAME):
         case = Case(document=typed)
         before = case.minutes.read_text()
         result = case.run(step, reply="a" if step == "check" else None)
         check(f"{step} refuses option lines typed by hand, naming the writer, and writes nothing",
-              result.returncode == 1 and "has option lines the option-lines writer did not write: its option lines "
-              "have no stamp from the option-lines writer" in result.stderr
-              and "walk-me-through-approval-walk-item-option-lines-write.py" in result.stderr
+              result.returncode == 1 and "has option lines `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` did not write: its option lines "
+              "have no stamp from `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py`" in result.stderr
+              and "walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py" in result.stderr
               and case.minutes.read_text() == before, described(result))
-    written = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
+    written = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing-alternative-to-recommendation", "leave the sentence.",
                                 "--recommendation", "change the sentence.")
     case = Case(document=written)
     result = case.run("check")
@@ -9633,56 +9633,56 @@ def test_check_and_the_read_step_refuse_option_lines_the_writer_did_not_write():
 
 
 def test_b_approves_the_bold_alternative_and_reads_only_its_texts():
-    written = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
-                                "--recommendation", "change the sentence.", "--bold-alternative",
+    written = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing-alternative-to-recommendation", "leave the sentence.",
+                                "--recommendation", "change the sentence.", "--bold-alternative-to-recommendation",
                                 "give each poem its own page.")
     case = Case(document=written)
-    result = case.run("check", "--bold-alternative", reply="b")
-    check("B fast-reads only the `#new_if_b` texts",
+    result = case.run("check", "--user-answer-bold-alternative-to-recommendation", reply="b")
+    check("B fast-reads only the `#new_text_if_bold_alternative_approved` texts",
           result.returncode == 0 and case.calls.read_text() == "Each poem has its own page.\n", described(result))
     result = case.run("close")
     check("close records B as an approval of the bold alternative",
           result.returncode == 0 and "the user answered approved bold alternative" in case.minutes.read_text(),
           described(result) + case.minutes.read_text())
-    without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
+    without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing-alternative-to-recommendation", "leave the sentence.",
                                 "--recommendation", "change the sentence.")
     case = Case(document=without)
     before = case.minutes.read_text()
-    result = case.run("check", "--bold-alternative", reply="b")
+    result = case.run("check", "--user-answer-bold-alternative-to-recommendation", reply="b")
     check("B on an item with no bold-alternative line is refused, naming the answers it could be, and writes "
           "nothing", result.returncode == 1
-          and "has no `#approval_walk_item_bold_alternative#` line" in result.stderr
+          and "has no `#approval_walk_item_bold_alternative_to_recommendation#` line" in result.stderr
           and "N: " in result.stderr and case.minutes.read_text() == before, described(result))
 
 
 def test_s_approves_the_simpler_alternative_and_reads_only_its_texts():
-    document = WRITTEN_ITEM_DOCUMENT.replace("#case_against", "#new_if_s \"Each job lists its poems.\"\n\n#case_against")
-    written = written_by_writer(document, "the opening sentence", "--do-nothing", "leave the sentence.",
-                                "--recommendation", "change the sentence.", "--simpler-alternative",
-                                "list the poems under each job.", "--bold-alternative", "give each poem its own page.")
+    document = WRITTEN_ITEM_DOCUMENT.replace("#case_against", "#new_text_if_simpler_alternative_approved \"Each job lists its poems.\"\n\n#case_against")
+    written = written_by_writer(document, "the opening sentence", "--do-nothing-alternative-to-recommendation", "leave the sentence.",
+                                "--recommendation", "change the sentence.", "--simpler-alternative-to-recommendation",
+                                "list the poems under each job.", "--bold-alternative-to-recommendation", "give each poem its own page.")
     case = Case(document=written)
-    result = case.run("check", "--simpler-alternative", reply="s")
-    check("S fast-reads only the `#new_if_s` texts",
+    result = case.run("check", "--user-answer-simpler-alternative", reply="s")
+    check("S fast-reads only the `#new_text_if_simpler_alternative_approved` texts",
           result.returncode == 0 and case.calls.read_text() == "Each job lists its poems.\n", described(result))
     result = case.run("close")
     check("close records S as an approval of the simpler alternative",
           result.returncode == 0 and "the user answered approved simpler alternative" in case.minutes.read_text(),
           described(result) + case.minutes.read_text())
-    without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing", "leave the sentence.",
-                                "--recommendation", "change the sentence.", "--bold-alternative",
+    without = written_by_writer(WRITTEN_ITEM_DOCUMENT, "the opening sentence", "--do-nothing-alternative-to-recommendation", "leave the sentence.",
+                                "--recommendation", "change the sentence.", "--bold-alternative-to-recommendation",
                                 "give each poem its own page.")
     case = Case(document=without)
     before = case.minutes.read_text()
-    result = case.run("check", "--simpler-alternative", reply="s")
+    result = case.run("check", "--user-answer-simpler-alternative", reply="s")
     check("S on an item with no simpler-alternative line is refused, naming the answers it could be, and writes "
           "nothing", result.returncode == 1
-          and "has no `#approval_walk_item_simpler_alternative#` line for S to approve" in result.stderr
+          and "has no `#approval_walk_item_simpler_alternative_to_recommendation#` line for S to approve" in result.stderr
           and "S, for an item with a simpler-alternative line: " in result.stderr
           and case.minutes.read_text() == before, described(result))
 
 
 def test_n_is_the_do_nothing_answer_and_d_still_reads_as_n():
-    for flag in ("--do-nothing", "--disapproved"):
+    for flag in ("--user-answer-do-nothing", "--disapproved"):
         case = Case()
         result = case.run("check", flag, reply="n")
         check(f"check {flag} fast-reads only the `#new_if_d` texts",

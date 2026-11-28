@@ -99,8 +99,8 @@ NEXT_STEPS_LINES = (
     "At the end of each item added to the walk-document, write a line `#case_against <rating>: <the strongest case against your "
     "recommendation>`, the rating one of weak, medium, strong or very strong, or the line `#case_against none.` "
     "when there is no case against; then run `python3 "
-    "nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-option-lines-write.py <the walk-document> "
-    "--item-title '<the heading of the item, without ##>' --do-nothing '<what N leaves as it is>' --recommendation "
+    "nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py <the walk-document> "
+    "--item-title '<the heading of the item, without ##>' --do-nothing-alternative-to-recommendation '<what N leaves as it is>' --recommendation "
     "'<what you will do on ned-box, or what the user does and where>'`, which writes the item's option lines, as the "
     "walk-me-through skill's section \"Each item\" says; until it has written them, the short-answer hook finds no "
     "recommendation for the item.",

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Write the option lines that end an approval-walk item: the do-nothing line, the simpler-alternative and
+"""Write the option lines that end an approval-walk item: the `#approval_walk_item_do_nothing_alternative_to_recommendation#` line, the simpler-alternative and
 bold-alternative lines when the item has them, then the recommendation, each opening with its hashtag, followed by a
 stamp the walk check program reads to refuse option lines an agent typed or changed by hand. A do-nothing or
 alternative line whose text is the recommendation's is left out, so that the option the item recommends is never
 written twice.
 
-    python3 walk-me-through-approval-walk-item-option-lines-write.py <walk-document> --item-title <title>
-        --do-nothing <text> --recommendation <text> [--simpler-alternative <text>] [--bold-alternative <text>]
+    python3 walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py <walk-document> --item-title <title>
+        --do-nothing-alternative-to-recommendation <text> --recommendation <text> [--simpler-alternative-to-recommendation <text>] [--bold-alternative-to-recommendation <text>]
 
 <title> is the item's heading, as in `The filter stays out`; a leading `##` and any `Item N of M: ` the walk check
 program wrote are ignored, and a sub-step's `###` heading is matched the same way. The item's own text runs from its
@@ -14,23 +14,23 @@ heading to the next heading, so a sub-step or a `#### Withdrawn version` section
 removes the item's earlier option lines, in either form, `#approval_walk_item_...#` or the plain `Recommendation:`
 and `The alternative:` labels, and any earlier stamp, then appends:
 
-    #approval_walk_item_do_nothing# <text>               (left out when it is the recommendation's text)
+    #approval_walk_item_do_nothing_alternative_to_recommendation# <text>               (left out when it is the recommendation's text)
 
-    #approval_walk_item_simpler_alternative# <text>      (only with --simpler-alternative, and left out when
+    #approval_walk_item_simpler_alternative_to_recommendation# <text>      (only with --simpler-alternative-to-recommendation, and left out when
                                                          it is the recommendation's text)
 
-    #approval_walk_item_bold_alternative# <text>         (only with --bold-alternative, and left out when it
+    #approval_walk_item_bold_alternative_to_recommendation# <text>         (only with --bold-alternative-to-recommendation, and left out when it
                                                          is the recommendation's text)
 
     #approval_walk_item_recommendation# <text>
 
-    <!-- #approval_walk_item_option_lines_written# sha256=<hash of the lines from the first option line to here> -->
+    <!-- #approval_walk_item_option_lines_writer_hash_stamp# sha256=<hash of the lines from the first option line to here> -->
 
 Each text is written as one line, line breaks in it becoming spaces, and two texts are the same when they match
 after that. A simpler alternative does the job with more code and less prompt text and AI judgement; a bold
 alternative solves the problem in a fundamentally different or more powerful way, not as a variation of the
 recommendation; each is given only when the item has one. An item whose recommendation is to do nothing gives the
-same text to --do-nothing and --recommendation, and an item whose discussion settled on one of its alternatives
+same text to --do-nothing-alternative-to-recommendation and --recommendation, and an item whose discussion settled on one of its alternatives
 gives that text to --recommendation and to that alternative's flag; the writer then writes the recommendation alone
 for that option. Exit 0 prints what was written; exit 2 prints why
 nothing was written.
@@ -64,8 +64,11 @@ TEXT_EMPTY = ("--{option} is empty.\n"
 ALTERNATIVE_EMPTY = ("--{option} is empty.\n"
                      "If the item has no {name}, run the writer again without --{option}; otherwise give the text "
                      "of what the user's {answer} would do.")
-ANSWER_OF_OPTION = {"do-nothing": "N", "recommendation": "A", "simpler-alternative": "S", "bold-alternative": "B"}
-ALTERNATIVES = ("simpler-alternative", "bold-alternative")
+ANSWER_OF_OPTION = {"do-nothing-alternative-to-recommendation": "N", "recommendation": "A",
+                    "simpler-alternative-to-recommendation": "S", "bold-alternative-to-recommendation": "B"}
+ALTERNATIVE_NAMES = {"simpler-alternative-to-recommendation": "simpler alternative",
+                     "bold-alternative-to-recommendation": "bold alternative"}
+ALTERNATIVES = tuple(ALTERNATIVE_NAMES)
 DOCUMENT_UNREADABLE = ("the walk-document {document} could not be read: {error}.\n"
                        "Check that the path names the walk's `docs/walk/<walk name>.md` in your checkout, then run the "
                        "writer again.")
@@ -107,13 +110,13 @@ def item_span(lines, title, document):
 
 def option_block(finder, do_nothing, recommendation, simpler_alternative, bold_alternative):
     lines = []
-    for hashtag, text in ((finder.APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG, do_nothing),
-                          (finder.APPROVAL_WALK_ITEM_SIMPLER_ALTERNATIVE_HASHTAG, simpler_alternative),
-                          (finder.APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_HASHTAG, bold_alternative)):
+    for hashtag, text in ((finder.APPROVAL_WALK_ITEM_DO_NOTHING_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG, do_nothing),
+                          (finder.APPROVAL_WALK_ITEM_SIMPLER_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG, simpler_alternative),
+                          (finder.APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG, bold_alternative)):
         if text not in (None, recommendation):
             lines += [f"{hashtag} {text}", ""]
     lines += [f"{finder.APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG} {recommendation}", ""]
-    stamp = (f"<!-- {finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP} "
+    stamp = (f"<!-- {finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITER_HASH_STAMP} "
              f"sha256={finder.approval_walk_item_option_lines_stamp_hash(lines)} -->")
     return lines + [stamp]
 
@@ -123,7 +126,7 @@ def written_text(text, finder, title, document, do_nothing, recommendation, simp
     start, end = item_span(lines, title, document)
     body = [line for line in lines[start:end]
             if not (finder.APPROVAL_WALK_ITEM_OPTION_LINE_PATTERN.match(line) or OLD_OPTION_LINE.match(line)
-                    or finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP_LINE_PATTERN.match(line.strip()))]
+                    or finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITER_HASH_STAMP_LINE_PATTERN.match(line.strip()))]
     while body and not body[-1].strip():
         body.pop()
     block = option_block(finder, do_nothing, recommendation, simpler_alternative, bold_alternative)
@@ -136,7 +139,7 @@ def checked_text(name, value):
         return None
     if not value.strip():
         if name in ALTERNATIVES:
-            raise Refused(ALTERNATIVE_EMPTY.format(option=name, name=name.replace("-", " "),
+            raise Refused(ALTERNATIVE_EMPTY.format(option=name, name=ALTERNATIVE_NAMES[name],
                                                    answer=ANSWER_OF_OPTION[name]))
         raise Refused(TEXT_EMPTY.format(option=name, answer=ANSWER_OF_OPTION[name]))
     return re.sub(r"\s*[\r\n]+\s*", " ", value.strip())
@@ -146,18 +149,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("walk_document")
     parser.add_argument("--item-title", required=True)
-    parser.add_argument("--do-nothing", required=True)
+    parser.add_argument("--do-nothing-alternative-to-recommendation", dest="do_nothing", required=True)
     parser.add_argument("--recommendation", required=True)
-    parser.add_argument("--simpler-alternative")
-    parser.add_argument("--bold-alternative")
+    parser.add_argument("--simpler-alternative-to-recommendation", dest="simpler_alternative")
+    parser.add_argument("--bold-alternative-to-recommendation", dest="bold_alternative")
     arguments = parser.parse_args(argv)
     document = Path(arguments.walk_document)
     finder = load_walk_finder()
     try:
-        do_nothing = checked_text("do-nothing", arguments.do_nothing)
+        do_nothing = checked_text("do-nothing-alternative-to-recommendation", arguments.do_nothing)
         recommendation = checked_text("recommendation", arguments.recommendation)
-        simpler_alternative = checked_text("simpler-alternative", arguments.simpler_alternative)
-        bold_alternative = checked_text("bold-alternative", arguments.bold_alternative)
+        simpler_alternative = checked_text("simpler-alternative-to-recommendation", arguments.simpler_alternative)
+        bold_alternative = checked_text("bold-alternative-to-recommendation", arguments.bold_alternative)
         try:
             text = document.read_text(encoding="utf-8")
         except OSError as error:
