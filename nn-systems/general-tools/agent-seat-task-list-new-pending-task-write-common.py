@@ -27,8 +27,8 @@ AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE = (
 
 def agent_seat_task_list_new_pending_task_write(list_directory, subject, description, metadata=None):
     """Write a new pending task into the list, with metadata when given; return its id. Raises
-    OSError, and AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed, an OSError, once the task
-    file stands on the list.
+    OSError, and AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed, an OSError, when the
+    writer fails after linking the task and the task file still stands at its path on the list.
 
     The id is one more than the highest of the list's task ids and its .highwatermark, as
     Claude Code numbers a new task; the file is linked into place only where no file of that
@@ -70,7 +70,10 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
         partial_path.unlink(missing_ok=True)
         agent_seat_task_list_high_water_mark_write(list_directory, task_id)
     except OSError as error:
-        raise AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(task_id, error) from error
+        # The list can be moved or replaced after the link, and then the task is not on it.
+        if (list_directory / f"{task_id}.json").is_file():
+            raise AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(task_id, error) from error
+        raise
     return task_id
 
 

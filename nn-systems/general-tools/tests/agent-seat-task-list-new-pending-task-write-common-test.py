@@ -185,6 +185,30 @@ with tempfile.TemporaryDirectory() as scratch:
           and not list(linked_then_failed.glob("*.partial")),
           (raised, sorted(path.name for path in linked_then_failed.iterdir())))
 
+    # The list is replaced by an empty one between the link and the high-water mark write.
+    replaced = root / "replaced"
+    replaced.mkdir()
+    real_mark_write = task_list.agent_seat_task_list_high_water_mark_write
+
+    def list_replaced_then_mark_write_failed(list_directory, value):
+        Path(list_directory).rename(root / "replaced-moved-away")
+        Path(list_directory).mkdir()
+        raise OSError("the list was replaced")
+
+    task_list.agent_seat_task_list_high_water_mark_write = list_replaced_then_mark_write_failed
+    try:
+        write(replaced, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose list is replaced after the link, then fails, raises a plain OSError, "
+          "not the error that says the task stands on the list",
+          raised is not None and not isinstance(
+              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          and list(replaced.iterdir()) == [], (raised, sorted(path.name for path in replaced.iterdir())))
+
 if failures:
     print(f"\n{failures} case(s) failed")
     sys.exit(1)

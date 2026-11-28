@@ -1708,6 +1708,32 @@ def failed_suites_kept_in_view_cases(scratch):
                   "repair_task_id"] == 7,
               f"exit {exit_code}\n{output}\n{record}")
 
+        saved_mark_write = program.task_write.agent_seat_task_list_high_water_mark_write
+
+        def task_list_replaced_after_the_link(list_directory, value):
+            Path(list_directory).rename(Path(list_directory).with_name("moved-away-tasks"))
+            Path(list_directory).mkdir()
+            raise OSError("the task list was replaced")
+
+        program.task_write.agent_seat_task_list_high_water_mark_write = (
+            task_list_replaced_after_the_link)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-task-list-replaced-after-link", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_high_water_mark_write = saved_mark_write
+        directory = scratch / "failed-suite-task-list-replaced-after-link"
+        record = failed_suites_record_of(directory)
+        check("a task list replaced between the link and the high-water mark write: the repair "
+              "task is reported as not written, and the record names no task",
+              exit_code == 3 and "the repair task could not be written" in output
+              and "the task writer wrote repair task" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] is None,
+              f"exit {exit_code}\n{output}\n{record}")
+
         def mark_unwritable_after_the_task_is_linked(directory):
             # A directory at .highwatermark makes the writer's rename onto it raise after it has
             # linked the task file, however the writer names its partial file.
