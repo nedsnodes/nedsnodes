@@ -1877,13 +1877,33 @@ check("the rule 2 judge and the re-check are given one definition of backed, so 
       STANDING_RULE_BACKED in rule_2_prompt and STANDING_RULE_BACKED in recheck_prompt
       and "now follows it" not in recheck_prompt, recheck_prompt[:900])
 
+machine = Machine()
+machine.seat("alpha", [
+    user("go"),
+    assistant(tool=("Agent", {"description": "Write the fix", "prompt": "p",
+                              "run_in_background": True}), when=at(-10), tool_id="ta1"),
+    dict(task_result("ta1", "Async agent launched", at(-10)),
+         toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+    assistant(OPENING_PULL_REQUEST), turn_end()])
+machine.script(rechecked(True))
+machine.run(0)
+calls = machine.claude_calls()
+prompt = calls[0]["prompt"] if calls else "\n{}"
+judge_facts = json.loads(prompt[prompt.rindex("\n{") + 1:])
+check("the rule 2 judge is handed a running subagent with the description of the Agent call that "
+      "started it",
+      prompt.startswith("You judge sentences") and judge_facts.get("running_subagents") == [
+          {"id": "a1b2", "started": at(-10), "description": "Write the fix", "minutes_running": 10}],
+      calls)
+
 # The rule for an announced action that both rule 2 judges must be given word for word.
 ANNOUNCED_ACTION_BACKED = (
     'An announced action, such as "Next I\'m starting the pull request", is backed when a tool call '
     "in the same turn, before or after the sentence, or a later one does the action, or a background "
-    "command started to do it is still running; when the action is to tell the user something, by a "
-    "text message in the same turn or a later one that tells it; and when the agent-seat put the "
-    "action off, by an open task whose prerequisites or blockedBy name what the action waits on.")
+    "command or subagent started to do it is still running; when the action is to tell the user "
+    "something, by a text message in the same turn or a later one that tells it; and when the "
+    "agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the "
+    "action waits on.")
 check("the rule 2 judge and the re-check are given the user's rule for an announced action word for "
       "word, under which a background command backs it only when started to do it, and told that a "
       "tool call marked failed backs nothing",

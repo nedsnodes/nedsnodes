@@ -682,6 +682,30 @@ try:
           verdicts["alpha"])
 
 
+    def agent_launch(agent_id, tool_input, at, tool_id):
+        """The Agent call that starts a background subagent, and its result naming the subagent."""
+        return [assistant(tool=("Agent", {**tool_input, "run_in_background": True}), at=at,
+                          tool_id=tool_id),
+                user([{"type": "tool_result", "tool_use_id": tool_id, "content": "Async agent launched"}],
+                     at=at, tool_result={"status": "async_launched", "agentId": agent_id})]
+
+    machine = Machine()
+    machine.seat("alpha", [user("go"),
+                           *agent_launch("agent-1", {"description": "Write the fix", "prompt": "p"},
+                                         "2026-11-02T11:20:00Z", "ta1"),
+                           *agent_launch("agent-2", {"description": " ", "prompt": "p"},
+                                         "2026-11-02T11:21:00Z", "ta2"),
+                           *agent_launch("agent-3", {"prompt": "p"}, "2026-11-02T11:22:00Z", "ta3"),
+                           assistant("Waiting on the subagents."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a running subagent carries the description of the Agent call that started it, and one "
+          "whose call gave a blank description or none carries its id alone",
+          verdicts["alpha"]["running"]["subagents"] == [
+              {"id": "agent-1", "started": "2026-11-02T11:20:00Z", "description": "Write the fix"},
+              {"id": "agent-2", "started": "2026-11-02T11:21:00Z"},
+              {"id": "agent-3", "started": "2026-11-02T11:22:00Z"}], verdicts["alpha"])
+
+
     def background_bash_launch(task_id, tool_input, at, tool_id):
         """The Bash call that starts a background command, and its result naming the command's id."""
         return [assistant(tool=("Bash", {**tool_input, "run_in_background": True}), at=at,

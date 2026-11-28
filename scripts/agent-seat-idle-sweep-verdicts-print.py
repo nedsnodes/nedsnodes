@@ -28,6 +28,7 @@ What it reads, for each agent-seat that has a handoff-supervisor state file
 It prints one JSON object per agent-seat, one per line. Each holds what the later slice needs to
 decide the agent-seat's rule without reading anything again: the session id, the transcript path, the last time a token was
 spent and the file that showed it, what is running and since when, Workflow-tool runs included, each
+subagent with the description of the Agent call that started it, each
 background command with the description of the Bash call that started it and, when its command line
 starts with coreutils `timeout <duration>` and runs nothing after the timed command except through a
 pipe, the time that timeout stops it (a subagent that reported and
@@ -401,6 +402,7 @@ class TranscriptFacts:
         self.failed_tool_use_ids = set() # each tool use whose result carries is_error, or a task call whose result is not a success text
         self.assistant_texts = []        # (time, text), every assistant record with text
         self.launch_times = {}           # subagent or background task id -> time
+        self.subagent_descriptions = {}  # subagent id -> description of the Agent call that started it
         self.last_task_notification = {} # task id -> (time, whether it is interim)
         self.background_command_calls = BackgroundCommandCalls()
 
@@ -551,6 +553,7 @@ def read_main_transcript(path):
     awaiting_turn_start = True
     task_tool_calls = []                 # (tool use id, (time, name, input))
     task_id_by_succeeded_tool_use_id = {}
+    agent_call_inputs = {}               # tool use id -> input of an Agent call
     # An interrupt notice is a user record the user did not type, and a queued message re-sent
     # after an interrupt was typed once, when it was queued.
     turn_reader = user_messages.TurnReader()
@@ -583,6 +586,8 @@ def read_main_transcript(path):
         for block in tool_uses(record):
             facts.tool_calls.append((moment, block.get("name"), block.get("input") or {},
                                      block.get("id")))
+            if block.get("name") == "Agent" and isinstance(block.get("input"), dict):
+                agent_call_inputs[block.get("id")] = block["input"]
             if block.get("name") in TASK_TOOL_NAMES:
                 task_tool_calls.append(
                     (block.get("id"), (moment, block.get("name"), block.get("input") or {})))
@@ -598,6 +603,12 @@ def read_main_transcript(path):
                 launched = result.get(key)
                 if isinstance(launched, str) and launched not in facts.launch_times:
                     facts.launch_times[launched] = moment
+            agent_id = result.get("agentId")
+            description = agent_call_inputs.get(
+                threshold_hook.tool_result_tool_use_id(record), {}).get("description")
+            if (isinstance(agent_id, str) and agent_id not in facts.subagent_descriptions
+                    and isinstance(description, str) and description.strip()):
+                facts.subagent_descriptions[agent_id] = description
     facts.task_tool_calls = [(*call, task_id_by_succeeded_tool_use_id[tool_use_id])
                              for tool_use_id, call in task_tool_calls
                              if tool_use_id in task_id_by_succeeded_tool_use_id]
@@ -670,6 +681,8 @@ def running_subagent_entry(agent_id, facts, transcript, newest_spend_by_subagent
     a subagent whose last report is interim and that has spent no token since is reported as
     stopped, with those commands."""
     entry = {"id": agent_id, "started": iso(facts.launch_times.get(agent_id))}
+    if agent_id in facts.subagent_descriptions:
+        entry[fields.SUBAGENT_DESCRIPTION] = facts.subagent_descriptions[agent_id]
     stopped_at, interim = facts.last_task_notification.get(agent_id, (None, False))
     own_transcript = threshold_hook.subagent_transcript_path(transcript, agent_id)
     spent = newest_spend_by_subagent_transcript.get(own_transcript)
