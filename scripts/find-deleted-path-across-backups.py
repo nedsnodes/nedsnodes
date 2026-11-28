@@ -57,12 +57,10 @@ THE SEVEN SURFACES, in the order they are searched:
   6. Timeshift    — snapshots on ned-box at /mnt/backup/timeshift/snapshots.
                     Ordinary world-readable directories: no privilege needed.
                     Searched over ssh from the Mac, in place on the box. A
-                    full path outside --repo is tested in every snapshot; a
-                    full path inside --repo is searched by its repo-relative
-                    path, and that and any other path are looked up only in
-                    the newest complete snapshot's file-name list, which
-                    scripts/timeshift-newest-snapshot-file-name-list-write.py
-                    writes each hour.
+                    full path is tested in every snapshot; any other path
+                    is looked up only in the newest complete snapshot's
+                    file-name list, which scripts/timeshift-newest-snapshot-file-name-
+                    list-write.py writes each hour.
   7. Time Machine — snapshots on the Mac's EXTERNAL backup disk. Enumerating
                     them needs no privilege; READING INSIDE ONE NEEDS ROOT
                     (measured 2026-08-23: `sudo mount_apfs -o ro` refused
@@ -2017,16 +2015,14 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
             ["not searched — the newest snapshot, %s, has no file-name list in %s on %s yet"
              % (newest, file_name_list_directory, where),
              "%s lists each new snapshot at 20 minutes past each hour, and its log, %s on ned-box, says why when it "
-             "has not; a full path outside --repo, starting with /, searches every snapshot now, while one inside "
-             "--repo is searched by its repo-relative path, in this list"
+             "has not; a full path, starting with /, searches every snapshot now"
              % (TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH, TIMESHIFT_FILE_NAME_LIST_WRITE_LOG)],
         )
 
     hits = sorted({line[4:].strip() for line in records if line.startswith("HIT ")}, reverse=True)
     if newest:
-        scope = ("searched only snapshot %s on %s, from its file-name list; a full path outside --repo, starting "
-                 "with /, searches every snapshot, while one inside --repo is searched by its repo-relative path, "
-                 "in this list" % (newest, where))
+        scope = ("searched only snapshot %s on %s, from its file-name list; a full path, starting with /, "
+                 "searches every snapshot" % (newest, where))
     else:
         scope = "searched every snapshot under %s on %s" % (snapshot_root, where)
     if not hits:
@@ -2484,7 +2480,11 @@ def _combine(statuses):
 
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, file_name_list_directory, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
-                 on_surface_done=None, on_ned_box=None):
+                 on_surface_done=None, on_ned_box=None, timeshift_wanted=None):
+    """timeshift_wanted is the path Timeshift is searched for, when it is not wanted: a full path given inside
+    --repo, which wanted holds repo-relative, joined back to the top level with its symlinks resolved, so that
+    Timeshift tests it in every snapshot as its messages say and never through a snapshot's symlink to the live
+    file."""
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2516,8 +2516,8 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
         finished(search_transcripts(wanted, transcripts_dir, box_ssh_host, runner, on_ned_box=on_ned_box,
                                     mac_copy_dir=mac_copy_dir))
     if "box" not in skip and "timeshift" not in skip:
-        finished(search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directory, runner,
-                                  on_ned_box=on_ned_box))
+        finished(search_timeshift(timeshift_wanted or wanted, box_ssh_host, snapshot_root, file_name_list_directory,
+                                  runner, on_ned_box=on_ned_box))
     if "timemachine" not in skip:
         finished(search_time_machine(wanted, newest_date_held, runner=runner,
                                      prompt_for_root=prompt_for_root))
@@ -2687,14 +2687,14 @@ def main(argv=None, runner=run_command):
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
-        wanted, _ = _repo_relative_form(named, args.repo, runner)
+        wanted, toplevel = _repo_relative_form(named, args.repo, runner)
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
         repo_rerun = rerun_command(["--repo", REPO_PLACEHOLDER]
                                    + arguments_without_repo(sys.argv[1:] if argv is None else argv))
         print(build_tool_message_to_agent_printed_when_git_cannot_find_the_repository_top_level_from_surfaces_skip_left_in_exit_codes_and_repo_rerun_command(args.repo, named, failure, set(args.skip), repo_rerun)
               + "\n" + git_failure_next_steps(rerun, failure), file=sys.stderr, flush=True)
-        wanted = named
+        wanted, toplevel = named, None
     shown = wanted if wanted == args.path else "%s (given as %s)" % (wanted, args.path)
 
     print(render_header(shown) + "\n", flush=True)
@@ -2710,6 +2710,7 @@ def main(argv=None, runner=run_command):
         prompt_for_root=args.prompt_for_root,
         log_store_root=args.log_store_root,
         on_surface_done=print_surface_as_it_finishes,
+        timeshift_wanted=os.path.join(toplevel, wanted) if toplevel and not wanted.startswith("/") else None,
     )
     print(render_summary(reports), flush=True)
     return exit_status(reports)

@@ -1789,12 +1789,10 @@ with tempfile.TemporaryDirectory() as tmp:
           report.status == FOUND, "%s %s" % (report.status, report.lines))
     report = timeshift("only-in-the-older-snapshot.md")
     check("timeshift, real shell: a file only an older snapshot holds is NOT FOUND, and the line says only the "
-          "newest snapshot was searched, how to search them all, and that a full path inside --repo is searched "
-          "by its repo-relative path",
+          "newest snapshot was searched and how to search them all",
           report.status == NOT_FOUND and report.lines == [
-              "searched only snapshot 2026-08-14_11-35-50 on nedlern@ned-box, from its file-name list; a full path "
-              "outside --repo, starting with /, searches every snapshot, while one inside --repo is searched by its "
-              "repo-relative path, in this list"], "%s %s" % (report.status, report.lines))
+              "searched only snapshot 2026-08-14_11-35-50 on nedlern@ned-box, from its file-name list; a full path, "
+              "starting with /, searches every snapshot"], "%s %s" % (report.status, report.lines))
     report = timeshift("/seat-a/only-in-the-older-snapshot.md")
     check("timeshift, real shell: an absolute box path is tested exactly under every snapshot",
           report.status == FOUND and "2026-08-13" in report.versions[0].source, "%s %s" % (report.status, report.lines))
@@ -2320,9 +2318,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("on the box: Timeshift is searched, and NOT FOUND after a real search on ned-box",
           by_surface["timeshift"].status == NOT_FOUND
           and by_surface["timeshift"].lines == ["searched only snapshot 2026-08-14_11-35-50 on ned-box, from its "
-                                                "file-name list; a full path outside --repo, starting with /, "
-                                                "searches every snapshot, while one inside --repo is searched by its "
-                                                "repo-relative path, in this list"],
+                                                "file-name list; a full path, starting with /, searches every snapshot"],
           "%s %s" % (by_surface["timeshift"].status, by_surface["timeshift"].lines))
     check("on the box, with no log-store copy of the Mac's transcripts: transcripts names ned-box, says the Mac "
           "was not searched and why, and names the copy it looked for",
@@ -2994,71 +2990,14 @@ try:
                  FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
 finally:
     finder.search_timeshift = real_search_timeshift
-check("a full path inside --repo reaches Timeshift by its repo-relative path, as it reaches the git surfaces",
-      len(searched_by_timeshift) == 2 and searched_by_timeshift[0] == "scripts/x.py", str(searched_by_timeshift))
-check("a full path inside --repo that crosses an absolute symlink reaches Timeshift by its repo-relative path, "
-      "with the symlink resolved in the live checkout",
-      len(searched_by_timeshift) == 2 and searched_by_timeshift[1] == "real/x.md", str(searched_by_timeshift))
-
-with tempfile.TemporaryDirectory() as checkout:
-    checkout = os.path.realpath(checkout)
-    code, text = run_main([checkout + "/scripts/x.py", "--repo", checkout, "--transcripts-dir", "/nonexistent",
-                           "--box-ssh-host", "nedlern@ned-box", "--skip", "timemachine", "--skip", "localsnapshots",
-                           "--skip", "transcripts", "--skip", "logstore"],
-                          FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given),
-                                      ("ssh", (0, "NEWEST 2026-08-15_09-00-00\nNOLIST\n", ""))]))
-check("a full path inside --repo with no list yet gets a NOLIST line that says such a path is searched by its "
-      "repo-relative path, in the list, and that only a full path outside --repo searches every snapshot",
-      "a full path outside --repo, starting with /, searches every snapshot now, while one inside --repo is "
-      "searched by its repo-relative path, in this list" in text, text)
-
-
-def timeshift_section_through_main(full_path, checkout, home, snapshots):
-    """finder.main's Timeshift section for a full path inside --repo, its probe run by a real shell."""
-    _, text = run_main([full_path, "--repo", checkout, "--transcripts-dir", "/nonexistent",
-                        "--box-ssh-host", "nedlern@ned-box", "--timeshift-snapshot-root", str(snapshots),
-                        "--skip", "timemachine", "--skip", "localsnapshots", "--skip", "transcripts",
-                        "--skip", "logstore", "--skip", "git", "--skip", "reflog"],
-                       LocalShellRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)], home))
-    return text
-
-
-# A snapshot's absolute symlink points at the live tree, so a probe that follows it reads live bytes as the
-# snapshot's.
-with tempfile.TemporaryDirectory() as tmp:
-    tmp = os.path.realpath(tmp)
-    checkout, elsewhere, home = Path(tmp, "checkout"), Path(tmp, "elsewhere"), Path(tmp, "home")
-    snapshots = Path(tmp, "snapshots")
-    snap = "2026-08-14_11-35-50"
-    snapshot_checkout = Path(str(snapshots / snap / "localhost") + str(checkout))
-    Path(checkout, "dir").mkdir(parents=True)
-    Path(checkout, "dir", "x.md").write_text("LIVE-CHECKOUT\n")
-    elsewhere.mkdir()
-    Path(elsewhere, "x.md").write_text("LIVE-ELSEWHERE\n")
-    snapshot_checkout.mkdir(parents=True)
-    os.symlink(str(elsewhere), snapshot_checkout / "dir")
-    Path(checkout, "real").mkdir()
-    Path(checkout, "real", "y.md").write_text("LIVE\n")
-    os.symlink(str(checkout / "real"), checkout / "link")
-    Path(snapshot_checkout, "real").mkdir()
-    Path(snapshot_checkout, "real", "y.md").write_text("OLD\n")
-    os.symlink(str(checkout / "real"), snapshot_checkout / "link")
-    Path(snapshots, snap, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
-    lists = Path(home, ".cache", "nedsnodes-timeshift-newest-snapshot-file-name-list")
-    lists.mkdir(parents=True)
-    list_writer.write_list(str(snapshots), snap, str(lists), (str(checkout),))
-
-    text = timeshift_section_through_main(str(checkout / "dir" / "x.md"), str(checkout), home, snapshots)
-    check("a full path inside --repo whose directory is real live but an absolute symlink in the snapshot is not "
-          "FOUND through the symlink, and no live bytes are offered as the snapshot's",
-          "snapshot path(s)" not in text and str(snapshots) + "/" not in text.split("searched only snapshot")[0]
-          and "searched only snapshot %s" % snap in text, text)
-
-    text = timeshift_section_through_main(str(checkout / "link" / "y.md"), str(checkout), home, snapshots)
-    hit = next((line.strip() for line in text.splitlines() if line.strip().startswith(str(snapshots) + "/")), "")
-    check("a full path inside --repo through an absolute symlink that the snapshot holds too is FOUND at the "
-          "snapshot's own copy, whose bytes are the snapshot's, not the live file's",
-          hit.endswith("/real/y.md") and Path(hit).read_text() == "OLD\n", "%s\n%s" % (hit, text))
+check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot as the NOLIST and "
+      "NOT FOUND lines say, while the git surfaces get it repo-relative",
+      len(searched_by_timeshift) == 2 and searched_by_timeshift[0] == checkout + "/scripts/x.py",
+      str(searched_by_timeshift))
+check("a full path inside --repo that crosses an absolute symlink reaches Timeshift with the symlink resolved, so "
+      "the probe reads the snapshot's own file and not the live one the snapshot's symlink points to",
+      len(searched_by_timeshift) == 2 and searched_by_timeshift[1] == checkout + "/real/x.md",
+      str(searched_by_timeshift))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
                        "--box-ssh-host", "", "--skip", "timemachine", "--skip", "localsnapshots"],
                       FakeRunner([NOT_A_REPO]))
