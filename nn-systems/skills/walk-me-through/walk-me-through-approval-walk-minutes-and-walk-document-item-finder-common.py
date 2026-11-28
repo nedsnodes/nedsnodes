@@ -153,7 +153,8 @@ from pathlib import Path
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 # The three option lines that end a walk item, as walk-me-through-approval-walk-item-option-lines-write.py writes
-# them: the do-nothing line, the creative-alternative line when the item has one, then the recommendation.
+# them: the do-nothing line, the creative-alternative line when the item has one, then the recommendation; the
+# writer leaves out a do-nothing or creative-alternative line whose text is the recommendation's.
 APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG = "#approval_walk_item_recommendation#"
 APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG = "#approval_walk_item_do_nothing#"
 APPROVAL_WALK_ITEM_CREATIVE_ALTERNATIVE_HASHTAG = "#approval_walk_item_creative_alternative#"

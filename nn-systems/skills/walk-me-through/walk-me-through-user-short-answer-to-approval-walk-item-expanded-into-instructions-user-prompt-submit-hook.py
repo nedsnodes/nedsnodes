@@ -295,9 +295,14 @@ AA_SKILL_TEXT = (
 )
 # The walk-me-through skill's sentence, word for word; the hook's test checks SKILL.md still holds it.
 DISCUSSION_SETTLED_SKILL_TEXT = (
-    "When the discussion of an item settles on any option but its recommendation, even its alternative, rewrite the "
-    "item's recommendation as that option, its alternative as the old recommendation and its heading as what A does "
-    "under the new recommendation, show the revised item, and record only an answer given to the revised item."
+    "When the discussion of an item settles on any option but its recommendation, rewrite the item's recommendation "
+    "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
+    "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
+    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
+    "again with the settled option's text as `--recommendation` and the item's do-nothing and creative-alternative "
+    "texts as before: of the do-nothing and creative-alternative lines, it leaves out the one whose text is now the "
+    "recommendation's, so that the settled option is written once, and keeps the other; a settled option that is "
+    "neither keeps both. Show the revised item, and record only an answer given to the revised item."
 )
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE = (
     "Act on this line only if the discussion of the waiting approval-walk item settled on an option other than its "
@@ -369,7 +374,9 @@ MEANINGS = {
     "N": (("{word} means do nothing: the user turns down the recommendation of {item}{recommended} and takes its "
            "do-nothing line, the `#approval_walk_item_do_nothing#` line, or, on an item written before that line "
            "existed, its `The alternative:` line.",
-           "If the item has neither line, ask the user what he wants done, and act on nothing yet.",
+           "If the item has neither line, its recommendation is itself to do nothing, since the option-lines writer "
+           "leaves out a do-nothing line that would repeat it: N then does what the recommendation says. If it has "
+           "no recommendation either, ask the user what he wants done, and act on nothing yet.",
            "Otherwise do what that line says, which is usually to keep things as they are; whether or not it makes a "
            "change, first run `python3 {checkout}/nn-systems/skills/walk-me-through/{program} check --do-nothing`, "
            "then the close command it prints, and do what close prints; write nothing in the minutes by hand."),

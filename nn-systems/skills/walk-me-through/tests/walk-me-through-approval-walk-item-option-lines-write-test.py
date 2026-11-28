@@ -117,6 +117,26 @@ check("the finder refuses an option line after the stamp",
 check("the finder passes an item written before the writer, with plain labels",
       finder.approval_walk_item_option_lines_problem(["The alternative: x.", "", "Recommendation: y."]) is None)
 
+result, text = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
+                   "--recommendation", "leave the filter\nas it is.")
+own = item_lines(text, "## Item 3 of 9: The filter stays out")
+check("a recommendation to do nothing is written alone, with no do-nothing line repeating it",
+      result.returncode == 0
+      and [l for l in own if l.startswith("#approval_walk_item_")]
+      == ["#approval_walk_item_recommendation# leave the filter as it is."], own)
+check("the finder passes a recommendation written without a do-nothing line",
+      finder.approval_walk_item_option_lines_problem(own) is None)
+result, text = run(DOCUMENT, "--item-title", "The filter stays out", "--do-nothing", "leave the filter as it is.",
+                   "--creative-alternative", "drop the rows upstream.", "--recommendation", "drop the rows upstream.")
+own = item_lines(text, "## Item 3 of 9: The filter stays out")
+check("a recommendation settled on the creative alternative leaves out the creative-alternative line and keeps "
+      "the do-nothing line",
+      result.returncode == 0
+      and [l for l in own if l.startswith("#approval_walk_item_")]
+      == ["#approval_walk_item_do_nothing# leave the filter as it is.",
+          "#approval_walk_item_recommendation# drop the rows upstream."], own)
+check("the finder passes a recommendation written without its creative-alternative line",
+      finder.approval_walk_item_option_lines_problem(own) is None)
 result, untouched = run(DOCUMENT, "--item-title", "No such item", "--do-nothing", "x", "--recommendation", "y")
 check("an unknown title exits 2 and writes nothing",
       result.returncode == 2 and "no `##` or `###` heading titled 'No such item'" in result.stderr

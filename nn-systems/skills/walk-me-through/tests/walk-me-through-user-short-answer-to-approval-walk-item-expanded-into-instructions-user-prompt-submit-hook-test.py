@@ -416,7 +416,10 @@ def test_d_does_the_alternative_after_the_check_step():
               lines is not None
               and lines[1].startswith(f"{word} means do nothing: the user turns down the recommendation of item 4 of 9 "
                                       "(leave the filter out) and takes its do-nothing line")
-              and lines[2] == "If the item has neither line, ask the user what he wants done, and act on nothing yet."
+              and lines[2] == ("If the item has neither line, its recommendation is itself to do nothing, since the "
+                               "option-lines writer leaves out a do-nothing line that would repeat it: N then does "
+                               "what the recommendation says. If it has no recommendation either, ask the user "
+                               "what he wants done, and act on nothing yet.")
               and lines[3].endswith(f"`{CHECK} --do-nothing`, {CLOSE_END}"), f"lines {lines!r}")
     lines = case.lines("c")
     check("'c' approves the creative alternative after check --creative-alternative and close",
@@ -2590,9 +2593,14 @@ def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_
 
 OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
 APPROVED_SENTENCE = (
-    "When the discussion of an item settles on any option but its recommendation, even its alternative, rewrite the "
-    "item's recommendation as that option, its alternative as the old recommendation and its heading as what A does "
-    "under the new recommendation, show the revised item, and record only an answer given to the revised item.")
+    "When the discussion of an item settles on any option but its recommendation, rewrite the item's recommendation "
+    "as that option and its heading as what A does under the new recommendation, and remove the old recommendation "
+    "from the item: it stays only in the item's earlier version, which you keep below the revised item under a "
+    "heading that opens with `Withdrawn`, as in `#### Withdrawn version 1 of item 8`. Run the option-lines writer "
+    "again with the settled option's text as `--recommendation` and the item's do-nothing and creative-alternative "
+    "texts as before: of the do-nothing and creative-alternative lines, it leaves out the one whose text is now the "
+    "recommendation's, so that the settled option is written once, and keeps the other; a settled option that is "
+    "neither keeps both. Show the revised item, and record only an answer given to the revised item.")
 
 
 def context_lines(result):

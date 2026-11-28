@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write the option lines that end an approval-walk item: the do-nothing line, the creative-alternative line when
 the item has one, then the recommendation, each opening with its hashtag, followed by a stamp the walk check program
-reads to refuse option lines an agent typed or changed by hand.
+reads to refuse option lines an agent typed or changed by hand. A do-nothing or creative-alternative line whose text
+is the recommendation's is left out, so that the option the item recommends is never written twice.
 
     python3 walk-me-through-approval-walk-item-option-lines-write.py <walk-document> --item-title <title>
         --do-nothing <text> --recommendation <text> [--creative-alternative <text>]
@@ -12,17 +13,22 @@ heading to the next heading, so a sub-step or a `#### Withdrawn version` section
 removes the item's earlier option lines, in either form, `#approval_walk_item_...#` or the plain `Recommendation:`
 and `The alternative:` labels, and any earlier stamp, then appends:
 
-    #approval_walk_item_do_nothing# <text>
+    #approval_walk_item_do_nothing# <text>               (left out when it is the recommendation's text)
 
-    #approval_walk_item_creative_alternative# <text>      (only with --creative-alternative)
+    #approval_walk_item_creative_alternative# <text>      (only with --creative-alternative, and left out when it
+                                                           is the recommendation's text)
 
     #approval_walk_item_recommendation# <text>
 
     <!-- #approval_walk_item_option_lines_written# sha256=<hash of the lines from the first option line to here> -->
 
-Each text is written as one line, line breaks in it becoming spaces. A creative alternative is given only when it solves the problem in a fundamentally
-different, simpler or more powerful way, not as a variation of the recommendation; an item whose recommendation is
-to do nothing gives the same text to both. Exit 0 prints what was written; exit 2 prints why nothing was written.
+Each text is written as one line, line breaks in it becoming spaces, and two texts are the same when they match
+after that. A creative alternative is given only when it solves the problem in a fundamentally different, simpler
+or more powerful way, not as a variation of the recommendation. An item whose recommendation is to do nothing gives
+the same text to --do-nothing and --recommendation, and an item whose discussion settled on its creative
+alternative gives that text to --recommendation and, while it still offers C, to --creative-alternative; the
+writer then writes the recommendation alone for that option. Exit 0 prints what was written; exit 2 prints why
+nothing was written.
 """
 
 import argparse
@@ -94,8 +100,10 @@ def item_span(lines, title, document):
 
 
 def option_block(finder, do_nothing, recommendation, creative_alternative):
-    lines = [f"{finder.APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG} {do_nothing}", ""]
-    if creative_alternative is not None:
+    lines = []
+    if do_nothing != recommendation:
+        lines += [f"{finder.APPROVAL_WALK_ITEM_DO_NOTHING_HASHTAG} {do_nothing}", ""]
+    if creative_alternative not in (None, recommendation):
         lines += [f"{finder.APPROVAL_WALK_ITEM_CREATIVE_ALTERNATIVE_HASHTAG} {creative_alternative}", ""]
     lines += [f"{finder.APPROVAL_WALK_ITEM_RECOMMENDATION_HASHTAG} {recommendation}", ""]
     stamp = (f"<!-- {finder.APPROVAL_WALK_ITEM_OPTION_LINES_WRITTEN_STAMP} "
