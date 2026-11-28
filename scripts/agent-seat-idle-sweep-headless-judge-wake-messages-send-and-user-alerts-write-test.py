@@ -4195,9 +4195,12 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a task one of two successful sends listed is recorded as reminded",
-      [event["subjects"] for event in machine.events("reminder_sent")]
-      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
+check("rule 5: a message sent twice, the first text listing both tasks and the last, which alone "
+      "the delivery check looks for, listing one: only the task the last text lists is recorded "
+      "as reminded",
+      machine.events("message_sent")[0].get("earlier_texts_sent")
+      and [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1"]], machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)

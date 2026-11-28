@@ -1758,7 +1758,7 @@ class Sweep:
 
     def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
         # The listing, not the judge's own words, says which tasks the message covers, and a task
-        # the sender left out of every text sent was never reminded of.
+        # the sender left out of the last text sent was never reminded of.
         self.reminder_sent(seat, verdict, sent, [open_task_subject(task_id) for task_id in
                                                  open_tasks_listed_in(sent, task_ids)] if sent else [])
 
@@ -2008,11 +2008,11 @@ def open_tasks_raised_listing(tasks):
 
 
 def open_tasks_listed_in(sent, task_ids):
-    """The ids among task_ids that an entry of open_tasks_raised_listing names in any text of the
-    message_sent event sent; an id inside another entry's quoted subject is no entry."""
-    texts = [sent["text"], *sent.get(EARLIER_TEXTS_SENT, [])]
-    return [task_id for task_id in task_ids if any(re.search(
-        rf'(?:Open tasks nothing holds:|;)\s+#{re.escape(task_id)}\s+"', text) for text in texts)]
+    """The ids among task_ids that an entry of open_tasks_raised_listing names in the last text of
+    the message_sent event sent; an id inside another entry's quoted subject is no entry. Only the
+    last text is matched, because the delivery check looks for that text alone."""
+    return [task_id for task_id in task_ids if re.search(
+        rf'(?:Open tasks nothing holds:|;)\s+#{re.escape(task_id)}\s+"', sent["text"])]
 
 
 def idle_judge_answer_problem(answer, open_task_ids):
