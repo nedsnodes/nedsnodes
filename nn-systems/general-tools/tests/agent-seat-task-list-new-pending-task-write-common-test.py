@@ -209,6 +209,32 @@ with tempfile.TemporaryDirectory() as scratch:
               raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
           and list(replaced.iterdir()) == [], (raised, sorted(path.name for path in replaced.iterdir())))
 
+    # The replacement list already holds an unrelated task with the id just linked.
+    replaced_holding_id = root / "replaced-holding-id"
+    replaced_holding_id.mkdir()
+
+    def list_replaced_by_one_holding_the_id_then_mark_write_failed(list_directory, value):
+        Path(list_directory).rename(root / "replaced-holding-id-moved-away")
+        Path(list_directory).mkdir()
+        (Path(list_directory) / f"{value}.json").write_text(
+            json.dumps({"id": str(value), "subject": "An unrelated task"}))
+        raise OSError("the list was replaced")
+
+    task_list.agent_seat_task_list_high_water_mark_write = (
+        list_replaced_by_one_holding_the_id_then_mark_write_failed)
+    try:
+        write(replaced_holding_id, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose list is replaced after the link by one already holding that id, then "
+          "fails, raises a plain OSError, not the error that says the task stands on the list",
+          raised is not None and not isinstance(
+              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed),
+          (raised, sorted(path.name for path in replaced_holding_id.iterdir())))
+
 if failures:
     print(f"\n{failures} case(s) failed")
     sys.exit(1)

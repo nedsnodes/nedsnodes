@@ -52,6 +52,9 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
                                      delete=False, encoding="utf-8") as partial:
         partial_path = Path(partial.name)
     try:
+        # The partial file keeps this inode through each write and the link, so the stat
+        # tells the linked task apart from another task that has the same id.
+        task_file_stat = os.stat(partial_path)
         while True:
             task = {"id": str(task_id), "subject": subject, "description": description,
                     "status": "pending", "blocks": [], "blockedBy": []}
@@ -71,7 +74,11 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
         agent_seat_task_list_high_water_mark_write(list_directory, task_id)
     except OSError as error:
         # The list can be moved or replaced after the link, and then the task is not on it.
-        if (list_directory / f"{task_id}.json").is_file():
+        try:
+            linked = os.path.samestat(task_file_stat, os.stat(list_directory / f"{task_id}.json"))
+        except OSError:
+            linked = False
+        if linked:
             raise AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(task_id, error) from error
         raise
     return task_id
