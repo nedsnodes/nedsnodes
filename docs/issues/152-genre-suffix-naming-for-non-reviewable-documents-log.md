@@ -15,7 +15,7 @@ Documents that only report what happened are not reviewable the way work-directi
 
 "Record" is rejected as the umbrella: it carries three meanings already (a database row, records management's authoritative account, an architecture decision record), and the files it would cover are not one kind. "Specimen" is rejected for `-capture` because this project already uses it for an example of a kind of thing shown to a reviewer ("a specimen input is listed read-first and marked not-for-review", in the sanity-checker seat-brief since deleted: `git show 3c0331bf2:docs/agents/sanity-checker-instructions.md`); a captured payload is not an example of a kind.
 
-**The mechanism.** The review instruments — `scripts/sanity-check-adversarial-prompts.py`, `nn-systems/cold-read/cold-read-fast-read.py` and `nn-systems/cold-read/cold-read-grid.py` — refuse a target whose name ends in a genre suffix (`cold-read-grid.py` already does; the other two do not yet), and say which rule fired rather than silently doing nothing. Announcing the refusal makes a wrong refusal visible instead of silent. A suffix list can still miss a genre nobody anticipated, and a file it misses is reviewed like any other.
+**The mechanism.** The review instruments — `scripts/sanity-check-adversarial-prompts.py` and the cold read's `nn-systems/cold-read/cold-read-grid.py` — refuse a target whose name ends in a genre suffix (`cold-read-grid.py` already does; the sanity check does not yet), and say which rule fired rather than silently doing nothing. Announcing the refusal makes a wrong refusal visible instead of silent. A suffix list can still miss a genre nobody anticipated, and a file it misses is reviewed like any other.
 
 **The rename pass.** Four to six committed files are genuinely in this class, among them `nn-systems/main-gatekeeper/main-gatekeeper-first-live-check-in-record.md` (a captured payload) and `docs/issues/3-slice-6-review-evidence-not-built.md` (a decision account). Each rename fixes inbound citations first, so nothing points at a dead path.
 
@@ -29,8 +29,9 @@ Search receipt: `gh issue list --state all --search "naming convention suffix"` 
 
 ## Deferred-decisions
 
-- Whether the refusal exempts a GHI-MD, as `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` does: `cold-read-grid.py` refuses this GHI-MD, a design, because its name ends in `-log`. To be settled when the remaining instruments are built.
+- Whether `nn-systems/cold-read/cold-read-fast-read.py`, which was added after this design was filed, refuses these targets too, to be settled when the remaining instruments are built.
+- Whether the refusal exempts a GHI-MD, which `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` exempts only from being a log: `cold-read-grid.py` refuses this GHI-MD, a design, because its name ends in `-log`. To be settled when the remaining instruments are built.
 - The full list of committed files the rename pass covers, beyond the two named, to be settled by a search of the tracked files when the pass is built.
 - Which suffix each file the rename pass covers takes, decided per file when the pass is built.
-- How a genre suffix composes with `-draft` or `-candidate` (defined in the same standards page), such as a draft log, to be settled when the first such file appears.
+- How a genre suffix composes with `-draft` or `-candidate` (defined in that standards page), such as a draft log, to be settled when the first such file appears.
 - Whether programs that write logs, reports or captures build the genre suffix into the names they write, settled per program when the rename pass is built.
