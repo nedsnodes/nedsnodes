@@ -1195,7 +1195,9 @@ for option in ("--seats", "--every-task-list"):
              f"./{BOX_LIST}/1.json", 2, None,
              reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
             ("a symlinked task file", tarfile.SYMTYPE, "2.json",
-             "/elsewhere/2.json", 1, "in ned-box's task store is not a plain file",
+             "/elsewhere/2.json", 1,
+             "in ned-box's task store, ~/.claude/tasks, is a symlink to "
+             "/elsewhere/2.json, so it was not read",
              reader.EXIT_SOMETHING_COULD_NOT_BE_READ),
             ("a symlink whose name is not a task file's", tarfile.SYMTYPE,
              "notes", "/elsewhere/notes", 1, None,

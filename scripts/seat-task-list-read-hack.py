@@ -247,9 +247,12 @@ def unpack_task_store_members(archive, store, machine):
         if not (member.isfile() or member.islnk()):
             if is_task_file_name(parts[1]):
                 # tar sends a symlinked task file as the link alone, without the task behind it.
+                kind = (f"is a symlink to {member.linkname}" if member.issym()
+                        else "is not a plain file")
                 problems.append(
-                    f"{member.name} in {machine}'s task store is not a plain "
-                    f"file (it may be a symlink), so it was not read.\n"
+                    f"{member.name} in {machine}'s task store, "
+                    f"~/{STORE_UNDER_HOME}, {kind}, so it was not read. The "
+                    f"list's other task files were read.\n"
                     f"Read it on {machine} itself if the task you want is "
                     f"in it.")
             continue
