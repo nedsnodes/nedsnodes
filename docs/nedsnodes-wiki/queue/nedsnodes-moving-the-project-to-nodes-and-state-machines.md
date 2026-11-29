@@ -44,7 +44,7 @@ Each is a hyphenated phrase, one of the glossary's four forms for a project-term
 
 Every Python script is treated as a tool in the Unix tradition, with typed input and output. Most stay plain tools. A tool is a state-node only in a state-machine's file: the tool reads its input, does its one job, reports its output state and exits. It does not name a next state-node, read a state-machine file or know that a state-machine called it, so the same tool also runs by hand or in a pipe.
 
-The tool contract itself, typed arguments and JSON output checked against a schema, is the subject of [GHI 3065, Wiki page on designing in-house tools so agents can give them input and read their output, and on wrapping third-party tools](https://github.com/nedsnodes/nedsnodes/issues/3065), whose work the agent-seat unixify-tools carries out. This design sits on top of that contract and does not replace it. A tool that takes many inputs of the same kind, run by hand or as a state-node, follows the rule for repeated inputs that the user approved on 2026-11-28, which unixify-tools is adding to GHI 3065's contract.
+The tool contract itself, typed arguments and JSON output checked against a schema, is the subject of [GHI 3065, Wiki page on designing in-house tools so agents can give them input and read their output, and on wrapping third-party tools](https://github.com/nedsnodes/nedsnodes/issues/3065), whose work the agent-seat overall-cleanup carries out. This design sits on top of that contract and does not replace it. A tool that takes many inputs of the same kind, run by hand or as a state-node, follows the rule for repeated inputs that the user approved on 2026-11-28, which overall-cleanup is adding to GHI 3065's contract.
 
 A state-node of kind `code` runs a typed Python program, checked by `mypy --strict` in an nn-test-suite (item 1). Rust comes in only for a program where a measurement shows Python too slow. A shared module has a snake_case file name so that Python can import it and mypy can follow it (item 2; [PR 4599, Shared Python modules get snake_case file names keeping their common ending](https://github.com/nedsnodes/nedsnodes/pull/4599) carries the rename).
 
@@ -124,6 +124,8 @@ A transition has no general guard; a loop limit is the only condition on it, and
   }
 }
 ```
+
+The example's time limits illustrate the format; a real state-machine's first time limits follow the guidance below.
 
 The `agent` field names an agent that stays the same across the state-machine-run's rounds, so `write` resumes the same writer (section 7). The state-runner adds one to a loop's counter each time that output state occurs, and goes to `at_limit` when the count reaches the limit, so this example does at most two cold reads.
 
@@ -269,7 +271,7 @@ The state-and-node inventory of 2026-11-22 (`nedlern@ned-box:/home/nedlern/nedsn
 The user has no "strong opinions" on order beyond easy parts first. Each step is one or more pull requests, and each pull request leaves the project working:
 
 1. Finish the shared-module rename.
-2. Take the shared contract module from unixify-tools' work on GHI 3065, which builds it; the nodes work starts on it once it is on main. GHI 3065's GHI-MD plans `--schema` to print only the output's schema, and plans none of section 3's input schema, `idempotent` field or twice-run `--schema` test suite; which pull request builds those is not yet settled.
+2. Take the shared contract module from overall-cleanup's work on GHI 3065, which builds it; the nodes work starts on it once it is on main. GHI 3065's contract module builds section 3's input schema and `idempotent` field; which pull request builds the twice-run `--schema` test suite is not yet settled.
 3. Build one shared fresh-agent call on the shared command-line prefix. Ten programs now use that prefix, but each reads the agent's answer its own way.
 4. Build the state-runner and the state-machine lint of section 4, extracted from the two step programs, with the JSONL record.
 5. Build the first use, background work, and write the report on session-handoffs held at high context.
