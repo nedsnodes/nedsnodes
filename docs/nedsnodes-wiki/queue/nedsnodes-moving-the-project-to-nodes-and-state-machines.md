@@ -79,10 +79,10 @@ A state-machine is one JSON file that lists its state-nodes and, for each output
 
 | Concept | In the state-machine file |
 |---|---|
-| State-node kinds | `code`, `cpc-node`, `user`, `machine` (a nested state-machine) and `parallel` |
+| State-node kinds | `code`, `cpc-node`, `user`, `state-machine` (a nested state-machine) and `parallel` |
 | Transition | `next`, a map from each output state to a state-node or an end state |
 | Counter and loop limit | `loop` on a transition: the counter, its limit and where to go at the limit |
-| Nesting | a `machine` state-node, whose child's end states are the state-node's output states |
+| Nesting | a `state-machine` state-node, whose child's end states are the state-node's output states |
 | Parallel work | a `parallel` state-node, whose branches run and then join |
 | User interaction | a `user` state-node |
 | End state | a name beginning `end:` |
@@ -130,7 +130,7 @@ The example's time limits illustrate the format; a real state-machine's first ti
 
 The `agent` field names an agent that stays the same across the state-machine-run's rounds, so `write` resumes the same writer (section 7). The state-runner adds one to a loop's counter each time that output state occurs, and goes to `at_limit` when the count reaches the limit, so this example does at most two cold reads.
 
-**Data between state-nodes.** The state-runner's `start` command takes the state-machine-run's input as JSON. A state-node's input on stdin is the previous state-node's output, unless its `input` field names an earlier state-node's output. A `machine` state-node passes its input to the child and returns the child's last output. A `parallel` state-node's output is one JSON object keyed by branch name. Every state-node except a `user` state-node sets `timeout_seconds`, and the lint fails one that does not; a program lists each state-node whose limit is far above or close to its slowest logged runs; a state-node stopped at its limit gets a record of its last output and whether it had gone silent; and each state-node that sets `timeout_seconds` maps `timed-out` to its own next state-node, such as one retry under a loop limit, or to an end state that sends the agent-seat's interactive agent one message (user-ruling of 2026-11-24). For the build, the user's guidance is that a first limit is the writing agent's estimate times about 4 ("we'll have to start with defaults, which can be very generous"), and that a state-node reports progress rather than a timer heartbeat, so that silence means no progress ("it shouldn't just be a timer heartbeat, it should be like a progress thing, and if it's no progress, it should stop emitting").
+**Data between state-nodes.** The state-runner's `start` command takes the state-machine-run's input as JSON. A state-node's input on stdin is the previous state-node's output, unless its `input` field names an earlier state-node's output. A `state-machine` state-node passes its input to the child and returns the child's last output. A `parallel` state-node's output is one JSON object keyed by branch name. Every state-node except a `user` state-node sets `timeout_seconds`, and the lint fails one that does not; a program lists each state-node whose limit is far above or close to its slowest logged runs; a state-node stopped at its limit gets a record of its last output and whether it had gone silent; and each state-node that sets `timeout_seconds` maps `timed-out` to its own next state-node, such as one retry under a loop limit, or to an end state that sends the agent-seat's interactive agent one message (user-ruling of 2026-11-24). For the build, the user's guidance is that a first limit is the writing agent's estimate times about 4 ("we'll have to start with defaults, which can be very generous"), and that a state-node reports progress rather than a timer heartbeat, so that silence means no progress ("it shouldn't just be a timer heartbeat, it should be like a progress thing, and if it's no progress, it should stop emitting").
 
 The state-machine lint, run as a test, reads each state-machine and fails when a state-node is unreachable, an output state has no transition, a loop has no limit and is not the loop through a `user` state-node that the next paragraph allows, a transition names a state-node that does not exist, an output's schema does not fit the input schema of the state-node that receives it, a non-idempotent state-node has no `interrupted` transition, or a tool imports the state-runner or reads a state-machine file (item 4, and section 3's rule that a tool does not know its state-machine). The lint needs the state-machine as data, which is why the user approved JSON over python-statemachine. The state-machine stays a JSON file run by the Python state-runner; a run yields by saving its state and exiting, as section 3 says under "Waiting without blocking", and no Lua is used (user-ruling of 2026-11-25).
 
@@ -140,7 +140,7 @@ A loop needs no count limit when it passes through a `user` state-node whose out
 
 One state-runner has three commands (item 4):
 
-- `start <machine>` creates a state-machine-run and prints its id.
+- `start <state-machine>` creates a state-machine-run and prints its id.
 - `next <state-machine-run>` runs `code` and `cpc-node` state-nodes itself until the state-machine ends, a state-node waits, as a state-node holding `running` or a `parallel` state-node's join does, or a state-node needs the agent-seat's interactive agent or the user, then prints that step and returns. It is also what notices a crash: it reads the state-machine-run's record and finds a state-node started and never ended.
 - `answer <state-machine-run>` takes that state-node's output state and output JSON, and refuses any other output state or output that fails the state-node's schema.
 
@@ -295,9 +295,9 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - How `next` tells a state-node that crashed from one still working, such as a state-node within its limit, a state-node holding `running`, an open `user` window or a parallel branch's sibling, and the limit on reruns of an idempotent state-node that crashes each time.
 - How a state-node reports progress on stderr, in what form, how long a silence counts as "gone silent", and which output a stopped state-node's record keeps.
 - A loop counter's scope, and whether it resets when an outer loop enters its loop again.
-- How a `machine` state-node's input reaches its child's first state-node, how the child's `end:` names become the parent's output states, and how a `machine` or `parallel` state-node's limit relates to the limits inside it.
+- How a `state-machine` state-node's input reaches its child's first state-node, how the child's `end:` names become the parent's output states, and how a `state-machine` or `parallel` state-node's limit relates to the limits inside it.
 - What a state-node receives after a state-node that ended in a state the state-runner took itself, how `input` names one occurrence of a state-node the run visited twice, and how one input schema covers several senders.
-- Where state-machine files live and how they are named, how `program` and `prompt` resolve to files, which fields name a `machine` state-node's child and a `parallel` state-node's branches, and where a `cpc-node`'s and a `user` state-node's schemas come from.
+- Where state-machine files live and how they are named, how `program` and `prompt` resolve to files, which fields name a `state-machine` state-node's child and a `parallel` state-node's branches, and where a `cpc-node`'s and a `user` state-node's schemas come from.
 - The `parallel` state-node's output state when its branches end in a mix of failure and timeout, what its output holds for a failed branch, and whether it stops running siblings once one fails.
 - How two calls of `next` or `answer` on one state-machine-run at once are kept from interleaving.
 - How `start` takes the state-machine-run's input, how `answer` takes its output state and output JSON and names the waiting state-node when two state-nodes wait, what `answer` does on a state-machine-run with no waiting state-node, and what `next` prints when the state-machine ends.
@@ -310,9 +310,9 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - The state registry file's path and row format, how the state lint recognizes a state literal, and what it compares against before the file is on `origin/main`.
 - The program ledger's path and row format, and which files count as programs.
 - What the state-runner does when a `user` state-node's `agent` field names an agent that no `cpc-node` of the state-machine file uses.
-- What `idempotent: true` means for a `cpc-node`, `user`, `machine` or `parallel` state-node, and how it is tested.
+- What `idempotent: true` means for a `cpc-node`, `user`, `state-machine` or `parallel` state-node, and how it is tested.
 - When the JSON Schema library replaces `answer_problems()` in `scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py`.
-- What `start` does with a state-machine that is missing, unreadable or fails the state-machine lint, and how the state-machine lint reports a state-machine file that is not valid JSON or lacks `start`, `nodes` or `next`.
+- What `start` does with a state-machine that is missing, unreadable or fails the state-machine lint, and how the state-machine lint reports a state-machine file that is not valid JSON or lacks `start`, `state_nodes` or `next`.
 - How the state-machine lint decides that an output's schema fits the receiving state-node's input schema, whether a state-node name may begin `end:`, and how it finds a loop through nested state-machines that call each other.
 - Which values `timeout_seconds` accepts, and which output state the state-runner takes when a state-node is stopped at its limit and also exits abnormally.
 - Whether the state-runner also checks a state-node's output against that state-node's own output schema, which output it checks when the receiving state-node's `input` names an earlier state-node, what a state-node receives when that earlier state-node was not visited, and whether the output passed on keeps its `output_state` field.
