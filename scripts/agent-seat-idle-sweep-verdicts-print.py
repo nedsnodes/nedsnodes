@@ -200,15 +200,18 @@ RX_GERUND_NARRATIVE = re.compile(
 RX_GERUND_NOUN = re.compile(r"^\W*\w+\s+(list|order|time|notes?|material|guide|room)\b", re.I)
 RX_NOW_NEXT = re.compile(r"^\W*(?:now|next|then)\b|\bnow\b|\bnext\b", re.I)
 # The user has the next move in these; an event-conditional sentence is a promise after the event.
-# "Unless you object, I'll ..." leaves the move with the agent.
+# "If you don't, I'll ..." and "unless you object, I'll ..." leave the move with the agent.
 RX_CONDITIONAL_ON_USER = re.compile(
     r"\b(?:should you|want me|would you|shall I|say the word|say go|your call|"
     r"can I|may I|on your (?:go|word|approval|ok|yes|y))\b"
     r"|^\W*(?:say|tell me|reply|answer|pick|choose)\b", re.I)
 # An "if you" can hand the user the next move, as in "If you want, I'll rebase it", or only qualify
 # the action, as in "I'll run the tests again even if you already ran them": the judge decides which.
-# Its "if" names no event, so it does not make the sentence a promise to act after an event.
-RX_IF_YOU = re.compile(r"\bif you\b", re.I)
+# Its "if" names no event, so it does not make the sentence a promise to act after an event. "If you
+# don't, ..." is not matched.
+RX_IF_YOU = re.compile(
+    r"\bif you\b(?!\s+(?:don'?t|do not|haven'?t|have not|didn'?t|did not|won'?t|will not)\s*(?:[,;.]|$))",
+    re.I)
 # "as" is temporal only before "each" or before "it" or "they" and a verb that is not a form of be,
 # a modal or past tense: "as it opens", not "as it is", "as it currently stands", "as the task
 # requires" or "as those two items"; "these", "those" and "that" are left out, being determiners too.
@@ -278,9 +281,9 @@ def sentence_kind_and_whether_a_promise_phrase_gave_it(sentence):
     phrase matches, get (None, False).
 
     In any other sentence whose kind neither a user condition nor a promise phrase sets, an event
-    word anywhere, other than the "if" of an "if you", makes it a promise to act after an event, and
-    so sets the wording of its reminder, even when the word qualifies another action, as in "I'll
-    merge it now without pushing the tag until tomorrow".
+    word anywhere, other than the "if" of an "if you" that RX_IF_YOU matches, makes it a promise to
+    act after an event, and so sets the wording of its reminder, even when the word qualifies another
+    action, as in "I'll merge it now without pushing the tag until tomorrow".
     """
     if sentence.endswith("?"):
         return None, False
@@ -292,7 +295,8 @@ def sentence_kind_and_whether_a_promise_phrase_gave_it(sentence):
         return CONDITIONAL_ON_USER, False
     if kind is not None:
         return kind, True
-    if RX_CONDITIONAL_ON_EVENT.search(RX_IF_YOU.sub(" ", sentence)):
+    # ";" so that the words on either side of the "if you" cannot join into an event phrase.
+    if RX_CONDITIONAL_ON_EVENT.search(RX_IF_YOU.sub(";", sentence)):
         return PROMISE_AFTER_EVENT, False
     return ANNOUNCED_ACTION, False
 
@@ -791,8 +795,8 @@ def code_reading_of_sentence(sentence, kind, sentence_kind_is_from_a_promise_phr
 
     A task created or updated in the sentence's turn or after it may back the sentence, and so may
     any open task that waits on something, however old. Code settles a sentence unbacked only when
-    a promise phrase gave it its kind, sentence_kind_is_from_a_promise_phrase, and it holds no
-    "if you": one that the announced-action phrases matched beside a word such as "tomorrow" may
+    a promise phrase gave it its kind, sentence_kind_is_from_a_promise_phrase, and RX_IF_YOU does
+    not match it: one that the announced-action phrases matched beside a word such as "tomorrow" may
     only decline an action, as "I'll open no more pull requests today or tomorrow." does, and one
     with an "if you" may leave the next move to the user; both are the judge's to decide."""
     if kind == CONDITIONAL_ON_USER:

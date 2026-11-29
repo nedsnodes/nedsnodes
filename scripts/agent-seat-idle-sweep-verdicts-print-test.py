@@ -418,7 +418,8 @@ try:
         ("I'll fix the cases such as those listed below.", "announced_action"),
         ("I'll add them as those two items.", "announced_action"),
         ("I'll merge it as it currently stands.", "announced_action"),
-        ("If you don't, I'll check back in about 30 minutes.", "announced_action"),
+        ("If you don't, I'll check back in about 30 minutes.", "promise_after_event"),
+        ("I'll create the docs as if you each had an independent copy.", "announced_action"),
         ("Unless you object, I'll add that as one clause to the item's new text.",
          "promise_after_event"),
         ("If you haven't, I'll hold it.", "hold"),
@@ -443,8 +444,7 @@ try:
             ("I'll push no further changes, but I'll run the tests again even if you already ran them.",
              "announced_action"),
             ("I'll remove the worktree if you say so.", "announced_action"),
-            ("I'll report when PR 927 merges if you like.", "promise_after_event"),
-            ("If you haven't, I'll hold it.", "hold")):
+            ("I'll report when PR 927 merges if you like.", "promise_after_event")):
         machine = Machine()
         machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
         _, verdicts, _ = machine.run()
@@ -452,6 +452,12 @@ try:
               f"{sentence!r}",
               [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
               == [(kind, "judge")], verdicts["alpha"])
+    machine = Machine()
+    machine.seat("alpha", [user("go"), assistant("If you haven't, I'll hold it."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a negated \"if you\" leaves the move with the agent-seat: code settles the hold unbacked",
+          [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+          == [("hold", "unbacked")], verdicts["alpha"])
 
     # --- sentences that are not raised; rules 3 to 5 then decide --------------------------------
     for sentence, kind in (("Say the word and I'll merge it.", "conditional_on_user"),
