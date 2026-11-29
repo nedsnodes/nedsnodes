@@ -119,10 +119,10 @@ class World:
             return ""
         return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
 
-    def command(self, mode, *pairs, owner="owner-a"):
+    def command(self, mode, *pairs, owner="owner-a", cwd=None):
         return subprocess.run([sys.executable, str(HOOK), mode, *map(str, pairs)],
                               capture_output=True, text=True, env=self.environment(owner),
-                              cwd=str(self.repo), timeout=120)
+                              cwd=str(cwd or self.repo), timeout=120)
 
     def key(self, path):
         return self.git("hash-object", str(path)).stdout.strip()
@@ -2780,8 +2780,8 @@ def mac_world(scratch, name):
 
 
 def wait_scripted(hook, steps, run_limit_seconds):
-    """(what wait_for_store_answers returned or raised, the seconds it ran) on a fake clock, with
-    a store deadline of 15 s. Each step is (seconds until the child writes, the bytes it writes),
+    """(what wait_for_backup_store_child_process_answers_until_silent_or_run_limit returned or
+    raised, the seconds it ran) on a fake clock, with a store deadline of 15 s. Each step is (seconds until the child writes, the bytes it writes),
     b"" closing the pipe; a step longer than the wait asked for times that wait out instead."""
     read_end, write_end = os.pipe()
     now, pending, open_ends = [0.0], list(steps), [write_end]
@@ -2860,6 +2860,8 @@ def store_answer_deadline_and_long_run_cases(scratch):
     read_end, write_end = os.pipe()
     saved_environment = dict(os.environ)
     marks = []
+    # A store call that writes no mark then fails the check instead of hanging the suite.
+    os.set_blocking(read_end, False)
     try:
         os.environ.update(world.environment())
         hook.answer_pipe = write_end
@@ -2868,6 +2870,8 @@ def store_answer_deadline_and_long_run_cases(scratch):
         marks.append(os.read(read_end, 1024))
         store.read(path, "approved")
         marks.append(os.read(read_end, 1024))
+    except BlockingIOError:
+        marks.append(b"")
     finally:
         hook.answer_pipe = None
         os.environ.clear()
@@ -2936,6 +2940,41 @@ def store_answer_deadline_and_long_run_cases(scratch):
     check("a long run with nothing to report says every changed guarded file was checked, and exits 0",
           result.returncode == 0 and result.stdout.strip() == hook.BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE,
           (result.returncode, result.stdout))
+    outside = Path(scratch) / "long-run-nothing-changed" / "in-no-checkout"
+    outside.mkdir()
+    result = world.command(LONG_RUN, cwd=outside)
+    check("a long run in no checkout says no checkout was checked, not that every file was, and "
+          "exits 1",
+          result.returncode == 1 and "checked no checkout" in result.stdout
+          and str(outside) in result.stdout
+          and hook.BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE not in result.stdout,
+          (result.returncode, result.stdout))
+
+    def names_unapproved(result, path):
+        return (result.returncode == 0 and "has not approved" in result.stdout
+                and str(path) in result.stdout
+                and hook.BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE
+                not in result.stdout)
+
+    claude = world.repo / "CLAUDE.md"
+    merge_head = world.repo / ".git" / "MERGE_HEAD"
+    merge_head.write_text(world.git("rev-parse", "HEAD").stdout)
+    claude.write_text("project v2, written while a merge is stopped\n")
+    result = world.command(LONG_RUN)
+    check("a long run while a merge is stopped names the unapproved version's file, not that none "
+          "waits, and exits 0", names_unapproved(result, claude),
+          (result.returncode, result.stdout))
+    result = world.command(LONG_RUN)
+    check("a second long run while the merge is stopped, with no file changed since, names it too",
+          names_unapproved(result, claude), (result.returncode, result.stdout))
+    merge_head.unlink()
+    world.run(session="session-a")
+    world.run(session="session-b", owner="owner-b")
+    world.extra_environment["CLAUDE_CODE_SESSION_ID"] = "session-b"
+    result = world.command(LONG_RUN, owner="owner-b")
+    check("a long run whose session was already reminded of a version another session was asked "
+          "about names the file, not that none waits, and exits 0",
+          names_unapproved(result, claude), (result.returncode, result.stdout))
     result = world.command(LONG_RUN, "extra")
     check("the long run given an argument too prints the usage and exits 64",
           result.returncode == 64 and LONG_RUN in result.stderr, (result.returncode, result.stderr))

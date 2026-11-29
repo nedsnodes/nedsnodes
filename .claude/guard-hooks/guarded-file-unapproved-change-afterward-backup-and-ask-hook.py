@@ -40,7 +40,8 @@ work for the checkout it runs in with no 90-second limit.
 Design and tests: docs/issues/1268-catch-a-guarded-file-changed-without-the-user.md.
 
 Exit status: the hook always exits 0, since the tool call has already happened. The long run
-exits 0 when it ran and 1 when the backup did not run. --approve and
+exits 0 when it checked a checkout, even when a version still waits for approval, and 1 when the
+backup did not run or it ran in no checkout. --approve and
 --restore exit 0 when done, 1 when they refuse, when the store cannot be reached, when a
 file operation or git fails, when --restore changes some files and fails on others, or when
 --approve records the approval but cannot delete the approval marker, and 64 on a bad command line.
@@ -430,8 +431,9 @@ def write_backup_store_operation_done_mark_to_parent_pipe():
 
 
 def answers_the_store(method):
-    """A Store method whose return is an answer from the store. append and copy open the path's
-    directory through path_directory first, so each of their calls answers too."""
+    """A Store method whose return marks an answer from the store, also when the method knew from
+    this run that the path's directory is missing and did not ask the store. append and copy open
+    the path's directory through path_directory first, so each of their calls answers too."""
     def answered(*arguments, **keywords):
         result = method(*arguments, **keywords)
         write_backup_store_operation_done_mark_to_parent_pipe()
@@ -1871,6 +1873,15 @@ def hook_texts(payload, run_limit_seconds):
                                     remedy="tell the user the hook failed, with this message.")]
 
 
+def unsettled_paths(checkout):
+    """The paths whose version the last run recorded as unapproved, in checkout and outside every
+    checkout."""
+    git_directory = Path(git_text(checkout, "rev-parse", "--absolute-git-dir").strip())
+    states = [read_state(outside_state_path()), read_state(git_directory / STATE_FILE_NAME)]
+    return sorted(path for state in states if state
+                  for path, value in state["files"].items() if not value[6])
+
+
 def main(arguments=None):
     arguments = sys.argv[1:] if arguments is None else arguments
     if arguments and arguments[0] in ("--approve", "--restore"):
@@ -1907,9 +1918,23 @@ def main(arguments=None):
         texts = hook_texts({"session_id": os.environ.get(SESSION_ID_VARIABLE),
                             "hook_event_name": "PostToolUse", "tool_name": "Bash",
                             "cwd": os.getcwd()}, math.inf)
+        if any(text.startswith(BACKUP_DID_NOT_RUN) for text in texts):
+            print("\n\n".join(texts))
+            return EXIT_REFUSED
+        checkout = guard().enclosing_repository_root(Path.cwd())
+        if checkout is None:
+            texts.append(f"The guarded-file backup checked no checkout: {Path.cwd()} is in none, so "
+                         "it checked only the guarded files outside every checkout.")
+        # Nothing to ask does not mean all is settled: a stopped git operation, or another
+        # session that was asked, keeps a version unsettled without a text.
+        elif not texts and (unapproved := unsettled_paths(checkout)):
+            texts.append("The guarded-file backup copied and checked every changed guarded file "
+                         "of this checkout. This run did not ask about a version the user has not "
+                         "approved, in these files, because a git operation is stopped here, "
+                         "and this hook asks once it ends, or because another session was "
+                         f"asked: {', '.join(unapproved)}.")
         print("\n\n".join(texts) or BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE)
-        return (EXIT_REFUSED if any(text.startswith(BACKUP_DID_NOT_RUN) for text in texts)
-                else EXIT_DONE)
+        return EXIT_REFUSED if checkout is None else EXIT_DONE
     if arguments:
         print(f"{HOOK_PATH.name}: refused, nothing was done: it does not take the arguments "
               f"{' '.join(arguments)!r}.\n"

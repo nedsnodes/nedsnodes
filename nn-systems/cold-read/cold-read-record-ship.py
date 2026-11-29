@@ -381,8 +381,9 @@ in the nedschorus repository, which this machine also clones:
   place, written by `scripts/ghi-issue-write.py`
 - `guarded-file-versions-and-approvals/` -- each machine's log of every
   version of a guarded file, with its git blob id and the time it was seen, a
-  copy of each version its checkout's branch HEAD did not hold, and the record
-  of which versions the user approved, written by
+  copy of each version that neither its checkout's branch HEAD nor, at the
+  same path, its checkout's local origin/main held, and the record of which
+  versions the user approved, written by
   `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`
 - `bash-guards-replay-changed-verdict-or-failed-run-log-directories/` -- the
   step logs and differences files of each invocation that exited 1 or 2, one
