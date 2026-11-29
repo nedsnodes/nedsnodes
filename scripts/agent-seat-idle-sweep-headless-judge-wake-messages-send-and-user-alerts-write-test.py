@@ -273,7 +273,8 @@ def mark_irrelevant(message_id):
     """The sentence every rule 2 and rule 5 message and every escalation carries, with its id."""
     return ("If this reminder does not help, for example because the work is done, a task, GHI or "
             "monitor already tracks it, or you will get a message when it ends, run `python3 "
-            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then stops this reminder.")
+            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then sends no repeat or "
+            "escalation about this reminder.")
 
 
 def mark_irrelevant_call(message_id, when, tool_id="t-mark"):
@@ -3465,6 +3466,46 @@ check("a failed invocation whose task cannot be written: one user-alert naming b
 machine.run(3)
 check("the same failed invocation, its task still unwritable: alerted once",
       len(machine.alerts()) == 1, machine.alerts())
+
+
+def log_status_and_read_denied(log):
+    """os.stat and Path.read_bytes raising PermissionError for this log alone, as for a log in a
+    directory the sweep cannot search. Patched in this process, which the forked run inherits, not
+    made with chmod, since a suite run as root searches a directory of any mode. Both are patched:
+    a log whose status reads passed the old exists() check, and its failed read already exited 1."""
+    real_stat, real_read_bytes = os.stat, Path.read_bytes
+
+    def stat(path, *arguments, **keywords):
+        if os.fspath(path) == str(log):
+            raise PermissionError(13, "Permission denied", str(log))
+        return real_stat(path, *arguments, **keywords)
+
+    def read_bytes(self):
+        if str(self) == str(log):
+            raise PermissionError(13, "Permission denied", str(log))
+        return real_read_bytes(self)
+
+    return (unittest.mock.patch("os.stat", stat),
+            unittest.mock.patch.object(Path, "read_bytes", read_bytes))
+
+
+machine = Machine()
+machine.log.parent.mkdir(parents=True)
+machine.log.write_text('{"event": "account_seen", "account": "account-1", "at": "' + at(-5) + '"}\n')
+denied_stat, denied_read_bytes = log_status_and_read_denied(machine.log)
+with denied_stat, denied_read_bytes:
+    code, output = machine.run(0)
+check("a log whose status and read are both denied: exit 1 and a task for reboot-test, not an "
+      "empty log read and exit 0",
+      code == 1 and "PermissionError" in output and not machine.alerts()
+      and len(machine.owner_tasks()) == 1 and machine.owner_task_subjects()[0].startswith(
+          "Idle sweep: an invocation failed: PermissionError"),
+      (code, output, machine.owner_task_subjects()))
+
+machine = Machine()
+code, output = machine.run(0)
+check("a log that does not exist yet is read as an empty log: exit 0, and the log is made",
+      code == 0 and machine.log.exists(), (code, output))
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.log.parent.mkdir(parents=True)

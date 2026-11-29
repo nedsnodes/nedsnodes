@@ -33,10 +33,11 @@ COPY_THE_LINE_AGAIN_INSTRUCTION = (
     "exactly as the reminder writes it.")
 COPY_THE_LINE_AGAIN_OR_GO_ON_INSTRUCTIONS = (
     f"{COPY_THE_LINE_AGAIN_INSTRUCTION}\nIf the command you ran was that line unchanged: do not run "
-    "the line again, and go on with your work. The idle sweep logs a reminder only when the "
-    "agent-session that sent it ends, which can be minutes after the reminder reached you. The "
-    "command you ran stays in your transcript, so once the reminder is logged the idle sweep stops "
-    "it.")
+    "the line again, and go on with your work. The idle sweep sends each reminder through a "
+    "headless agent-session of its own, and logs the reminder only when that agent-session ends, "
+    "which can be minutes after the reminder reached you. The command you ran stays in your "
+    "transcript, so once the reminder is logged the idle sweep sends no repeat or escalation "
+    "about it.")
 
 
 class LogCannotBeChecked(Exception):
@@ -63,7 +64,7 @@ def sent_message_with_id(log_file, message_id):
         except (UnicodeDecodeError, ValueError) as error:
             if number == len(lines):
                 continue
-            raise LogCannotBeChecked(f"line {number} is not UTF-8 JSON: {error}") from error
+            raise LogCannotBeChecked(f"{log_file} line {number} is not UTF-8 JSON: {error}") from error
         if (isinstance(event, dict) and event.get("event") == "message_sent"
                 and event.get("message_id") == message_id):
             sent = event
@@ -76,8 +77,10 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     if not MESSAGE_ID_PATTERN.fullmatch(arguments.message_id):
         print(f"Nothing is marked irrelevant: the argument {arguments.message_id!r} is not a reminder's "
-              "message_id, which is 32 characters, each a digit or a lowercase letter a to f."
-              f"\n{COPY_THE_LINE_AGAIN_OR_GO_ON_INSTRUCTIONS}",
+              "message_id, which is 32 characters, each a digit or a lowercase letter a to f.\n"
+              f"Copy the whole command line that names `{Path(__file__).name}`, near the end of the "
+              "reminder, and run it exactly as the reminder writes it: the id that line holds has "
+              "that form.",
               file=sys.stderr)
         return 2
     try:
@@ -88,7 +91,8 @@ def main(argv=None):
               "If the command you ran was that line unchanged: go on with your work. The idle sweep "
               "reads its log every minute, and when it cannot read the log it opens a task for the "
               "agent-seat that owns it, reboot-test. The command you ran stays in your transcript, "
-              "so once the log can be read again the idle sweep stops this reminder.",
+              "so once the log can be read again the idle sweep sends no repeat or escalation about "
+              "this reminder.",
               file=sys.stderr)
         return 2
     if sent is None:
