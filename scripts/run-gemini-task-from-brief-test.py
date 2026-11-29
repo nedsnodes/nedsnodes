@@ -264,6 +264,7 @@ class GeminiTaskTests(unittest.TestCase):
     def test_start_failure(self):
         with patch.object(runner.agy_cell, "credential_sandbox_prefix", return_value=["/no/such/bwrap"]), \
                 patch.object(runner.shutil, "which", return_value="bwrap"), \
+                patch.dict(os.environ, HOME=str(self.home)), \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(runner.main(self.args), 1)
             self.assertIn("listing models", stderr.getvalue())
