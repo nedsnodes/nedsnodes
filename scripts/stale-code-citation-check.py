@@ -216,7 +216,7 @@ def stamped_documents(repository_root: pathlib.Path, lint, unchecked):
         path = repository_root / name
         if not path.is_file() or lint.in_frozen_measured_data(path, repository_root):
             continue
-        text = lint.read_text_for_check(path, unchecked)
+        text = lint.read_text_or_record_file_as_could_not_be_checked(path, unchecked)
         if text is not None and frontmatter_field(text, DESIGN_AS_OF_FIELD) is not None:
             yield path, text
 
@@ -399,7 +399,7 @@ def run_check(argv) -> int:
                 continue
             if lint.in_frozen_measured_data(path, REPOSITORY_ROOT):
                 continue
-            text = lint.read_text_for_check(path, unchecked)
+            text = lint.read_text_or_record_file_as_could_not_be_checked(path, unchecked)
             if text is None:
                 continue
             if frontmatter_field(text, DESIGN_AS_OF_FIELD) is None:
@@ -441,7 +441,7 @@ def run_check(argv) -> int:
                     f"that commit's.")
     print(summary, file=sys.stderr)
     if unchecked:
-        lint.report_unchecked_files(unchecked)
+        lint.files_that_could_not_be_checked_and_reasons_print(unchecked)
         return EXIT_COULD_NOT_CHECK
     return EXIT_FINDINGS if findings else 0
 
