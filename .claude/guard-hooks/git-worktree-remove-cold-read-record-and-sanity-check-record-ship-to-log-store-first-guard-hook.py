@@ -74,9 +74,9 @@ SHIPPING_BUDGET_SECONDS run out, and for each record the budget left
 unreached. A record the log-store refuses refuses each removal of its
 worktree, and each removal the hook cannot place, until the record is
 renamed and shipped, as the shipper's REFUSED line says.
-.claude/settings.json gives the hook a longer timeout than the budget,
-because a hook that overruns its timeout lets the command through unchecked
-and reports nothing.
+.claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json gives the hook
+a longer timeout than the budget, because a hook that overruns its timeout lets
+the command through unchecked.
 
 What it reads: every simple command, through the shared shell module on
 tree-sitter-bash, whose program, after wrappers such as env and timeout, is
@@ -184,7 +184,8 @@ GIT_WORKTREE_REMOVE_DEFERRED_WAITER_SCRIPT = (
 GIT_WORKTREE_REMOVE_DEFERRED_WAITER_LOG_STORE_DIRECTORY_NAME = (
     "git-worktree-remove-deferred-until-cold-read-record-and-sanity-check-record-being-written-locks-release-then-ship-to-log-store-waiter-run-logs")
 
-# Below the hook's timeout in .claude/settings.json, so a slow shipment is refused, not let through.
+# Below the hook's timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json, so a slow shipment
+# is refused, not let through.
 SHIPPING_BUDGET_SECONDS = 240
 GIT_TIMEOUT_SECONDS = 10
 
