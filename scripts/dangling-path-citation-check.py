@@ -238,7 +238,8 @@ def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: 
     if is_project_test_file(path, REPOSITORY_ROOT, lint):
         return
     if path.suffix == ".md":
-        for line_number, problem in lint.cited_paths_that_do_not_exist(path, REPOSITORY_ROOT, unchecked):
+        for line_number, problem in lint.yield_line_number_and_problem_for_each_nonexistent_path_cited_in_markdown_file(
+                path, REPOSITORY_ROOT, unchecked):
             if line_number in changed:
                 yield line_number, problem
         return

@@ -662,7 +662,7 @@ def citations_not_checked_on_line(line: str) -> bool:
     return any(marker in line for marker in HISTORY_MARKERS + FOREIGN_ROOT_MARKERS)
 
 
-def cited_paths_that_do_not_exist(path: Path, repo_root: Path, unchecked):
+def yield_line_number_and_problem_for_each_nonexistent_path_cited_in_markdown_file(path: Path, repo_root: Path, unchecked):
     """Yield (line number, problem) for each cited path that does not exist, reading no file but path."""
     text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
