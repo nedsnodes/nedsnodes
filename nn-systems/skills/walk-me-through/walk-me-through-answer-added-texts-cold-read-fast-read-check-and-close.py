@@ -24,6 +24,16 @@ Usage, from the agent-session's checkout, each command run as
       [--after-fixes-reread-only-when-facts-change]
       [--possibly-stale-system-status-claims-rechecked WHAT_YOU_RAN_AND_WHEN]
       [--approval-walk-item-fresh-agent-rewrite-file FILE]
+  walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py approval-walk-next-item-cold-read-fast-read-and-page-publish-instructions-print-while-current-item-waits-for-user-answer
+      [--after-fixes-reread-only-when-facts-change]
+      [--possibly-stale-system-status-claims-rechecked WHAT_YOU_RAN_AND_WHEN]
+      [--approval-walk-item-page-built-ahead-artifact-link LINK
+       | --approval-walk-item-page-built-ahead-publish-failure-message-to-record WHAT
+       | --approval-walk-next-item-readiness-record-agent-judged-show-or-settle-and-independent-of-or-depends-on-waiting-item-answer TEXT_KEY show|settle independent|depends]
+  walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-waiting
+      (--not-asked KIND|... --advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user no-objection|objected|call-failed
+       | --already-decided USER_RULING [A|D] | --now-over-later-already-decided
+       | --moved-on REASON)
 
 The answer is an approval, A, unless a flag says otherwise: --obvious for AO,
 --after-advisor for Aa, --disapproved for D, --deferred for Z, --option 2 or 3
@@ -412,6 +422,21 @@ CLOSE names item 1 only when the walk comes round to it again, so no read ahead
 covers item 1's first showing: the walk-me-through skill's cold-read-fast-read
 of the whole walk before item 1 covers it. Item 2's read is run by the step after item 1's close,
 since no read ahead was started while item 1 was shown.
+Close and the read step also start a read ahead of each unshown item, an item
+added to the walk-document while another is shown included, so that its read
+is ready when check --bump or the walk order brings it up: each item without
+a running count but the summary item, once it holds its
+`#approval_walk_item_first_entered` line, which close and the step write
+before they read ahead, since writing it changes the text. An item rated
+none, which is settled without being shown, and one holding a `###`
+sub-step, which is read one sub-step at a time, are not read ahead. Such a
+read ahead reads the item's heading as it stands, with no running count, and
+is not started when a read ahead of the same text under any running count
+was. The step uses the read ahead of an unnumbered item whose text differs from the
+item's text as it stands only in the heading's running count, which close or
+check --bump writes when it numbers the item, as it uses a read of the
+same text, and keeps it as the read of the text as it stands. Every unshown item is
+read ahead at once, with no limit on how many reads run together.
 
 APPROVAL-WALK-WAITING-ITEM-COLD-READ-FAST-READ gives the item the
 `#next_to_present` line names its cold-read-fast-read, as its text stands: the
@@ -592,6 +617,79 @@ the step does for any item; a later refusal of the new text leaves it in
 place, to be fixed and read as any revision. A count file that cannot be read
 stops the step with exit 1, naming the file to delete.
 
+NEXT ITEM PREPARED. "The waiting item" is the one the `#next_to_present` line
+names, and "the next item" the one the walk would show after it, found as the
+read ahead finds it and numbered as close will number it. When the read step
+hands the waiting item over and an item comes after it, it prints the command
+of the step named above, to run once the agent's message has shown the waiting
+item's text and before its closing line. That step does the read step's work on
+the next item while the waiting item waits, and writes nothing that names the
+next item as waiting: it refuses what the read step refuses, naming itself as
+the command to run again; prints the title search and the rows of the no-answer
+table; uses the read ahead of the item's text or reads it, the reading again
+after fixes with AFTER_FIXES_FLAG as the read step does; gives each text an
+answer to the item would add, `#new` and `#new_if_d`, that no cold-read-record
+holds its own read, all at once, since the item's read covers a one-line text
+but never a `#new_start_N` block; and withholds the rest until each finding of
+those reads has a recorded outcome. An item holding a `###` sub-step is left to
+its own turn. Then it builds the next item's page with
+walk-me-through-approval-walk-item-page-html-build-from-walk-document.py's
+build function, its Previous link the waiting item's page, writes it to
+`<key>-approval-walk-item-page-built-ahead.html` in the per-text-hash directory
+named below, `<key>` being the sha256 of the numbered text, and prints how to
+publish it with the Artifact tool, which only the agent has, and the commands
+that record the publish and the agent's two judgements. The publish is kept in
+`<key>-approval-walk-item-page-built-ahead-artifact-publish-status.json`; a
+record for a text no page was built for, as when the item changed after the
+build, is refused, writing nothing, with the command to run again. The
+judgements are kept in `<hash>-approval-walk-item-readiness-state.json`, `<hash>`
+being the sha256 of the item's text without its running count: `show` when no
+earlier ruling and no row of the no-answer table settles the item and `settle`
+when one does; `independent` when no plain answer to the waiting item changes the
+next item and `depends` when one does, kept with the hash of the waiting item's
+text. They are refused, writing nothing, when TEXT_KEY is not the next item's
+hash as its text stands. The next item is READY when, for its text as it stands,
+its read is done and every finding has an outcome; every text an answer adds has
+a cold-read-record, and the findings of the reads the step ran for them have
+outcomes; its page is published for that text and that running count; and it is
+judged `show`, and `independent` of the waiting item as that item's text stands.
+The program takes an item as `depends` whatever the agent judged when its
+waits-on line names the waiting item or its text names the waiting item's title
+or number. Every run of the step ends with a line saying the item is ready, or
+the lines saying what is missing.
+The link is not written as an `#item_page` line then, since that line says the
+user was shown the item. The read step that hands the item over writes that
+`#item_page` line, when the minutes hold none for the item: with a page published
+for the item's text as it stands, it says the item needs no page step; with
+one published for an earlier text of the item, found by the heading's title, it
+says to build the page again as version 2 and republish it to that link; either
+way it prints the page builder command that gives the item before its Next
+link to this one. A failed publish leaves the page step to the item's own turn.
+
+NEXT ITEM SETTLED. The second step named above settles the next item without
+showing it, as check and close with the same flag settle the waiting item, and
+leaves the waiting item waiting, so that no settling runs between the user's
+answer and the item he sees next. It refuses, writing nothing, unless the next
+item is judged `settle` and `independent` as NEXT ITEM PREPARED says, with
+nothing in its lines naming the waiting item; unless each text an answer to it
+adds has a cold-read-record; while the last answer check wrote has no close; and,
+for --not-asked, unless --advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user is `no-objection`, since
+the advisor is asked before that flag is given. It makes an unnumbered next item
+the waiting one on copies of the walk-minutes and the walk-document, as check
+--bump does, runs check and close on the copies, and puts the copies in place
+only when both recorded the settling and neither of the walk's own files
+changed meanwhile; otherwise the walk's own files stay as they were. The minutes
+then hold, in place of the bump line, `Settled while <the waiting item> waits,
+with no answer from the user: <the settled item>; <the waiting item> goes on
+waiting after it.`, and their last line names the waiting item again. The
+`#ruling_given` comments are posted, and the reads ahead started, after the
+copies are in place.
+
+ONE STEP AT A TIME. Check, close and that step each hold a lock on the walk's
+docs/walk/ directory while they run, waiting for one that holds it, so that the
+walk-minutes are never written by two at once. The operating system gives the
+lock up when the process ends.
+
 Each text read is kept in the directory
 `docs/walk/<walk name>-item-cold-read-fast-read-review-status-per-text-hash/`,
 beside the walk-minutes: `<key>.md` holds the text, the one an
@@ -616,10 +714,12 @@ import collections
 import contextlib
 import datetime
 import difflib
+import fcntl
 import fnmatch
 import functools
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1619,6 +1719,7 @@ READ_AHEAD_WORKER_STEP = "approval-walk-item-cold-read-fast-read-review-backgrou
 AFTER_FIXES_FLAG = "--after-fixes-reread-only-when-facts-change"
 ITEM_READS_DIRECTORY_SUFFIX = "-item-cold-read-fast-read-review-status-per-text-hash"
 READ_DONE, READ_FAILED = "done", "failed"
+TEXT_KEY_NAME = re.compile(r"[0-9a-f]{64}")
 READ_POLL_SECONDS = 2
 FACT_LABELS = ("Recommendation:", "The alternative:")
 # Spelled as the short-answer hook's RECOMMENDATION, so the two programs agree on which items hold a recommendation.
@@ -1745,6 +1846,140 @@ WALK_ITEM_READ_OUTCOME_WITHDRAWN_VERSION_HEADING_TEXT_KEPT_UNDER_KEY = (
 # The same key as outcomes written before it was renamed spell it; read so that a text kept then is not kept twice.
 WALK_ITEM_READ_OUTCOME_WITHDRAWN_VERSION_HEADING_TEXT_KEPT_UNDER_OLD_KEY = "kept_as_withdrawn_version"
 ITEM_NUMBER_PREDICTED_FLAG = "--item-number-predicted"
+NEXT_ITEM_PREPARE_STEP = ("approval-walk-next-item-cold-read-fast-read-and-page-publish-instructions-print-while-"
+                          "current-item-waits-for-user-answer")
+PAGE_AHEAD_LINK_FLAG = "--approval-walk-item-page-built-ahead-artifact-link"
+PAGE_AHEAD_FAILED_FLAG = "--approval-walk-item-page-built-ahead-publish-failure-message-to-record"
+PAGE_BUILDER = HERE / "walk-me-through-approval-walk-item-page-html-build-from-walk-document.py"
+PAGE_AHEAD_FILE_SUFFIX = "-approval-walk-item-page-built-ahead.html"
+PAGE_AHEAD_STATUS_SUFFIX = "-approval-walk-item-page-built-ahead-artifact-publish-status.json"
+PAGE_AHEAD_BUILT, PAGE_AHEAD_PUBLISHED, PAGE_AHEAD_PUBLISH_FAILED = "built", "published", "publish failed"
+PAGE_AHEAD_NONE = "No item comes after {item}, so none is prepared ahead."
+PAGE_AHEAD_WRITTEN = (
+    "Built the page of {after}, the item the walk shows after {item}, ahead, in {page}; its title is \"{title}\".",
+    "Publish {page} with the Artifact tool as a new private page now, after {item}'s text in your message and before "
+    "its closing line, so that the user reads {item} while it publishes.",
+    "Then run `{link_command} <link>`, with the page's link in place of `<link>`, which records it, so that {after} "
+    "needs no page step when it comes.",
+    "If the publish fails, run `{failed_command} '<what the Artifact tool said>'` instead; {after}'s page is then "
+    "built and published when it comes, as the walk-me-through skill says.")
+PAGE_AHEAD_RECORDED = "Recorded that the page of {after} was {how}."
+PAGE_AHEAD_RECORDED_LINK = "published to {link}, which the read step of {after} records as its page"
+PAGE_AHEAD_RECORDED_FAILED = ("not published: {failed}; {after}'s page is built and published when {after} comes, as "
+                              "the walk-me-through skill says")
+PAGE_AHEAD_NOT_BUILT = (
+    "nothing recorded: no page of {after}, as its text stands now, was built ahead in the walk's directory of item "
+    "reads {reads}, so there is no publish of it to record; {after}'s text, or which item comes after {item}, has "
+    "changed since the page was built.\n"
+    "Run `{build_command}`, which builds the page again, and do what it prints; publish what it builds as a new page, "
+    "and leave the page you published from the earlier build unused.")
+PAGE_AHEAD_NEXT = ("When your message has shown {item}'s text, and before its closing line, run `{command}` and do "
+                   "what it prints, which prepares the item after {item} while the user reads {item}.")
+PAGE_AHEAD_USED = ("{item}'s page was published ahead to {link}, and the walk-minutes now record its `#item_page` line: "
+                   "it needs no page step; its closing line links to {link}.")
+PAGE_AHEAD_STALE = (
+    "{item}'s page was published ahead to {link}, and the walk-minutes now record its `#item_page` line, but {item} "
+    "has changed since that page was built: before the message that shows {item}, run `{command}` and publish the "
+    "file it writes to {link}, as the walk-me-through skill says for an item that changes.")
+PAGE_AHEAD_ITEM_BEFORE_NEXT_LINK = (
+    "Item {before}'s page, {link}, has no Next link to {item}'s page yet: after {item}'s text and before its closing "
+    "line, run `{command}` and publish the file it writes to {link}.")
+ITEM_PAGE_RECORD_LINE = "#item_page {item} {link}"
+NEXT_ITEM_JUDGEMENTS_FLAG = "--approval-walk-next-item-readiness-record-agent-judged-show-or-settle-and-independent-of-or-depends-on-waiting-item-answer"
+READINESS_STATE_SUFFIX = "-approval-walk-item-readiness-state.json"
+JUDGED_SHOW, JUDGED_SETTLE = "show", "settle"
+JUDGED_INDEPENDENT, JUDGED_DEPENDS = "independent", "depends"
+ADDED_TEXT_READS_DIRECTORY_SUFFIX = "-approval-walk-item-answer-added-texts-cold-read-fast-read-review-status-files-directory-per-text-hash"
+NEXT_ITEM_HOLDS_SUB_STEPS = ("{after}, the item after {item}, holds `###` sub-steps, which are read one at a time when "
+                             "{after} comes, so nothing is prepared ahead.")
+NEXT_ITEM_READ_LINES = (
+    "Read that report and apply each finding that holds to {after} in the walk-document {document}; a finding that "
+    "would change what the item decides becomes a new item, as the walk-me-through skill's Re-planning section says.",
+    "If you change {after} after this, run `{command}` and do what it prints; it reads {after} again only when your "
+    "changes touch a fact.",
+)
+ADDED_TEXT_READ_DONE = ("{after}'s `{mark}` text {number}, \"{excerpt}\": its cold-read-fast-read is {report}.{notes}")
+ADDED_TEXT_READ_FAILED_LINES = (
+    "{after}'s `{mark}` text {number}, \"{excerpt}\", has had no cold-read-fast-read: {failed}",
+    "Run `{command}` again once.",
+    "If it fails again, leave {after} unprepared: when it comes, check reads the text, as the walk-me-through skill "
+    "says.",
+)
+ADDED_TEXT_READ_ENDED = "its worker ended without writing an outcome; its output is in {log}"
+NEXT_ITEM_JUDGEMENT_LINES = (
+    "Judge whether an earlier ruling of the user's, or a row of the no-answer table above, settles {after}: `" + JUDGED_SHOW
+    + "` when none does, `" + JUDGED_SETTLE + "` when one does.",
+    "Judge whether any plain answer to {item}, such as A or D, would change {after}: `" + JUDGED_INDEPENDENT
+    + "` when none would, `" + JUDGED_DEPENDS + "` when one would.",
+    "Then run `{command} <show or settle> <independent or depends>`, with your two words in place of the two "
+    "placeholders, which records them for {after} as its text stands.",
+)
+NEXT_ITEM_JUDGED = "Recorded for {after}: {show}, {independent}."
+NEXT_ITEM_JUDGEMENTS_WORDS = ("nothing recorded: " + NEXT_ITEM_JUDGEMENTS_FLAG + " takes a text key, then " + JUDGED_SHOW
+                              + " or " + JUDGED_SETTLE + ", then " + JUDGED_INDEPENDENT + " or " + JUDGED_DEPENDS
+                              + "; it was given {words}.")
+NEXT_ITEM_JUDGEMENTS_STALE = (
+    "nothing recorded: {after}, as its text stands now, is not the text you judged; {after}'s text, or which item comes "
+    "after {item}, has changed since.\n"
+    "Run `{command}`, do what it prints, and judge the text as it stands.")
+NEXT_ITEM_READY = "{after} is ready: it can be shown at once when the user answers {item}."
+NEXT_ITEM_NOT_READY = "{after} is not ready yet:"
+NOT_READY_READ = "- its text as it stands has had no cold-read-fast-read: run `{command}`"
+NOT_READY_FINDINGS = "- findings of {report} have no recorded outcome: run `{command}`"
+NOT_READY_TEXT = "- its `{mark}` text {number}, \"{excerpt}\", has had no cold-read-fast-read: run `{command}`"
+NOT_READY_PAGE = "- no page is published for its text and number as they stand: do what `{command}` says"
+NOT_READY_JUDGEMENTS = "- it has no judgements for its text and {item}'s text as they stand: record them"
+NOT_READY_SETTLE = "- it is judged `" + JUDGED_SETTLE + "`, so it is to be settled without being shown"
+NOT_READY_DEPENDS = "- an answer to {item} may change it: you judged it `" + JUDGED_DEPENDS + "`"
+NOT_READY_NAMES_WAITING = "- an answer to {item} may change it: {after} {how}"
+NAMES_WAITING_BY_WAITS_ON = "waits on {item}"
+NAMES_WAITING_IN_TEXT = "names {item} in its text"
+NOT_READY_SUB_STEPS = "- it holds `###` sub-steps, which are prepared when it comes"
+NEXT_ITEM_SETTLE_STEP = ("approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-"
+                         "waiting")
+ADVISOR_ANSWER_FLAG = "--advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user"
+ADVISOR_NO_OBJECTION = "no-objection"
+ADVISOR_ANSWERS = (ADVISOR_NO_OBJECTION, "objected", "call-failed")
+ADVISOR_ANSWER_PLACEHOLDER = "<the advisor's answer>"
+SETTLED_AHEAD_MINUTES = ("Settled while {waiting} waits, with no answer from the user: {bumped}; {waiting} goes on "
+                         "waiting after it.")
+SETTLED_AHEAD_MINUTES_LINE = re.compile(r"^Settled while (?P<waiting>items? .+?) waits, with no answer from the user: "
+                                        r"(?P<bumped>items? .+?); ")
+NEXT_ITEM_SETTLE_FLAG_MISSING = ("nothing written: {step} settles an item with one of --not-asked, --already-decided, "
+                                 + NOW_OVER_LATER_FLAG + " or --moved-on; give one of them.")
+NEXT_ITEM_SETTLE_NONE = "nothing written: no item comes after {item}, so there is none to settle."
+NEXT_ITEM_SETTLE_UNCLOSED = (
+    "nothing written: the last answer in {minutes}, to {pending}, has no close after it, and a settling now could be "
+    "taken as its record.\n"
+    "Run `{close}`, do what it prints, then run the command you just ran again.")
+NEXT_ITEM_SETTLE_ADVISOR = (
+    "nothing written: {after} is settled ahead only when the advisor, asked whether a later ruling or another open item "
+    "overtakes it, has no objection; you gave {answer}.\n"
+    "If you have not asked the advisor, ask it, and judge what the program cannot, such as {unchecked}; then run "
+    "`{command}`.\n"
+    "If it objected, the call failed, or your judgement is against settling, do not settle {after}: judge it `"
+    + JUDGED_SHOW + "` with the prepare step, `{prepare}`.")
+NEXT_ITEM_SETTLE_NOT_JUDGED = (
+    "nothing written: {after} is settled ahead only when it is judged `" + JUDGED_SETTLE + "` and `" + JUDGED_INDEPENDENT
+    + "`, as its text and {item}'s text stand now, and its lines do not name {item}; here:\n{problems}\n"
+    "If it can be settled whatever the user answers to {item}, run `{prepare}` and record both judgements as it says.\n"
+    "If an answer to {item} may change it, leave it: it is settled when it comes.")
+NEXT_ITEM_SETTLE_TEXTS_NOT_READ = (
+    "nothing written: {after} adds texts that have had no cold-read-fast-read:\n{problems}\n"
+    "Run `{prepare}`, which reads them, do what it prints, then run the command you just ran again.")
+NOT_JUDGED_SETTLE = "- it is judged `" + JUDGED_SHOW + "`"
+NEXT_ITEM_SETTLE_FILES_CHANGED = (
+    "nothing written: {minutes} or {document} changed while {after} was being settled.\n"
+    "Read what changed, then run the command you just ran again.")
+NEXT_ITEM_SETTLED = (
+    "{item} goes on waiting for the user's answer; do not show it again.",
+    "Then run `{prepare}`, which prepares the item that now comes after {item}, and do what it prints.")
+NEXT_ITEM_ROWS_SETTLE_LINE = (
+    "A command above settles {after} without showing it, while {item} waits. Before you run it, record the judgements "
+    "`" + JUDGED_SETTLE + "` and `" + JUDGED_INDEPENDENT + "` as the last lines say; and when it holds `"
+    + ADVISOR_ANSWER_FLAG + "`, ask the advisor whether a later ruling or another open item overtakes {after}, judge "
+    "what the program cannot, such as whether the row's meaning fits, and give the advisor's answer there: "
+    + ", ".join(ADVISOR_ANSWERS[:-1]) + " or " + ADVISOR_ANSWERS[-1] + ".")
 EARLIER_TEXT_KEPT = ("{item}: its earlier text, which the cold-read-fast-read {report} read, is now kept below its "
                      "live version in {document}, under `{heading}`; leave it there.")
 EARLIER_TEXT_KEPT_NOT_RECORDED = (
@@ -2049,13 +2284,39 @@ def walk_me_through_walk_document_timestamped_copy_save_on_ned_box_and_oldest_co
     return None
 
 
+# While a step works on copies of the walk files, "directory" is the copies' directory and "real" the walk's own.
+walk_files_copy = {}
+
+
+@contextlib.contextmanager
+def walk_files_copied(minutes, document_text):
+    """Yield the path of a copy of the walk-minutes, beside a copy of the walk-document that holds document_text, in
+    a scratch directory. Until the block ends, the_open_walk finds the copies, the item reads stay the walk's own,
+    and the commands a step prints name the steps that work on the next item. A Failure raised in the block names the
+    walk's own files."""
+    real = minutes.parent
+    with tempfile.TemporaryDirectory(prefix=PROGRAM + "-") as scratch:
+        directory = Path(scratch)
+        copy = directory / minutes.name
+        copy.write_text(minutes.read_text(encoding="utf-8"), encoding="utf-8")
+        walk_name = minutes.name[:-len(load_walk_finder().MINUTES_SUFFIX)]
+        (directory / f"{walk_name}.md").write_text(document_text, encoding="utf-8")
+        walk_files_copy.update(directory=directory, real=real)
+        try:
+            yield copy
+        except Failure as failure:
+            raise Failure(failure.args[0].replace(scratch, str(real))) from failure
+        finally:
+            walk_files_copy.clear()
+
+
 def the_open_walk(walk_finder, cwd):
     """Return (checkout top, minutes path, #next_to_present value, parser)."""
     top = walk_finder.checkout_top(Path(cwd))
     if top is None:
         raise Failure(f"{cwd} is not in a git checkout, so no approval-walk can be open there.")
     parser = walk_finder.markdown_parser()
-    walk_directory = top / walk_finder.WALK_DIRECTORY
+    walk_directory = walk_files_copy.get("directory", top / walk_finder.WALK_DIRECTORY)
     try:
         walk = (walk_finder.the_one_unclosed_approval_walk_including_paused(walk_directory, parser)
                 if walk_directory.is_dir() else None)
@@ -2695,13 +2956,18 @@ def flag_and_value_words(flag, value):
 
 
 def check_command_with_cwd(top, *words):
-    """The check command, with these flags and values, that this program tells the agent to run."""
-    return step_command_with_cwd(top, "check", *words)
+    """The check command, with these flags and values, that this program tells the agent to run, or, while the next
+    item's copy is worked on, the command that settles it."""
+    if not walk_files_copy:
+        return step_command_with_cwd(top, "check", *words)
+    return step_command_with_cwd(top, NEXT_ITEM_SETTLE_STEP, *words, *(
+        [ADVISOR_ANSWER_FLAG, ADVISOR_ANSWER_PLACEHOLDER] if "--not-asked" in words else []))
 
 
 def read_step_command_with_cwd(top, *words):
-    """The waiting item's read-step command, with these flags and values, that this program tells the agent to run."""
-    return step_command_with_cwd(top, WAITING_ITEM_READ_STEP, *words)
+    """The read-step command of the waiting item, or of the next item while its copy is worked on, with these flags and
+    values, that this program tells the agent to run."""
+    return step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP if walk_files_copy else WAITING_ITEM_READ_STEP, *words)
 
 
 def check_words(arguments):
@@ -3114,7 +3380,8 @@ def items_named(numbers, total):
 
 
 def item_reads_directory(walk_finder, minutes):
-    return minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ITEM_READS_DIRECTORY_SUFFIX)
+    return (walk_files_copy.get("real", minutes.parent)
+            / (minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ITEM_READS_DIRECTORY_SUFFIX))
 
 
 def text_key(text):
@@ -3181,7 +3448,7 @@ def fast_read_outcome(text, name, fast_read_program, after_removal):
 def read_ahead_worker(arguments):
     """The detached process close starts: fast-read the text kept at --text-file and write its outcome."""
     reads, key = arguments.text_file.parent, arguments.text_file.stem
-    text = arguments.text_file.read_text(encoding="utf-8").rstrip("\n")
+    text = arguments.text_file.read_text(encoding="utf-8").removesuffix("\n")
     record_read(reads, key, arguments.item, text,
                 fast_read_outcome(text, arguments.name, arguments.fast_read_program,
                                   STOP_SIGNAL_READ_AHEAD_AFTER_REMOVAL),
@@ -3189,11 +3456,55 @@ def read_ahead_worker(arguments):
     return 0
 
 
+def item_text_without_running_count(walk_finder, text):
+    """An item's text with its heading line cut to the heading's title, so that the text of an unnumbered item and the
+    same text once close or check --bump has written any `Item K of M: ` into its heading compare equal."""
+    first, _, rest = text.partition("\n")
+    return heading_title(walk_finder, first) + "\n" + rest
+
+
+def read_ahead_of_same_text_under_another_running_count(walk_finder, reads, text):
+    """Return the key of a read ahead of an unnumbered item, started or done, whose text is text but for the running
+    count in its heading, or None."""
+    wanted = item_text_without_running_count(walk_finder, text)
+    for copy in sorted(reads.glob("*.md")) if reads.is_dir() else []:
+        key = copy.stem
+        if not TEXT_KEY_NAME.fullmatch(key):
+            continue
+        outcome = read_outcome(reads, key)
+        predicted = (outcome.get(NUMBER_PREDICTED) if outcome
+                     else (reads / f"{key}-started.json").is_file())
+        if predicted and item_text_without_running_count(
+                walk_finder, copy.read_text(encoding="utf-8").rstrip("\n")) == wanted:
+            return key
+    return None
+
+
+def read_ahead_moved_to_text_as_it_stands(reads, ahead_key, key, text, outcome, item):
+    """Move the read ahead at ahead_key, whose text differs from text only in its heading's running count, to key, the
+    key of text, as item's own read, and return its outcome: an AFTER_FIXES_FLAG read then compares later changes
+    with text, whose count is no change of the agent's."""
+    (reads / f"{key}.md").write_text(text + "\n", encoding="utf-8")
+    started = reads / f"{ahead_key}-started.json"
+    if started.is_file():
+        os.replace(started, reads / f"{key}-started.json")
+    if (reads / f"{ahead_key}.log").is_file():
+        os.replace(reads / f"{ahead_key}.log", reads / f"{key}.log")
+    moved = dict(outcome, item=item, **{NUMBER_PREDICTED: False})
+    write_json(reads / f"{key}-outcome.json", moved)
+    (reads / f"{ahead_key}-outcome.json").unlink()
+    (reads / f"{ahead_key}.md").unlink()
+    return moved
+
+
 def start_read_ahead(reads, item, text, name, fast_read_program, top, number_predicted=False):
     """Start a detached read-ahead worker on the text, unless a read of the same text was started or written
-    before, whatever its outcome: a read ahead is never retried, so a failed one leaves the read to the read step."""
+    before, whatever its outcome, or, for an unnumbered item, a read ahead of its text under another running count:
+    a read ahead is never retried, so a failed one leaves the read to the read step. Return the worker, or None."""
     key = text_key(text)
     if (reads / f"{key}-outcome.json").is_file() or (reads / f"{key}-started.json").is_file():
+        return
+    if number_predicted and read_ahead_of_same_text_under_another_running_count(load_walk_finder(), reads, text):
         return
     reads.mkdir(exist_ok=True)
     text_file = reads / f"{key}.md"
@@ -3206,30 +3517,44 @@ def start_read_ahead(reads, item, text, name, fast_read_program, top, number_pre
                                   + ([ITEM_NUMBER_PREDICTED_FLAG] if number_predicted else []),
                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=top, start_new_session=True)
     write_json(reads / f"{key}-started.json", {"pid": worker.pid, "item": item})
+    return worker
+
+
+def item_after_waiting_items(walk_finder, top, minutes, parser, numbers, total):
+    """Return None when the walk presents no item after the items numbered, else (the item after as items_named names
+    it, its number, its text as the read step will read it, whether that number is only the one close expects to give
+    it, the walk-document's text with that item's heading numbered so). An unnumbered item is taken as close will
+    number it, with the number and M close would give it then. Raise Failure when the walk-document does not let it
+    be found."""
+    named = items_named(numbers, total)
+    count, order, summary, units, placing = walk_document_items(walk_finder, minutes, named, numbers, total,
+                                                                parser, WAITING_ITEM_READ_STEP, top)
+    after = next_item(walk_finder, minutes, parser, order, summary, numbers, numbers, placing, decided_now=numbers)
+    if not after:
+        return None
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    lines = document.read_text(encoding="utf-8").split("\n")
+    number_predicted = isinstance(after[0], int)  # pragma: no mutate, next_item is given the same numbers as answered and waiting, so it names at most one item and after[-1] is after[0]
+    if number_predicted:
+        number = walk_finder.approval_walk_next_unnumbered_item_number(units)
+        text = unnumbered_item_text_once_numbered(walk_finder, minutes, after[0], units, number, count)
+        lines[after[0]] = numbered_heading(lines[after[0]], number, count)
+        return items_named([number], count), number, text, True, "\n".join(lines)
+    after_named = items_named(after, total)
+    _, text = item_text(walk_finder, minutes, after_named, after, total, parser, named_by=f"the item after {named}")
+    return after_named, after[0], text, False, "\n".join(lines)
 
 
 def start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, total, fast_read_program):
-    """Start the read ahead of the item the walk would present after the items numbered, if there is one.
-    An unnumbered item is read as close will number it, with the number and M close would give it then.
-    Return None, or a line saying why no read ahead could be started: the read ahead is a guess, so its
-    failure never stops close or the read step."""
+    """Start the read ahead of the item the walk would present after the items numbered, if there is one, as
+    item_after_waiting_items finds it. Return None, or a line saying why no read ahead could be started: the read
+    ahead is a guess, so its failure never stops close or the read step."""
     named = items_named(numbers, total)
     try:
-        count, order, summary, units, placing = walk_document_items(walk_finder, minutes, named, numbers, total,
-                                                                    parser, WAITING_ITEM_READ_STEP, top)
-        after = next_item(walk_finder, minutes, parser, order, summary, numbers, numbers, placing,
-                          decided_now=numbers)
+        after = item_after_waiting_items(walk_finder, top, minutes, parser, numbers, total)
         if not after:
             return None
-        number_predicted = isinstance(after[0], int)  # pragma: no mutate, next_item is given the same numbers as answered and waiting, so it names at most one item and after[-1] is after[0]
-        if number_predicted:
-            number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-            after_named = items_named([number], count)
-            text = unnumbered_item_text_once_numbered(walk_finder, minutes, after[0], units, number, count)
-        else:
-            after_named = items_named(after, total)
-            _, text = item_text(walk_finder, minutes, after_named, after, total, parser,
-                                named_by=f"the item after {named}")
+        after_named, _, text, number_predicted, _ = after
         walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
         start_read_ahead(item_reads_directory(walk_finder, minutes), after_named, text,
                          walk_fast_read_name(walk_name, after_named), fast_read_program, top,
@@ -3237,6 +3562,31 @@ def start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, t
     except Failure as problem:
         return READ_AHEAD_NOT_STARTED.format(item=named, problem=problem)
     return None
+
+
+def reads_ahead_started_for_unshown_items(walk_finder, top, minutes, parser, fast_read_program):
+    """Start a read ahead of each unshown item, as the docstring's READ AHEAD paragraph says, that has no read of its
+    text started or written under any running count. An item is passed over until it holds its
+    `#approval_walk_item_first_entered` line, which close and the read step write, since writing it changes the
+    text; so is an item rated none, which is settled without being shown, and one holding a `###` sub-step, which
+    is read one sub-step at a time."""
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    text = document.read_text(encoding="utf-8")
+    units = walk_finder.item_unit_spans(text, parser)
+    lines, prose = text.split("\n"), walk_finder.prose_lines(text, parser)
+    item = items_named([walk_finder.approval_walk_next_unnumbered_item_number(units)],
+                       walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units))
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    for unit in unshown_units(walk_finder, units, lines):
+        body = prose[unit[3] + 1:unit[4]]
+        ratings = [CASE_AGAINST_RATING.match(match[1]) for match in map(CASE_AGAINST_LINE.match, body) if match]
+        if (not any(map(WALK_FIRST_ENTERED_LINE.match, body))
+                or (ratings and ratings[0] and ratings[0][1].lower() == NOT_ASKED_RATED_NONE)
+                or any(line.startswith(APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP) for line in body)):
+            continue
+        start_read_ahead(item_reads_directory(walk_finder, minutes), item, "\n".join(lines[unit[3]:unit[4]]).strip(),
+                         walk_fast_read_name(walk_name, "unshown", heading_title(walk_finder, lines[unit[3]])[:60]),
+                         fast_read_program, top, number_predicted=True)
 
 
 def tracked_names(top):
@@ -3665,7 +4015,7 @@ def approval_walk_item_user_words_in_minutes(walk_finder, parser, minutes_text, 
     raisers = [({number.split(".")[0] for number in held}, {number.split(".")[0] for number in raised})
                for _, held, _, raised in held_answers(walk_finder, minutes_text, parser)]
     for line in walk_finder.prose_lines(minutes_text, parser):
-        match = BUMP_MINUTES_LINE.match(line)
+        match = item_made_waiting_line(line)
         with contextlib.suppress(walk_finder.UnusableRange):
             if match:
                 raisers.append(({number.split(".")[0] for number in walk_finder.parse_items(match["waiting"])[0]},
@@ -4343,6 +4693,7 @@ def waiting_item_read(arguments, sub_step_of=None):
                                                  arguments.fast_read_program)
     if not_started:
         print(not_started)
+    reads_ahead_started_for_unshown_items(walk_finder, top, minutes, parser, arguments.fast_read_program)
     # Printed after the step's first line, which names the report, and before the closing lines the agent acts on.
     no_answer_rows = no_answer_rows_for_waiting_item_lines(walk_finder, top, minutes, value, numbers, total, parser,
                                                            named, item)
@@ -4358,10 +4709,15 @@ def waiting_item_read(arguments, sub_step_of=None):
                              else PRESENT_UNLESS_NOW_OVER_LATER_CLAUSE.format(
                                  now_over_later_command=check_command_with_cwd(top, NOW_OVER_LATER_FLAG)))
     key = text_key(text)
-    while read_outcome(reads, key) is None and worker_alive(reads, key):
+    ahead_key = key
+    if not ((reads / f"{key}-outcome.json").is_file() or (reads / f"{key}-started.json").is_file()):
+        ahead_key = read_ahead_of_same_text_under_another_running_count(walk_finder, reads, text) or key
+    while read_outcome(reads, ahead_key) is None and worker_alive(reads, ahead_key):
         time.sleep(READ_POLL_SECONDS)
-    outcome, ahead = read_outcome(reads, key), (reads / f"{key}-started.json").is_file()
-    if outcome and outcome["status"] == READ_DONE and outcome.get(NUMBER_PREDICTED):
+    outcome, ahead = read_outcome(reads, ahead_key), (reads / f"{ahead_key}-started.json").is_file()
+    if outcome and outcome["status"] == READ_DONE and ahead_key != key:
+        outcome = read_ahead_moved_to_text_as_it_stands(reads, ahead_key, key, text, outcome, item)
+    elif outcome and outcome["status"] == READ_DONE and outcome.get(NUMBER_PREDICTED):
         outcome = read_ahead_bound_to_item(reads, key, outcome, item)
     why = ""
     if outcome and outcome["status"] == READ_DONE:
@@ -4369,7 +4725,7 @@ def waiting_item_read(arguments, sub_step_of=None):
     else:
         if ahead:
             why = (ITEM_READ_RUN_AHEAD_FAILED.format(line=outcome["failed"]) if outcome
-                   else ITEM_READ_RUN_AHEAD_ENDED.format(log=reads / f"{key}.log"))
+                   else ITEM_READ_RUN_AHEAD_ENDED.format(log=reads / f"{ahead_key}.log"))
         latest = (latest_read(walk_finder, reads, numbers) if arguments.after_fixes_reread_only_when_facts_change
                   else None)
         if latest is not None:
@@ -4381,8 +4737,10 @@ def waiting_item_read(arguments, sub_step_of=None):
                 withheld = item_read_findings_without_outcomes_lines(
                     item, latest[1]["report"], reads / f"{latest[0]}-outcome.json", arguments.fast_read_program,
                     command, command_reading_again)
-                rest = no_answer_rows + (withheld or [ITEM_READ_NOT_RUN_NEXT.format(
-                    item=item, now_over_later_clause=now_over_later_clause)]
+                rest = no_answer_rows + (withheld or item_page_published_ahead_lines(
+                    walk_finder, top, minutes, parser, reads, numbers, total, item, text)
+                    + [ITEM_READ_NOT_RUN_NEXT.format(
+                        item=item, now_over_later_clause=now_over_later_clause)]
                     + waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser))
                 lines_printed_with_title_search_saved_after(
                     ITEM_READ_NOT_RUN.format(item=item, report=latest[1]["report"]), past_words, rest)
@@ -4408,6 +4766,8 @@ def waiting_item_read(arguments, sub_step_of=None):
                                                          arguments.fast_read_program, command,
                                                          command_reading_again)
     rest = (no_answer_rows
+            + ([] if withheld else item_page_published_ahead_lines(walk_finder, top, minutes, parser, reads, numbers,
+                                                                    total, item, text))
             + [line.format(item=item, document=document, command=command,
                            now_over_later_clause=now_over_later_clause)
                for line in (ITEM_READ_LINES[:1] if withheld else ITEM_READ_LINES)]
@@ -5035,6 +5395,12 @@ def next_item(walk_finder, minutes, parser, order, summary, answered_numbers, wa
     return [item for item in to_come if not placing.get(item, (None, set()))[1] & set(to_come)][:1]
 
 
+def item_made_waiting_line(line):
+    """The match of a walk-minutes line that made an item wait in place of the waiting one, a bump or a settling ahead,
+    or None."""
+    return BUMP_MINUTES_LINE.match(line) or SETTLED_AHEAD_MINUTES_LINE.match(line)
+
+
 def item_a_bump_suspended(walk_finder, minutes, parser, decided_numbers, order, summary):
     """Return the numbers of the item that waited when the user last bumped an item decided_numbers holds, the
     items this close decides, a parent decided through its last sub-step included, while that item is still among
@@ -5042,7 +5408,7 @@ def item_a_bump_suspended(walk_finder, minutes, parser, decided_numbers, order, 
     deferred twice; else []."""
     text = minutes.read_text(encoding="utf-8")
     for line in reversed(walk_finder.prose_lines(text, parser)):
-        match = BUMP_MINUTES_LINE.match(line)
+        match = item_made_waiting_line(line)
         if match and set(walk_finder.parse_items(match["bumped"])[0]) <= set(decided_numbers):
             suspended = walk_finder.parse_items(match["waiting"])[0]
             decided = approval_walk_minutes_read_returning_decided_item_numbers(walk_finder, minutes, parser)
@@ -5160,6 +5526,24 @@ def ruling_given_comments_posted(walk_name, rulings, top, gh_program, timeout):
     return output, failed
 
 
+def unshown_item_numbered_before_waiting_item(walk_finder, document, value, numbers, total, parser, units, count, first):
+    """Number the unshown item whose heading is on line first of the walk-document, move it to right before the waiting
+    item, and return it as items_named names it."""
+    lines = document.read_text(encoding="utf-8").split("\n")
+    end = next(unit[4] for unit in units if unit[3] == first)
+    _, waiting_units = walk_finder.waiting_item_units(document, value, numbers, total, parser, units)
+    before = waiting_units[0][3]
+    number = walk_finder.approval_walk_next_unnumbered_item_number(units)
+    # Numbered before it moves: an unnumbered heading above the walk-document's first numbered item is no item.
+    block = [numbered_heading(lines[first], number, count)] + lines[first + 1:end]
+    while block and not block[-1].strip():
+        block.pop()
+    rest = lines[:first] + lines[end:]
+    at = before if before < first else before - (end - first)
+    document.write_text("\n".join(rest[:at] + block + [""] + rest[at:]), encoding="utf-8")
+    return items_named([str(number)], count)
+
+
 def bump(arguments):
     """Make the unshown item arguments.bump names the waiting item, standing right before the item that waited,
     as the docstring's --bump paragraph says."""
@@ -5192,25 +5576,548 @@ def bump(arguments):
         example = next((lines[first].strip().lstrip("#").strip() for first in placing), "the point of the item")
         raise Failure(BUMP_NOT_FOUND.format(document=document, title=arguments.bump.strip(),
                                             command=check_command_with_cwd(top, "--bump", example)))
-    first, end = unshown[0][3], unshown[0][4]
-    _, waiting_units = walk_finder.waiting_item_units(document, value, numbers, total, parser, units)
-    before = waiting_units[0][3]
-    number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-    # Numbered before it moves: an unnumbered heading above the walk-document's first numbered item is no item.
-    block = [numbered_heading(lines[first], number, count)] + lines[first + 1:end]
-    while block and not block[-1].strip():
-        block.pop()
-    rest = lines[:first] + lines[end:]
-    at = before if before < first else before - (end - first)
-    text = "\n".join(rest[:at] + block + [""] + rest[at:])
-    document.write_text(text, encoding="utf-8")
-    bumped = items_named([str(number)], count)
+    bumped = unshown_item_numbered_before_waiting_item(walk_finder, document, value, numbers, total, parser, units, count,
+                                                       unshown[0][3])
     words = " ".join((arguments.user_reply_as_typed or "").split())
     append_to_minutes(minutes, [BUMP_MINUTES.format(bumped=bumped, waiting=waiting,
                                                     words=USER_WORDS.format(words=words) if words else ""),
                                 NEXT_MARKER_LINE.format(value=bumped)])
     print(BUMP_DONE.format(bumped=bumped, waiting=waiting, command=read_step_command_with_cwd(top)))
     return 0
+
+
+def page_ahead_status(reads, key):
+    path = reads / f"{key}{PAGE_AHEAD_STATUS_SUFFIX}"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def readiness_state_path(walk_finder, reads, text):
+    return reads / f"{text_key(item_text_without_running_count(walk_finder, text))}{READINESS_STATE_SUFFIX}"
+
+
+def next_item_judgements(walk_finder, reads, text):
+    """The agent's recorded judgements of the next item, its text being text, or None."""
+    path = readiness_state_path(walk_finder, reads, text)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def cold_read_record_directories(top, arguments):
+    log_store_records = None if arguments.cold_read_records else reachable_log_store_records()[0]
+    return arguments.cold_read_records or ([top / RECORDS_DIRECTORY_NAME]
+                                           + ([log_store_records] if log_store_records else []))
+
+
+def read_outcome_under_any_running_count(walk_finder, reads, text):
+    """Return (key, outcome) of the read of text, or of a read ahead of it under another running count, the outcome None
+    while it has written none, waiting for a worker that still runs."""
+    key = text_key(text)
+    if not ((reads / f"{key}-outcome.json").is_file() or (reads / f"{key}-started.json").is_file()):
+        key = read_ahead_of_same_text_under_another_running_count(walk_finder, reads, text) or key
+    while read_outcome(reads, key) is None and worker_alive(reads, key):
+        time.sleep(READ_POLL_SECONDS)
+    return key, read_outcome(reads, key)
+
+
+def latest_read_of_next_item(walk_finder, reads, number, title):
+    """Return (text, outcome) of the latest done read of the next item, or None: its own read by number, or a read
+    ahead, whose number is only predicted, by its heading's title."""
+    done = []
+    for path in reads.glob("*-outcome.json") if reads.is_dir() else []:
+        outcome = json.loads(path.read_text(encoding="utf-8"))
+        if outcome["status"] != READ_DONE:
+            continue
+        text = (reads / f"{path.name[:-len('-outcome.json')]}.md").read_text(encoding="utf-8").rstrip("\n")
+        own = (heading_title(walk_finder, text.split("\n", 1)[0]) == title if outcome.get(NUMBER_PREDICTED)
+               else walk_finder.parse_items(outcome["item"])[0] == [number])
+        if own:
+            done.append((outcome["finished"], path.name, text, outcome))
+    return max(done)[2:] if done else None
+
+
+def added_text_reads_directory(walk_finder, minutes):
+    return minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ADDED_TEXT_READS_DIRECTORY_SUFFIX)
+
+
+def numbered_added_texts(marks):
+    """[(mark, its number among the item's texts with that mark, text, paired)] of every text an answer adds."""
+    counted, texts = collections.Counter(), []
+    for mark, text, paired in proposed_texts(marks, {NEW_MARK, NEW_IF_D_MARK}):
+        counted[mark] += 1
+        texts.append((mark, counted[mark], text, paired))
+    return texts
+
+
+def added_text_reads_run(walk_finder, top, minutes, arguments, after_named, texts, command):
+    """Give each of texts that no cold-read-record holds its own cold-read-fast-read, all at once; return (the lines
+    naming each report, the lines saying which failed)."""
+    reads = added_text_reads_directory(walk_finder, minutes)
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    directories = cold_read_record_directories(top, arguments)
+    missing = [each for each in texts if fast_read_record_holding(each[2], each[3], directories, walk_name) is None]
+    workers = {}
+    for mark, number, text, _ in missing:
+        key = text_key(text)
+        if not worker_alive(reads, key):  # A read that failed, or whose record is gone, is run again.
+            for name in (f"{key}-outcome.json", f"{key}-started.json"):
+                (reads / name).unlink(missing_ok=True)
+        workers[key] = start_read_ahead(reads, after_named, text,
+                                        walk_fast_read_name(walk_name, after_named, mark, number),
+                                        arguments.fast_read_program, top) or workers.get(key)
+    lines, failed_lines = [], []
+    for mark, number, text, _ in missing:
+        key = text_key(text)
+        if workers[key]:
+            workers[key].wait()  # worker_alive counts an ended child not yet waited for as running.
+        while read_outcome(reads, key) is None and worker_alive(reads, key):
+            time.sleep(READ_POLL_SECONDS)
+        outcome = read_outcome(reads, key)
+        words = dict(after=after_named, mark=mark, number=number, excerpt=excerpt(walk_finder, text), command=command)
+        if outcome and outcome["status"] == READ_DONE:
+            lines.append(ADDED_TEXT_READ_DONE.format(**words, report=outcome["report"], notes="".join(
+                STATUS_FAST_READ_NOTE.format(note=note) for note in outcome["notes"])))
+        else:
+            failed = outcome["failed"] if outcome else ADDED_TEXT_READ_ENDED.format(log=reads / f"{key}.log")
+            failed_lines += [line.format(**words, failed=failed) for line in ADDED_TEXT_READ_FAILED_LINES]
+    return lines, failed_lines
+
+
+def names_waiting_item(walk_finder, waiting_text, numbers, after_lines, item):
+    """How the next item's lines name the waiting item, so that an answer to it may change the next item, or None."""
+    title = heading_title(walk_finder, waiting_text.split("\n", 1)[0])
+    waits_on = [match[1].strip().lower() for match in map(WALK_WAITS_ON_LINE.match, after_lines) if match]
+    if title.lower() in waits_on:
+        return NAMES_WAITING_BY_WAITS_ON.format(item=item)
+    text = squeezed(" ".join(after_lines)).lower()
+    # Whole words only, so a short title such as `one` is not found in `none`.
+    if re.search(rf"(?<!\w){re.escape(squeezed(title).lower())}(?!\w)", text) or any(re.search(rf"\bitems? {re.escape(number)}(?![\d.]*\d)", text)
+                                              for number in numbers):
+        return NAMES_WAITING_IN_TEXT.format(item=item)
+    return None
+
+
+def next_item_not_ready_lines(walk_finder, top, minutes, parser, arguments, after, numbers, total, item):
+    """One line for each thing the next item, as item_after_waiting_items returns it, lacks of READY, as the docstring's
+    NEXT ITEM PREPARED paragraph says; [] when it is ready."""
+    after_named, number, text, _, numbered_document = after
+    reads, command = item_reads_directory(walk_finder, minutes), step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP)
+    finding_outcomes = load_module("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
+                                   FINDING_OUTCOMES_COMMON_FILE)
+    with walk_files_copied(minutes, numbered_document) as copy:
+        _, total_after = walk_finder.parse_items(after_named)
+        _, after_lines, marks, _, _ = item_lines(walk_finder, copy, after_named, [number], total_after, parser)
+    if any(re.match(r"###\s", line) for line in after_lines):
+        return [NOT_READY_SUB_STEPS]
+    lines, reports = [], []
+    _, outcome = read_outcome_under_any_running_count(walk_finder, reads, text)
+    if outcome and outcome["status"] == READ_DONE:
+        reports.append(outcome["report"])
+    else:
+        lines.append(NOT_READY_READ.format(command=command))
+    directories = cold_read_record_directories(top, arguments)
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    for mark, text_number, added, paired in numbered_added_texts(marks):
+        ran = read_outcome(added_text_reads_directory(walk_finder, minutes), text_key(added))
+        if fast_read_record_holding(added, paired, directories, walk_name) is None:
+            lines.append(NOT_READY_TEXT.format(mark=mark, number=text_number, excerpt=excerpt(walk_finder, added),
+                                               command=command))
+        elif ran and ran["status"] == READ_DONE:
+            reports.append(ran["report"])
+    for report in reports:
+        try:
+            unsettled = finding_outcomes.cold_read_fast_read_findings_without_outcomes(Path(report).parent)
+        except (OSError, ValueError):
+            unsettled = True
+        if unsettled:
+            lines.append(NOT_READY_FINDINGS.format(report=report, command=command))
+    status = page_ahead_status(reads, text_key(text))
+    if not (status and status["status"] == PAGE_AHEAD_PUBLISHED):
+        lines.append(NOT_READY_PAGE.format(command=command))
+    _, waiting_text = item_text(walk_finder, minutes, items_named(numbers, total), numbers, total, parser)
+    judged = next_item_judgements(walk_finder, reads, text)
+    if not judged or judged["waiting"] != text_key(item_text_without_running_count(walk_finder, waiting_text)):
+        lines.append(NOT_READY_JUDGEMENTS.format(item=item))
+    else:
+        lines += [NOT_READY_SETTLE] if judged["show"] == JUDGED_SETTLE else []
+        lines += [NOT_READY_DEPENDS.format(item=item)] if judged["independent"] == JUDGED_DEPENDS else []
+    how = names_waiting_item(walk_finder, waiting_text, numbers, after_lines, item)
+    if how:
+        lines.append(NOT_READY_NAMES_WAITING.format(item=item, after=after_named, how=how))
+    return lines
+
+
+def next_item_page_built_ahead_lines(walk_finder, top, minutes, parser, after, item):
+    """Build the next item's page, unless it is published for its text as it stands, and return the lines that say how
+    to publish it and record the publish."""
+    after_named, number, text, _, numbered_document = after
+    reads, key = item_reads_directory(walk_finder, minutes), text_key(text)
+    status = page_ahead_status(reads, key)
+    if status and status["status"] == PAGE_AHEAD_PUBLISHED:
+        return []
+    command = step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP)
+    builder = load_module("walk_me_through_approval_walk_item_page_html_build_from_walk_document", PAGE_BUILDER)
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    links = builder.walk_item_page_previous_next_chain_links_in_number_order(
+        walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
+            minutes.read_text(encoding="utf-8"), parser), walk_finder, builder.numbers_with_heading(numbered_document))
+    try:
+        page, title = builder.approval_walk_item_page_html_and_title_build_from_walk_document(
+            document, numbered_document, str(number), None, builder.neighbour_links(links, str(number))[0], None)
+    except builder.Refused as refusal:
+        raise Failure(str(refusal))
+    reads.mkdir(exist_ok=True)
+    (reads / f"{key}{PAGE_AHEAD_FILE_SUFFIX}").write_text(page, encoding="utf-8")
+    write_json(reads / f"{key}{PAGE_AHEAD_STATUS_SUFFIX}", {
+        "status": PAGE_AHEAD_BUILT, "item": after_named, "title": heading_title(walk_finder, text.split("\n", 1)[0])})
+    return [line.format(after=after_named, item=item, page=reads / f"{key}{PAGE_AHEAD_FILE_SUFFIX}",
+                        # The flag last, so the value the agent writes after the command is the flag's.
+                        title=title, link_command=f"{command} {PAGE_AHEAD_LINK_FLAG}",
+                        failed_command=f"{command} {PAGE_AHEAD_FAILED_FLAG}")
+            for line in PAGE_AHEAD_WRITTEN]
+
+
+def next_item_publish_recorded(walk_finder, top, minutes, arguments, after, item):
+    """Record what became of the publish of the next item's page, as the flag given says, and return the line saying
+    so."""
+    after_named, _, text, _, _ = after
+    reads, key = item_reads_directory(walk_finder, minutes), text_key(text)
+    link = arguments.approval_walk_item_page_built_ahead_artifact_link
+    failed = arguments.approval_walk_item_page_built_ahead_publish_failure_message_to_record
+    status = page_ahead_status(reads, key)
+    if status is None:
+        raise Failure(PAGE_AHEAD_NOT_BUILT.format(after=after_named, item=item, reads=reads, build_command=(
+            step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP))))
+    status.update({"status": PAGE_AHEAD_PUBLISHED, "link": link} if link is not None
+                  else {"status": PAGE_AHEAD_PUBLISH_FAILED, "failed": failed})
+    write_json(reads / f"{key}{PAGE_AHEAD_STATUS_SUFFIX}", status)
+    return PAGE_AHEAD_RECORDED.format(after=after_named, how=(
+        PAGE_AHEAD_RECORDED_LINK.format(link=link, after=after_named) if link is not None
+        else PAGE_AHEAD_RECORDED_FAILED.format(failed=failed, after=after_named)))
+
+
+def next_item_judgements_recorded(walk_finder, top, minutes, parser, words, after, numbers, total, item):
+    """Record the agent's judgements of the next item, and return the line saying so."""
+    after_named, _, text, _, _ = after
+    key, show, independent = words
+    if show not in (JUDGED_SHOW, JUDGED_SETTLE) or independent not in (JUDGED_INDEPENDENT, JUDGED_DEPENDS):
+        raise Failure(NEXT_ITEM_JUDGEMENTS_WORDS.format(words=shlex.join(words)))
+    if key != text_key(item_text_without_running_count(walk_finder, text)):
+        raise Failure(NEXT_ITEM_JUDGEMENTS_STALE.format(
+            after=after_named, item=item, command=step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP)))
+    reads = item_reads_directory(walk_finder, minutes)
+    reads.mkdir(exist_ok=True)
+    _, waiting_text = item_text(walk_finder, minutes, items_named(numbers, total), numbers, total, parser)
+    write_json(readiness_state_path(walk_finder, reads, text), {
+        "show": show, "independent": independent,
+        "waiting": text_key(item_text_without_running_count(walk_finder, waiting_text))})
+    return NEXT_ITEM_JUDGED.format(after=after_named, show=show, independent=independent)
+
+
+def next_item_judgement_lines(walk_finder, top, text, after_named, item):
+    """The lines that tell the agent how to judge the next item, whose text is text, and record its judgements."""
+    command = (step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP) + f" {NEXT_ITEM_JUDGEMENTS_FLAG} "
+               + text_key(item_text_without_running_count(walk_finder, text)))
+    return [line.format(after=after_named, item=item, command=command) for line in NEXT_ITEM_JUDGEMENT_LINES]
+
+
+def next_item_read(walk_finder, top, minutes, arguments, after, command):
+    """Use the read of the next item's text, or run it; return (outcome, how, None), or (None, None, the lines saying
+    the read failed)."""
+    after_named, number, text, predicted, _ = after
+    reads, key = item_reads_directory(walk_finder, minutes), text_key(text)
+    found, outcome = read_outcome_under_any_running_count(walk_finder, reads, text)
+    if outcome and outcome["status"] == READ_DONE:
+        return outcome, ITEM_READ_HOW_ALREADY, None
+    why = ""
+    if outcome:
+        why = ITEM_READ_RUN_AHEAD_FAILED.format(line=outcome["failed"])
+    elif (reads / f"{found}-started.json").is_file():
+        why = ITEM_READ_RUN_AHEAD_ENDED.format(log=reads / f"{found}.log")
+    reads.mkdir(exist_ok=True)
+    latest = (latest_read_of_next_item(walk_finder, reads, number, heading_title(walk_finder, text.split("\n", 1)[0]))
+              if arguments.after_fixes_reread_only_when_facts_change else None)
+    if latest is not None:
+        facts = approval_walk_item_before_and_after_fixes_compare_for_changed_fact_words_needing_another_cold_read_fast_read(
+            *(item_text_without_running_count(walk_finder, each) for each in (latest[0], text)), top)
+        if not facts:
+            # Kept as this text's read, so the step that shows the item needs no other.
+            (reads / f"{key}-started.json").unlink(missing_ok=True)
+            record_read(reads, key, after_named, text, latest[1], predicted)
+            return latest[1], None, None
+        why = ITEM_READ_RUN_FACTS.format(report=latest[1]["report"], facts=", ".join(facts[:FACTS_LISTED]))
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    outcome = fast_read_outcome(text, walk_fast_read_name(walk_name, after_named), arguments.fast_read_program,
+                                STOP_SIGNAL_READ_STEP_AFTER_REMOVAL.format(item=after_named, command=command))
+    (reads / f"{key}-started.json").unlink(missing_ok=True)
+    record_read(reads, key, after_named, text, outcome, predicted)
+    if outcome["status"] == READ_FAILED:
+        return None, None, [outcome["failed"]] + [line.format(item=after_named, command=command)
+                                                  for line in ITEM_READ_FAILED_LINES]
+    return outcome, ITEM_READ_HOW_RUN.format(why=why), None
+
+
+def next_item_prepared_while_waiting_item_waits(arguments):
+    """Prepare the item the walk shows after the waiting item, or record its page's publish or the agent's judgements of
+    it, as the docstring's NEXT ITEM PREPARED paragraph says."""
+    walk_finder = load_walk_finder()
+    top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
+    _, numbers, total = waiting_items(walk_finder, value, minutes)
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    total = total or walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(
+        walk_finder.item_unit_spans(document.read_text(encoding="utf-8"), parser))
+    item = items_named(numbers, total)
+    after = item_after_waiting_items(walk_finder, top, minutes, parser, numbers, total)
+    if not after:
+        print(PAGE_AHEAD_NONE.format(item=item))
+        return 0
+    exit_code = 0
+    if (arguments.approval_walk_item_page_built_ahead_artifact_link is not None
+            or arguments.approval_walk_item_page_built_ahead_publish_failure_message_to_record is not None):
+        print(next_item_publish_recorded(walk_finder, top, minutes, arguments, after, item))
+    elif arguments.approval_walk_next_item_readiness_record_agent_judged_show_or_settle_and_independent_of_or_depends_on_waiting_item_answer is not None:
+        print(next_item_judgements_recorded(walk_finder, top, minutes, parser,
+                                            arguments.approval_walk_next_item_readiness_record_agent_judged_show_or_settle_and_independent_of_or_depends_on_waiting_item_answer, after, numbers, total, item))
+    else:
+        exit_code = next_item_prepared(walk_finder, top, minutes, parser, arguments, after, item, document)
+        if exit_code is None:
+            return 0
+        if exit_code:
+            return exit_code
+    missing = next_item_not_ready_lines(walk_finder, top, minutes, parser, arguments, after, numbers, total, item)
+    print("\n".join([NEXT_ITEM_NOT_READY.format(after=after[0]), *missing] if missing
+                    else [NEXT_ITEM_READY.format(after=after[0], item=item)]))
+    return 0
+
+
+def next_item_prepared(walk_finder, top, minutes, parser, arguments, after, item, document):
+    """Do the read step's work on the next item, build its page and print what the agent does with them. Return None
+    when the item is left to its own turn or is not to be shown, 1 when its preparation stops, else 0."""
+    after_named, number, text, _, numbered_document = after
+    _, total = walk_finder.parse_items(after_named)
+    numbers = [number]
+    rechecked = arguments.possibly_stale_system_status_claims_rechecked
+    if rechecked is not None and not rechecked.strip():
+        raise Failure(SYSTEM_STATUS_CLAIMS_RECHECKED_EMPTY)
+    rechecked_words = flag_and_value_words(SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG, rechecked) if rechecked else []
+    command = step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP, AFTER_FIXES_FLAG, *rechecked_words)
+    command_reading_again = step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP, *rechecked_words)
+    with walk_files_copied(minutes, numbered_document) as copy:
+        copied = (walk_finder, copy, after_named, numbers, total, parser)
+        copy_document, lines, marks, _, _ = item_lines(*copied)
+        if any(re.match(r"###\s", line) for line in lines):
+            print(NEXT_ITEM_HOLDS_SUB_STEPS.format(after=after_named, item=item))
+            return None
+        item_text(*copied, refused_unless_marks_read=(after_named, command))
+        approval_walk_item_text_over_word_limit_refused(*copied, after_named, command)
+        rows = [row.replace(str(copy_document), str(document)) for row in no_answer_rows_for_waiting_item_lines(
+            walk_finder, top, copy, after_named, numbers, total, parser, after_named, after_named)]
+        if rated_none_item_not_to_be_shown(walk_finder, top, copy, after_named, numbers, total, parser,
+                                           after_named) is not None:
+            settle = check_command_with_cwd(top, "--not-asked", NOT_ASKED_RATED_NONE)
+            print("\n".join([*(line.format(item=after_named, document=document, command=settle,
+                                            read_command=command_reading_again)
+                                for line in RATED_NONE_NOT_SHOWN_LINES), *rows,
+                             NEXT_ITEM_ROWS_SETTLE_LINE.format(after=after_named, item=item),
+                             *next_item_judgement_lines(walk_finder, top, text, after_named, item)]))
+            return None
+        recheck_line = approval_walk_item_system_status_claims_not_rechecked_refused(
+            text, after_named, document, command_reading_again, rechecked)
+        groups = approval_walk_item_title_search_groups(walk_finder, copy_document, after_named, numbers, total, parser, [])
+        past_words = approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(
+            walk_finder, minutes, groups, numbers, after_named, command_reading_again)
+    rows += [NEXT_ITEM_ROWS_SETTLE_LINE.format(after=after_named, item=item)] if rows else []
+    texts = numbered_added_texts(marks)
+    outcome, how, failed_lines = next_item_read(walk_finder, top, minutes, arguments, after, command_reading_again)
+    if failed_lines:
+        print("\n".join(failed_lines))
+        return 1
+    if recheck_line:
+        print(recheck_line)
+    first = (ITEM_READ_NOT_RUN.format(item=after_named, report=outcome["report"]) if how is None else
+             ITEM_READ_USED.format(item=after_named, how=how, report=outcome["report"], notes="".join(
+                 STATUS_FAST_READ_NOTE.format(note=note) for note in outcome["notes"])))
+    lines_printed_with_title_search_saved_after(first, past_words, rows + [
+        line.format(after=after_named, document=document, command=command) for line in NEXT_ITEM_READ_LINES])
+    text_lines, failed_lines = added_text_reads_run(walk_finder, top, minutes, arguments, after_named, texts, command)
+    if text_lines or failed_lines:
+        print("\n".join(text_lines + failed_lines))
+    if failed_lines:
+        return 1
+    reads, added_reads = item_reads_directory(walk_finder, minutes), added_text_reads_directory(walk_finder, minutes)
+    reports = [(outcome["report"], reads / f"{text_key(text)}-outcome.json")]
+    for _, _, added, _ in texts:
+        ran = read_outcome(added_reads, text_key(added))
+        if ran and ran["status"] == READ_DONE:
+            reports.append((ran["report"], added_reads / f"{text_key(added)}-outcome.json"))
+    withheld = [line for report, outcome_file in reports for line in item_read_findings_without_outcomes_lines(
+        after_named, report, outcome_file, arguments.fast_read_program, command, command_reading_again)]
+    if withheld:
+        print("\n".join(withheld))
+        return 1
+    print("\n".join(next_item_page_built_ahead_lines(walk_finder, top, minutes, parser, after, item)
+                    + next_item_judgement_lines(walk_finder, top, text, after_named, item)))
+    return 0
+
+
+@contextlib.contextmanager
+def walk_directory_locked(arguments):
+    """Hold the lock on the walk's docs/walk/ directory for the block, as the docstring's ONE STEP AT A TIME says."""
+    walk_finder = load_walk_finder()
+    top = walk_finder.checkout_top(Path(arguments.cwd))
+    directory = top / walk_finder.WALK_DIRECTORY if top is not None else None
+    if directory is None or not directory.is_dir():
+        yield  # The step refuses for itself: no approval-walk can be open there.
+        return
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def next_item_settled_while_waiting_item_waits(arguments):
+    """Settle the item the walk shows after the waiting item without showing it, and leave the waiting item waiting, as
+    the docstring's NEXT ITEM SETTLED paragraph says."""
+    if (arguments.not_asked is None and arguments.already_decided is None
+            and not arguments.now_over_later_already_decided and arguments.moved_on is None):
+        raise Failure(NEXT_ITEM_SETTLE_FLAG_MISSING.format(step=NEXT_ITEM_SETTLE_STEP))
+    walk_finder = load_walk_finder()
+    top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
+    waiting, numbers, total = waiting_items(walk_finder, value, minutes)
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    total = total or walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(
+        walk_finder.item_unit_spans(document.read_text(encoding="utf-8"), parser))
+    item, prepare = items_named(numbers, total), step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP)
+    pending = unclosed_last_answer(walk_finder, minutes, parser)
+    if pending:
+        raise Failure(NEXT_ITEM_SETTLE_UNCLOSED.format(minutes=minutes, pending=pending["item"],
+                                                       close=step_command_with_cwd(top, "close")))
+    after = item_after_waiting_items(walk_finder, top, minutes, parser, numbers, total)
+    if not after:
+        raise Failure(NEXT_ITEM_SETTLE_NONE.format(item=item))
+    after_named, number, text, _, numbered_document = after
+    if arguments.not_asked is not None and arguments.advisor_objected_or_not_to_recording_approval_walk_item_as_settled_without_asking_user != ADVISOR_NO_OBJECTION:
+        with walk_files_copied(minutes, numbered_document):
+            command = check_command_with_cwd(top, "--not-asked", str(arguments.not_asked))
+        raise Failure(NEXT_ITEM_SETTLE_ADVISOR.format(
+            after=after_named, answer=arguments.advisor_objected_or_not_to_recording_approval_walk_item_as_settled_without_asking_user or f"no {ADVISOR_ANSWER_FLAG}",
+            unchecked=no_answer_case(arguments.not_asked).unchecked or NOT_ASKED_UNCHECKED.format(
+                grounds=not_asked_grounds(arguments.not_asked)), command=command, prepare=prepare))
+    with walk_files_copied(minutes, numbered_document) as copy:
+        _, after_lines, marks, _, _ = item_lines(walk_finder, copy, after_named, [number],
+                                                 walk_finder.parse_items(after_named)[1], parser)
+    reads = item_reads_directory(walk_finder, minutes)
+    _, waiting_text = item_text(walk_finder, minutes, item, numbers, total, parser)
+    judged = next_item_judgements(walk_finder, reads, text)
+    if not judged or judged["waiting"] != text_key(item_text_without_running_count(walk_finder, waiting_text)):
+        problems = [NOT_READY_JUDGEMENTS.format(item=item)]
+    else:
+        problems = ([NOT_JUDGED_SETTLE] if judged["show"] == JUDGED_SHOW else []) + (
+            [NOT_READY_DEPENDS.format(item=item)] if judged["independent"] == JUDGED_DEPENDS else [])
+    how = names_waiting_item(walk_finder, waiting_text, numbers, after_lines, item)
+    problems += [NOT_READY_NAMES_WAITING.format(item=item, after=after_named, how=how)] if how else []
+    if problems:
+        raise Failure(NEXT_ITEM_SETTLE_NOT_JUDGED.format(after=after_named, item=item, problems="\n".join(problems),
+                                                         prepare=prepare))
+    directories = cold_read_record_directories(top, arguments)
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    not_read = [NOT_READY_TEXT.format(mark=mark, number=text_number, excerpt=excerpt(walk_finder, added),
+                                      command=prepare)
+                for mark, text_number, added, paired in numbered_added_texts(marks)
+                if fast_read_record_holding(added, paired, directories, walk_name) is None]
+    if not_read:
+        raise Failure(NEXT_ITEM_SETTLE_TEXTS_NOT_READ.format(after=after_named, problems="\n".join(not_read),
+                                                             prepare=prepare))
+    before = minutes.read_bytes(), document.read_bytes()
+    checked, closed = io.StringIO(), io.StringIO()
+    with walk_files_copied(minutes, document.read_text(encoding="utf-8")) as copy:
+        copy_document = copy.with_name(document.name)
+        count, order, _, units, placing = walk_document_items(walk_finder, copy, value, numbers, total, parser,
+                                                              NEXT_ITEM_SETTLE_STEP, top, stamp=False)
+        settled = after_named
+        if number not in order:
+            first = next(first for first in placing if heading_title(
+                walk_finder, copy_document.read_text(encoding="utf-8").split("\n")[first]) == heading_title(
+                    walk_finder, text.split("\n", 1)[0]))
+            settled = unshown_item_numbered_before_waiting_item(walk_finder, copy_document, value, numbers, total,
+                                                                parser, units, count, first)
+        append_to_minutes(copy, [SETTLED_AHEAD_MINUTES.format(waiting=waiting, bumped=settled),
+                                 NEXT_MARKER_LINE.format(value=settled)])
+        with contextlib.redirect_stdout(checked):
+            check_exit = check(arguments)
+        if check_exit == 1:
+            raise Failure(checked.getvalue().rstrip("\n"))
+        with contextlib.redirect_stdout(closed):
+            close(arguments)
+        rulings = walk_files_copy["rulings"]
+        written = copy.read_bytes(), copy_document.read_bytes()
+        said = [output.getvalue().replace(str(copy.parent), str(minutes.parent)).rstrip("\n")
+                for output in ([checked] if check_exit else []) + [closed]]
+    if (minutes.read_bytes(), document.read_bytes()) != before:
+        raise Failure(NEXT_ITEM_SETTLE_FILES_CHANGED.format(minutes=minutes, document=document, after=after_named))
+    # The walk-document first: a settled item it numbers, with no line in the minutes, only waits to be settled again.
+    for path, content in ((document, written[1]), (minutes, written[0])):
+        temporary = path.with_name(path.name + ".writing")
+        temporary.write_bytes(content)
+        os.replace(temporary, path)
+    _, value = walk_finder.the_one_unclosed_approval_walk_including_paused(minutes.parent, parser)[:2]
+    _, numbers, total = waiting_items(walk_finder, value, minutes)
+    not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, total,
+                                                 arguments.fast_read_program)
+    reads_ahead_started_for_unshown_items(walk_finder, top, minutes, parser, arguments.fast_read_program)
+    print("\n".join(said + ([not_started] if not_started else [])
+                    + [line.format(item=value, prepare=prepare) for line in NEXT_ITEM_SETTLED]))
+    ruling_lines, ruling_failed = ruling_given_comments_posted(walk_name, rulings, top, arguments.gh_program,
+                                                               arguments.gh_timeout)
+    if ruling_lines:
+        print("\n".join(ruling_lines))
+    return 2 if ruling_failed or check_exit else 0
+
+
+def item_page_published_ahead_lines(walk_finder, top, minutes, parser, reads, numbers, total, item, text):
+    """The lines that hand over the item's page when it was published ahead: write its `#item_page` line, with the
+    link the page was published to, unless the minutes hold one for it already, and say whether that page shows the
+    item's text as it stands or must be built again; then, when the item after it can be found, the line that says
+    to build its page ahead. A page published ahead for an older text of the item is found by the item's title."""
+    lines = []
+    minutes_text = minutes.read_text(encoding="utf-8")
+    page_lines = walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(minutes_text, parser)
+    if not numbers[1:] and not any(number == numbers[0] for number, _, _ in page_lines):
+        status, stale = page_ahead_status(reads, text_key(text)), False
+        if not (status and status["status"] == PAGE_AHEAD_PUBLISHED):
+            title = heading_title(walk_finder, text.split("\n", 1)[0])
+            status = next((each for each in (json.loads(path.read_text(encoding="utf-8")) for path in
+                                             sorted(reads.glob(f"*{PAGE_AHEAD_STATUS_SUFFIX}"),
+                                                    key=lambda path: path.stat().st_mtime, reverse=True))
+                           if each["status"] == PAGE_AHEAD_PUBLISHED and each["title"] == title), None)
+            stale = True
+        if status:
+            append_to_minutes(minutes, [ITEM_PAGE_RECORD_LINE.format(item=item, link=status["link"])])
+            builder = load_module("walk_me_through_approval_walk_item_page_html_build_from_walk_document",
+                                  PAGE_BUILDER)
+            page_lines = walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
+                minutes.read_text(encoding="utf-8"), parser)
+            document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+
+            def rebuild_command(number):
+                version = builder.next_version(page_lines, walk_finder, number)
+                return shlex.join(["python3", str(PAGE_BUILDER), str(document), str(number),
+                                   str(reads / f"item-{number}-version-{version}.html"), "--version", str(version)])
+            lines.append(PAGE_AHEAD_STALE.format(item=item, link=status["link"], command=rebuild_command(numbers[0]))
+                         if stale else PAGE_AHEAD_USED.format(item=item, link=status["link"]))
+            before = builder.neighbour_links(builder.walk_item_page_previous_next_chain_links_in_number_order(
+                page_lines, walk_finder, builder.numbers_with_heading(document.read_text(encoding="utf-8"))),
+                numbers[0])[0]
+            if before is not None:
+                lines.append(PAGE_AHEAD_ITEM_BEFORE_NEXT_LINK.format(before=before[0], link=before[1], item=item,
+                                                                     command=rebuild_command(before[0])))
+    try:
+        after = item_after_waiting_items(walk_finder, top, minutes, parser, numbers, total)
+    except Failure:
+        after = None  # The read ahead of the item after has said why already.
+    if after:
+        lines.append(PAGE_AHEAD_NEXT.format(item=item, command=step_command_with_cwd(top, NEXT_ITEM_PREPARE_STEP)))
+    return lines
 
 
 def close(arguments):
@@ -5343,10 +6250,16 @@ def close(arguments):
         shown_total = unit[1] if unit is not None and unit[1] is not None else count
     named = items_named(numbers, shown_total)
     append_to_minutes(minutes, [NEXT_MARKER_LINE.format(value=named if numbers else CLOSED_MARKER_VALUE)])
+    if walk_files_copy:
+        # The step that settles on copies does the rest once they are in place.
+        walk_files_copy["rulings"] = rulings
+        print("\n".join(output))
+        return 0
     if numbers:
         not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, shown_total,
                                                      arguments.fast_read_program)
         output += [not_started] if not_started else []
+        reads_ahead_started_for_unshown_items(walk_finder, top, minutes, parser, arguments.fast_read_program)
     output.append(CLOSE_READ_NEXT_ITEM.format(next_item=named, command=read_step_command_with_cwd(top))
                   if numbers else CLOSE_NO_NEXT_ITEM)
     # After the lines the agent must pass on to the user, so it is not passed on.
@@ -5361,7 +6274,8 @@ def close(arguments):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=no_answer_table_text(),
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", choices=("check", "close", WAITING_ITEM_READ_STEP, READ_AHEAD_WORKER_STEP))
+    parser.add_argument("step", choices=("check", "close", WAITING_ITEM_READ_STEP, NEXT_ITEM_PREPARE_STEP, NEXT_ITEM_SETTLE_STEP,
+                                         READ_AHEAD_WORKER_STEP))
     answer = parser.add_mutually_exclusive_group()
     answer.add_argument("--obvious", action="store_true", help="check: the answer was AO, approve as obvious")
     answer.add_argument("--after-advisor", action="store_true",
@@ -5396,6 +6310,9 @@ def main(argv=None):
     answer.add_argument("--not-asked", type=not_asked_kind, metavar="KIND",
                         help="check: the user is not asked; settle the item as the row KIND of the no-answer "
                              "table at the end of this help, if its evidence lines pass")
+    parser.add_argument(ADVISOR_ANSWER_FLAG, choices=ADVISOR_ANSWERS,
+                        help=f"{NEXT_ITEM_SETTLE_STEP}: what the advisor said when you asked it, before you ran this "
+                             "step, whether a later ruling or another open item overtakes the item")
     parser.add_argument("--user-reply-as-typed", metavar="REPLY",
                         help="check: the user's reply exactly as he typed it, written into the minutes beside the "
                              "answer; needed for every answer but --not-asked, --already-decided, "
@@ -5413,6 +6330,15 @@ def main(argv=None):
                         help=f"{WAITING_ITEM_READ_STEP}: the file a fresh-agent wrote the waiting item's new text to, "
                              "from the brief this step printed when the item's proposed text had been revised three "
                              "times; it takes the place of the item's text and starts the count again")
+    parser.add_argument(PAGE_AHEAD_LINK_FLAG, metavar="LINK",
+                        help=f"{NEXT_ITEM_PREPARE_STEP}: record LINK, the link you published the page built ahead to")
+    parser.add_argument(PAGE_AHEAD_FAILED_FLAG, metavar="WHAT",
+                        help=f"{NEXT_ITEM_PREPARE_STEP}: record that the publish of the page built ahead failed, WHAT being "
+                             "what the Artifact tool said")
+    parser.add_argument(NEXT_ITEM_JUDGEMENTS_FLAG, nargs=3, metavar=("TEXT_KEY", "SHOW_OR_SETTLE", "INDEPENDENT_OR_DEPENDS"),
+                        help=f"{NEXT_ITEM_PREPARE_STEP}: record your judgements of the next item, whose text as it stands "
+                             f"has the key this step printed: {JUDGED_SHOW} or {JUDGED_SETTLE}, then "
+                             f"{JUDGED_INDEPENDENT} or {JUDGED_DEPENDS}")
     parser.add_argument("--text-file", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--item", help=argparse.SUPPRESS)
     parser.add_argument("--name", help=argparse.SUPPRESS)
@@ -5432,8 +6358,12 @@ def main(argv=None):
     printed_command_path_override_words[:] = explicit_path_override_words(arguments)
     copy_problem = None if arguments.step == READ_AHEAD_WORKER_STEP else walk_me_through_walk_document_timestamped_copy_save_on_ned_box_and_oldest_copies_prune(arguments)
     try:
-        exit_code = {"check": check, "close": close, WAITING_ITEM_READ_STEP: waiting_item_read,
-                     READ_AHEAD_WORKER_STEP: read_ahead_worker}[arguments.step](arguments)
+        with (walk_directory_locked(arguments) if arguments.step in ("check", "close", NEXT_ITEM_SETTLE_STEP)
+              else contextlib.nullcontext()):
+            exit_code = {"check": check, "close": close, WAITING_ITEM_READ_STEP: waiting_item_read,
+                         NEXT_ITEM_PREPARE_STEP: next_item_prepared_while_waiting_item_waits,
+                         NEXT_ITEM_SETTLE_STEP: next_item_settled_while_waiting_item_waits,
+                         READ_AHEAD_WORKER_STEP: read_ahead_worker}[arguments.step](arguments)
     except Failure as failure:
         print(f"{PROGRAM} {arguments.step}: {failure.args[0]}", file=sys.stderr)
         exit_code = 1
