@@ -20,8 +20,9 @@ Each invocation, under a lock that keeps two from overlapping:
    every agent-seat with a running agent-session the account-change notice, through one headless
    agent-session; for an agent-seat idle at a usage limit, that notice is its limit wake.
 4. Looks, a minute or more after each send, one its sender reported failed included, for the
-   message in the transcript of the agent-session it was sent to and of each successor since, once
-   the agent-seat's turn has ended, and gives OWNING_AGENT_SEAT a task when none holds it.
+   message in the transcript of the agent-session it was sent to and of each successor since that a
+   run has seen, idle or busy, once the agent-seat's turn has ended, and gives OWNING_AGENT_SEAT a
+   task when none holds it.
 5. For each idle agent-seat, applies the verdict's rule, skipping each step that starts a headless
    agent-session while a headless usage-limit pause holds, as "How it fails" below says: rule 1 wakes it once its limit has ended;
    rule 2 has unbacked promises and announced actions judged and named to it; rule 3 sends the
@@ -188,6 +189,9 @@ OWNING_AGENT_SEAT_TASK_LAST_LINES = (
 # Logged when a headless agent-session stops at a usage limit whose reset time its transcript
 # carries: no headless agent-session starts until that time, or until the account changes.
 HEADLESS_USAGE_LIMIT_PAUSE = "headless_usage_limit_pause"
+# Logged when a run sees an agent-seat's handoff-supervisor give another last launched agent-session
+# than the one last logged.
+LAUNCHED_AGENT_SESSION_SEEN = "launched_agent_session_seen"
 
 WAIT_STEP_SECONDS = 15 * 60
 JUDGE_ASK_AGAIN_SECONDS = 15 * 60
@@ -951,8 +955,10 @@ def sent_texts_other_than_code_wrote(outcome, refs, text):
 
 def texts_sent_to(outcome, refs, seat, text):
     """The message of each send to the agent-seat that succeeded, in order; when none did, of each
-    tried; when none was, [code's text]. The delivery check looks for the last."""
-    tried = [send for send in outcome.sends if entry_seat(send["to"], refs) == seat]
+    tried; when none was, [code's text]. A blank message is left out, since the delivery check,
+    which looks for the last, would find it in any record."""
+    tried = [send for send in outcome.sends
+             if entry_seat(send["to"], refs) == seat and send["message"].strip()]
     sent = [send for send in tried if send["succeeded"]]
     return [send["message"] for send in sent or tried] or [text]
 
@@ -1215,6 +1221,7 @@ class Sweep:
                 fresh = verdict_read_again(seat)
                 if fresh.get(fields.SESSION_ID) not in (None, verdicts[seat][fields.SESSION_ID]):
                     verdicts[seat] = fresh
+                    self.launched_agent_session_seen(seat, fresh)
                     ref = list_agents_tool_entry_ref_of_running_agent_session_id(
                         fresh[fields.SESSION_ID])
             if ref is None:
@@ -1250,6 +1257,16 @@ class Sweep:
 
     # --- Delivery ---
 
+    def launched_agent_session_seen(self, seat, verdict):
+        """Log the agent-session the handoff-supervisor launched last when no run has logged it as
+        seat's latest, whether it is idle or busy, so that the delivery check can search its
+        transcript after it is replaced."""
+        session_id = verdict.get(fields.SESSION_ID)
+        seen = self.log.of_seat(seat, LAUNCHED_AGENT_SESSION_SEEN)
+        if session_id and not (seen and seen[-1]["session_id"] == session_id):
+            self.record({"event": LAUNCHED_AGENT_SESSION_SEEN, "agent_seat": seat,
+                         "session_id": session_id})
+
     def delivery_checks(self, verdicts):
         for sent in self.log.deliveries_pending():
             if seconds_between(sent["at"], self.now) < DELIVERY_CHECK_AFTER_SECONDS:
@@ -1260,7 +1277,7 @@ class Sweep:
             # pending in the log until it is checked.
             send_started_at = sent.get("send_started_at", sent["at"])
             try:
-                found = message_in_transcripts(self.transcripts_owned_since_send(sent, verdict),
+                found = message_in_transcripts(self.transcripts_owned_since_send(sent),
                                                sent["text"], parse_time(send_started_at))
             except verdicts_print.ReadFailure as error:
                 self.read_failure(seat, str(error))
@@ -1276,8 +1293,8 @@ class Sweep:
                     "Idle sweep: a message it sent is missing from the agent-seat's transcript",
                     f"At {sent['at']} the idle sweep's headless sender ended its run to send {seat} "
                     f"its {sent['step'].replace('_', ' ')} message, and neither the transcript "
-                    f"{sent['transcript_path']} nor that of any agent-session launched for {seat} "
-                    "since holds it:\n\n"
+                    f"{sent['transcript_path']} nor that of any agent-session the idle "
+                    f"sweep has since seen launched for {seat} holds it:\n\n"
                     f"{sent['text']}\n\n"
                     "Each such message is a delivery_checked event with found false in the idle "
                     f"sweep's log, {self.log.path}. Find why, such as the agent-seat having more "
@@ -1285,17 +1302,15 @@ class Sweep:
                     "the cause; send each agent-seat its message with SendMessage if it still "
                     "needs it.\n" + OWNING_AGENT_SEAT_TASK_LAST_LINES)
 
-    def transcripts_owned_since_send(self, sent, verdict):
+    def transcripts_owned_since_send(self, sent):
         """The transcript of the agent-session the message was sent to, and that of every successor
-        the handoff-supervisor launched since: the one it launched last, and each other this log
-        has checked. Not the whole project folder: a helper the agent-seat started, such as a
-        reviewer, keeps its transcript there too, and a message sent to it by mistake did not
-        arrive."""
+        the handoff-supervisor launched since that a run has seen, idle or busy. Not the whole
+        project folder: a helper the agent-seat started, such as a reviewer, keeps its transcript
+        there too, and a message sent to it by mistake did not arrive."""
         sent_to = Path(sent["transcript_path"])
-        successors = [check["session_id"] for check in self.log.of_seat(sent["agent_seat"], "checked")
-                      if parse_time(check["at"]) >= parse_time(sent["at"])]
-        paths = [sent_to.with_name(f"{session_id}.jsonl")
-                 for session_id in [*successors, verdict.get(fields.SESSION_ID)] if session_id]
+        paths = [sent_to.with_name(f"{seen['session_id']}.jsonl")
+                 for seen in self.log.of_seat(sent["agent_seat"], LAUNCHED_AGENT_SESSION_SEEN)
+                 if parse_time(seen["at"]) >= parse_time(sent["at"])]
         return list(dict.fromkeys([sent_to, *(path for path in paths if path.exists())]))
 
     # --- Read failures ---
@@ -2100,6 +2115,7 @@ def sweep(arguments, now):
                              in verdict.get(fields.GITHUB_CONDITIONS_SKIPPED_FOR_BUDGET, [])
                              if condition not in budget_skips]
         verdicts[seat] = verdict
+        run.launched_agent_session_seen(seat, verdict)
         if budget_skips:
             run.record({"event": fields.GITHUB_CONDITIONS_SKIPPED_FOR_BUDGET, "agent_seat": seat,
                         "conditions": budget_skips})
