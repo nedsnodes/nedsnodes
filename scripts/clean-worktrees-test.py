@@ -1677,10 +1677,11 @@ with tempfile.TemporaryDirectory() as scratch:
           unreachable.stdout)
     check("--remove tells a worktree whose records failed to ship that the next --remove retries, "
           "and gives no rename step when no record was refused",
-          "unreachable-wt: for each record whose line does not start REFUSED:, do nothing now: "
+          "unreachable-wt: for each record whose line does not hold REFUSED:, do nothing now: "
           "the next scripts/clean-worktrees.py --remove, daily or at a handoff, ships the record again; "
           "if the record fails the same way there, fix the cause its line names"
           in unreachable.stdout
+          and "whose line holds REFUSED:" not in unreachable.stdout
           and "whose line starts REFUSED:" not in unreachable.stdout,
           unreachable.stdout)
     unreachable_lines = unreachable.stdout.splitlines()
@@ -1702,19 +1703,43 @@ with tempfile.TemporaryDirectory() as scratch:
     refused_wt = worktree_holding_records("refused-wt")
     refused = run_clean_shipping_to(str(refused_store / "cold-read-records"), None, "--remove")
     check("--remove keeps a worktree whose record the log-store refuses, and exits 1",
-          refused_wt.exists() and "REFUSED:" in refused.stdout
+          refused_wt.exists()
+          and "cold-read-record-ship: #cold_read_record_ship_refused# REFUSED: " in refused.stdout
           and "refused-wt: record shipment FAILED, worktree kept — " in refused.stdout
           and refused.returncode == 1,
           refused.stdout + refused.stderr)
     check("--remove tells a worktree whose record was refused to do what the refusal says, "
           "and gives no retry step when every unshipped record was refused",
-          "refused-wt: for each record whose line starts REFUSED:, do what that line says; the "
+          "refused-wt: for each record whose line holds REFUSED:, do what that line says; the "
           "next scripts/clean-worktrees.py --remove then ships it and removes the worktree"
           in refused.stdout
-          and "whose line does not start REFUSED:" not in refused.stdout
+          and "whose line does not hold REFUSED:" not in refused.stdout
           and "for each walk whose line starts REFUSED:" not in refused.stdout,
           refused.stdout)
     remove_worktree_for_next_case(refused_wt)
+    shipper_spec = importlib.util.spec_from_file_location(
+        "cold_read_record_ship", CLEAN_SCRIPT.parent.parent / "nn-systems" / "cold-read" / "cold-read-record-ship.py")
+    shipper_module = importlib.util.module_from_spec(shipper_spec)
+    shipper_spec.loader.exec_module(shipper_module)
+    check("the cold-read shipper's refusal opening that clean-worktrees.py matches is the one the shipper prints",
+          load_clean_worktrees_module().COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX
+          == shipper_module.COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX)
+
+    sanity_check_refused_store = scratch / "sanity-check-refused-store"
+    stored_sanity_check_record = sanity_check_refused_store / "sanity-check-records" / sanity_check_record_name
+    stored_sanity_check_record.mkdir(parents=True)
+    (stored_sanity_check_record / "cell-1.md").write_text("another run's cell\n", encoding="utf-8")
+    sanity_check_refused_wt = worktree_holding_records("sanity-check-refused-wt")
+    sanity_check_refused = run_clean_shipping_to(
+        str(sanity_check_refused_store / "cold-read-records"), None, "--remove")
+    check("--remove tells a worktree whose sanity-check record was refused to do what the refusal says, "
+          "and gives no retry step",
+          sanity_check_refused_wt.exists()
+          and "sanity-check-refused-wt: for each record whose line holds REFUSED:, do what that line says"
+          in sanity_check_refused.stdout
+          and "whose line does not hold REFUSED:" not in sanity_check_refused.stdout,
+          sanity_check_refused.stdout + sanity_check_refused.stderr)
+    remove_worktree_for_next_case(sanity_check_refused_wt)
 
     # A log-store triage newer than the worktree's is refused too, and a rename would only ship a
     # second record holding the stale triage: the cleanup's line must not say to rename.
@@ -1734,7 +1759,7 @@ with tempfile.TemporaryDirectory() as scratch:
           "line defers to the refusal's instead of saying to rename",
           newer_triage_wt.exists()
           and "REFUSED:" in newer_triage.stdout and "was modified at" in newer_triage.stdout
-          and "newer-triage-wt: for each record whose line starts REFUSED:, do what that line "
+          and "newer-triage-wt: for each record whose line holds REFUSED:, do what that line "
               "says" in newer_triage.stdout
           and "rename its directory" not in newer_triage.stdout,
           newer_triage.stdout + newer_triage.stderr)
@@ -1821,9 +1846,10 @@ with tempfile.TemporaryDirectory() as scratch:
           unreachable.stdout + unreachable.stderr)
     check("--remove tells a worktree whose walk failed to ship that the next --remove retries, "
           "on a line with no FAILED in it",
-          "unreachable-walk-wt: for each record whose line does not start REFUSED:, do nothing now: "
+          "unreachable-walk-wt: for each record whose line does not hold REFUSED:, do nothing now: "
           "the next scripts/clean-worktrees.py --remove, daily or at a handoff, ships the record again; "
           "if the record fails the same way there, fix the cause its line names" in unreachable.stdout
+          and "whose line holds REFUSED:" not in unreachable.stdout
           and "whose line starts REFUSED:" not in unreachable.stdout
           and "file(s) in docs/walk/ no walk ships" not in unreachable.stdout,
           unreachable.stdout)

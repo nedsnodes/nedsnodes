@@ -41,7 +41,8 @@ line, finishes its run and keeps its reports, and then exits 1, or the nonzero
 code its run has for another reason; the record stays on disk for a later run.
 
 OUTPUT AND EXITS are the record shipper's, unchanged: one line per record
-directory on stdout (`shipped:`, `REFUSED:`, `FAILED:`, or `skipped:` under
+directory on stdout (`shipped:`,
+`cold-read-record-ship: #cold_read_record_ship_refused# REFUSED:`, `FAILED:`, or `skipped:` under
 --all), everything else on stderr, and exit 0 when every directory shipped, 2
 when any was refused and none failed, 1 when any failed, 64 for a bad
 invocation.

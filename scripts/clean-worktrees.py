@@ -455,6 +455,13 @@ LOG_STORE_RECORD_SHIPPERS = (
     ("cold-read-records", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-record-ship.py"),
     ("sanity-check-records", REPO_ROOT / "scripts" / "sanity-check-record-ship.py"),
 )
+# The cold-read shipper's COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX, which sanity-check-record-ship.py prints too, since it runs that shipper's code.
+COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX = "cold-read-record-ship: #cold_read_record_ship_refused# REFUSED: "
+
+
+def shipper_line_is_a_refusal(shipper, line):
+    return line.startswith("REFUSED:" if shipper == WALK_FILES_SHIPPER
+                           else COLD_READ_RECORD_SHIP_REFUSED_LINE_PREFIX)
 
 # Each file git keeps in a worktree's git directory while an operation is stopped partway, with the operation.
 IN_PROGRESS_GIT_OPERATION_FILES = (
@@ -1539,20 +1546,20 @@ def remove_worktree(worktree, branch, repo, verdict, one_named=False):
         # No next-step line may contain FAILED: the handoff-supervisor counts each such line as a failure.
         # A record's refusal says what resolves it: a rename for another read's report, a merge
         # of the triage file for a newer log-store triage; restating one of them misleads on the other.
-        if any(line.startswith("REFUSED:") and shipper != WALK_FILES_SHIPPER
+        if any(shipper_line_is_a_refusal(shipper, line) and shipper != WALK_FILES_SHIPPER
                for shipper, line in unshipped):
-            print(f"{worktree.name}: for each record whose line starts REFUSED:, do what that line "
+            print(f"{worktree.name}: for each record whose line holds REFUSED:, do what that line "
                   f"says; the next scripts/clean-worktrees.py --remove then ships it and removes "
                   f"the worktree")
         # A walk's refusal names add-only files the store holds with other bytes; no rename resolves it.
-        if any(line.startswith("REFUSED:") and shipper == WALK_FILES_SHIPPER
+        if any(shipper_line_is_a_refusal(shipper, line) and shipper == WALK_FILES_SHIPPER
                for shipper, line in unshipped):
             print(f"{worktree.name}: for each walk whose line starts REFUSED:, the log-store holds "
                   f"another copy of each file that line names; the walk's owner decides which copy "
                   f"is right and makes the worktree's file match it; the next "
                   f"scripts/clean-worktrees.py --remove then ships the walk and removes the worktree")
-        if not all(line.startswith("REFUSED:") for _, line in unshipped):
-            print(f"{worktree.name}: for each record whose line does not start REFUSED:, do nothing "
+        if not all(shipper_line_is_a_refusal(shipper, line) for shipper, line in unshipped):
+            print(f"{worktree.name}: for each record whose line does not hold REFUSED:, do nothing "
                   f"now: the next scripts/clean-worktrees.py --remove, daily or at a handoff, "
                   f"ships the record again; "
                   f"if the record fails the same way there, fix the cause its line names")
