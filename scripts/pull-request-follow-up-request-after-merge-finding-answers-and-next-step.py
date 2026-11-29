@@ -504,9 +504,8 @@ def start_topic_branch(number, branch, findings):
     states = state_directory()
     request = saved_follow_up_request(states, number)
     answers_file = state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, number)
-    answers_record = read_json(answers_file, {})
     refuse_unknown_or_answered(
-        number, request, answers_record.get("answers", {}), findings, "no topic branch was made",
+        number, request, read_json(answers_file, {}).get("answers", {}), findings, "no topic branch was made",
         lambda answered: "Each finding takes one answer: run the same command again without "
                          + ("that finding." if len(answered) == 1 else "those findings."))
     worktree = git(".", ["rev-parse", "--show-toplevel"]).strip()
@@ -516,8 +515,6 @@ def start_topic_branch(number, branch, findings):
         raise Refused(f"{worktree} has uncommitted changes to tracked files, so no topic branch was made:\n"
                       f"{changed}\n"
                       "Commit or remove them, then run the same start-topic-branch command again.")
-    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
-    records = read_json(branches_file, [])
     git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
     try:
         git(".", ["switch", "--no-overwrite-ignore", "-c", branch, "origin/main"])
@@ -527,9 +524,13 @@ def start_topic_branch(number, branch, findings):
                          f"{command(number, START_ARGUMENTS.replace('<topic-branch>', '<another topic-branch>'))}\n"
                          + pass_on_to_the_user(fails_sentence("start-topic-branch", number, failure), "Otherwise pass")
                          + f"\n{SUBAGENT_LINE}") from None
+    # Read only now: another subcommand can write either file during the fetch and the switch.
+    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
+    records = read_json(branches_file, [])
     record = {"branch": branch, "worktree": worktree}
     if record not in records:
         write_json(branches_file, [*records, record])
+    answers_record = read_json(answers_file, {})
     answers_record["started"] = {**answers_record.get("started", {}),
                                  **{str(finding): branch for finding in findings}}
     write_json(answers_file, answers_record)

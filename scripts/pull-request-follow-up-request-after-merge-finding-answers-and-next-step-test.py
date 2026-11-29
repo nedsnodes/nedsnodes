@@ -1065,6 +1065,38 @@ def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_pro
         case.close()
 
 
+def test_start_keeps_what_another_subcommand_wrote_during_the_fetch():
+    case = Case()
+    try:
+        worktree = started(case)
+        other = case.subagent_worktree("other-worktree")
+        original_run_git = program.git_output.run_git
+        meanwhile = []
+
+        def other_subcommands_run_during_the_fetch(directory, arguments, **options):
+            if arguments[0] == "fetch":
+                meanwhile.append(case.run(other, "start-topic-branch", "topic-three", "--finding-numbers", "2"))
+                meanwhile.append(case.run(other, "record-finding-leave-out-reason", "1", "--reason", "no longer holds"))
+            return original_run_git(directory, arguments, **options)
+        program.git_output.run_git = other_subcommands_run_during_the_fetch
+        try:
+            with case.in_process(worktree), contextlib.redirect_stdout(io.StringIO()) as output:
+                program.start_topic_branch(NUMBER, "topic-two", [2])
+        finally:
+            program.git_output.run_git = original_run_git
+        check("the subcommands run during the fetch exit 0", [code for code, _, _ in meanwhile] == [0, 0], str(meanwhile))
+        check("start keeps the answer and the branch another subcommand recorded during its fetch, and records its own",
+              "On topic branch topic-two" in output.getvalue()
+              and case.answers() == {"started": {"1": "topic-one", "2": "topic-two"},
+                                     "answers": {"1": {"reason": "no longer holds"}}}
+              and case.topic_branches() == [{"branch": "topic-one", "worktree": str(worktree)},
+                                            {"branch": "topic-three", "worktree": str(other)},
+                                            {"branch": "topic-two", "worktree": str(worktree)}],
+              f"{output.getvalue()}{case.answers()} {case.topic_branches()}")
+    finally:
+        case.close()
+
+
 def test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds():
     file_name = "git-client-side-hooks-pre-push-conflict-check.py"
     spec = importlib.util.spec_from_file_location(
@@ -2065,6 +2097,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
              test_open_records_nothing_when_the_ready_for_review_program_refuses,
              test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
+             test_start_keeps_what_another_subcommand_wrote_during_the_fetch,
              test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds,
              test_open_title_and_description_file_removal_failure,
              test_leave_out_and_finish, test_three_findings, test_waiting_for_user_ruling,
