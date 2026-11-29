@@ -2233,8 +2233,10 @@ def failed_suites_kept_in_view_cases(scratch):
           f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly("0" * 40, newer, passed)
     check("a commit git cannot judge keeps the test and is a STOP",
-          not worked and "scripts/x-test.py" in left and "STOP: merged, but scripts/x-test.py stays"
-          in output, f"{worked} {left}\n{output}")
+          not worked and "scripts/x-test.py" in left
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether the commit it last failed at, {'0' * 40}, is an ancestor of {newer}: "
+          in output and "earliest commit" not in output, f"{worked} {left}\n{output}")
 
     still_failing = x_suite('<testcase name="scripts/x-test.py"><failure message="x"/></testcase>')
     worked, left, _ = kept_in_view_directly(older, newer, still_failing)
@@ -2262,10 +2264,20 @@ def failed_suites_kept_in_view_cases(scratch):
               "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly(newer, older, still_failing,
                                                  first_recorded=newer, earliest="0" * 40)
-    check("an earliest commit git cannot judge is left as it was and is a STOP",
+    check("an earliest commit git cannot judge is left as it was and is a STOP that names it, not "
+          "the commit the test last failed at",
           not worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
               "earliest_failed_commit"] == "0" * 40
-          and "STOP: merged, but scripts/x-test.py stays" in output, f"{worked} {left}\n{output}")
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether {older} is an ancestor of the earliest commit it is known to fail at, "
+              f"{'0' * 40}: " in output
+          and "it last failed at" not in output, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly("0" * 40, newer, still_failing,
+                                                 first_recorded="0" * 40, earliest="1" * 40)
+    check("when git can judge neither the last nor the earliest commit, one STOP names both",
+          not worked and output.count("STOP: merged, but scripts/x-test.py stays") == 1
+          and f"it last failed at, {'0' * 40}, " in output
+          and f"it is known to fail at, {'1' * 40}: " in output, f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly(older, newer, still_failing)
     check("a record written before earliest_failed_commit existed is read with it taken as the "
           "test's commit, and written back with it",
