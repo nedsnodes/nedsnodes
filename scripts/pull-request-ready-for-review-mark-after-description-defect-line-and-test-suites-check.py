@@ -27,17 +27,19 @@ foreground command at its time limit. In order, it:
    nn-head-commit holds the main commit whose after-merge test run first failed it, as the merge
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
-   each failing suite ran to the end, exited with status 1 and left no process holding its output
-   open, the last line of its log is, whole, its failed
+   each failing suite exited with status 1 and left no process holding its output
+   open, every failing test case was named by a case line, the last line of its log is, whole, its failed
    verdict line, such as `END <UTC time> passed=12 failed=1 #nc_test_suite_fail`,
    which a suite prints with
    nn-systems/general-tools/nn-test-suite-verdict-line-print-and-exit-common.py once it has run
    every case, that line's failed count is the number of its failing cases in junit.xml, and no
-   other case of the suite shares a failing case's name. The log merges the suite's standard error into its
+   other case of the suite shares a failing case's name, or has a name that a failing case's name
+   starts with, followed by ": ". The log merges the suite's standard error into its
    standard output, so a standard error line after the verdict line refuses. The run's log
    directory is the runner's own temporary one, which a later run removes two days after the run
    on Linux; this command removes it once the pull request is marked ready, and names it when it
-   refuses;
+   refuses or cannot remove it. The run's output is copied line by line as it arrives, so a run
+   stopped partway has already named its log directory;
 5. reads the pull request again, and refuses when its nn-head-commit is no longer the commit
    tested;
 6. marks the pull request ready for review with gh pr ready.
@@ -144,11 +146,26 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
-def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, runner, output, retry):
+def run_passing_on_each_output_line(command, cwd, line_received):
+    """Run command in cwd, calling line_received with each line of its standard output as it
+    arrives; return its exit status."""
+    with subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          text=True) as process:
+        try:
+            for line in process.stdout:
+                line_received(line)
+        except BaseException:
+            process.kill()
+            raise
+    return process.returncode
+
+
+def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, runner, lines_runner,
+                                                          output, retry):
     """(the test runner's exit status, and the log directory its output names, or None) on a
     detached scratch worktree of commit, so a change to this checkout while the runner waits for
-    the machine's test lock does not reach the run. The runner's output is copied to output once
-    it ends. A failure to remove the worktree is printed and does not change the status."""
+    the machine's test lock does not reach the run. Each line of the runner's output is copied to
+    output as it arrives. A failure to remove the worktree is printed and does not change the status."""
     with tempfile.TemporaryDirectory(prefix="ready-command-test-suites-") as scratch:
         checkout = str(Path(scratch) / "checkout")
         run_command(["git", "worktree", "add", "--quiet", "--detach", checkout, commit], runner,
@@ -160,19 +177,21 @@ def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, ru
             output.write(MESSAGE_PREFIX + f"running, in a scratch worktree of {commit[:12]}, "
                          + " ".join(command[1:]) + "\n")
             output.flush()
+            mark = test_suite_runner.FIRST_REPORT_LINE_LOG_DIRECTORY_MARK
+            named = []
+
+            def line_received(line):
+                output.write(line)
+                output.flush()
+                if mark in line:
+                    named.append(line.split(mark, 1)[1].strip())
+
             try:
-                completed = runner(command, cwd=checkout, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, text=True, check=False)
+                status = lines_runner(command, checkout, line_received)
             except OSError as error:
                 raise StepFailed("running the test suites failed: python3 could not be run "
                                  f"({error}). {retry}") from None
-            run_output = completed.stdout or ""
-            output.write(run_output)
-            output.flush()
-            mark = test_suite_runner.FIRST_REPORT_LINE_LOG_DIRECTORY_MARK
-            named = [line.split(mark, 1)[1].strip() for line in run_output.splitlines()
-                     if mark in line]
-            return completed.returncode, (Path(named[0]) if named else None)
+            return status, (Path(named[0]) if named else None)
         finally:
             _, cause = run_or_failure_cause(
                 ["git", "worktree", "remove", "--force", checkout], runner,
@@ -227,10 +246,12 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
                        "main commit the nn-head-commit holds: "
                        + ("; ".join(not_mains) or "junit.xml names none, though the run failed"))
     failing = {suite: verdict for suite, verdict in verdicts.items() if verdict["failed"]}
-    cut_short = sorted(suite for suite, verdict in failing.items() if not verdict["ran_to_the_end"])
-    if cut_short:
-        return [], (f"{', '.join(cut_short)} did not run to the end, so its later cases have no "
-                    "verdict")
+    # junit.xml names a failure that no case line names for its suite, or for the suite's exit.
+    unnamed = sorted(suite for suite, verdict in failing.items()
+                     if {suite, f"{suite} exit"} & set(verdict["failed"]))
+    if unnamed:
+        return [], (f"{', '.join(unnamed)} failed with no FAIL line the runner reads naming the "
+                    "failing test case, so which case failed cannot be told")
     # The runner reports only its own exit status, 1 for any failing suite.
     other_exits = sorted(f"{suite} (exit {verdict['exit']})" for suite, verdict in failing.items()
                          if verdict["exit"] != str(EXIT_STATUS_OF_SUITE_WITH_FAILED_CASES))
@@ -245,7 +266,8 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
                     "its log, as when a process the suite started still holds its output open or "
                     "the run is not on Linux, so the log may not hold its last line")
     # The record and junit.xml name a case, not where in the suite it is. A FAIL line whose case
-    # shares a passing case's name keeps its detail, as in "<name>: <detail>".
+    # shares a passing case's name keeps its detail, as in "<name>: <detail>", so beside a case
+    # "timeout", a case named "timeout: fast" cannot be told from it and is refused too.
     shared_names = sorted(f"{suite}: {test}" for suite, verdict in failing.items()
                           for test in verdict["failed"]
                           if sum(1 for name in verdict["test_names"]
@@ -253,9 +275,10 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
     if shared_names:
         return [], (f"another case of its suite shares the name of {'; '.join(shared_names)}, so "
                     "which of them main's record holds cannot be told; give each case of the suite "
-                    "a name of its own")
-    # The runner's ran_to_the_end passes a sh -e suite that stopped after a FAIL line, so a waiver
-    # needs the verdict line the suite prints only once it has run every case.
+                    "a name of its own, which no other case's name starts with, followed by \": \"")
+    # The runner's ran_to_the_end passes a sh -e suite that stopped after a FAIL line, and fails a
+    # suite that prints a traceback as a case's detail, so the waiver is judged instead by the
+    # verdict line the suite prints only once it has run every case.
     no_verdict_line = sorted(
         f"{suite} (log {log})" for suite, verdict in failing.items()
         for log in [next(iter(verdict["failed"].values()))]
@@ -347,7 +370,7 @@ def head_mismatch_next_steps(pull_request, head, runner, git_failed):
             "the agent that dispatched you, which files conflict.")
 
 
-def check_and_mark_ready(number, runner, output):
+def check_and_mark_ready(number, runner, lines_runner, output):
     pull_request = read_pull_request(number, runner)
     name = f"#{number} ({pull_request.get('url')})"
     if pull_request["state"] != "OPEN":
@@ -446,7 +469,7 @@ def check_and_mark_ready(number, runner, output):
         "If git gave any other error, or none: "
         + RETRY_THEN_USER_INSTRUCTION.format(number=number)).strip()
     status, log_dir = test_run_status_and_log_directory_in_scratch_worktree(
-        head, merge_base, runner, output,
+        head, merge_base, runner, lines_runner, output,
         NOTHING_CHANGED_LINE + "\n" + RETRY_THEN_USER_INSTRUCTION.format(number=number))
     logs_named = (f"the run's logs are in {log_dir}, which a later test run on Linux removes two "
                   "days after this one" if log_dir else "the run's output named no log directory")
@@ -507,10 +530,16 @@ def check_and_mark_ready(number, runner, output):
         + RETRY_THEN_USER_INSTRUCTION.format(number=number))
     output.write(MESSAGE_PREFIX + f"{name} is marked ready for review.\n")
     if log_dir:
-        shutil.rmtree(log_dir, ignore_errors=True)
+        try:
+            shutil.rmtree(log_dir)
+        except OSError as error:
+            output.write(MESSAGE_PREFIX + f"{name} is already marked ready for review, but the "
+                         f"test run's log directory {log_dir} was not removed: {error}. A later "
+                         "test run on Linux removes it two days after this one.\n")
 
 
-def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr):
+def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
+         lines_runner=run_passing_on_each_output_line):
     parser = argparse.ArgumentParser(
         description="Mark one draft pull request ready for review, after checking that this "
                     "checkout's HEAD is its pushed nn-head-commit, that its description has a "
@@ -518,7 +547,7 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr)
     parser.add_argument("pull_request_number", type=int)
     arguments = parser.parse_args(argv)
     try:
-        check_and_mark_ready(arguments.pull_request_number, runner, output)
+        check_and_mark_ready(arguments.pull_request_number, runner, lines_runner, output)
     except StepFailed as refusal:
         errors.write(MESSAGE_PREFIX + str(refusal) + "\n")
         return EXIT_MARK_READY_REFUSED_OR_FAILED
