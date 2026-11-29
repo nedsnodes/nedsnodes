@@ -124,6 +124,9 @@ table, NO_ANSWER_CASES, which `--help` prints whole and which holds each row's
 meaning, evidence, check and what the agent then does. It checks what code can
 from the item's evidence lines, each opening with its marker:
 `#not_asked_touches` lists the files the change edits or deletes;
+`#not_asked_branch` names the branch on origin, such as an open pull request's,
+that holds each touched file not in the checkout: CHECK fetches it and takes a
+file on it as one that exists;
 `#not_asked_test` names the test that fails before a fix and passes after it;
 `#not_asked_source` cites the ruling, merged code or command; `#not_asked_unused`
 names a thing removed; `#not_asked_rename` gives the old name, then the new one,
@@ -142,7 +145,7 @@ spelling ignores case and matches even inside a longer name, so `poem-list` is
 also found in `poem_list_path`, `POEM_LIST` and `PoemList`, `sha256_of` in
 `sha256_of_file`, and `reader` in `Reader` and `readers`. A
 failed check is refused, writing nothing, with every problem listed; a `git
-grep` that fails is a failure too. Otherwise CHECK fast-reads the `#new` texts as
+grep` or `git fetch` that fails is a failure too. Otherwise CHECK fast-reads the `#new` texts as
 for A, writes the line `<item>: settled without asking the user, not asked,
 kind KIND #case_against_<rating> (...)`, and tells the agent to ask the advisor
 and judge what code cannot before running CLOSE, which records the item as
@@ -692,11 +695,11 @@ NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or 
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
 OPTION_NUMBERS = (2, 3)
-EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|test|source|unused|rename|glossary_term|hashtag_marker|search))"
+EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search))"
                            rf"{MARKER_END}[*_`]*[:\s]*(.*)$")
-TOUCHES, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH = (
-    f"#not_asked_{name}" for name in ("touches", "test", "source", "unused", "rename", "glossary_term", "hashtag_marker",
-                                      "search"))
+TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH = (
+    f"#not_asked_{name}" for name in ("touches", "branch", "test", "source", "unused", "rename", "glossary_term",
+                                      "hashtag_marker", "search"))
 NotAskedEvidence = collections.namedtuple("NotAskedEvidence",
                                           "value rating found touched tests lines marks top item")
 # unchecked: what the agent judges after settling by the row, when it differs from NOT_ASKED_UNCHECKED.
@@ -732,9 +735,7 @@ def no_kind_problems(found):
     if TOUCHES not in found.found:
         problems.append(MissingEvidenceLine(NOT_ASKED_NO_LINE_PROBLEM.format(marker=TOUCHES,
                                                                              why=NOT_ASKED_WHY[TOUCHES])))
-    for path in found.touched:
-        if not (found.top / path).exists():
-            problems.append(NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top))
+    problems += touched_files_exist_problems(found)
     for path in guarded_paths(found.top, found.touched):
         if found.rating != NOT_ASKED_RATED_WEAK:  # pragma: no mutate, rating is a rating word and weak sorts after the others, so `<` acts as `!=`
             problems.append(NOT_ASKED_GUARDED_FILE_PROBLEM.format(marker=TOUCHES, path=path))
@@ -752,15 +753,41 @@ def adds_nothing_problems(found):
     return [NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
 
 
+@functools.cache
+def fetched(top, branch):
+    """Return the result of fetching the branch from origin; cached because every row of the table asks for it."""
+    return subprocess.run(["git", "-C", str(top), "fetch", "--quiet", "origin",
+                           f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], capture_output=True, text=True)
+
+
+def on_branch(found, path, branch):
+    fetch = fetched(found.top, branch)
+    if fetch.returncode:
+        facts = dict(code=fetch.returncode, top=found.top, item=found.item, branch=branch, marker=BRANCH,
+                     error=fetch.stderr.strip())
+        raise EvidenceCheckFailed(
+            GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
+                                                                            str(found.value))),
+            GIT_FETCH_FAILED_REASON.format(**facts))
+    return subprocess.run(["git", "-C", str(found.top), "cat-file", "-e", f"origin/{branch}:{path}"],
+                          capture_output=True).returncode == 0
+
+
+def missing_touched_paths(found):
+    """Return the touched paths neither in the checkout nor on a branch the item's branch line names."""
+    return [path for path in found.touched if not (found.top / path).exists()
+            and not any(on_branch(found, path, branch) for branch in words(found.found.get(BRANCH, [])))]
+
+
 def touched_files_exist_problems(found):
-    return [NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top)
-            for path in found.touched if not (found.top / path).exists()]
+    return [NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top, branch=BRANCH)
+            for path in missing_touched_paths(found)]
 
 
 def code_fix_files_problems(found):
     # A code fix may add the test that shows it; any other new file is an addition the user sees.
     problems = [NOT_ASKED_NEW_FILE_PROBLEM.format(marker=TOUCHES, path=path, top=found.top)
-                for path in found.touched if not (found.top / path).exists() and path not in found.tests]
+                for path in missing_touched_paths(found) if path not in found.tests]
     for path in found.tests:
         if "test" not in Path(path).name or not ((found.top / path).is_file() or path in found.touched):
             problems.append(NOT_ASKED_NOT_A_TEST_PROBLEM.format(marker=TEST, path=path, top=found.top))
@@ -1489,7 +1516,9 @@ NOT_ASKED_WEAK_GUARDED_MARKDOWN_PROBLEM = (
 NOT_ASKED_GUARDED_FILE_PROBLEM = ("- `{marker}` names {path}, which the instruction-file guard protects; an item "
                                   "that adds words the user has not approved to such a file is shown to him, and "
                                   "one whose words a ruling of his gives settles as kind 1.")
-NOT_ASKED_MISSING_PATH_PROBLEM = "- `{marker}` names {path}, which is not in the checkout {top}."
+NOT_ASKED_MISSING_PATH_PROBLEM = ("- `{marker}` names {path}, which is not in the checkout {top}, nor on a branch a "
+                                  "`{branch}` line names; when it exists only on an open pull request's branch, "
+                                  "name that branch on a `{branch}` line.")
 NOT_ASKED_NEW_FILE_PROBLEM = ("- `{marker}` names {path}, which is not in the checkout {top}; a code fix that "
                               "settles without the user adds no file but a test.")
 NOT_ASKED_NOT_A_TEST_PROBLEM = "- `{marker}` names {path}, which is not a test file in the checkout {top}."
@@ -1577,6 +1606,12 @@ GIT_GREP_FAILED_REASON = "`git grep` failed with exit {code} in {top} while chec
 GIT_GREP_FAILED = (GIT_GREP_FAILED_REASON + "\n"
                    "Run `{command}` again once; if it fails the same way, "
                    "present {item} to the user and run check with the flag for his answer, as `--help` lists it.")
+GIT_FETCH_FAILED_REASON = ("`git fetch` of {branch}, named on the `{marker}` line, failed with exit {code} in {top} while "
+                           "checking {item}'s evidence: {error}")
+GIT_FETCH_FAILED = (GIT_FETCH_FAILED_REASON + "\n"
+                    "If origin has no such branch, correct the `{marker}` line.\n"
+                    "Then run `{command}` again once; if it fails the same way, "
+                    "present {item} to the user and run check with the flag for his answer, as `--help` lists it.")
 CLOSE_NOT_SHOWN_LINES = (
     "{item} is recorded in the minutes as settled without being shown to the user.",
 )
@@ -3937,9 +3972,12 @@ def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, t
             and any(FACT_LABELS[0] in line for line in lines)):
         return None
     # A missing touches line is left for the agent to add, as RATED_NONE_NOT_SHOWN_LINES says; any other refusal
-    # of the settling command means the item is shown.
-    if TOUCHES in evidence(lines) and not_asked_problems(NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_NONE, lines, marks,
-                                                         top, named):
+    # of the settling command means the item is shown. A check that fails is reported in the table's rows.
+    try:
+        if TOUCHES in evidence(lines) and not_asked_problems(NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_NONE, lines, marks,
+                                                             top, named):
+            return None
+    except EvidenceCheckFailed:
         return None
     return None if unclosed_last_answer(walk_finder, minutes, parser) else document
 

@@ -5856,6 +5856,68 @@ def test_a_not_asked_refusal_prints_a_retry_command_that_checks_the_walks_checko
           f"printed {printed!r}; " + (described(retry) if retry else described(result)))
 
 
+BRANCH_ONLY_PATH = "docs/nodes-design.md"
+
+
+def branch_case(path=BRANCH_ONLY_PATH, branch="nodes-design", rating=WEAK_COST_ONLY):
+    """A rated_none_case whose item touches path and names branch, where origin's branch nodes-design alone holds
+    BRANCH_ONLY_PATH."""
+    case = rated_none_case(touches=f"#not_asked_touches {path}\n\n#not_asked_branch {branch}\n\n", rating=rating)
+    origin = case.root / "origin"
+    for command in (["init", "-q", "-b", "nodes-design", str(origin)],
+                    ["-C", str(case.checkout), "remote", "add", "origin", str(origin)]):
+        subprocess.run(["git", *command], check=True)
+    (origin / BRANCH_ONLY_PATH).parent.mkdir()
+    (origin / BRANCH_ONLY_PATH).write_text("The design.\n")
+    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "design"]):
+        subprocess.run(["git", "-C", str(origin), *command], check=True)
+    return case
+
+
+def test_a_touched_file_only_on_the_branch_the_item_names_settles_and_one_nowhere_is_refused():
+    read = branch_case().run(WAITING_ITEM_READ)
+    check("the read step offers the cost-only row for an item whose file is only on its named branch",
+          any(row.startswith("- case against weak, cost only:") and "Its evidence passes" in row
+              for row in no_answer_rows_printed(read)), described(read))
+    settled = branch_case().run("check", "--not-asked", "weak-cost-only")
+    check("an item whose file is only on its named branch settles",
+          settled.returncode == 0 and WEAK_COST_ONLY_SETTLED in settled.stdout, described(settled))
+    for value in ("none", "8"):
+        result = branch_case(rating="none.").run("check", "--not-asked", value)
+        check(f"an item whose file is only on its named branch settles as {value}", result.returncode == 0,
+              described(result))
+    case = branch_case(path="docs/nowhere.md", rating="none.")
+    check("a path neither in the checkout nor on the named branch is refused, writing nothing",
+          *refused_as_rated_none(case, "`#not_asked_touches` names docs/nowhere.md, which is not in the checkout "
+                                       f"{case.checkout}, nor on a branch a `#not_asked_branch` line names"))
+    case = branch_case(rating="none.")
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_text(document.read_text().replace("#not_asked_branch nodes-design\n\n", ""))
+    check("a path only on a branch no line names is refused, naming the line to add",
+          *refused_as_rated_none(case, "name that branch on a `#not_asked_branch` line"))
+
+
+def test_a_git_fetch_of_the_named_branch_that_fails_is_reported_and_writes_nothing():
+    for name, case, failing in (
+            ("fails", branch_case(rating="none."), "stub fetch failure"),
+            ("finds no such branch on origin", branch_case(branch="no-such-branch", rating="none."),
+             "couldn't find remote ref refs/heads/no-such-branch")):
+        environment = stubbed_git_failing_on(case, "fetch") if name == "fails" else None
+        before = case.minutes.read_text()
+        result, printed, retry = check_and_its_printed_retry_run_outside_the_checkout(
+            case, ["--not-asked", "none"], environment)
+        check(f"a `git fetch` that {name} fails the check and its printed retry, naming git's error, writing nothing",
+              result.returncode == 1 and failing in result.stderr and retry is not None and failing in retry.stderr
+              and "correct the `#not_asked_branch` line" in result.stderr
+              and case.minutes.read_text() == before and case.calls.read_text() == "",
+              f"printed {printed!r}; " + described(result))
+    case = branch_case(branch="no-such-branch", rating="none.")
+    read = case.run(WAITING_ITEM_READ)
+    check("the read step reads an item rated none whose branch cannot be fetched, and reports the fetch",
+          read.returncode == 0 and case.calls.read_text() != "" and "its evidence could not be checked" in read.stdout
+          and "couldn't find remote ref" in read.stdout, described(read))
+
+
 def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown():
     case = Case(next_to_present="item 3 of 9")
     checked = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})")
