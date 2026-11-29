@@ -389,6 +389,48 @@ def merging_cases(scratch):
           and case.merge_calls() == [["10", MOVED, QUEUED]] and case.notices().get("held-10.txt") is None,
           f"{case.queue_text()}\n{case.merge_calls()}\n{output}")
 
+    for name, appended_meanwhile in (
+            ("held-and-reapproved-with-equal-text-while-checked",
+             [approved(10, A, hold="HOLD-x "), approved(10, A)]),
+            ("reapproved-with-equal-text-while-checked", [approved(10, A)])):
+        case = Case(scratch, name, [approved(10, A)], {"10": pr(A)})
+        real_pull_request = program.MergeQueuePullRequestMergeBatchRunner.pull_request
+        reads = []
+
+        def stale_first_read_while_a_lane_appends(self, number):
+            reads.append(number)
+            if len(reads) > 1:
+                return real_pull_request(self, number)
+            with open(self.arguments.merge_queue_file, "a") as queue:
+                queue.writelines(line + "\n" for line in appended_meanwhile)
+            return pr(A, base="old-base")
+        program.MergeQueuePullRequestMergeBatchRunner.pull_request = stale_first_read_while_a_lane_appends
+        try:
+            exit_code, output = case.run("merge-batch-run-in-queue-order")
+        finally:
+            program.MergeQueuePullRequestMergeBatchRunner.pull_request = real_pull_request
+        check(f"{name}: no HELD line is put behind a new approval whose text equals the checked "
+              f"line's, and the new one is read again and merged",
+              exit_code == 0 and "HELD 10" not in case.queue_text()
+              and [call[0] for call in case.merge_calls()] == ["10"]
+              and case.notices().get("held-10.txt") is None,
+              f"{case.queue_text()}\n{case.merge_calls()}\n{output}")
+
+    case = Case(scratch, "checked-line-held-in-place", [approved(10, A)], {"10": pr(MOVED)})
+    real_pull_request = program.MergeQueuePullRequestMergeBatchRunner.pull_request
+
+    def read_while_a_lane_holds_the_line_in_place(self, number):
+        case.queue.write_text("HOLD-x " + approved(10, A) + "\n")
+        return real_pull_request(self, number)
+    program.MergeQueuePullRequestMergeBatchRunner.pull_request = read_while_a_lane_holds_the_line_in_place
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.MergeQueuePullRequestMergeBatchRunner.pull_request = real_pull_request
+    check("a checked line a lane holds in place gets no HELD line, though its place is the same",
+          exit_code == 0 and "HELD 10" not in case.queue_text() and case.merge_calls() == [],
+          f"{case.queue_text()}\n{output}")
+
     case = Case(scratch, "stacked-before-a-line-appended-meanwhile",
                 [approved(11, B), approved(10, A)],
                 {"10": pr(A), "11": pr(B, base="topic-10"), "12": pr(C)},
