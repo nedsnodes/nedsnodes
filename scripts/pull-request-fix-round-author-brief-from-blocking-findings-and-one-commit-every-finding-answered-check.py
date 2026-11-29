@@ -347,7 +347,7 @@ CONFLICT_CHECK_NO_ANSWER_PREFIX = "ANSWER: none"
 CONFLICT_CHECK_TIMEOUT_SECONDS = 300
 CONFLICT_CHECK_ANSWER_PREFIX = "ANSWER: "
 # In the common git directory, which outlives the worktree, and where no file can reach a commit.
-HAND_MERGE_GIVEN_UP_RECORD_FILE_NAME_FORMAT = "fix-round-hand-merge-given-up-pull-request-{number}.txt"
+HAND_MERGE_GIVEN_UP_RECORD_FILE_NAME_FORMAT = "fix-round-hand-merge-given-up-frozen-head-commit-hash-pr-{number}.txt"
 HAND_MERGE_GIVEN_UP_REPLACE_HEADING = (
     "No fix-round runs: the round's merge of origin/main was given up at this frozen-head, because both changes "
     "could not be made to work. Replace pull request {number} instead, in these steps:")
@@ -1225,7 +1225,7 @@ def print_brief(number, reviewer_login):
                 f"Pull request {url} is not given a fix-round.", f"Frozen-head: {frozen_head}",
                 f"The round's reviews: {review_link}", "", "The conflict check's report:", *before_answer, "",
                 HAND_MERGE_GIVEN_UP_REPLACE_HEADING.format(number=number),
-                *branch_conflict_check.open_pull_request_replacement_step_lines(number),
+                *branch_conflict_check.instruction_lines_for_replacing_an_open_pull_request(number),
                 HAND_MERGE_GIVEN_UP_REPLACE_LAST_STEP.format(merge_lane=merge_lane)]))
             return
         conflicted = hand_merge_of_origin_main_start(worktree, frozen_head)

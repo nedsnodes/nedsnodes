@@ -664,7 +664,7 @@ def understand_main_side_lines(base):
     ]
 
 
-def open_pull_request_replacement_step_lines(pull_request, base=DEFAULT_BASE):
+def instruction_lines_for_replacing_an_open_pull_request(pull_request, base=DEFAULT_BASE):
     return [
         "If %s already holds this branch's work, close pull request #%s with a "
         "comment naming the commit or pull request on %s that holds it, and stop."
@@ -710,7 +710,7 @@ def open_pull_request_lines(pull_request, base, remote, head_hash, understand,
     short = pull_request_head_hash[:12]
     if state == CHANGES_REQUESTED:
         return [
-            "ANSWER: merge-main-at-next-fix-round -- the latest merge-lane review of pull "
+            "ANSWER: merge-main-into-its-branch-at-next-fix-round -- the latest merge-lane review of pull "
             "request #%s's head %s requests changes, so %s is merged into it as the first "
             "commit of the fix-round that answers that review, in one push with the "
             "round's fix." % (pull_request, short, base),
@@ -721,7 +721,7 @@ def open_pull_request_lines(pull_request, base, remote, head_hash, understand,
         ] + understand
     if state == NO_REVIEW_OF_HEAD_YET:
         return [
-            "ANSWER: merge-main-after-review -- pull request #%s is marked ready and no "
+            "ANSWER: merge-main-into-its-branch-after-review -- pull request #%s is marked ready and no "
             "merge-lane review of its head %s approves it or requests changes yet, so %s "
             "is merged into it after that review, so that no push moves its frozen-head "
             "under a running review." % (pull_request, short, base),
@@ -747,7 +747,7 @@ def open_pull_request_lines(pull_request, base, remote, head_hash, understand,
         % (remote, pull_request_branch, push_end),
         "If even after asking you cannot make both changes work, replace "
         "pull request #%s instead:" % pull_request,
-    ] + open_pull_request_replacement_step_lines(pull_request, base)
+    ] + instruction_lines_for_replacing_an_open_pull_request(pull_request, base)
 
 
 def checked_commit_not_head_worktree_or_git_switch_instruction_lines(

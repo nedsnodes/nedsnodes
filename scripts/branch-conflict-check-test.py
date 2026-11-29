@@ -746,7 +746,7 @@ def replace_steps_lines(number, base="origin/main"):
 
 def fix_round_lines(number, branch="pr-branch", base="origin/main", caveat=()):
     return [
-        "ANSWER: merge-main-at-next-fix-round -- the latest merge-lane review of pull "
+        "ANSWER: merge-main-into-its-branch-at-next-fix-round -- the latest merge-lane review of pull "
         "request #%s's head %s requests changes, so %s is merged into it as the first "
         "commit of the fix-round that answers that review, in one push with the "
         "round's fix." % (number, PULL_REQUEST_HEAD[:12], base),
@@ -761,7 +761,7 @@ def fix_round_lines(number, branch="pr-branch", base="origin/main", caveat=()):
 
 def review_not_posted_lines(number, branch="pr-branch", base="origin/main", caveat=()):
     return [
-        "ANSWER: merge-main-after-review -- pull request #%s is marked ready and no "
+        "ANSWER: merge-main-into-its-branch-after-review -- pull request #%s is marked ready and no "
         "merge-lane review of its head %s approves it or requests changes yet, so %s "
         "is merged into it after that review, so that no push moves its frozen-head "
         "under a running review." % (number, PULL_REQUEST_HEAD[:12], base),
