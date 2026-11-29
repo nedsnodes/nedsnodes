@@ -112,23 +112,23 @@ NEXT_TO_THE_USER = (
     "If you are a subagent, give the points whose outcome is to-the-user to the agent that dispatched you instead of the "
     "user.")
 ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_CORRECT_WRONG_PROGRAM_CALL_AND_RUN_AGAIN = "Nothing was started or recorded. Correct what `cause` names and run the same command again."
-NEXT_FAILED_FIRST_TIME = (
+ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_RUN_AGAIN_AFTER_FIRST_AGENT_ARBITRATOR_FAILURE_IN_A_ROW = (
     "No try was spent, and the failure is recorded.\n"
     "If `cause` says that `claude` or Codex is logged out, or that a usage limit is reached: tell the user so, and run "
     "the same command again once that is fixed.\n"
     "If `cause` says anything else: run the same command again now.\n"
     "If you are a subagent, tell the agent that dispatched you instead of the user.")
-NEXT_FAILED_AGAIN = (
+ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_AFTER_AGENT_ARBITRATOR_FAILED_AGAIN_IN_A_ROW = (
     "No try was spent. The agent-arbitrator has failed {count} times in a row on this conflict, so do not run the "
     "command again yourself: tell the user which points wait and what `cause` and `earlier_causes` say, and wait for "
     "him.\n"
     "If you are a subagent, tell the agent that dispatched you instead of the user.")
-NEXT_PROGRAM_DEFECT = (
+ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_OF_UNHANDLED_PROGRAM_FAILURE = (
     "This program failed in a way it does not handle; the traceback is on its stderr. Do not run it again: tell the "
     "user what `cause` says, and wait for him.\n"
     "If you are a subagent, tell the agent that dispatched you instead of the user.")
 NEXT_RULING_RECORDED = "Act on the user's ruling."
-NEXT_RULING_FAILED = (
+ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_HIS_USER_RULING_RECORD_FAILED_TWICE = (
     "The program tried twice to record the ruling, and both failed. Do not run it again: act on the user's ruling, and "
     "tell him that it could not be recorded, so this conflict's next try may not count it, and what `cause` says.\n"
     "If you are a subagent, tell the agent that dispatched you instead of the user.")
@@ -144,7 +144,7 @@ class ArbitratorFailure(Exception):
     earlier_causes = ()
 
 
-class RulingNotRecorded(Exception):
+class ArbitrateUserRulingOnConflictPointRecordFailed(Exception):
     """Both attempts to write the user's ruling failed."""
 
 
@@ -215,7 +215,7 @@ def read_record(path):
         raise WrongCall(f"could not read the conflict's record {path}: {error}") from error
 
 
-def append_to_record(path, entries):
+def arbitrate_skill_conflict_jsonl_record_file_append_entries(path, entries):
     path.parent.mkdir(parents=True, exist_ok=True)
     time = utc_now_text()
     text = "".join(json.dumps({"time": time, **entry}) + "\n" for entry in entries)
@@ -224,7 +224,7 @@ def append_to_record(path, entries):
         record.write(text)
 
 
-def failed_attempt_causes_since_last_try(record):
+def arbitrate_agent_arbitrator_failed_attempt_causes_since_conflict_last_try_list(record):
     causes = []
     for entry in reversed(record):
         if entry["kind"] == "try":
@@ -244,7 +244,7 @@ def point_id_to_verdict_with_no_user_ruling_after_it(record):
     return verdicts
 
 
-def first_model_family_no_side_ran_on(package):
+def arbitrate_agent_arbitrator_model_family_choose_first_neither_side_ran_on(package):
     used = {*package["side_a"]["model_families"], *package["side_b"]["model_families"]}
     return next((family for family in AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER if family not in used), None)
 
@@ -367,7 +367,7 @@ def arbitrate(arguments):
     if tries >= TRIES_PER_CONFLICT:
         reason_not_tried = ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT
     elif open_points:
-        family = first_model_family_no_side_ran_on(package)
+        family = arbitrate_agent_arbitrator_model_family_choose_first_neither_side_ran_on(package)
         if family is None:
             reason_not_tried = ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_NO_MODEL_FAMILY_LEFT_FOR_AGENT_ARBITRATOR
         else:
@@ -376,12 +376,12 @@ def arbitrate(arguments):
             try:
                 verdicts = verdicts_from_one_try(package, open_points, family, model_id)
             except ArbitratorFailure as failure:
-                append_to_record(path, [{"kind": "failed-attempt", "model_family": family, "model_id": model_id,
+                arbitrate_skill_conflict_jsonl_record_file_append_entries(path, [{"kind": "failed-attempt", "model_family": family, "model_id": model_id,
                                          "points": open_point_ids, "cause": str(failure)}])
-                failure.earlier_causes = failed_attempt_causes_since_last_try(record)
+                failure.earlier_causes = arbitrate_agent_arbitrator_failed_attempt_causes_since_conflict_last_try_list(record)
                 raise
             tries += 1
-            append_to_record(path, [
+            arbitrate_skill_conflict_jsonl_record_file_append_entries(path, [
                 {"kind": "try", "try": tries, "model_family": family, "model_id": model_id,
                  "effort": MODEL_FAMILY_TO_EFFORT[family], "work": package["work"], "points": open_point_ids},
                 *({"kind": "verdict", "try": tries, "point": point["id"], "question": point["question"],
@@ -411,13 +411,13 @@ def record_user_ruling(arguments):
     had_verdict = arguments.point in point_id_to_verdict_with_no_user_ruling_after_it(read_record(path))
     entry = {"kind": "user-ruling", "point": arguments.point, "words": arguments.words}
     try:
-        append_to_record(path, [entry])
+        arbitrate_skill_conflict_jsonl_record_file_append_entries(path, [entry])
     except OSError:
         # A write that failed may have left the line, and a ruling recorded twice reads as one.
         try:
-            append_to_record(path, [entry])
+            arbitrate_skill_conflict_jsonl_record_file_append_entries(path, [entry])
         except OSError as error:
-            raise RulingNotRecorded(f"could not write the ruling to {path}: {error}") from error
+            raise ArbitrateUserRulingOnConflictPointRecordFailed(f"could not write the ruling to {path}: {error}") from error
     return {"state": STATE_RULING_RECORDED, "conflict": arguments.conflict, "point": arguments.point,
             "point_had_a_verdict": had_verdict, "record": str(path), "next": NEXT_RULING_RECORDED}
 
@@ -452,12 +452,12 @@ def main(argv=None):
     except ArbitratorFailure as failure:
         earlier = list(failure.earlier_causes)
         result = {"state": failed_state, "cause": str(failure), "earlier_causes": earlier,
-                  "next": NEXT_FAILED_AGAIN.format(count=len(earlier) + 1) if earlier else NEXT_FAILED_FIRST_TIME}
-    except RulingNotRecorded as failure:
-        result = {"state": failed_state, "cause": str(failure), "next": NEXT_RULING_FAILED}
+                  "next": ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_AFTER_AGENT_ARBITRATOR_FAILED_AGAIN_IN_A_ROW.format(count=len(earlier) + 1) if earlier else ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_RUN_AGAIN_AFTER_FIRST_AGENT_ARBITRATOR_FAILURE_IN_A_ROW}
+    except ArbitrateUserRulingOnConflictPointRecordFailed as failure:
+        result = {"state": failed_state, "cause": str(failure), "next": ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_HIS_USER_RULING_RECORD_FAILED_TWICE}
     except Exception as failure:
         traceback.print_exc()
-        result = {"state": failed_state, "cause": f"{type(failure).__name__}: {failure}", "next": NEXT_PROGRAM_DEFECT}
+        result = {"state": failed_state, "cause": f"{type(failure).__name__}: {failure}", "next": ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_OF_UNHANDLED_PROGRAM_FAILURE}
     if "cause" in result:
         print(f"{PROGRAM}: {result['cause']}", file=sys.stderr)
     print(json.dumps(result, indent=2))

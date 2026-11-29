@@ -319,24 +319,24 @@ def repeated_failure_cases(fixture):
     fixture.plan(exit_code=3, output="first failure")
     code, first = fixture.arbitrate("fails-twice", "p1")
     check("the first failure says to run the command again",
-          (code, first["next"], first["earlier_causes"]) == (2, arbitrate.NEXT_FAILED_FIRST_TIME, []), first)
+          (code, first["next"], first["earlier_causes"]) == (2, arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_RUN_AGAIN_AFTER_FIRST_AGENT_ARBITRATOR_FAILURE_IN_A_ROW, []), first)
     fixture.plan(exit_code=3, output="second failure")
     code, second = fixture.arbitrate("fails-twice", "p1")
     check("the second failure in a row says to tell the user, with both causes",
-          code == 2 and second["next"] == arbitrate.NEXT_FAILED_AGAIN.format(count=2)
+          code == 2 and second["next"] == arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_AFTER_AGENT_ARBITRATOR_FAILED_AGAIN_IN_A_ROW.format(count=2)
           and "second failure" in second["cause"] and len(second["earlier_causes"]) == 1
           and "first failure" in second["earlier_causes"][0], second)
     code, third = fixture.arbitrate("fails-twice", "p1")
     check("a third failure in a row still says to tell the user",
-          third["next"] == arbitrate.NEXT_FAILED_AGAIN.format(count=3) and len(third["earlier_causes"]) == 2, third)
+          third["next"] == arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_AFTER_AGENT_ARBITRATOR_FAILED_AGAIN_IN_A_ROW.format(count=3) and len(third["earlier_causes"]) == 2, third)
     fixture.plan(verdicts={"p1": "side-a", "p2": "side-a"})
     fixture.arbitrate("fails-twice", "p1")
     fixture.plan(exit_code=3, output="after a try")
     code, after = fixture.arbitrate("fails-twice", "p2")
     check("a try ends the run of failures, so the next failure is a first one",
-          (after["next"], after["earlier_causes"]) == (arbitrate.NEXT_FAILED_FIRST_TIME, []), after)
+          (after["next"], after["earlier_causes"]) == (arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_RUN_AGAIN_AFTER_FIRST_AGENT_ARBITRATOR_FAILURE_IN_A_ROW, []), after)
 
-    original = arbitrate.append_to_record
+    original = arbitrate.arbitrate_skill_conflict_jsonl_record_file_append_entries
     attempts = []
 
     def failing(times):
@@ -347,32 +347,32 @@ def repeated_failure_cases(fixture):
             original(path, entries)
         return append
 
-    arbitrate.append_to_record = failing(1)
+    arbitrate.arbitrate_skill_conflict_jsonl_record_file_append_entries = failing(1)
     try:
         code, result = fixture.rule("ruling-write", "p1")
     finally:
-        arbitrate.append_to_record = original
+        arbitrate.arbitrate_skill_conflict_jsonl_record_file_append_entries = original
     check("a ruling write that fails once is tried again and recorded",
           (code, len(attempts), [e["kind"] for e in fixture.record("ruling-write")]) == (0, 2, ["user-ruling"]), result)
     attempts.clear()
-    arbitrate.append_to_record = failing(2)
+    arbitrate.arbitrate_skill_conflict_jsonl_record_file_append_entries = failing(2)
     try:
         code, result = fixture.rule("ruling-write-fails", "p1")
     finally:
-        arbitrate.append_to_record = original
+        arbitrate.arbitrate_skill_conflict_jsonl_record_file_append_entries = original
     check("a ruling write that fails twice says to tell the user, and not to run it again",
           (code, result["state"], result["next"], len(attempts))
-          == (2, "user-ruling-on-conflict-point-record-failed", arbitrate.NEXT_RULING_FAILED, 2)
+          == (2, "user-ruling-on-conflict-point-record-failed", arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_HIS_USER_RULING_RECORD_FAILED_TWICE, 2)
           and "disk full" in result["cause"], result)
 
-    original_family = arbitrate.first_model_family_no_side_ran_on
-    arbitrate.first_model_family_no_side_ran_on = lambda package: 1 / 0
+    original_family = arbitrate.arbitrate_agent_arbitrator_model_family_choose_first_neither_side_ran_on
+    arbitrate.arbitrate_agent_arbitrator_model_family_choose_first_neither_side_ran_on = lambda package: 1 / 0
     try:
         code, result = fixture.arbitrate("defect", "p1")
     finally:
-        arbitrate.first_model_family_no_side_ran_on = original_family
+        arbitrate.arbitrate_agent_arbitrator_model_family_choose_first_neither_side_ran_on = original_family
     check("a failure the program does not handle says not to run it again",
-          (code, result["next"]) == (2, arbitrate.NEXT_PROGRAM_DEFECT) and "ZeroDivisionError" in result["cause"], result)
+          (code, result["next"]) == (2, arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_TELL_USER_OF_UNHANDLED_PROGRAM_FAILURE) and "ZeroDivisionError" in result["cause"], result)
 
 
 def wrong_call_cases(fixture):
