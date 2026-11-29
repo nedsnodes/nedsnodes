@@ -30,6 +30,7 @@ import tempfile
 import time
 import traceback
 import types
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -262,12 +263,15 @@ KEEP_IT = (f'The text ends with the sentence "{DO_NOT_REPLY}" That sentence is w
            "agent-seat, not to you, and is part of the message: keep it.")
 
 
+MARK_IRRELEVANT_PROGRAM = PROGRAM.resolve().with_name(
+    "agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py")
+
+
 def mark_irrelevant(message_id):
     """The sentence every rule 2 and rule 5 message and every escalation carries, with its id."""
     return ("If this reminder does not help, for example because the work is done, a task, GHI or "
             "monitor already tracks it, or you will get a message when it ends, run `python3 "
-            "scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py "
-            f"{message_id}`; the idle sweep then stops this reminder.")
+            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then stops this reminder.")
 
 
 def mark_irrelevant_call(message_id, when, tool_id="t-mark"):
@@ -282,20 +286,18 @@ def ends_with_do_not_reply_once(text):
 
 
 def load_program_with_scratch_home(path, module_name):
-    """Modules the program imports fix paths under HOME as they load: never the real one."""
-    real_home, scratch_home = os.environ.get("HOME"), SUITE_ROOT / "home-at-load"
+    """What a program or a module it imports keeps from HOME or of `claude` as it loads is never the real one."""
+    scratch_home, claude = SUITE_ROOT / "home-at-load", SUITE_ROOT / "bin-at-load" / "claude"
     scratch_home.mkdir(exist_ok=True)
-    os.environ["HOME"] = str(scratch_home)
-    try:
+    claude.parent.mkdir(exist_ok=True)
+    claude.write_text("#!/bin/sh\nexit 1\n")
+    claude.chmod(0o755)
+    path_at_load = os.pathsep.join([str(claude.parent), os.environ.get("PATH", os.defpath)])
+    with unittest.mock.patch.dict(os.environ, {"HOME": str(scratch_home), "PATH": path_at_load}):
         specification = importlib.util.spec_from_file_location(module_name, path)
         program = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(program)
         return program
-    finally:
-        if real_home is None:
-            del os.environ["HOME"]
-        else:
-            os.environ["HOME"] = real_home
 
 
 idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program")
@@ -312,7 +314,7 @@ idle_sweep_program.time = types.SimpleNamespace(**dict(vars(time), monotonic=fak
 
 def main_run_in_forked_child(main, argv, environment):
     """(exit code, output) of main() in a forked child, ended as the interpreter would end it, but for atexit
-    handlers and threads, and read to the pipe's end as subprocess.run reads: starting an interpreter and
+    handlers, threads and a KeyboardInterrupt's status (1, not SIGINT's), and read to the pipe's end as subprocess.run reads: starting an interpreter and
     running the program's imports is most of what a launch costs."""
     output_read, output_write = os.pipe()
     sys.stdout.flush()
@@ -360,8 +362,12 @@ def main_run_in_forked_child(main, argv, environment):
             output = stream.read()
         _, status = os.waitpid(child, 0)
     except BaseException:
-        os.kill(child, signal.SIGKILL)
-        os.waitpid(child, 0)
+        try:
+            if os.waitpid(child, os.WNOHANG) == (0, 0):
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+        except ChildProcessError:
+            pass  # The interrupt came as waitpid had reaped the child.
         raise
     return os.waitstatus_to_exitcode(status), output.decode("utf-8")
 
@@ -421,11 +427,11 @@ class Machine:
             for record in records:
                 stream.write(json.dumps(record) + "\n")
 
-    def task(self, seat, task_id):
+    def task(self, seat, task_id, subject=None):
         directory = self.tasks / f"nedsnodes-{seat}-tasks"
         directory.mkdir(exist_ok=True)
         (directory / f"{task_id}.json").write_text(json.dumps(
-            {"id": task_id, "subject": f"task {task_id}", "status": "pending", "blocks": [],
+            {"id": task_id, "subject": subject or f"task {task_id}", "status": "pending", "blocks": [],
              "blockedBy": []}))
 
     def handoff_put_off(self, session="s-1"):
@@ -4526,9 +4532,73 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a task one of two successful sends listed is recorded as reminded",
+check("rule 5: of two successful sends, only the tasks the last text lists, the one the delivery "
+      "check looks for, are recorded as reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
+      machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2", subject='Ship it; #1 "old output"')
+machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
+                                  f'"Ship it; #1 \'old output\'".\n\n{DO_NOT_REPLY}')],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+check("rule 5: a dropped task is not credited from an id inside a listed task's subject, whose "
+      "double quotes the listing makes single",
+      """#2 "Ship it; #1 'old output'".""" in machine.events("wait_step")[0]["text"]
+      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
+      (machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2")
+machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks\nnothing holds: #1 '
+                                  f'"task 1";\n#2 "task 2".\n\n{DO_NOT_REPLY}')],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+check("rule 5: a listing whose lines the sender wrapped still credits every task it lists",
       [event["subjects"] for event in machine.events("reminder_sent")]
       == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.script(judged(True, 'Your task "task 1" is open.', raised=["1"]),
+               {"sends": [send_to("alpha", is_error=True)], "answer": {"sent": False, "reason": "r"}})
+machine.run(0)
+machine.script(sent_ok())
+machine.run(16)
+escalation = machine.events("message_sent")[-1]
+answered_with_a_tool_call_and_idle_again(machine, 17)
+calls, _ = judge_asked_at(machine, 30)
+check("rule 5: after the nudge's only send fails, a delivered escalation reminds of the tasks it "
+      "lists, and the next idle stretch does not offer them again without the user typing",
+      [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+      and escalation["step"] == "escalate"
+      and [event["subjects"] for event in machine.events("reminder_sent")
+           if event["message_id"] == escalation["message_id"]] == [["open task: 1"]]
+      and not calls, (machine.events("wait_step"), machine.events("reminder_sent"), calls))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+machine.script(sent_ok())
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Waiting.", when=at(0.6)), turn_end(at(0.7)))
+the_user_typed_and_it_answered_in_text(machine, 1)
+machine.script(sent_ok())
+machine.run(16)
+check("rule 3: an escalation that lists no open task logs no reminder",
+      [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+      and len(machine.events("reminder_sent")) == 1
+      and all(event["subjects"] for event in machine.events("reminder_sent")),
+      (machine.events("wait_step"), machine.events("reminder_sent")))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -4882,7 +4952,7 @@ machine.run(16)
 check("an events task's wake sent twice, the first text naming the task and the last, which alone "
       "reached the agent-seat, leaving it out: the escalation goes out, and the task is not "
       "recorded as reminded",
-      machine.events("message_sent")[0].get("earlier_texts_sent")
+      machine.events("message_sent")[0]["text"].startswith("New pull-request events wait for you.")
       and [event["step"] for event in machine.events("wait_step")] == ["nudge", "escalate"]
       and not machine.events("wait_ended")
       and all("open task: 1" not in event["subjects"] for event in machine.events("reminder_sent")),
@@ -5332,19 +5402,43 @@ except ChildProcessError:
 check("an interrupt while the child still runs: it reaches the suite at once, and the child is stopped",
       raised and took < 15 and child_left is None, (raised, took, child_left))
 
+real_waitpid, raised = os.waitpid, None
+
+
+def interrupted_after_reaping(*arguments):
+    os.waitpid = real_waitpid
+    real_waitpid(*arguments)
+    raise Interrupted
+
+
+os.waitpid = interrupted_after_reaping
+try:
+    forked(lambda: 0)
+except BaseException as error:
+    raised = error
+finally:
+    os.waitpid = real_waitpid
+check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite",
+      type(raised) is Interrupted, repr(raised))
+
 broken_program = SUITE_ROOT / "broken-program.py"
 broken_program.write_text("raise ImportError('missing module')\n")
-home_before, raised = os.environ.get("HOME"), None
+environment_before, raised = dict(os.environ), None
 try:
     load_program_with_scratch_home(broken_program, "broken_program")
 except ImportError as error:
     raised = str(error)
-check("a program that cannot be imported: the error reaches the suite, with HOME put back",
-      raised == "missing module" and os.environ.get("HOME") == home_before, (raised, os.environ.get("HOME")))
+check("a program that cannot be imported: the error reaches the suite, with the environment put back",
+      raised == "missing module" and dict(os.environ) == environment_before, (raised, dict(os.environ)))
 seen_home = SUITE_ROOT / "seen-home.py"
 seen_home.write_text("import os\nSEEN = os.environ['HOME']\n")
 check("a program is loaded with a HOME of the suite's",
       load_program_with_scratch_home(seen_home, "seen_home").SEEN == str(SUITE_ROOT / "home-at-load"))
+seen_claude = SUITE_ROOT / "seen-claude.py"
+seen_claude.write_text("import shutil\nSEEN = shutil.which('claude')\n")
+claude_seen = load_program_with_scratch_home(seen_claude, "seen_claude").SEEN
+check("a program that looks claude up as it loads finds the suite's, never the real one",
+      claude_seen == str(SUITE_ROOT / "bin-at-load" / "claude"), claude_seen)
 
 if failures:
     print(f"{len(failures)} case(s) failed")

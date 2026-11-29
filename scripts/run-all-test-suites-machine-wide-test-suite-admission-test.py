@@ -1912,6 +1912,31 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
               not in printed, (code, printed[-800:]))
 
+        run_stops_seen = []
+
+        def suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run(
+                *arguments, **options):
+            result = suite_passes(*arguments, **options)
+            given_up_at = time.monotonic() + 30
+            while not options["run_stops"] and time.monotonic() < given_up_at:
+                time.sleep(0.05)
+            run_stops_seen.extend(options["run_stops"])
+            return result
+
+        code, printed, _ = main_given(
+            "run-time-limit-while-last-suite-is-recorded", run_repository,
+            "--run-time-limit-seconds-not-counting-admission-waits", "0.01",
+            run_one_suite=suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run,
+            **as_if_bwrap)
+        check("a run that passes its run time limit after its last suite ended, while that "
+              "suite's thread still works, is not reported as stopped by anything: every suite "
+              "passed, so it exits 0",
+              run_stops_seen == ["the run time limit of 0.01 s"]
+              and code == runner.EXIT_ALL_PASSED
+              and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
+              not in printed and "stopped at" not in printed and " stopped," not in printed,
+              (code, run_stops_seen, printed[-800:]))
+
         two_suites_repository = scratch / "two-suites-wait-ceiling-repository"
         two_suites_repository.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=two_suites_repository, check=True)

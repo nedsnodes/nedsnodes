@@ -25,9 +25,10 @@ either form, links to an issue the pull request closes, as GitHub lists them,
 or to the pull request itself: the reviewer judges whether this pull request
 makes useless a point fix or workaround they kept. gh reads them from the
 cross-references on the timeline of each of those issues and of the pull
-request, which GitHub records whenever a description links to one, not from a
-list of every merged pull request. A gh read that fails with HTTP 502 or 504 is
-run once more. For each pull request a
+request, which GitHub records whenever a description or comment links to one,
+not from a list of every merged pull request. GitHub makes no link of a URL
+inside a code span or fence, so a pull request that writes the URL only there is
+not found. A gh read that fails with HTTP 502 or 504 is run once more. For each pull request a
 "#follow_up_request pull request <number>" in the description names, anywhere
 in it, the facts give merge-lane-2's follow-up request block for that pull
 request as --review-tools-worktree-at-main's FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME
@@ -207,8 +208,8 @@ class MergedPullRequests:
         self.read = {}
 
     def linking_to(self, item):
-        """The repository's merged pull requests whose description links to `item`, an (owner/repository, number),
-        as the cross-references on its timeline show them, each as {number, title, url, body}."""
+        """The repository's merged pull requests whose description or comments link to `item`, an
+        (owner/repository, number), as the cross-references on its timeline show them, each as {number, title, url, body}."""
         if item not in self.read:
             repository, number = item
             pages = json.loads(run(

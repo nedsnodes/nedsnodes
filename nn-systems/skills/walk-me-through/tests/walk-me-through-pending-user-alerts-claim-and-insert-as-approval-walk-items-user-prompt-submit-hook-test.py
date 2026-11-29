@@ -37,7 +37,7 @@ SESSION_ID_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_SESSION_ID"
 # The Claude Code session id of the agent-session each case runs the hook in.
 SESSION_ID = "session-under-test"
 # The agent-seat whose agent-session claims an alert naming none.
-DEFAULT_SEAT = "merge-lane-1"
+DEFAULT_SEAT = "reboot-test"
 failures = []
 
 
@@ -195,7 +195,8 @@ def run_typed_prompt_cases(root):
         check(f"when the insert program {name}, the agent is told it failed, with the command to run again, "
               "python3 then the program",
               result.returncode == 0 and f"failed, so no item was added. The program {code}" in context
-              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context,
+              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context
+              and f"or of {DEFAULT_SEAT} when it names none." in context,
               context + result.stderr)
 
     case = Case(root, "recorded-typed")
@@ -228,6 +229,8 @@ def run_agent_seat_cases(root):
     check(f"a typed prompt in {DEFAULT_SEAT}'s agent-session claims the alert naming none",
           case.names("claimed") == ["alert-none", "alert-x"] and "alert alert-none" in context,
           context + result.stderr)
+    check(f"with no approval-walk open, the agent is told an alert naming none is offered again in {DEFAULT_SEAT}'s "
+          "agent-session", f"or of {DEFAULT_SEAT} when it names none:" in context, context)
 
     case = Case(root, "child-agent-session")
     case.alert("alert-none")

@@ -131,7 +131,9 @@ Usage:
                 suites running, as a stop signal does, start no other, and
                 print a line opening with RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX;
                 the run exits 1 when a suite had failed, otherwise 2. Each
-                suite killed is reported as stopped, not as failed
+                suite killed is reported as stopped, not as failed. When
+                every suite had already ended, the run is reported as if it
+                had no limit
   --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight
                 passed only by the merge-lane's merge program, for the test
                 run of a merge commit that holds up the next merge: where
@@ -5702,10 +5704,14 @@ def main(argv=None, platform=None):
                             "running finished first.")
             report.close()
             return EXIT_SOME_FAILED if any(map(suite_failed, results)) else EXIT_COULD_NOT_RUN
-        # A stop that came after the last suite ended cut nothing short, so the run is
+        # A stop that came after the last suite ended, such as the run time limit passing
+        # while that suite's thread saves its recording, cut nothing short, so the run is
         # reported and recorded as usual.
-        if run_stop_signals and (len(results) < len(chosen)
-                                 or any(result.get("stopped by") for result in results)):
+        if len(results) == len(chosen) and not any(result.get("stopped by") for result in results):
+            run_stops.clear()
+            run_stop_signals.clear()
+            run_time_limit_passed = False
+        if run_stop_signals:
             report.line(f"{PROGRAM}: not run to the end — stopped by {run_stop_signals[0]}. "
                         f"The process group of every suite still running was killed, and "
                         f"every process below the suite, which in an nn-test-sandbox ends "
