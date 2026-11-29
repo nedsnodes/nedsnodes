@@ -510,7 +510,7 @@ daily-overview-refresh-reminder-mark: no mark was written, because {date} is aft
 Run this again without --shown-on-pacific-date, or with the date the user was shown the refresh.
 ```
 
-`nn-systems/handoff/tests/daily-overview-refresh-reminder-mark-test.py` needs a test case for each date case.
+`nn-systems/handoff/tests/daily-overview-refresh-reminder-mark-test.py` needed a test case for each date case, before the program was removed.
 
 **Read by whoever watches the handoff-supervisor's console**, not by the agent-seat's agent (`nn-systems/handoff/handoff-supervisor.py`). They are here as the background to settled question 5:
 
