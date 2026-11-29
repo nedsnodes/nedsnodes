@@ -197,8 +197,10 @@ refuses, writing nothing, for every answer but --deferred,
 --moved-on-no-decision and --moved-on, which add no text, when the item has a
 start mark with no end mark of its number after it, an end mark with no start
 mark before it, a pair inside another pair, a pair whose number another
-pair of the walk-document uses, as a whole number, or a pair mark outside every
-pair that is inside fenced code or not alone on its line, or when any `#new` or
+pair of the walk-document uses, as a whole number, a pair with no text between
+its marks, or, outside every pair, a line that opens with a pair mark inside
+fenced code or any other line outside code that holds a pair mark, with its
+number or without, and is not one numbered mark alone, or when any `#new` or
 `#new_if_d` line of the item has no text after its mark, is inside fenced or indented code, has text cut from its own line as
 an HTML comment, even one inside a code span, or opens a paragraph that runs onto the
 lines right below it, since those texts would miss their fast read; the
@@ -211,7 +213,7 @@ is not shown it. For each text it looks for a cold-read-record of this walk, one
 whose name starts with the walk's name and a hyphen as every fast read this
 program runs is named, holding a fast read's report and a file under target/
 that contains the text, whitespace aside, or, for a text of several lines,
-its lines as written, in the checkout's cold-read-records/
+that is exactly what its own fast read was given, in the checkout's cold-read-records/
 and in the log-store's. Other records are not opened: the log-store holds
 thousands, and a text fast-read outside this program is read again. The log-store's
 cold-read-records directory is the path in cold-read-record-ship.py's
@@ -1262,11 +1264,12 @@ WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_T
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
-# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document. The
-# pattern also matches a mark after what a `#new` may stand after, or with words after it, which is refused.
-NEW_TEXT_PAIR_MARK_LINE = re.compile(
-    rf"^\s*((?:{load_walk_finder().MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*)"
-    r"(#new(?:_if_d)?)_(start|end)_(\d+)\b#?\s*(.*)$")
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
+NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+# A line outside code that holds one of these and is not a whole mark line is refused, whatever its form.
+NEW_TEXT_PAIR_MARK_WORD = re.compile(r"#new(?:_if_d)?_(?:start|end)(?![A-Za-z])\w*")
+# Fenced code may show the words in an example, so there only a line that opens with one is refused.
+NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(rf"^(?:Part\b|[\W\d])*?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
 # A marked text ends above the first of these lines, because this program reads each on its own; a line opening
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
 MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
@@ -1414,9 +1417,11 @@ UNREADABLE_NEW_MARKS = (
     "the walk-document uses.\n"
     "For a pair inside another pair: end the outer pair before the inner one starts, or remove the inner pair's "
     "marks.\n"
-    "For a pair mark not alone on its line: put the mark alone on its line, with no list, quotation or part mark "
-    "before it and nothing after it, the text of its pair on the lines between the two marks; if it marks no text, "
-    "reword the line so that it does not open with the mark.\n"
+    "For a pair mark with no number or not alone on its line: put the mark, with its number, alone on its line, and "
+    "the text of its pair on the lines between the two marks; if it marks no text, put the mark in backticks, or take "
+    "it out of the line.\n"
+    "For a pair with only blank lines, or none, between its marks: move its text between the marks, or delete both "
+    "marks.\n"
     "For a pair mark inside fenced code that marks a text an answer adds: move both of its marks out of the fenced "
     "code, one above its opening fence and one below its closing fence; if the mark is only an example, rewrite "
     "that line of the code so that it does not open with the mark, as in `Example: #new_start_N`.\n"
@@ -1434,7 +1439,10 @@ UNREADABLE_PAIR_END_UNSTARTED = "- line {line}: `{mark}` has no `{start}` before
 UNREADABLE_PAIR_NUMBER_REUSED = ("- line {line}: `{mark}` uses number {number}, which another pair in the "
                                  "walk-document also uses, on line {other}.")
 UNREADABLE_PAIR_NESTED = "- line {line}: `{mark}` starts inside the pair that `{outer}` on line {outer_line} starts."
-UNREADABLE_PAIR_NOT_ALONE = "- line {line}: `{mark}` is not alone on its line, so it is not read as a pair mark."
+UNREADABLE_PAIR_NOT_ALONE = ("- line {line}: `{mark}` has no number or is not alone on its line, so it is not read as a "
+                             "pair mark.")
+UNREADABLE_PAIR_BLANK = ("- line {line}: the pair that `{mark}` starts has only blank lines, or none, between its "
+                         "marks.")
 UNREADABLE_PAIR_FENCED = "- line {line}: `{mark}` is inside fenced code, where no pair mark is read."
 NOT_ASKED_REFUSED = (
     "nothing written: {item} cannot be settled without asking the user as {label}, because:\n{problems}\n"
@@ -2268,19 +2276,26 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
     of the lines inside the ranges' pairs, which hold text and no marks). A number used by two start marks
     anywhere in the walk-document is refused at each one in the ranges. code and fenced hold the 0-based numbers of
     the lines of all code and of fenced code; indented code is an example, neither read nor refused."""
-    def pair_mark(number):
-        if number in code and number not in fenced:
-            return None
-        return NEW_TEXT_PAIR_MARK_LINE.match(lines[number] if number in fenced else shown[number])
+    code_span = load_walk_finder().CODE_SPAN
 
-    def alone(match):
-        return not match[1] and not match[5]
+    def pair_mark(number):
+        return None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(shown[number])
+
+    def refused_mark_word(number):
+        """The pair mark word on the line that makes check refuse it, or None."""
+        if number in fenced:
+            opening = NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE.match(lines[number])
+            return opening and opening[1]
+        if number in code or pair_mark(number):
+            return None
+        word = NEW_TEXT_PAIR_MARK_WORD.search(code_span.sub("", shown[number]))
+        return word and word[0]
 
     starts_by_number = collections.defaultdict(list)
     for number in range(len(lines)):
         match = pair_mark(number)
-        if match and number not in fenced and alone(match) and match[3] == "start":
-            starts_by_number[int(match[4])].append(number)
+        if match and match[2] == "start":
+            starts_by_number[int(match[3])].append(number)
     found, inside = [], set()
 
     def refuse(mark, number, problem, /, **values):
@@ -2291,15 +2306,14 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
         for number in range(first, end):
             match = pair_mark(number)
             if not match:
+                word = None if open_pair else refused_mark_word(number)
+                if word:
+                    refuse(word, number, UNREADABLE_PAIR_FENCED if number in fenced else UNREADABLE_PAIR_NOT_ALONE,
+                           mark=word)
                 continue
-            mark, kind, written_number = match[2], match[3], match[4]
+            mark, kind, written_number = match.groups()
             pair = int(written_number)
             written = f"{mark}_{kind}_{written_number}"
-            if number in fenced or not alone(match):
-                if open_pair is None:
-                    refuse(mark, number, UNREADABLE_PAIR_FENCED if number in fenced else UNREADABLE_PAIR_NOT_ALONE,
-                           mark=written)
-                continue
             if kind == "start":
                 others = [other for other in starts_by_number[pair] if other != number]
                 if open_pair is not None:
@@ -2320,10 +2334,14 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
                 refuse(mark, number, UNREADABLE_PAIR_END_UNSTARTED, mark=written,
                        start=f"{mark}_start_{written_number}")
                 continue
-            _, start, _ = open_pair
+            start_written, start, _ = open_pair
             open_pair = None
             inside.update(range(start + 1, number))
-            if not any(problem.number == start for problem in found):
+            if any(problem.number == start for problem in found):
+                continue
+            if not any(line.strip() for line in lines[start + 1:number]):
+                refuse(mark, start, UNREADABLE_PAIR_BLANK, mark=start_written)
+            else:
                 found.append(NewMark(mark, start, False, False, lines[start + 1:number], [], True))
         if open_pair is not None:
             written, start, (mark, _) = open_pair
@@ -2387,7 +2405,7 @@ def new_marks(text, tokens, ranges, shown):
 
 def unreadable_new_marks(marks):
     """Return one problem line for each of new_marks' marks whose text check would not read whole: a numbered
-    pair mark that does not pair, is in fenced code or is not alone on its line, one with no text on its line, one inside fenced or indented code, one with text cut from its line as an HTML comment, and
+    pair mark that does not pair, has no text, is in fenced code or is not a whole mark alone on its line, one with no text on its line, one inside fenced or indented code, one with text cut from its line as an HTML comment, and
     one whose text runs onto the lines right below it."""
     problems = []
     for found in marks:
@@ -2432,12 +2450,11 @@ def walk_fast_read_name(walk_name, *parts):
 
 def fast_read_record_holding(text, paired, record_directories, walk_name):
     """Return the walk's cold-read-record directory whose fast read read the text, or None. A paired text counts as
-    read only with its lines as written, since its line breaks and indents can be its meaning; another text counts
-    whitespace aside."""
-    def form_compared(content):
-        return f"\n{content}\n" if paired else squeezed(content)
+    read only by a target that is exactly what run_fast_read writes for it, since its line breaks and indents can be
+    its meaning; another text counts by any target that contains it, whitespace aside."""
+    def holds(content):
+        return content == fast_read_target_content(text) if paired else squeezed(text) in squeezed(content)
 
-    wanted = form_compared(text)
     record_names = load_module("cold_read_record_names", RECORD_NAMES_FILE)
     prefix = walk_fast_read_name(walk_name) + "-"
     for directory in record_directories:
@@ -2451,8 +2468,7 @@ def fast_read_record_holding(text, paired, record_directories, walk_name):
             if not report.is_file() or not (record / "target").is_dir():
                 continue
             for target in (record / "target").rglob("*"):
-                if target.is_file() and wanted in form_compared(
-                        target.read_text(encoding="utf-8", errors="replace")):
+                if target.is_file() and holds(target.read_text(encoding="utf-8", errors="replace")):
                     return record
     return None
 
@@ -2504,6 +2520,10 @@ def scratch_directory_removed_on_every_exit(after_removal):
             signal.signal(number, handler)
 
 
+def fast_read_target_content(text):
+    return text + "\n"
+
+
 def run_fast_read(text, name, fast_read_program, after_removal):
     """Fast-read the text from a scratch file; return (the report's directory, the lines the fast read printed
     on stderr about an unshipped record or a changed target), or raise FastReadFailed. after_removal is as
@@ -2513,7 +2533,7 @@ def run_fast_read(text, name, fast_read_program, after_removal):
     of the text in its record's target/, which is where a later check looks for it."""
     with scratch_directory_removed_on_every_exit(after_removal) as scratch:
         target = Path(scratch) / f"{name}.md"
-        target.write_text(text + "\n", encoding="utf-8")
+        target.write_text(fast_read_target_content(text), encoding="utf-8")
         result = subprocess.run([sys.executable, str(fast_read_program), "--target", str(target),
                                  FAST_READ_WITHOUT_QUESTION_4_OPTION], capture_output=True, text=True)
     lines = result.stdout.strip().split("\n")
