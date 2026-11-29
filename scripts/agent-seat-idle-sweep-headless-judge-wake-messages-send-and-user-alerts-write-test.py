@@ -5513,13 +5513,14 @@ def interrupted_after_reaping(*arguments):
 
 os.waitpid = interrupted_after_reaping
 try:
-    forked(lambda: 0)
+    with unittest.mock.patch.object(os, "kill") as kill:
+        forked(lambda: 0)
 except BaseException as error:
     raised = error
 finally:
     os.waitpid = real_waitpid
-check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite",
-      type(raised) is Interrupted, repr(raised))
+check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite, and nothing is signalled",
+      type(raised) is Interrupted and not kill.called, (raised, kill.mock_calls))
 
 broken_program = SUITE_ROOT / "broken-program.py"
 broken_program.write_text("raise ImportError('missing module')\n")
@@ -5528,8 +5529,10 @@ try:
     load_program_with_scratch_home(broken_program, "broken_program")
 except ImportError as error:
     raised = str(error)
+# Names alone are printed: a value can be a token.
+variables_changed = {name for name, _ in environment_before.items() ^ os.environ.items()}
 check("a program that cannot be imported: the error reaches the suite, with the environment put back",
-      raised == "missing module" and dict(os.environ) == environment_before, (raised, dict(os.environ)))
+      raised == "missing module" and not variables_changed, (raised, variables_changed))
 seen_home = SUITE_ROOT / "seen-home.py"
 seen_home.write_text("import os\nSEEN = os.environ['HOME']\n")
 check("a program is loaded with a HOME of the suite's",
