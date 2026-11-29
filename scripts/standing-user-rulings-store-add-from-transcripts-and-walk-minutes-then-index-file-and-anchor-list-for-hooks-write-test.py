@@ -666,51 +666,26 @@ with tempfile.TemporaryDirectory() as directory:
           f"written {written}, error {error}")
 
 
-class ConnectionWithRunHistoryInsertFailing:
-    """A store connection whose run-history insert fails, as on a full disk; everything else is the real one."""
-
-    def __init__(self, connection):
-        self.connection = connection
-
-    def __getattr__(self, name):
-        return getattr(self.connection, name)
-
-    def __enter__(self):
-        self.connection.__enter__()
-        return self
-
-    def __exit__(self, *exc):
-        return self.connection.__exit__(*exc)
-
-    def execute(self, sql, *args):
-        if sql.startswith("INSERT INTO index_program_runs"):
-            raise sqlite3.OperationalError("database or disk is full")
-        return self.connection.execute(sql, *args)
-
-
 # The index file and then the run-history line both fail, as on a full disk.
 with tempfile.TemporaryDirectory() as directory:
     case = Case(directory)
+    case.transcript("ned-box", [human("earlier", "2026-10-21T00:00:00Z")])
+    earlier_run = case.run()
+    connection = sqlite3.connect(str(case.store_directory / program.STORE_FILE_NAME))
+    connection.execute("CREATE TRIGGER run_history_insert_failing BEFORE INSERT ON index_program_runs "
+                       "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+    connection.commit()
+    connection.close()
     case.transcript("ned-box", [human("kept", "2026-10-22T00:00:00Z")])
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
-    real_open_store = program.open_store
-    program.open_store = lambda path: ConnectionWithRunHistoryInsertFailing(real_open_store(path))
-    stdout, stderr = io.StringIO(), io.StringIO()
-    try:
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            exit_code = program.run(case.log_store, case.agents, case.checkout)
-        raised = None
-    except Exception as error:
-        exit_code, raised = None, error
-    finally:
-        program.open_store = real_open_store
-    printed = stderr.getvalue()
+    result = case.run()
+    failed_line = f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:"
     check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
-          "text are printed before the run-history error is raised",
-          isinstance(raised, sqlite3.OperationalError) and str(raised) == "database or disk is full"
-          and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in printed
-          and f"`python3 {PROGRAM.resolve()}` once more" in printed,
-          f"exit {exit_code}, raised {raised!r}: {printed}")
+          "text are printed before the run-history error, and the run exits 1",
+          earlier_run.returncode == 0 and result.returncode == 1 and failed_line in result.stderr
+          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
+          and "database or disk is full" in result.stderr and "Traceback" in result.stderr
+          and result.stderr.index(failed_line) < result.stderr.index("Traceback"), described(result))
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.
 with tempfile.TemporaryDirectory() as directory:
