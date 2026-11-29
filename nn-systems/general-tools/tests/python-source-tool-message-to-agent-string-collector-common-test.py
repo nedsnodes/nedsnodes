@@ -230,6 +230,9 @@ KINDS = (
     ("a local returned in a + chain without a literal from a function whose name holds prompt",
      'END = " Then stop."\ndef build_prompt():\n    instruction = "Read the old file."\n    return instruction + END\n',
      ["prompt"]),
+    ("a list made into a string of the same name, in a + chain without a literal",
+     'END = " Then stop."\ndef build_prompt():\n    note = ["a.md"]\n    note = f"Read {note[0]}."\n'
+     '    return note + END\n', ["prompt"]),
     ("a local named prompt in a + chain without a literal as a hook output value",
      'import json\nEND = " Then stop."\ndef main():\n    prompt = "Read the old file."\n'
      '    print(json.dumps({"additionalContext": prompt + END}))\n', ["message", "prompt"]),
@@ -345,6 +348,19 @@ LOCAL_NAME_FORMS_NOT_RECOGNIZED = (
     ("a local string in a + chain with a list operand, which builds a list, as a command's arguments",
      'FLAG = "--check"\ndef command(args, short):\n    cmd = "git status"\n    if short:\n        cmd = ["git"]\n'
      '    return cmd + [FLAG] + args\n'),
+    ("a local string also assigned a list, in a + chain whose other operand is a parameter",
+     'def command(args, short):\n    cmd = "git status"\n    if short:\n        cmd = ["git"]\n'
+     '    return cmd + args\n'),
+    ("a local string also assigned a list, in a + chain in a lambda",
+     'def command(args, short):\n    cmd = "git status"\n    if short:\n        cmd = ["git"]\n'
+     '    return (lambda: {"reason": cmd + args})\n'),
+    ("a local string also assigned a list through a conditional expression and a + chain",
+     'def command(args, base, short):\n    cmd = "git status"\n    if short:\n        cmd = base + (["git"] if base else [])\n'
+     '    return cmd + args\n'),
+    ("a local string in a + chain with a list comprehension operand",
+     'def command(args):\n    cmd = "git status"\n    return cmd + [a for a in args]\n'),
+    ("a local string in a + chain with a call of list as an operand",
+     'def command(args):\n    cmd = "git status"\n    return cmd + list(args)\n'),
     ("a local string returned only when a condition holds, as a name",
      'def main(flag):\n    text = "chosen text"\n    return text if flag else None\n'),
     ("a local built with a string method other than join, such as format",

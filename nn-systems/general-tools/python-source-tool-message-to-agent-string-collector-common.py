@@ -78,7 +78,11 @@ and keywords, unless the definition has type parameters, as in class Holder[T]: 
 each type parameter's bound and default, are read with the type parameters' names hiding the
 function's locals of the same names.
 
-A message built any other way is not found.
+A message built any other way is not found. Nor is a local in a + chain without a literal, as in
+cmd + END, when one of the chain's operands is a list or tuple, or every local string in the chain is
+also assigned one: a chain that collections.UserString turns from a list into text is among these.
+A list that the chain reaches only through a parameter, or through a call other than list, sorted or
+tuple, is not told from a string.
 
 An entry's kind is "prompt", text a program hands an agent as its instructions, when it was
 found by following local names and reached the form through a local name containing
@@ -396,6 +400,8 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
         self.helper_printers = helper_printers or {}
         # For each enclosing function, its local name -> the string expressions bound to it.
         self.enclosing_local_string_bindings = []
+        # For each enclosing function, its local names that may hold a list or tuple.
+        self.enclosing_local_names_that_may_hold_a_list = []
         # The names a comprehension's target or a type parameter hides where the visit stands. Only a
         # name read there is hidden: a local's binding made outside still carries the function's local.
         self.hidden_names_stack = [frozenset()]
@@ -452,6 +458,8 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
             self.visit(expression)
         self.visit_with_names_hidden(type_parameter_scope_expressions(node), type_parameter_names(node))
         outer = self.enclosing_local_string_bindings[-1] if self.enclosing_local_string_bindings else {}
+        names_that_may_hold_a_list = (self.enclosing_local_names_that_may_hold_a_list[-1]
+                                      if self.enclosing_local_names_that_may_hold_a_list else set())
         if isinstance(node, ast.Lambda):
             parameters = function_parameter_names(node)
             hidden = parameters | scope_assigned_names(node)
@@ -463,8 +471,10 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
         else:
             parameters = function_parameter_names(node)
             bindings = local_string_bindings(node)
+            names_that_may_hold_a_list = local_names_that_may_hold_a_list(node, bindings)
         self.enclosing_parameter_names.append(parameters)
         self.enclosing_local_string_bindings.append(bindings)
+        self.enclosing_local_names_that_may_hold_a_list.append(names_that_may_hold_a_list)
         # A function's body has names of its own; a lambda or class body still sees the names hidden around it.
         self.hidden_names_stack.append(self.hidden_names_stack[-1] if isinstance(node, (ast.Lambda, ast.ClassDef))
                                        else frozenset())
@@ -476,6 +486,7 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
                 self.visit(statement)
             self.enclosing_names.pop()
         self.hidden_names_stack.pop()
+        self.enclosing_local_names_that_may_hold_a_list.pop()
         self.enclosing_local_string_bindings.pop()
         self.enclosing_parameter_names.pop()
 
@@ -601,18 +612,34 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
 
     def is_addition_chain_holding_a_local_string(self, expression):
         """True for a + chain one of whose operands is a local name of the innermost function that
-        local_string_bindings binds to a string built from a literal, as in instruction + END. A chain
-        with a list or tuple operand builds a list, as in cmd + [FLAG] + args, so it is not one."""
+        local_string_bindings binds to a string built from a literal, as in instruction + END, and that
+        local_names_that_may_hold_a_list leaves out. A chain with a list or tuple operand builds a list,
+        as in cmd + [FLAG] + args, so it is not one."""
         if not (self.enclosing_local_string_bindings and isinstance(expression, ast.BinOp)
                 and isinstance(expression.op, ast.Add)):
             return False
         bindings = self.enclosing_local_string_bindings[-1]
+        names_that_may_hold_a_list = self.enclosing_local_names_that_may_hold_a_list[-1]
         operands = addition_chain_operands(expression)
-        if any(isinstance(operand, (ast.List, ast.Tuple)) for operand in operands):
+        if any(is_list_or_tuple_expression(operand) for operand in operands):
             return False
         return any(isinstance(operand, ast.Name) and operand.id in bindings
+                   and operand.id not in names_that_may_hold_a_list
                    and operand.id not in self.hidden_names_stack[-1]
                    for operand in operands)
+
+
+def is_list_or_tuple_expression(expression):
+    """A list or tuple display, a list comprehension, a call of list, sorted or tuple, a + chain
+    holding one of these, or a conditional expression with such a branch."""
+    if isinstance(expression, ast.IfExp):
+        return is_list_or_tuple_expression(expression.body) or is_list_or_tuple_expression(expression.orelse)
+    if isinstance(expression, ast.Call):
+        return isinstance(expression.func, ast.Name) and expression.func.id in ("list", "sorted", "tuple")
+    if isinstance(expression, ast.BinOp):
+        return any(is_list_or_tuple_expression(operand) for operand in addition_chain_operands(expression)
+                   if operand is not expression)
+    return isinstance(expression, (ast.List, ast.Tuple, ast.ListComp))
 
 
 def is_string_expression(expression):
@@ -895,6 +922,23 @@ def local_string_bindings(function):
             if parts and isinstance(target, ast.Name):
                 bindings.setdefault(target.id, []).extend(parts)
     return bindings
+
+
+def local_names_that_may_hold_a_list(function, string_bindings):
+    """Each plain name the function's own body assigns, with =, an annotation or +=, a list or tuple,
+    as is_list_or_tuple_expression says, unless one of the strings string_bindings maps the name to
+    is built from the name itself, as in note = ["a.md"]; note = f"Read {note[0]}.": then the string
+    replaces the list."""
+    names = set()
+    for node in nodes_in_own_scope(function):
+        if (not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) or node.value is None
+                or not is_list_or_tuple_expression(node.value)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names.update(target.id for target in targets if isinstance(target, ast.Name))
+    return {name for name in names
+            if not any(isinstance(used, ast.Name) and used.id == name
+                       for value in string_bindings.get(name, ()) for used in ast.walk(value))}
 
 
 def module_level_string_values(tree):
