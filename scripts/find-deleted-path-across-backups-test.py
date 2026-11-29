@@ -2165,9 +2165,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check("timeshift, through main: a full path through a live symlink, where the snapshot holds only the target's "
           "path, is FOUND there", report.status == FOUND and texts(report) == ["SNAP-TARGET"],
           "%s %s" % (report.status, report.lines))
-    check("timeshift, through main: ... and the printed line says Timeshift tests both spellings in every snapshot",
-          "mirror/x.md runs through a symlink, so every surface searches other/x.md, where the symlink leads now"
-          in printed and "Timeshift tests both spellings in every snapshot" in printed, printed)
+    check("timeshift, through main: ... and the printed line, with git and the git reflog skipped, says only "
+          "Timeshift searches the spelling as written",
+          "mirror/x.md runs through a symlink, so this run searches other/x.md, where the symlink leads now. A copy "
+          "saved before the symlink was made, under mirror/x.md, is searched only by Timeshift: git and the git "
+          "reflog search the spelling as written, and this run skips both." in printed, printed)
     held_at(checkout + "/mirror/x.md", "SNAP-TYPED")
     report, _ = through_main(checkout + "/mirror/x.md", on_ned_box=True)
     check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
@@ -5052,7 +5054,7 @@ with tempfile.TemporaryDirectory() as tmp:
           in not_a_directory_refusal, repr(not_a_directory_refusal))
 
     # A search placed through a symlink reads where the symlink leads now; a backup from before the symlink
-    # was made holds the file under the spelling as written, which only git and the git reflog search, inside
+    # was made holds the file under the spelling as written, which git and the git reflog search only inside
     # --repo.
     every_surface = []
     for surface in ("localsnapshots", "git", "reflog", "logstore", "transcripts", "box", "timemachine"):
@@ -5067,8 +5069,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("search through a symlinked directory outside --repo searches once, where the symlink leads, and "
           "says the spelling as written is not searched, and why",
           "./link/s.md runs through a symlink, so this run searches %s, where the symlink leads now. A copy "
-          "saved before the symlink was made, under %s, is not searched: only git and the git reflog search "
-          "the spelling as written, and only when it is inside --repo %s."
+          "saved before the symlink was made, under %s, is not searched: git and the git reflog search "
+          "the spelling as written only when it is inside --repo %s."
           % (os.path.join(cwd_seen, "real", "inner", "s.md"), os.path.join(cwd_seen, "link", "s.md"), repo)
           in through_link and through_link.count("Searching every history the Mac and ned-box keep for: ") == 1,
           "exit=%s\n%s\n%s" % (code, through_link, errors))
@@ -5178,6 +5180,212 @@ for raised in ("RuntimeError('a case raised')", "KeyboardInterrupt()"):
         check("a run whose finder raises %s exits nonzero and leaves no found-copies scratch folder" % raised,
               completed.returncode != 0 and left == [] and raised.split("(")[0] in completed.stderr,
               "exit %s, left %s\n%s" % (completed.returncode, left, completed.stderr[-2000:]))
+
+def main_through_symlink_with_other_surfaces_recorded(repo, argv, searched_by=None):
+    """Run main() from repo, as on ned-box, with every surface but git and the git reflog replaced by a NOT FOUND
+    recorder, which puts what that surface was asked for in searched_by under its name."""
+    searched_by = {} if searched_by is None else searched_by
+    replaced = {"running_on_ned_box": finder.running_on_ned_box}
+    finder.running_on_ned_box = lambda hostname=None: True
+
+    def recorder(name):
+        return lambda wanted, *args, **kwargs: searched_by.update({name: wanted}) or finder.SurfaceReport(
+            name, finder.NOT_FOUND, ["(recorded by the test)"])
+
+    for name in ("search_local_snapshots", "search_log_store", "search_transcripts", "search_timeshift",
+                 "search_time_machine"):
+        replaced[name] = getattr(finder, name)
+        setattr(finder, name, recorder(name))
+    os.chdir(str(repo))
+    try:
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            code = finder.main(argv, runner=RunsLocallyRefusesSsh([]))
+    finally:
+        os.chdir(directory_before)
+        for name, function in replaced.items():
+            setattr(finder, name, function)
+    return code, captured.getvalue()
+
+
+# --skip git and --skip reflog, as scripts/locate-file-copies-across-machines.py gives them after its own git
+# search: the run's line, the second header and the second pass name only the git surfaces not skipped.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(repo, "a").symlink_to("real-a")
+    code, both_skipped = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./a/b.md", "--repo", ".", "--skip", "git", "--skip", "reflog", "--skip", "box"])
+    check("search through a symlink with git and the git reflog both skipped prints no as-written pass, and "
+          "says the spelling as written is not searched because both are skipped",
+          "then also search" not in both_skipped
+          and both_skipped.count("Searching every history the Mac and ned-box keep for: ") == 1
+          and "./a/b.md runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. "
+              "A copy saved before the symlink was made, under a/b.md, is not searched: git and the git "
+              "reflog search the spelling as written, and this run skips both." in both_skipped
+          and not any(l.startswith("git") for l in both_skipped.splitlines()),
+          "exit=%s\n%s" % (code, both_skipped))
+    code, reflog_skipped = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./a/b.md", "--repo", ".", "--skip", "reflog", "--skip", "box"])
+    check("... and with only the git reflog skipped, the line names git alone, and the as-written pass runs git",
+          "and git then also searches a/b.md, the spelling as written" in reflog_skipped
+          and not any(l.startswith("git reflog") for l in reflog_skipped.splitlines())
+          and sum(1 for l in reflog_skipped.splitlines() if l.startswith("git ")) == 2 and code == 0,
+          "exit=%s\n%s" % (code, reflog_skipped))
+
+# A directory inside the repository that is now a symlink to the top level: the spelling as written keeps it,
+# a/b.md, since the walk up stops at the outermost ancestor that leads to the top level, not at a/ itself.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp, "repo")
+    repo.mkdir()
+    Path(repo, "a").symlink_to(".")
+    top_level_runner = FakeRunner([("rev-parse --show-toplevel", (0, "%s\n" % repo, ""))])
+    as_written, top = finder._repo_relative_form(str(Path(repo, "a", "b.md")), str(repo), top_level_runner,
+                                                 spelling_as_written=True)
+    check("the spelling as written of <repo>/a/b.md, where a/ is a symlink to the top level, is a/b.md",
+          as_written == "a/b.md" and top == os.path.realpath(str(repo)), repr((as_written, top)))
+
+# The spelling as written suffix-matches the very path the first pass found: git holds sub/docs/x.md, and
+# docs/ now leads to sub/docs/, so docs/x.md falls back to that path. The version is not reported or copied
+# twice.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp, "repo")
+    Path(repo, "sub", "docs").mkdir(parents=True)
+    Path(repo, "sub", "docs", "x.md").write_text("x\n")
+    for git_arguments in (["init", "-q", "-b", "main"], ["add", "sub/docs/x.md"], ["commit", "-q", "-m", "add x"]):
+        subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@example.com"] + git_arguments, check=True,
+                       env={k: v for k, v in os.environ.items() if k != "GIT_DIR"},
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    Path(repo, "docs").symlink_to("sub/docs")
+    code, text = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./docs/x.md", "--repo", ".", "--skip", "reflog", "--skip", "box"])
+    git_lines = [l for l in text.splitlines() if l.startswith("git ")]
+    check("search through a symlink whose spelling as written finds only the version the first pass found "
+          "reports it once: git FOUND, then git NOT FOUND saying it was already reported, one copy",
+          code == 0 and len(git_lines) == 2 and "NOT FOUND" not in git_lines[0] and "NOT FOUND" in git_lines[1]
+          and "every version found under docs/x.md is one already reported above, so none is copied again" in text
+          and "x-2.md" not in text,
+          "exit=%s\n%s" % (code, text))
+
+# A search for a path the system cannot reach now, through a symlink to a file, reads the spelling as written
+# and says so, since git can still hold it; only --restore refuses it.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    Path(tmp, "real").mkdir()
+    Path(tmp, "real", "f.md").write_text("f\n")
+    Path(tmp, "file-link").symlink_to(tmp / "real" / "f.md")
+    skip_all = []
+    for surface in ("localsnapshots", "git", "reflog", "logstore", "transcripts", "box", "timemachine"):
+        skip_all += ["--skip", surface]
+    os.chdir(str(tmp))
+    try:
+        code, out, errors, _ = run_restore(["./file-link/sub/old.md", "--repo", str(tmp)] + skip_all)
+    finally:
+        os.chdir(directory_before)
+    check("search for a path the system cannot reach now is not a usage error: it says so and searches the "
+          "spelling as written, once",
+          code != 2 and "./file-link/sub/old.md cannot be placed where its symlinks lead now, because the system "
+                        "refuses a directory on its way: Not a directory" in out
+          and "The search takes it as written, %s." % os.path.join(os.path.realpath(str(tmp)), "file-link", "sub", "old.md") in out
+          and out.count("Searching every history the Mac and ned-box keep for: ") == 1
+          and "runs through a symlink" not in out,
+          "exit=%s\n%s\n%s" % (code, out, errors))
+
+# An absolute path outside --repo through a symlink whose target is inside it: git searches where the symlink
+# leads, and the run says the spelling as written, outside --repo, is not searched.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(tmp, "out-link").symlink_to(Path(repo, "real-a"))
+    given = str(Path(tmp, "out-link", "b.md"))
+    code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", ".", "--skip", "box"])
+    check("search for an absolute path outside --repo through a symlink into it says the spelling as written "
+          "is not searched, and searches once",
+          "%s runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. A copy "
+          "saved before the symlink was made, under %s, is not searched: git and the git reflog search "
+          "the spelling as written only when it is inside --repo ." % (given, given) in text
+          and text.count("Searching every history the Mac and ned-box keep for: ") == 1,
+          "exit=%s\n%s" % (code, text))
+
+# Timeshift searched too: it tests the spelling as written when the query is a full path, so each line must say
+# so exactly when Timeshift was given that spelling.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    repo = os.path.realpath(git_fixture_repo(tmp))
+    Path(repo, "real-a").mkdir()
+    Path(repo, "a").symlink_to("real-a")
+    Path(repo, "real-a", "name-link.md").symlink_to("target.md")
+    Path(repo, "file-link").symlink_to("real-a/plain.md")
+    Path(repo, "real-a", "plain.md").write_text("plain\n")
+    Path(tmp, "out-link").symlink_to(Path(repo, "real-a"))
+    typed, led = os.path.join(repo, "a", "b.md"), os.path.join(repo, "real-a", "b.md")
+    both_tested = "Timeshift tests both spellings in every snapshot"
+
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [typed, "--repo", "."], given)
+    check("search for a full path through a symlink: Timeshift is given both spellings, and the line says so",
+          given["search_timeshift"] == [typed, led] and "git and the git reflog then also search a/b.md" in text
+          and both_tested in text, "%s\n%s" % (given, text))
+    check("... and the local snapshots, the log-store, the transcripts and Time Machine are given only where the "
+          "symlink leads", set(given) == {"search_local_snapshots", "search_log_store", "search_transcripts",
+                                          "search_timeshift", "search_time_machine"}
+          and all(wanted == "real-a/b.md" for name, wanted in given.items() if name != "search_timeshift"), repr(given))
+    for skipped in ("timeshift", "box"):
+        given = {}
+        _, text = main_through_symlink_with_other_surfaces_recorded(repo, [typed, "--repo", ".", "--skip", skipped],
+                                                                    given)
+        check("... and with --skip %s, the line says nothing of Timeshift" % skipped,
+              "search_timeshift" not in given and "then also search a/b.md" in text and "Timeshift tests" not in text,
+              "%s\n%s" % (given, text))
+
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./a/b.md", "--repo", "."], given)
+    check("search for ./a/b.md through a symlink: Timeshift is given only where it leads, and the line says nothing of "
+          "Timeshift", given["search_timeshift"] == [led] and "then also search a/b.md" in text
+          and "Timeshift tests" not in text, "%s\n%s" % (given, text))
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./a/name-link.md", "--repo", "."], given)
+    check("search for ./a/name-link.md, itself a symlink: Timeshift is given two paths, neither as written, and the "
+          "line says nothing of Timeshift",
+          given["search_timeshift"] == [os.path.join(repo, "real-a", "name-link.md"),
+                                        os.path.join(repo, "real-a", "target.md")]
+          and "then also search a/name-link.md" in text and "Timeshift tests" not in text, "%s\n%s" % (given, text))
+
+    skip_git = ["--skip", "git", "--skip", "reflog"]
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [typed, "--repo", "."] + skip_git, given)
+    check("search for a full path through a symlink with git and the git reflog skipped says only Timeshift searches "
+          "the spelling as written", given["search_timeshift"] == [typed, led]
+          and "under a/b.md, is searched only by Timeshift: git and the git reflog search the spelling as written, "
+              "and this run skips both." in text, "%s\n%s" % (given, text))
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./a/b.md", "--repo", "."] + skip_git, given)
+    check("... and for ./a/b.md, which Timeshift is not given as written, says it is not searched",
+          given["search_timeshift"] == [led] and "under a/b.md, is not searched: git and the git reflog search the "
+          "spelling as written, and this run skips both." in text, "%s\n%s" % (given, text))
+
+    outside = os.path.join(tmp, "out-link", "b.md")
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [outside, "--repo", "."], given)
+    check("search for a full path outside --repo through a symlink into it says only Timeshift searches the spelling "
+          "as written", given["search_timeshift"] == [outside, led]
+          and "under %s, is searched only by Timeshift: git and the git reflog search the spelling as written only "
+              "when it is inside --repo ." % outside in text, "%s\n%s" % (given, text))
+
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./file-link/sub/old.md", "--repo", "."], given)
+    check("search for a path the system cannot reach gives Timeshift the spelling as written, and every other surface "
+          "the same, repo-relative, and does not say every surface tests it unresolved, since the local snapshots "
+          "follow its symlinks",
+          given == {"search_timeshift": [os.path.join(repo, "file-link", "sub", "old.md")],
+                    "search_local_snapshots": "file-link/sub/old.md", "search_log_store": "file-link/sub/old.md",
+                    "search_transcripts": "file-link/sub/old.md", "search_time_machine": "file-link/sub/old.md"}
+          and "The search takes it as written, %s." % os.path.join(repo, "file-link", "sub", "old.md") in text
+          and "very surface searches" not in text
+          and finder._local_snapshot_probe_path("file-link/sub/old.md", repo, finder.run_command)[0]
+          == os.path.join(repo, "real-a", "plain.md", "sub", "old.md"), "%s\n%s" % (given, text))
 
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
 # callback that raises leaves the exit status 0.
