@@ -4,7 +4,7 @@ issue: "[cold-read: one merged report per read — findings grouped by passage, 
 
 # cold-read: one merged report per read — findings grouped by passage, with each cell's wording and the count of cells that raised it
 
-**Correction.** The cold-read-grid, `nn-systems/cold-read/cold-read-grid.py`, now runs eight cold-read-cells: five defect-hunt cells, two terminology cells and one that answers Question 4, What should be code. It runs no restate cell, because restate cells were cut on 2026-08-30. So where this page says eight cells or eight reports, the count is still eight, but they are these eight, and point 5 under What is wanted, the restate section, applies only if restate cells return.
+**Correction.** The cold-read-grid, `nn-systems/cold-read/cold-read-grid.py`, no longer runs the cells this page describes: it runs the cold-read-cells its docstring lists, which include cells for the terminology pass and for Question 4, What should be code, and no restate cell, because restate cells were cut on 2026-08-30. So where this page says eight cells or eight reports, read the cells and reports that docstring lists. Point 5 under What is wanted, the restate section, applies only if restate cells return.
 
 ## Problem
 
