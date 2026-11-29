@@ -151,8 +151,8 @@ def invocation_builder(effort: str, parsed_arguments=None):
 STRUCTURED_ANSWER_ALLOWED_TOOLS = "Read,Grep,Glob,WebFetch"
 
 
-def structured_answer_invocation_builder(effort: str, schema_path: pathlib.Path,
-                                         answer_file: pathlib.Path, parsed_arguments=None):
+def cold_read_cell_structured_answer_invocation_builder(
+        effort: str, schema_path: pathlib.Path, answer_file: pathlib.Path, parsed_arguments=None):
     """Return a callback yielding argv and prompt input that ask claude for an answer to schema_path."""
     del answer_file  # claude prints its answer on stdout
     schema_text = schema_path.read_text(encoding="utf-8")
@@ -175,18 +175,18 @@ def structured_answer_invocation_builder(effort: str, schema_path: pathlib.Path,
 
 
 def structured_answer_from_run(completed, answer_file: pathlib.Path):
-    """Return claude's structured_output; raise StructuredAnswerRejected when the run has none."""
+    """Return claude's structured_output; raise ColdReadCellStructuredAnswerMissingOrRejectedError when the run has none."""
     del answer_file
     try:
         output = json.loads(completed.stdout or "")
     except ValueError:
         output = None
     if not isinstance(output, dict):
-        raise common.StructuredAnswerRejected(
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
             "claude printed no JSON result object on stdout")
     # claude leaves structured_output out after a refusal or a max_tokens stop.
     if output.get("is_error") is not False or output.get("structured_output") is None:
-        raise common.StructuredAnswerRejected(
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
             f"claude's result has no answer (is_error {output.get('is_error')!r}, "
             f"subtype {output.get('subtype')!r}, stop_reason {output.get('stop_reason')!r})")
     return output["structured_output"]
@@ -205,8 +205,8 @@ def main() -> int:
         tier_to_effort=TIER_TO_REASONING_EFFORT,
         invocation_builder=invocation_builder,
         recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
-        structured_answer_support=common.StructuredAnswerSupport(
-            structured_answer_invocation_builder, structured_answer_from_run),
+        structured_answer_support=common.ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(
+            cold_read_cell_structured_answer_invocation_builder, structured_answer_from_run),
         cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         child_environment=claude_cell_environment_copy_without_claude_code_task_list_id(os.environ),
     )

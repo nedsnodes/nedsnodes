@@ -998,7 +998,7 @@ with tempfile.TemporaryDirectory() as scratch:
     claude_module = importlib.util.module_from_spec(claude_spec)
     claude_spec.loader.exec_module(claude_module)
     def structured_answer_run_settings(prompt_cache_five_minute_ttl):
-        build = claude_module.structured_answer_invocation_builder(
+        build = claude_module.cold_read_cell_structured_answer_invocation_builder(
             "high", REPO_ROOT / ".claude/skills/cold-read/prompts/terminology-answer-schema.json",
             Path("/unused-answer.json"),
             parsed_arguments=argparse.Namespace(
@@ -2498,7 +2498,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def answer_from_the_second_model_only(completed):
         answered_models.append(len(answered_models) + 1)
         if len(answered_models) == 1:
-            raise _chain_common.StructuredAnswerRejected("the first model's answer is refused")
+            raise _chain_common.ColdReadCellStructuredAnswerMissingOrRejectedError("the first model's answer is refused")
         return "STUB REPORT from the second model\n"
 
     chain_exit = _chain_common.run_model_chain(

@@ -60,7 +60,7 @@ GLOSSARY_TEXT = """# Glossary
 - **obvious-error-fix** — replacing an obvious-error.
 - **/cold-read** — a skill.
 """
-ENTRIES = glossary_reader.glossary_entries_in_text(GLOSSARY_TEXT, "docs/glossary.md")
+ENTRIES = glossary_reader.glossary_entries_parse_from_one_glossary_text(GLOSSARY_TEXT, "docs/glossary.md")
 GLOSSARY = terminology.Glossary.of(ENTRIES)
 
 DOCUMENT = """# A small design
@@ -102,7 +102,7 @@ def base_answer():
 
 
 def problems_of(answer):
-    return terminology.terminology_answer_problems(answer, SCHEMA, DOCUMENT, GLOSSARY)
+    return terminology.cold_read_terminology_answer_schema_and_rule_problems_list(answer, SCHEMA, DOCUMENT, GLOSSARY)
 
 
 check("the base answer keeps the schema and every rule", problems_of(base_answer()) == [],
@@ -258,15 +258,15 @@ rejects("a leading article does not excuse a fix (a) naming no glossary term",
 
 unchecked_schema = copy.deepcopy(SCHEMA)
 unchecked_schema["properties"]["document_kind"]["pattern"] = "."
-problems = terminology.terminology_answer_problems(base_answer(), unchecked_schema, DOCUMENT,
-                                                   GLOSSARY)
+problems = terminology.cold_read_terminology_answer_schema_and_rule_problems_list(
+    base_answer(), unchecked_schema, DOCUMENT, GLOSSARY)
 check("a schema keyword the check does not enforce rejects every answer",
       len(problems) == 1 and "document_kind: pattern" in problems[0], problems)
 
 def rejection_of(answer):
     try:
-        terminology.terminology_report_from_answer(answer, SCHEMA, DOCUMENT, ENTRIES)
-    except terminology.TerminologyAnswerRejected as rejected:
+        terminology.cold_read_terminology_report_render_from_json_answer(answer, SCHEMA, DOCUMENT, ENTRIES)
+    except terminology.ColdReadTerminologyAnswerRejectedError as rejected:
         return rejected
     return None
 
@@ -280,7 +280,7 @@ check("an answer that breaks the schema is rejected whole",
 answer = base_answer()
 answer["flags"][0]["fixes"] = [{"fix": "a", "words": "agent-seat or cold-read-cell", "uses": []}]
 rejected = rejection_of(answer)
-report = terminology.terminology_report_from_answer(answer, SCHEMA, DOCUMENT, ENTRIES)
+report = terminology.cold_read_terminology_report_render_from_json_answer(answer, SCHEMA, DOCUMENT, ENTRIES)
 check("a few broken flags among valid ones give a report, the broken flag marked with its rule",
       rejected is None
       and "   - runner check failed: fix (a) 'agent-seat or cold-read-cell' is in no glossary"
@@ -296,17 +296,17 @@ check("more than half the flags breaking a rule rejects the answer, listing each
       and any("flag 2 'slot': it fails test (3)" in problem for problem in rejected.problems),
       rejected and rejected.problems)
 
-Break = terminology.RuleBreak
+Break = terminology.ColdReadTerminologyAnswerRuleBreak
 check("exactly half the flags breaking a rule is not more than half",
-      not terminology.too_many_flags_break_a_rule(
+      not terminology.cold_read_terminology_answer_has_rule_breaks_in_more_than_half_its_flagged_terms(
           {"flags": [{}, {}, {}, {}]}, [Break(1, "x"), Break(3, "y"), Break(3, "z"), Break(None, "w")]))
 check("a flag with several breaks counts once toward the half",
-      not terminology.too_many_flags_break_a_rule(
+      not terminology.cold_read_terminology_answer_has_rule_breaks_in_more_than_half_its_flagged_terms(
           {"flags": [{}, {}, {}]}, [Break(2, "x"), Break(2, "y")]))
 check("an answer with no flags is never rejected for its rule breaks",
-      not terminology.too_many_flags_break_a_rule({"flags": []}, [Break(None, "x")]))
+      not terminology.cold_read_terminology_answer_has_rule_breaks_in_more_than_half_its_flagged_terms({"flags": []}, [Break(None, "x")]))
 
-report = terminology.terminology_report_from_answer(
+report = terminology.cold_read_terminology_report_render_from_json_answer(
     dict(base_answer(), document_kind=""), SCHEMA, DOCUMENT, ENTRIES)
 check("a break of the answer as a whole is marked under the document's kind, not rejected",
       "Failed runner checks on the answer as a whole:\n\n- runner check failed: document_kind is empty"
@@ -314,7 +314,7 @@ check("a break of the answer as a whole is marked under the document's kind, not
       report[:400])
 
 # --- The lookups ------------------------------------------------------------
-looked_up = terminology.terminology_answer_with_runner_lookups(base_answer(), DOCUMENT, GLOSSARY)
+looked_up = terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(base_answer(), DOCUMENT, GLOSSARY)
 by_term = {flag["term"]: flag for flag in looked_up["flags"]}
 check("flags are sorted by where each term first appears",
       [flag["term"] for flag in looked_up["flags"]] == ["slot", "agent-seat", "bumps"],
@@ -338,11 +338,11 @@ check("the lookups leave the model's answer unchanged",
 answer = base_answer()
 answer["flags"][0]["clashes_with"] = "cold-read-cell"
 check("a clashing term a glossary lists is located in the glossary, over standard_vocabulary",
-      terminology.terminology_answer_with_runner_lookups(answer, DOCUMENT, GLOSSARY)
+      terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, DOCUMENT, GLOSSARY)
       ["flags"][2]["clashes_with_location"] == "glossary")
 answer["flags"][0]["clashes_with"] = "\"counter\""
 check("a clashing term the document holds is located in the document, over standard_vocabulary",
-      terminology.terminology_answer_with_runner_lookups(answer, DOCUMENT, GLOSSARY)
+      terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, DOCUMENT, GLOSSARY)
       ["flags"][2]["clashes_with_location"] == "document")
 
 variant_document = (
@@ -350,7 +350,7 @@ variant_document = (
     "An Agent-seat starts a sentence. `agent seat` in code, and [x](agent%20seat) too.\n"
     "An obvious error fix, a cpc, and nn-systems/code based test.\n"
     "The /cold-read skill.\n")
-found = terminology.glossary_terms_written_differently(variant_document, GLOSSARY)
+found = terminology.cold_read_target_glossary_terms_spelled_differently_find(variant_document, GLOSSARY)
 check("Part 5 finds a glossary term written with a space, a case or a plural, once per term",
       [(entry.term, written) for entry, written, _ in found]
       == [("agent-seat", "agent seat"), ("cold-read-cell", "Cold-Read-Cell"),
@@ -364,7 +364,7 @@ flagged_variant = {
                "clashes_with_location": "", "second_definition": "", "meaning_compared": "",
                "restatement": "a lasting named agent", "tests_failed": [2],
                "fixes": [{"fix": "c", "words": "worker", "uses": []}]}]}
-looked_up = terminology.terminology_answer_with_runner_lookups(
+looked_up = terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(
     flagged_variant, variant_document, GLOSSARY)
 merged = [flag for flag in looked_up["flags"] if flag["term"] == "agent seat"]
 check("Part 5 adds test (5) and fix (a) to the model's flag of that term, not a second flag",
@@ -380,17 +380,17 @@ check("Part 5 adds a test (5) flag with fix (a) for a term the model did not fla
       and "Cold-Read-Cell" in added[0]["passage"], added)
 
 long_line = ("word " * 60) + "the agent seat runs " + ("tail " * 60)
-cut = terminology.line_around(long_line, long_line.index("agent seat"))
+cut = terminology.cold_read_target_text_line_excerpt_around_character_offset(long_line, long_line.index("agent seat"))
 check("a passage the runner quotes from a long line is cut at whitespace, not inside a word",
       "agent seat" in cut and set(cut.split()) <= {"word", "the", "agent", "seat", "runs", "tail"}
       and long_line.find(cut) != -1, cut)
 odd_line = ("x" * 7 + " ") * 40 + "the agent seat runs" + (" y" + "y" * 6) * 40
-cut = terminology.line_around(odd_line, odd_line.index("agent seat"))
+cut = terminology.cold_read_target_text_line_excerpt_around_character_offset(odd_line, odd_line.index("agent seat"))
 check("a passage cut at whitespace keeps whole words at both ends",
       cut.split()[0] == "x" * 7 and cut.split()[-1] == "y" * 7, cut)
 
 # --- The report ---------------------------------------------------------------
-report = terminology.terminology_report_from_answer(base_answer(), SCHEMA, DOCUMENT, ENTRIES)
+report = terminology.cold_read_terminology_report_render_from_json_answer(base_answer(), SCHEMA, DOCUMENT, ENTRIES)
 check("the report opens with the document's kind",
       report.startswith("# Terminology report\n\nDocument: a design for agents to build from\n"),
       report[:200])
@@ -420,7 +420,7 @@ check("the report closes with the counts line",
          "2 terms kept.", report.rstrip().splitlines()[-1])
 empty = {"document_kind": "notes", "key_terms": [], "flags": [], "proposed_definitions": [],
          "terms_kept": []}
-empty_report = terminology.terminology_report_from_answer(empty, SCHEMA, "notes\n", ENTRIES)
+empty_report = terminology.cold_read_terminology_report_render_from_json_answer(empty, SCHEMA, "notes\n", ENTRIES)
 check("an answer with no flag says so",
       "No term flagged." in empty_report and "terms listed and kept: none" in empty_report,
       empty_report)
@@ -436,7 +436,7 @@ check("glossary_terms keeps the first bold name of each entry",
       == {"agent-seat", "cold-read-cell", "code-prompt-code (aka CPC)", "code-based-test",
           "obvious-error", "obvious-error-fix", "/cold-read"},
       glossary_reader.glossary_terms(GLOSSARY_TEXT))
-real_entries = glossary_reader.glossary_entries_of_checkout(REPO_ROOT)
+real_entries = glossary_reader.glossary_entries_read_from_every_glossary_in_git_checkout(REPO_ROOT)
 check("the checkout's glossaries are read, the project glossary and a system glossary included",
       {"docs/nedsnodes-wiki/nedsnodes-glossary.md", "nn-systems/handoff/handoff-system-glossary.md"}
       <= {entry.glossary_path for entry in real_entries}
@@ -449,7 +449,7 @@ check("the system glossaries are the paths the project glossary names above its 
 with tempfile.TemporaryDirectory() as scratch:
     scratch = Path(scratch)
     try:
-        glossary_reader.glossary_entries_of_checkout(scratch)
+        glossary_reader.glossary_entries_read_from_every_glossary_in_git_checkout(scratch)
         unreadable = None
     except glossary_reader.GlossaryFilesUnreadable as error:
         unreadable = error
@@ -460,7 +460,7 @@ with tempfile.TemporaryDirectory() as scratch:
     page.parent.mkdir(parents=True)
     page.write_text("Also `x/gone-glossary.md`.\n\n- **a** — b\n", encoding="utf-8")
     try:
-        glossary_reader.glossary_entries_of_checkout(scratch)
+        glossary_reader.glossary_entries_read_from_every_glossary_in_git_checkout(scratch)
         unreadable = None
     except glossary_reader.GlossaryFilesUnreadable as error:
         unreadable = error

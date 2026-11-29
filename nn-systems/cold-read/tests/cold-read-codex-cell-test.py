@@ -310,7 +310,7 @@ with tempfile.TemporaryDirectory() as scratch:
     # model's refused answer read as its own.
     stale_answer_file = scratch / "stale-codex-answer.json"
     stale_answer_file.write_text('{"document_kind": "the last attempt\'s answer"}', encoding="utf-8")
-    build_invocation = codex_module.structured_answer_invocation_builder(
+    build_invocation = codex_module.cold_read_cell_structured_answer_invocation_builder(
         "xhigh", scratch / "schema.json", stale_answer_file)
     build_invocation("gpt-6-luna", "the prompt")
     check("building the next attempt's command removes the last attempt's answer file",

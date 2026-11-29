@@ -11,7 +11,7 @@ names a and b, and `- **code-prompt-code (aka CPC)** — ...` names
 code-prompt-code and CPC. Only bold names before the entry's first ` — `
 are terms; bold words in the definition are not.
 
-glossary_entries_of_checkout raises GlossaryFilesUnreadable when the project
+glossary_entries_read_from_every_glossary_in_git_checkout raises GlossaryFilesUnreadable when the project
 glossary, or a system glossary it names, cannot be read, so a caller never
 takes "no glossary was read" for "the glossaries list nothing".
 
@@ -54,7 +54,7 @@ def glossary_terms(text):
     return {match.group(1).strip() for match in GLOSSARY_ENTRY_PATTERN.finditer(text)}
 
 
-def glossary_entries_in_text(text, glossary_path):
+def glossary_entries_parse_from_one_glossary_text(text, glossary_path):
     """Every term each entry line of text names, as GlossaryEntry tuples, in page order."""
     entries = []
     for line_match in GLOSSARY_ENTRY_LINE_PATTERN.finditer(text):
@@ -82,7 +82,7 @@ def system_glossary_paths_named_on_project_glossary(project_glossary_text):
     return paths
 
 
-def glossary_entries_of_checkout(checkout):
+def glossary_entries_read_from_every_glossary_in_git_checkout(checkout):
     """Every GlossaryEntry of the project glossary and of each system glossary it names."""
     checkout = Path(checkout)
     try:
@@ -90,7 +90,7 @@ def glossary_entries_of_checkout(checkout):
     except (OSError, UnicodeDecodeError) as error:
         raise GlossaryFilesUnreadable(
             f"could not read the project glossary {checkout / PROJECT_GLOSSARY_PATH}: {error}")
-    entries = glossary_entries_in_text(project_text, PROJECT_GLOSSARY_PATH)
+    entries = glossary_entries_parse_from_one_glossary_text(project_text, PROJECT_GLOSSARY_PATH)
     for path in system_glossary_paths_named_on_project_glossary(project_text):
         try:
             text = (checkout / path).read_text(encoding="utf-8")
@@ -98,5 +98,5 @@ def glossary_entries_of_checkout(checkout):
             raise GlossaryFilesUnreadable(
                 f"could not read {checkout / path}, a system glossary the project glossary "
                 f"names: {error}")
-        entries += glossary_entries_in_text(text, path)
+        entries += glossary_entries_parse_from_one_glossary_text(text, path)
     return entries
