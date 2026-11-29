@@ -463,12 +463,11 @@ class StopHookTest(unittest.TestCase):
             hook.pre_push_hook_words("Traceback: boom\npre-push: the check exited with status 1.\nTo /origin.git\n"),
             "Traceback: boom pre-push: the check exited with status 1.")
 
-    def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
+    def test_pre_push_hook_and_its_other_program_print_the_prefix_the_hook_looks_for(self):
         scripts = REPO_ROOT / "scripts"
-        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py",
-                     "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
+        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py"):
             with self.subTest(name=name):
-                self.assertIn(f'"{hook.PRE_PUSH_HOOK_MESSAGE_PREFIX}', (scripts / name).read_text())
+                self.assertIn(f'"{hook.pre_push_hook_program.MESSAGE_PREFIX}', (scripts / name).read_text())
 
     def test_push_made_while_the_emergency_stop_state_is_unknown_is_made_and_reported(self):
         self.worktree("topic-a")

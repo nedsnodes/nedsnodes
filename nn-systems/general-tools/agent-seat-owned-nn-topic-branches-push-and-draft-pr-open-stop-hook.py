@@ -70,8 +70,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOOK_NAME = "agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook"
 MAIN_BRANCH = "main"
-# Opens each message of scripts/git-client-side-hooks/pre-push and of the programs it runs.
-PRE_PUSH_HOOK_MESSAGE_PREFIX = "pre-push: "
 # Ten seconds under the 180-second timeout .claude/settings.json gives this hook, to print.
 PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS = 170
 DRAFT_PULL_REQUEST_DESCRIPTION = (
@@ -121,6 +119,9 @@ git_redirecting_environment = load_module(
 emergency_stop = load_module(
     "emergency_stop_file_in_force_read_common",
     REPO_ROOT / "nn-systems" / "skills" / "emergency-stop" / "emergency-stop-file-in-force-read-common.py")
+pre_push_hook_program = load_module(
+    "git_client_side_hooks_pre_push_mutation_testing_worktree_push_refusal",
+    REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py")
 
 
 class HookFailure(Exception):
@@ -164,7 +165,7 @@ def pre_push_hook_words(push_stderr):
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
-    if not any(line.startswith(PRE_PUSH_HOOK_MESSAGE_PREFIX) for line in words):
+    if not any(line.startswith(pre_push_hook_program.MESSAGE_PREFIX) for line in words):
         return ""
     return single_line("\n".join(words))
 
