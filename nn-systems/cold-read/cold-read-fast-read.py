@@ -377,7 +377,8 @@ _many_inputs_spec = importlib.util.spec_from_file_location(
     / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
 many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
 _many_inputs_spec.loader.exec_module(many_inputs)
-# Each read runs two or three model cells at once, so a long list of targets waits for a free slot.
+# A read whose report lists many new words runs up to nine model cells at once, the Question 4 cell and
+# new_words.NEW_WORDS_CHECKED_AT_ONCE word checks, so four reads run 36 at most.
 COLD_READ_FAST_READS_AT_ONCE_AT_MOST = 4
 WALK_DIRECTORY_RELATIVE = pathlib.Path("docs") / "walk"
 RECORDS_DIR = record_names.RECORDS_DIR

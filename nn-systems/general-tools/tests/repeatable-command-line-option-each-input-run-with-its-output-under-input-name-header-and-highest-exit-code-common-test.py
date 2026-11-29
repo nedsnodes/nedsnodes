@@ -225,8 +225,32 @@ with tempfile.TemporaryDirectory() as scratch_name:
     check("at once, a child that cannot start counts as exit_code_when_input_did_not_finish, with the cause "
           "on stderr under its header",
           f"{header('missing')}\n--item missing: did not finish, because its process could not be started "
-          f"(FileNotFoundError" in failing.stderr and f"{header('missing')}\n{header('fine')}" in failing.stdout,
+          f"or read (FileNotFoundError" in failing.stderr and f"{header('missing')}\n{header('fine')}" in failing.stdout,
           failing)
+
+    # a's read raises while a still runs, and a never ends by itself.
+    read_fails_program = scratch / "read-fails-parent.py"
+    read_fails_program.write_text(PARENT.replace("plan = json.loads", """
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if "a" in self.args:
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+plan = json.loads""", 1), encoding="utf-8")
+    try:
+        read_failed = subprocess.run(
+            [sys.executable, str(read_fails_program), str(MODULE_PATH), json.dumps({"commands": {
+                "a": child("a", 0, wait_for=scratch / "never"), "b": child("b", 0)}, "at_most_at_once": 2})],
+            capture_output=True, text=True, env=environment, timeout=CHILD_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        read_failed = error
+    check("at once, a child whose output cannot be read counts as exit_code_when_input_did_not_finish, with the "
+          "cause on stderr under its header, and the run ends rather than waiting for it",
+          getattr(read_failed, "returncode", None) == 7
+          and f"{header('a')}\n--item a: did not finish, because its process could not be started or read "
+              f"(OSError: the read failed)" in read_failed.stderr
+          and f"{header('b')}\nb first\nb second\n" in read_failed.stdout, read_failed)
 
     try:
         many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
@@ -318,6 +342,32 @@ with tempfile.TemporaryDirectory() as scratch_name:
           err.startswith(f"{header('b')}\nb err\n{header('a')}\n{header('c')}\nThis run was stopped (SystemExit: 143)")
           and "Did not finish: --item a, --item c. " in err and "Never started: --item d.\n" in err
           and "--item b" not in err.split("This run was stopped", 1)[1] and "are not affected" not in err, err)
+
+    # early has ended by the code a child gives a stop signal, and its result is printed, before the group
+    # gets SIGTERM, as when the signal reaches a child well before this process.
+    late_started, early_err = scratch / "late.pid", scratch / "early-stderr"
+    with open(early_err, "w", encoding="utf-8") as early_err_file:
+        parent = subprocess.Popen(
+            [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({"commands": {
+                "early": child("early", 128 + signal.SIGTERM),
+                "late": [sys.executable, "-c", sleeper, str(late_started)]}, "at_most_at_once": 2})],
+            stdout=subprocess.PIPE, stderr=early_err_file, text=True, env=environment, start_new_session=True)
+        early_lines = [parent.stdout.readline() for _ in range(3)]
+        deadline = time.monotonic() + CHILD_WAIT_SECONDS
+        while not late_started.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(parent.pid, signal.SIGTERM)
+        try:
+            parent.wait(timeout=CHILD_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(parent.pid, signal.SIGKILL)
+            parent.wait()
+        parent.stdout.close()
+    err = early_err.read_text(encoding="utf-8")
+    check("at once, a stopped parent's stderr names as not finished an input whose child had already ended with "
+          "128 plus the stop signal, when the signal goes to the whole process group",
+          parent.returncode == 128 + signal.SIGTERM and early_lines[1:] == ["early first\n", "early second\n"]
+          and "Did not finish: --item early, --item late. " in err, (parent.returncode, early_lines, err))
 
     no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
                              "b": child("b", 0)}, 2)
