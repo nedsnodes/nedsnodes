@@ -6,7 +6,7 @@ issue: "[Fix the problems the cold reads found in the unchanged text of the hand
 
 ## What this is
 
-The /handoff skill, `.claude/skills/handoff/SKILL.md`, tells an agent-session how to write its session-handoff when it is about to be replaced. Pull request [#5390](https://github.com/nedsnodes/nedsnodes/pull/5390) changes one passage of it, a marker written as a hashtag. That pull request also names, with the hashtag `#handoff_now#`, the instruction that tells an agent-session to run the /handoff skill now, which the threshold-hook `scripts/handoff-context-threshold-hook.py` and the restart program `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py` print; the findings quote the skill as that pull request leaves it. That pull request's cold-read-full-run of 2026-11-28 found 16 groups of real problems in text the pull request does not change. Under step 8 of the /cold-read skill such problems are deferred, not declined; the skill has no open questions and no section headed `Deferred-decisions` to hold them, so this GHI holds them.
+The /handoff skill, `.claude/skills/handoff/SKILL.md`, tells an agent-session how to write its session-handoff when it is about to be replaced. Pull request [#5390](https://github.com/nedsnodes/nedsnodes/pull/5390) changes the trigger sentences in the skill's description and one sentence of the skill's body, so that both name hashtags. That pull request also names, with the hashtag `#handoff_now#`, the instruction that tells an agent-session to run the /handoff skill now, which the threshold-hook `scripts/handoff-context-threshold-hook.py` and the restart program `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py` print; the findings quote the skill as that pull request leaves it. That pull request's cold-read-full-run of 2026-11-28 found 16 groups of real problems in text the pull request does not change. Under step 8 of the /cold-read skill such problems are deferred, not declined; the skill has no open questions and no section headed `Deferred-decisions` to hold them, so this GHI holds them.
 
 ## Why
 
@@ -48,6 +48,10 @@ Group 14 changes `nn-systems/handoff/handoff-write-and-check-supervisor.py`, whi
 - GHI [The session-handoff writer misses background tasks started before the handoff-deferral](https://github.com/nedsnodes/nedsnodes/issues/3096) covers background tasks the writer misses, and its reports printed only after it writes, which groups 1 and 11 also touch.
 - GHI [A session-handoff's next step carries forward a step that a later ruling or skill change removed](https://github.com/nedsnodes/nedsnodes/issues/2412) designs the writer's check of the next-step text, which group 14's check of task ids, walk names and paths extends.
 - GHI [The handoff-system design's statements have drifted from the code](https://github.com/nedsnodes/nedsnodes/issues/4058) holds the deferred findings on `nn-systems/handoff/handoff.system.design.md`. Read GHI 4058 before settling group 7, which compares the skill with that design.
+
+## Deferred-decisions
+
+- The cold-read-fast-read of this GHI-MD of 2026-11-28, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/5470-fix-the-problems-the-cold-reads-found-in-the-unchanged-text-of-the-handoff-skill-claude-skills-handoff-skill-md-2026-11-28/`, its findings Q2.4, Q3.2, Q3.3 and Q4.1 to Q4.11: more that code could do in the groups above, one finding group 7 left out (XT 4, Q4.2), and the order of the steps in the next action.
 
 ## Next action
 
