@@ -74,4 +74,4 @@ for name, answers, calls_expected in (
     check(name, given == answers[calls_expected - 1] and calls == [CALL] * calls_expected,
           f"gave {given!r} after {len(calls)} call(s)")
 
-verdict_line.test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))
+verdict_line.nn_test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))
