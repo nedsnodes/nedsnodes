@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 import xml.etree.ElementTree
 
 # Before anything runs git: a run started with GIT_DIR set, or with another
@@ -822,6 +823,18 @@ with tempfile.TemporaryDirectory() as scratch:
 # deciding against them was a measured decision and widening the list later
 # should trip a case.
 module = load_program_module()
+
+# --- Off Linux, the skip line carries the mark the runner counts -------------
+skip_helper_output = io.StringIO()
+with unittest.mock.patch.object(sys, "platform", "darwin"), \
+        contextlib.redirect_stdout(skip_helper_output):
+    cases_run_off_linux = linux_only_cases_run_here("some cases")
+skip_lines = lines(skip_helper_output.getvalue())
+check("on a simulated Mac the Linux-only cases are skipped, in one line the runner counts as "
+      "one this machine cannot run",
+      cases_run_off_linux is False and len(skip_lines) == 1
+      and module.SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN.match(skip_lines[0]),
+      (cases_run_off_linux, skip_lines))
 
 # --- Output from a runner before the file-path opener is still read ----------
 # A frozen-head, or a saved result, can come from a runner whose lines open with the bare name.

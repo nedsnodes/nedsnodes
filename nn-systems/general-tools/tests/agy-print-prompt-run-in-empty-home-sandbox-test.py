@@ -258,9 +258,14 @@ def agy_run_with_stubs(platform):
     program.subprocess.run = fake_run
     program.load_cold_read_skill_agy_cell_launcher_program_module = lambda: StubGeminiLauncher
     os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE] = "x"
+    saved_home = os.environ["HOME"]
     try:
-        exit_code = program.main()
+        # The run takes an agy run slot under HOME.
+        with tempfile.TemporaryDirectory() as scratch_home_directory:
+            os.environ["HOME"] = scratch_home_directory
+            exit_code = program.main()
     finally:
+        os.environ["HOME"] = saved_home
         (sys.platform, sys.argv, program.shutil.which, program.subprocess.run,
          program.load_cold_read_skill_agy_cell_launcher_program_module) = saved
         del os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE]

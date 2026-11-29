@@ -181,13 +181,15 @@ def exits(status, stderr=""):
 
 
 RECORDED_COMMIT = "d" * 40
+EARLIEST_FAILED_COMMIT = "9" * 40
 SUITE = "scripts/example-test.py"
 RECORDED_CASE = "a case main fails"
 NEW_CASE = "a case this pull request breaks"
 
 
-def record_written(home, suites):
-    """main's failed suites record under home, holding each (suite, case, first failing commit)."""
+def record_written(home, suites, earliest_failed_commit=None, written_before_earliest_failed_commit=False):
+    """main's failed suites record under home, holding each (suite, case, commit); the earliest
+    failing commit is commit unless given, and absent from a record written before the field."""
     path = Path(home) / ".local" / "state" / "nedsnodes" / "failed-after-merge-test-suites-on-main.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {}
@@ -196,6 +198,8 @@ def record_written(home, suites):
             "commit": commit, "last_failed_commit": commit, "pull_request": "1", "log": None,
             "failed_at": "2026-11-26T00:00:00Z", "repair_task_agent_seat": None,
             "repair_task_id": None}
+        if not written_before_earliest_failed_commit:
+            record[suite]["failed_tests"][case]["earliest_failed_commit"] = earliest_failed_commit or commit
     path.write_text(json.dumps(record))
     return path
 
@@ -372,6 +376,32 @@ def main():
           and f"  {SUITE}: {RECORDED_CASE}\n" in output
           and not LOG_DIRECTORIES_MADE[-1].exists(),
           (status, runner.calls, output, errors))
+
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+                   earliest_failed_commit=EARLIEST_FAILED_COMMIT)
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((EARLIEST_FAILED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a recorded failing test case whose recorded commit the head lacks is waived when the "
+          "head holds the earliest main commit known to fail it",
+          status == program.EXIT_MARKED_READY
+          and runner.commands["ancestor"] == ["git", "merge-base", "--is-ancestor",
+                                              EARLIEST_FAILED_COMMIT, HEAD]
+          and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, runner.calls, output, errors))
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+                   written_before_earliest_failed_commit=True)
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a failing test case on a record written before earliest_failed_commit existed is "
+          "waived when the head holds its recorded commit",
+          status == program.EXIT_MARKED_READY
+          and runner.commands["ancestor"] == ["git", "merge-base", "--is-ancestor",
+                                              RECORDED_COMMIT, HEAD]
+          and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, runner.calls, output, errors))
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)])
 
     # Whatever footer a suite prints, or none, its verdict line shows it ran to the end.
     for footer in ["FAILED: 1 failure(s)\n", "FAILED (failures=1)\n", ""]:

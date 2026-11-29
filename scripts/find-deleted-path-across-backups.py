@@ -59,9 +59,10 @@ THE SEVEN SURFACES, in the order they are searched:
                     Searched over ssh from the Mac, in place on the box. A
                     full path, spelled as ned-box spells it, is tested in
                     every snapshot; any other path
-                    is looked up only in the newest complete snapshot's
-                    file-name list, which scripts/timeshift-newest-snapshot-file-name-
-                    list-write.py writes each hour, and a path in --repo is
+                    is looked up only in the newest file-name list, which
+                    names one snapshot's paths and which
+                    scripts/timeshift-newest-snapshot-file-name-list-write.py
+                    writes for each new snapshot, and a path in --repo is
                     recovered before other paths that end the same way. Each
                     path is resolved inside its own snapshot, a symlink there
                     followed to the snapshot's copy of its target, never out
@@ -118,10 +119,13 @@ made sits under the spelling as written. Git and the git reflog, those of them
 not skipped, search that spelling too, when it is inside --repo and differs,
 leaving out a version the first search already reported. So does Timeshift for
 an absolute or ~/ path, in every snapshot, resolving it by each snapshot's own
-symlinks. Local snapshots and Time Machine do not handle that pre-symlink copy:
-every snapshot taken after the symlink holds the symlink itself, so testing the
-spelling as written inside one follows it, and offers the newer file as the
-older one.
+symlinks, and it copies the newest file found under each spelling. Once a
+snapshot holds the symlink and its target, that is the target's file under both:
+the copy saved before the symlink is listed, when it is among the first five,
+but not copied. Local snapshots and Time Machine do not handle that pre-symlink
+copy: every snapshot taken after the symlink holds the symlink itself, so
+testing the spelling as written inside one follows it, and offers the newer file
+as the older one.
 
 THE HONESTY CONTRACT. Every surface reports one of three outcomes, and never
 conflates the second with the third:
@@ -381,10 +385,12 @@ import argparse
 import calendar
 import hashlib
 import importlib.util
+import inspect
 import os
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -449,12 +455,12 @@ DEFAULT_BOX_SEARCH_ROOTS = (
     "/home/nedlern/Projects/" + REFERENCE_CHECKOUT_DIRECTORY_NAME_BEFORE_PROJECT_RENAME,
     "/home/nedlern/agents/*",
 )
-# A bare-name search reads the newest snapshot's file-name list, which this program writes each hour,
+# A bare-name search reads the newest file-name list, which this program writes for each new snapshot,
 # because a find over a snapshot's trees takes minutes on the backup disk.
 TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH = "scripts/timeshift-newest-snapshot-file-name-list-write.py"
 TIMESHIFT_FILE_NAME_LIST_WRITE_LOG = "~/.claude/timeshift-newest-snapshot-file-name-list-write.log"
 TIMESHIFT_FILE_NAME_LIST_DIRECTORY = "~/.cache/nedsnodes-timeshift-newest-snapshot-file-name-list"
-TIMESHIFT_FILE_NAME_LIST_SUFFIX = ".paths.gz"
+TIMESHIFT_FILE_NAME_LIST_SUFFIX = ".nul-terminated-paths.gz"
 # Timeshift writes this file into a snapshot's directory only once the snapshot is finished.
 TIMESHIFT_SNAPSHOT_COMPLETE_MARKER = "info.json"
 DEFAULT_TRANSCRIPTS_DIR = "~/.claude/projects"
@@ -994,9 +1000,8 @@ def search_timeshift_after(blob_id, path, seen, box_ssh_host, snapshot_root, run
                                                       % (where, _local_time_of(seen), path)])
     snapshot = min(after)
     first = "the first snapshot after %s, when the hook saw the version, is %s" % (_local_time_of(seen), snapshot)
-    # No listed paths on stdin: only path itself is resolved, inside that snapshot.
-    resolve = "%s hits %s %s %s </dev/null" % (_timeshift_resolver_command(), shlex.quote(snapshot_root),
-                                               shlex.quote(snapshot), shlex.quote(path))
+    resolve = "%s one %s %s %s" % (_timeshift_resolver_command(), shlex.quote(snapshot_root),
+                                   shlex.quote(snapshot), shlex.quote(path))
     code, out, stderr = runner(_timeshift_box_command(resolve, box_ssh_host, on_ned_box)[1],
                                timeout=LONG_TIMEOUT_SECONDS)
     if code != 0:
@@ -2088,7 +2093,7 @@ def _timeshift_box_command(script, box_ssh_host, on_ned_box):
 def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directory, runner=run_command,
                      on_ned_box=False, exact_path=None):
     """wanted is one path, or a list of the spellings of one. Each full path is tested in every snapshot, and a
-    relative one, of which there is at most one, is looked up in the newest complete snapshot's file-name list.
+    relative one, of which there is at most one, is looked up in the newest file-name list.
     The newest copy under each full path is recovered, or, when there is none, the first the list matches.
     exact_path, when given, is the full path a repo-relative wanted names in --repo: a snapshot path that is
     exactly it ranks before the other paths the list matches by their trailing components."""
@@ -2119,26 +2124,27 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
     records = _timeshift_probe_records(out)
     if ("NOROOT",) in records:
         return SurfaceReport("timeshift", UNAVAILABLE, ["%s does not exist on %s — is the backup drive mounted?" % (snapshot_root, where)])
-    newest = next((record[1] for record in records if record[0] == "NEWEST"), "")
+    listed_snapshot = next((record[1] for record in records if record[0] == "LISTED"), "")
+    list_failure = next((record[1] for record in records if record[0] == "LISTFAILED"), "")
     scope, not_searched = [], []
     if full_paths:
         scope.append("searched every snapshot under %s on %s%s" % (
             snapshot_root, where, " for %s" % " and ".join(full_paths) if len(spellings) > 1 else ""))
-    if ("NOSNAPSHOT",) in records:
-        not_searched = ["%s on %s holds no complete snapshot, one with %s"
-                        % (snapshot_root, where, TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)]
-    elif ("NOLIST",) in records:
+    list_not_searched = "%s not looked up" % listed_name if full_paths else "not searched"
+    if ("NOLIST",) in records:
         not_searched = [
-            "%s — the newest snapshot, %s, has no file-name list in %s on %s yet"
-            % ("%s not looked up" % listed_name if full_paths else "not searched", newest, file_name_list_directory,
-               where),
+            "%s — no snapshot under %s has its file-name list in %s on %s yet"
+            % (list_not_searched, snapshot_root, file_name_list_directory, where),
             "%s lists each new snapshot at 20 minutes past each hour, and its log, %s on ned-box, says why when it "
             "has not%s"
             % (TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH, TIMESHIFT_FILE_NAME_LIST_WRITE_LOG,
                "" if full_paths else "; a full path, starting with /, searches every snapshot now")]
-    elif newest:
+    elif list_failure:
+        not_searched = ["the newest file-name list on %s could not be read to its end, so the rest of it was not "
+                        "searched%s — %s" % (where, " for %s" % listed_name if full_paths else "", list_failure)]
+    elif listed_snapshot:
         scope.append("searched only snapshot %s on %s, from its file-name list%s" % (
-            newest, where, ", for %s" % listed_name if full_paths
+            listed_snapshot, where, ", for %s" % listed_name if full_paths
             else "; a full path, starting with /, searches every snapshot"))
     unreadable = [record[1] for record in records if record[0] == "UNREADABLE"]
     if unreadable:
@@ -2162,13 +2168,16 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
         lines.append("    " + hit)
     if len(hits) > 5:
         lines.append("    ... and %d more" % (len(hits) - 5))
-    if newest or len(full_paths) > 1:
+    if listed_snapshot or len(full_paths) > 1:
         lines += scope
     lines += not_searched
     newest_per_full_path = [max((resolved for resolved, listed in hit_records
                                  if _snapshot_path_is(listed, snapshot_root, path)), default=None)
                             for path in full_paths]
     recovered = list(dict.fromkeys(hit for hit in newest_per_full_path if hit)) or hits[:1]
+    if len(recovered) > 1:
+        lines.append("copied below in this order: %s" % "; ".join(
+            "%s from %s" % (full_paths[newest_per_full_path.index(hit)], hit) for hit in recovered))
     versions = []
     for found in recovered:
         snapshot_directory = found[len(snapshot_root):].lstrip("/").split("/", 1)[0] if found.startswith(
@@ -2180,14 +2189,14 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
 
 def _timeshift_probe_records(out):
     """Split the probe's NUL-terminated output into records: a HIT is followed by its resolved and its listed
-    path, NEWEST by the snapshot's name, UNREADABLE by the error, and the rest stand alone. Paths are taken whole, so a name ending in a
-    space or holding a newline is the name the probe checked."""
+    path, LISTED by a snapshot's name, UNREADABLE and LISTFAILED by the error, and the rest stand alone. Paths are
+    taken whole, so a name ending in a space or holding a newline is the name the probe checked."""
     fields = iter(out.split("\0")[:-1])
     records = []
     for field in fields:
         if field == "HIT":
             records.append(("HIT", next(fields, ""), next(fields, "")))
-        elif field in ("NEWEST", "UNREADABLE"):
+        elif field in ("LISTED", "UNREADABLE", "LISTFAILED"):
             records.append((field, next(fields, "")))
         else:
             records.append((field,))
@@ -2214,55 +2223,36 @@ def _timeshift_resolver_command():
 
 
 def _timeshift_probe_script(full_paths, listed_name, snapshot_root, file_name_list_directory, exact_path=None):
-    """Return a shell probe emitting NUL-terminated NOROOT, NOSNAPSHOT, NEWEST, NOLIST, HIT and UNREADABLE records.
+    """Return a shell probe emitting NUL-terminated NOROOT, NOLIST, LISTED, LISTFAILED, HIT and UNREADABLE records.
 
-    full_paths are tested in every snapshot, and listed_name, when not None, in the newest one's list.
-    Each HIT carries the path resolved inside its own snapshot's root, so a snapshot's symlink is followed to the
-    snapshot's own copy, never out of the snapshot to the live file, and the path as listed. exact_path is also
-    tested in the newest snapshot itself, since the list covers only the search roots and a --repo can be outside
-    them."""
-    script = ["set -u", "set -o pipefail", "ROOT=%s" % shlex.quote(snapshot_root)]
+    full_paths are tested in every snapshot, and listed_name, when not None, in the newest file-name list whose
+    snapshot is there, which LISTED names. Each HIT carries the path resolved inside its own snapshot's root, so a
+    snapshot's symlink is followed to the snapshot's own copy, never out of the snapshot to the live file, and the
+    path as listed. exact_path is also tested in the listed snapshot itself, since the list covers only the search
+    roots and a --repo can be outside them."""
+    script = ["set -u", "ROOT=%s" % shlex.quote(snapshot_root)]
     script.append('if [ ! -d "$ROOT" ]; then printf \'NOROOT\\0\'; exit 0; fi')
     resolver = _timeshift_resolver_command()
     if full_paths:
         # A resolver that fails must fail the probe, not be followed by the list's lookup.
         script.append('%s every "$ROOT" %s || exit' % (resolver, shlex.join(full_paths)))
-    if listed_name is None:
-        return "\n".join(script)
-    # Snapshot names are their dates, which the glob sorts, so the last complete one is the newest; the list
-    # writer picks the same one.
-    script.append('newest=""')
-    # A symlink in place of a snapshot or its localhost could lead to live files, so it is not a snapshot.
-    script.append('for snap in "$ROOT"/*; do if [ ! -L "$snap" ] && [ ! -L "$snap"/localhost ] && [ -f "$snap"/%s ]; '
-                  'then newest="${snap##*/}"; fi; done' % shlex.quote(TIMESHIFT_SNAPSHOT_COMPLETE_MARKER))
-    script.append('if [ -z "$newest" ]; then printf \'NOSNAPSHOT\\0\'; exit 0; fi')
-    script.append('printf \'NEWEST\\0%s\\0\' "$newest"')
-    script.append('list=%s/"$newest"%s' % (_box_shell_path(file_name_list_directory),
-                                          shlex.quote(TIMESHIFT_FILE_NAME_LIST_SUFFIX)))
-    script.append('if [ ! -f "$list" ]; then printf \'NOLIST\\0\'; exit 0; fi')
-    # A fixed-string test of whole trailing path components, as find -path "*/<wanted>" matched before.
-    script.append("zcat -- \"$list\" | WANTED=%s awk 'BEGIN { w = ENVIRON[\"WANTED\"]; n = length(w) } "
-                  "length($0) >= n && substr($0, length($0) - n + 1) == w { print $0 }' | %s hits \"$ROOT\"%s"
-                  % (shlex.quote("/" + listed_name), resolver,
-                     ' "$newest" %s' % shlex.quote(exact_path) if exact_path else ""))
+    if listed_name is not None:
+        script.append('%s list "$ROOT" %s %s%s' % (
+            resolver, _box_shell_path(file_name_list_directory), shlex.quote("/" + listed_name),
+            " " + shlex.quote(exact_path) if exact_path else ""))
     return "\n".join(script)
 
 
-# Run on the box by the Timeshift probe. A path is resolved one component at a time against the snapshot's
-# localhost directory, as if that directory were /: an absolute symlink restarts from it and ".." stops at it.
-# The resolved path holds no symlink below the snapshot root, so reading it cannot leave the snapshot. Paths travel
-# as bytes, so a name holding \r is passed on unchanged; the finder decodes the output as UTF-8, so a name that is
-# not UTF-8 reaches it with U+FFFD in place of its bytes.
-TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER = r"""
-import os, stat, sys
+# The next two functions also run on the box, sent there as source by the Timeshift probe, so they use only os and
+# stat.
+def timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none(root, path):
+    """Return path resolved one component at a time against root as if root were /, or None when it is not there.
 
-SYMLINK_HOPS_LIMIT = 40
-
-
-def resolved_inside(root, path):
+    An absolute symlink restarts from root and ".." stops at it, so the result holds no symlink below root and
+    reading it cannot leave root."""
     pending = path.split("/")[::-1]
     parts = []
-    hops = 0
+    hops_left = 40
     while pending:
         part = pending.pop()
         if part in ("", "."):
@@ -2277,9 +2267,9 @@ def resolved_inside(root, path):
         except (FileNotFoundError, NotADirectoryError):
             return None
         if stat.S_ISLNK(mode):
-            hops += 1
-            if hops > SYMLINK_HOPS_LIMIT:
+            if not hops_left:
                 return None
+            hops_left -= 1
             target = os.readlink(candidate)
             if target.startswith("/"):
                 parts = []
@@ -2291,9 +2281,9 @@ def resolved_inside(root, path):
     return os.path.join(root, *parts) if parts else None
 
 
-# The snapshot's localhost directory, or None when it or the snapshot is not a real directory: a symlink there
-# could lead to live files.
-def snapshot_localhost(snapshot_root, snapshot):
+def timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(snapshot_root, snapshot):
+    """Return the snapshot's localhost directory, or None when it or the snapshot is not a real directory: a symlink
+    there could lead to live files."""
     localhost = os.path.join(snapshot_root, snapshot, "localhost")
     for path in (os.path.dirname(localhost), localhost):
         try:
@@ -2304,20 +2294,73 @@ def snapshot_localhost(snapshot_root, snapshot):
     return localhost
 
 
+# Run on the box by the Timeshift probe. Paths travel as bytes, so a name holding \r is passed on unchanged.
+TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER = "\n\n".join([
+    "import gzip, os, stat, sys, zlib",
+    inspect.getsource(timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none),
+    inspect.getsource(timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory),
+    "LIST_SUFFIX = %r" % TIMESHIFT_FILE_NAME_LIST_SUFFIX,
+    r"""
+def emit(*fields):
+    sys.stdout.buffer.write(b"".join(os.fsencode(field) + b"\0" for field in fields))
+
+
 # Report the path inside the snapshot, or, for any error but a missing path, that it could not be looked at.
 def test_inside(snapshot, path, listed):
     try:
-        localhost = snapshot_localhost(snapshot_root, snapshot)
-        hit = localhost and resolved_inside(localhost, path)
+        localhost = timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(snapshot_root, snapshot)
+        hit = localhost and timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none(localhost, path)
     except OSError as error:
-        sys.stdout.buffer.write(b"UNREADABLE\0" + os.fsencode(str(error)) + b"\0")
+        emit("UNREADABLE", str(error))
         return
-    if hit:
-        report(hit, listed)
+    if not hit:
+        return
+    try:
+        # The finder decodes the output as UTF-8, so a name that is not UTF-8 would reach it as another name.
+        os.fsencode(hit).decode("utf-8")
+    except UnicodeDecodeError:
+        emit("UNREADABLE", "%s leads to a name that is not UTF-8, %s" % (ascii(listed), ascii(hit)))
+        return
+    emit("HIT", hit, listed)
 
 
-def report(hit, listed):
-    sys.stdout.buffer.write(b"HIT\0" + os.fsencode(hit) + b"\0" + os.fsencode(listed) + b"\0")
+def search_newest_list(list_directory, wanted, exact_path):
+    try:
+        names = sorted((name for name in os.listdir(list_directory) if name.endswith(LIST_SUFFIX)), reverse=True)
+    except FileNotFoundError:
+        names = []
+    # A list whose snapshot is gone names nothing that can be recovered.
+    newest = next((name for name in names
+                   if timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(
+                       snapshot_root, name[:-len(LIST_SUFFIX)])), None)
+    if newest is None:
+        emit("NOLIST")
+        return
+    listed_snapshot = newest[:-len(LIST_SUFFIX)]
+    emit("LISTED", listed_snapshot)
+    if exact_path:
+        test_inside(listed_snapshot, exact_path, "%s/%s/localhost%s" % (snapshot_root, listed_snapshot, exact_path))
+    # gzip reads an empty file as a whole list that names nothing.
+    if not os.path.getsize(os.path.join(list_directory, newest)):
+        raise EOFError("%s is empty" % newest)
+    with gzip.open(os.path.join(list_directory, newest)) as stream:
+        rest = b""
+        while True:
+            chunk = stream.read(1 << 20)
+            if not chunk:
+                break
+            *paths, rest = (rest + chunk).split(b"\0")
+            for path in paths:
+                # Whole trailing path components, since wanted starts with a slash.
+                if path.endswith(wanted):
+                    listed = os.fsdecode(path)
+                    snapshot, _, inside = listed[len(snapshot_root) + 1:].partition("/localhost/")
+                    if not listed.startswith(snapshot_root + "/") or not inside or "/" in snapshot:
+                        raise ValueError("%s holds %s, which is not under %s/<snapshot>/localhost/"
+                                         % (newest, ascii(listed), snapshot_root))
+                    test_inside(snapshot, inside, listed)
+    if rest:
+        raise ValueError("%s ends inside a path" % newest)
 
 
 mode, snapshot_root = sys.argv[1], sys.argv[2].rstrip("/")
@@ -2326,16 +2369,15 @@ if mode == "every":
         for path in sys.argv[3:]:
             if not snapshot.startswith("."):
                 test_inside(snapshot, path, "%s/%s/localhost%s" % (snapshot_root, snapshot, path))
+elif mode == "one":
+    test_inside(sys.argv[3], sys.argv[4], "%s/%s/localhost%s" % (snapshot_root, sys.argv[3], sys.argv[4]))
 else:
-    for line in sys.stdin.buffer:
-        listed = os.fsdecode(line[:-1] if line.endswith(b"\n") else line)
-        snapshot, _, inside = listed[len(snapshot_root) + 1:].partition("/localhost/")
-        if not listed.startswith(snapshot_root + "/") or not inside or "/" in snapshot:
-            sys.exit("the file-name list holds %r, which is not under %s/<snapshot>/localhost/" % (listed, snapshot_root))
-        test_inside(snapshot, inside, listed)
-    if len(sys.argv) > 4:
-        test_inside(sys.argv[3], sys.argv[4], "%s/%s/localhost%s" % (snapshot_root, sys.argv[3], sys.argv[4]))
-"""
+    try:
+        search_newest_list(sys.argv[3], os.fsencode(sys.argv[4]), sys.argv[5] if len(sys.argv) > 5 else None)
+    except (OSError, EOFError, ValueError, zlib.error) as error:
+        # Reported, not fatal: what the full paths and the list had matched by then is still found.
+        emit("LISTFAILED", str(error) or type(error).__name__)
+"""])
 
 
 def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
@@ -2980,7 +3022,8 @@ def main(argv=None, runner=run_command):
     timeshift_wanted = _timeshift_spellings_of_full_path(named, wanted, top_level)
     # The spelling as written is searched by git and the git reflog, and by Timeshift when the query is a full
     # path: a snapshot taken after the symlink was made follows it, so another snapshot surface would offer the
-    # newer file as the pre-symlink copy, while Timeshift resolves the path by each snapshot's own symlinks.
+    # newer file as the pre-symlink copy. Timeshift resolves the path by each snapshot's own symlinks, and copies the
+    # newest file under each spelling, which is the target's under both once a snapshot holds the symlink.
     spellings_differ = written_wanted not in (None, wanted)
     as_written_surfaces = [(name, label, search) for name, label, search in (
         ("git", "git", search_git), ("reflog", "the git reflog", search_git_reflog)) if name not in args.skip]

@@ -2,7 +2,8 @@
 """Tests for gh-read-command-run-once-more-on-http-502-or-504.py, run as a program with a fake `gh` first on PATH.
 
 The fake gh appends its arguments to a file and answers its nth call with the case's nth answer.
-The program's function is tested through the programs that load it, in their own test suites.
+The program's function is tested here for text=True, and otherwise through the programs that
+load it, in their own test suites.
 
 Run: python3 nn-systems/general-tools/tests/gh-read-command-run-once-more-on-http-502-or-504-test.py
 """
@@ -40,8 +41,8 @@ def check(name, condition, detail=""):
     results.append(condition)
 
 
-def run_program(answers):
-    """Run the program with gh giving answers in turn; return what it gave and gh's calls."""
+def run_program(answers, run=None):
+    """Run the program, or run(command, environment), with gh giving answers in turn; return what it gave and gh's calls."""
     with tempfile.TemporaryDirectory(prefix="gh-read-command-test-") as scratch:
         directory = Path(scratch)
         (directory / "gh").write_text(FAKE_GH)
@@ -50,10 +51,14 @@ def run_program(answers):
             (directory / f"stdout-{number}").write_bytes(stdout)
             (directory / f"stderr-{number}").write_bytes(stderr)
             (directory / f"exit-{number}").write_text(str(code))
-        completed = subprocess.run(
-            [sys.executable, str(PROGRAM), "api", "a path", "--paginate"], capture_output=True,
-            env={**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
-                 "FAKE_GH_DIRECTORY": str(directory)})
+        environment = {**os.environ, "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
+                       "FAKE_GH_DIRECTORY": str(directory)}
+        if run is None:
+            completed = subprocess.run(
+                [sys.executable, str(PROGRAM), "api", "a path", "--paginate"], capture_output=True,
+                env=environment)
+        else:
+            completed = run([str(directory / "gh"), "api", "a path", "--paginate"], environment)
         calls = (directory / "calls").read_text().splitlines()
     return (completed.stdout, completed.stderr, completed.returncode), calls
 
@@ -73,5 +78,20 @@ for name, answers, calls_expected in (
     given, calls = run_program(answers)
     check(name, given == answers[calls_expected - 1] and calls == [CALL] * calls_expected,
           f"gave {given!r} after {len(calls)} call(s)")
+
+_gh_read_command_spec = importlib.util.spec_from_file_location("gh_read_command", PROGRAM)
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
+
+
+def run_function_as_text(command, environment):
+    return gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+        command, text=True, env=environment)
+
+
+given, calls = run_program([GATEWAY_504, (b"one\r\ntwo\n", b"hint\n", 0)], run_function_as_text)
+check("with text=True, bytes that are not UTF-8 in a failed first run do not stop the second, "
+      "whose output is text with its line ends as \\n",
+      given == ("one\ntwo\n", "hint\n", 0) and len(calls) == 2, f"gave {given!r} after {len(calls)} call(s)")
 
 verdict_line.test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))
