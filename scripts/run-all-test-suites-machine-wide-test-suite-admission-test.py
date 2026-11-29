@@ -22,7 +22,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import xml.etree.ElementTree
 
 # Before anything runs git, so the scratch repository is built where this suite says.
@@ -1779,14 +1778,10 @@ with tempfile.TemporaryDirectory() as scratch_name:
             cores_given.append(arguments[2])
             return real_suites_run_at_once(*arguments, admission_decides=admission_decides)
 
-        def physical_cores_are_three(psutil):
-            return 3
-
         code, printed, _ = main_given(
             "merge-lane-after-merge-cpu-busy", run_repository, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight",
             run_one_suite=suite_passes_noting_its_slice,
             suites_run_at_once=suites_run_at_once_noting_admission_decides,
-            physical_core_count_or_logical_cpu_count=physical_cores_are_three,
             why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none=cgroup_scopes_available,
             **{**as_if_bwrap, "TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW": 0,
                "TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS": 1})
@@ -1799,18 +1794,11 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and "whatever the machine's CPU use, as a merge-lane after-merge test run" in printed
               and f"in {merge_lane_slice} at CPU weight 100" in printed, (code, slices_given, printed[-800:]))
         check("with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, "
-              "a run without -j starts at most one suite per physical core, not admission's "
+              "a run without -j starts at most one suite per logical CPU, not admission's "
               "ceiling of suites, since no CPU rule holds the rest back",
-              admission_decides_given == [False] and cores_given == [3]
+              admission_decides_given == [False] and cores_given == [os.cpu_count()]
               and real_suites_run_at_once(None, 144, 16) == 16,
               (admission_decides_given, cores_given))
-        check("with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, "
-              "the machine's 'cores' are psutil's physical cores, or its logical CPUs when "
-              "psutil cannot tell",
-              runner.physical_core_count_or_logical_cpu_count(
-                  types.SimpleNamespace(cpu_count=lambda logical=True: 8 if not logical else 16)) == 8
-              and runner.physical_core_count_or_logical_cpu_count(
-                  types.SimpleNamespace(cpu_count=lambda logical=True: None)) == os.cpu_count())
 
         def cgroup_scopes_unavailable(cgroup_slice, cpu_weight):
             return "the user's systemd bus cannot be reached in this test"

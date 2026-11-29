@@ -24,7 +24,7 @@ Usage:
                 running this program
   -j            how many suites of this run may run at once. Default on Linux
                 in nn-test-sandboxes: every suite to run, up to admission's
-                ceiling, except the machine's physical core count for a run
+                ceiling, except the machine's logical CPU count for a run
                 given
                 --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight.
                 Default elsewhere: the machine's logical CPU count. Never more
@@ -142,8 +142,8 @@ Usage:
                 Where its suites cannot run in cgroup scopes, as when the
                 user's systemd bus cannot be reached, the run keeps the CPU
                 rule and says so, since its suites would get neither the
-                weight nor their memory ceilings. Either way, without -j, it runs at most
-                one suite per physical core at once; a -j given wins. Where
+                weight nor their memory ceilings. Either way, without -j, it runs at
+                most one suite per logical CPU at once; a -j given wins. Where
                 ADMISSION does not decide, as on macOS or on Linux without
                 bwrap, the flag changes nothing
 
@@ -440,7 +440,8 @@ against all of user@1000.service. A run given
 skips only the CPU rule above, and its suites run in
 TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS at CPU weight 100,
 so together they get as much CPU as one agent-seat's scope, and ten times
-what every other run's suites get together.
+what every other run's suites get together. Where suites cannot run in cgroup
+scopes, the flagged run keeps the CPU rule and has no slice.
 
 MEMORY CEILING, where suites run in cgroup scopes. A suite's scope may hold
 TEST_SUITE_MEMORY_CEILING_BYTES, 4 GB, or what
@@ -5139,11 +5140,6 @@ def parse_arguments(argv):
     return arguments
 
 
-def physical_core_count_or_logical_cpu_count(psutil):
-    """The machine's physical cores, or its logical CPUs when psutil cannot tell."""
-    return psutil.cpu_count(logical=False) or os.cpu_count()
-
-
 def suites_run_at_once(jobs_given, suites_to_run, cores, admission_decides=False):
     """-j as given; otherwise one suite per core, never more than the suites to run.
 
@@ -5317,14 +5313,11 @@ def main(argv=None, platform=None):
         chosen = suites_longest_recorded_first(
             [suite for suite, selected, _ in selection if selected], recordings)
         # With the CPU rule skipped, nothing else keeps a flagged run from 64 suites on 16
-        # cores, which slows each about fourfold, as far as the time limit of 4 times its
-        # recorded seconds; so a flagged run starts one suite per physical core, since two
-        # suites on one core's two hardware threads each run up to about twice as slowly.
+        # logical CPUs, which slows each about fourfold, as far as the time limit of 4 times
+        # its recorded seconds; so a flagged run starts one suite per logical CPU.
         flagged_in_test_sandboxes = in_test_sandboxes and arguments.merge_lane_after_merge_test_run_suites_skip_admission_cpu_threshold_and_run_at_higher_cpu_weight
         jobs = suites_run_at_once(
-            arguments.jobs, len(chosen),
-            physical_core_count_or_logical_cpu_count(psutil) if flagged_in_test_sandboxes
-            else os.cpu_count(),
+            arguments.jobs, len(chosen), os.cpu_count(),
             admission_decides=in_test_sandboxes and not flagged_in_test_sandboxes)
         if arguments.leave_records_unchanged:
             strace = recorder = None
