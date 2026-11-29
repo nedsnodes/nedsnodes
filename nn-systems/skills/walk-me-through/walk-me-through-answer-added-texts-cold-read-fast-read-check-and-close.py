@@ -280,7 +280,10 @@ cold-read-fast-reads of <item>'s added texts: all done; its work may start.`
 into the walk-minutes; every step before that says the work waits, for how
 many reads, and for which findings, with the command that records their
 outcomes. A finding that becomes a new item gets no outcome until the user
-answers that item, so the work waits for his answer too. What waits is read from the walk-minutes alone, so a step run by a
+answers that item, so the work waits for his answer too; when that answer undoes
+the earlier one, the agent writes `Background cold-read-fast-reads of <item>'s
+added texts: its work is dropped.` into the minutes, which ends the waiting and
+leaves the ruling unposted. What waits is read from the walk-minutes alone, so a step run by a
 later agent-session finds it. A read that fails, or that check was stopped
 before starting, is not run again by the program and does not let the work
 start: its hand-over tells the agent to take it to the user as an item, with
@@ -1679,10 +1682,10 @@ CLOSE_ALREADY_DECIDED_CHANGE = "Its change may now be made."
 CLOSE_ALREADY_DECIDED_AGAINST_CHANGE = ("It is recorded as disapproved: the change its alternative describes may now "
                                         "be made, and the change its recommendation describes may not.")
 CLOSE_ALREADY_DECIDED_CHANGE_WAITS = (
-    "Its change may not be made yet: it waits for the fast reads of the texts it adds, which run in the background, "
+    "{item}'s change may not be made yet: it waits for the fast reads of the texts it adds, which run in the background, "
     "until this program says that {item}'s work may start.")
 CLOSE_ALREADY_DECIDED_AGAINST_CHANGE_WAITS = (
-    "It is recorded as disapproved: the change its recommendation describes may not be made, and the change its "
+    "{item} is recorded as disapproved: the change its recommendation describes may not be made, and the change its "
     "alternative describes waits for the fast reads of the texts it adds, which run in the background, until this "
     "program says that {item}'s work may start.")
 # Both line formats are agreed with merge-lane-2, whose hold command writes the first into its review and whose
@@ -1922,8 +1925,12 @@ ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER = (
     "If a finding would change what the user approved, do not start that work; do what the walk-me-through skill says "
     "for an item revised after the close step recorded its answer: add the changed recommendation as a new item, "
     "shown next, naming the item, the answer it replaces, and each item answered since whose answer builds on the "
-    "approved text. Record no outcomes for that finding's report until the user has answered the new item, and none "
-    "at all if his answer undoes the answer it replaces, because the work starts once they are recorded.")
+    "approved text. Record no outcomes for that finding's report until the user has answered the new item, because "
+    "the work starts once they are recorded.\n"
+    "If his answer to the new item undoes the earlier answer, record no outcomes, and add this line to the "
+    "walk-minutes, with the earlier answer's item, as in `item 3 of 9`, in place of <item>, so that the work is dropped "
+    "and no later step reports it as waiting:\n"
+    "{dropped_line}")
 ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER = (
     "If a finding would change what {item} decides, write that change as a new item right after {item} in the "
     "walk-document, headed `## <the point>` with no number, and give the close step of {item}'s answer the flag `"
@@ -1942,6 +1949,7 @@ ANSWER_READ_FINDING_OUTCOMES_UNREADABLE = (
 # These open with no item, so no parser of the walk-minutes takes them for an answer.
 ANSWER_WORK_WAITS_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: running; its work waits for them."
 ANSWER_WORK_MAY_START_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: all done; its work may start."
+ANSWER_WORK_DROPPED_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: its work is dropped."
 RULING_WAITS_MINUTES = "Ruling on item {number}, {word}: posted only once the work of {answers} may start."
 RULING_WAITS_MINUTES_LINE = re.compile(r"^Ruling on item (?P<number>\S+), (?P<word>\w+): posted only once the work of "
                                        r"(?P<answers>.+) may start\.$")
@@ -3574,7 +3582,8 @@ def answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser):
             answers[item]["reads"][status["key"]] = (status["mark"], int(status["number"]))
         else:
             for each, answer in list(answers.items()):
-                if line.rstrip() == ANSWER_WORK_MAY_START_MINUTES.format(item=each):
+                if line.rstrip() in (ANSWER_WORK_MAY_START_MINUTES.format(item=each),
+                                     ANSWER_WORK_DROPPED_MINUTES.format(item=each)):
                     answer["reads"] = {}
                 elif not HELD_ANSWER_LINE.match(line) and close_record_line(each, line):
                     answer["closed"] = True
@@ -3675,7 +3684,8 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
         if unclosed and unclosed["item"] in read_items:
             lines.append(ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER.format(item=unclosed["item"]))
         if read_items - ({unclosed["item"]} if unclosed else set()):
-            lines.append(ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER)
+            lines.append(ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER.format(
+                dropped_line=ANSWER_WORK_DROPPED_MINUTES.format(item="<item>")))
     unsettled, held_back = set(), {key for _, texts in waiting for key in texts} | handed_over.keys()
     for key, report in reports.items():
         if key not in held_back:
@@ -3720,7 +3730,7 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
 
 def rulings_waiting_for_work(walk_finder, minutes, parser):
     """Return {item number: (the `#ruling_given` word, [the answers whose work it waits for])} of each ruling close
-    recorded as waiting that no later line releases."""
+    recorded as waiting that no later line releases and whose work no later line drops."""
     waiting = {}
     for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser):
         held, released = RULING_WAITS_MINUTES_LINE.match(line), RULING_NO_LONGER_WAITS_MINUTES_LINE.match(line)
@@ -3728,6 +3738,9 @@ def rulings_waiting_for_work(walk_finder, minutes, parser):
             waiting[held["number"]] = held["word"], held["answers"].split("; ")
         elif released:
             waiting.pop(released["number"], None)
+        else:
+            waiting = {number: (word, answers) for number, (word, answers) in waiting.items()
+                       if line.rstrip() not in [ANSWER_WORK_DROPPED_MINUTES.format(item=each) for each in answers]}
     return waiting
 
 

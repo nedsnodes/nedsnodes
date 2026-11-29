@@ -4866,6 +4866,22 @@ def test_work_waits_until_every_finding_of_its_reads_has_an_outcome():
           str(reports[0]) not in later.stdout and "work waits" not in later.stdout, described(later))
 
 
+def test_work_the_user_undid_is_dropped_by_the_line_the_hand_over_gives():
+    case = Case()
+    environment = gh_environment(held_pull_requests((301, [f"#held_on_ruling {WALK_NAME} item 3"])))
+    case.run("check", mode="with-findings")
+    closed = case.run("close", environment=environment)
+    dropped = "Background cold-read-fast-reads of <item>'s added texts: its work is dropped."
+    check("close gives the line that drops the work, for a finding whose new item undoes the answer",
+          dropped in closed.stdout.split("\n"), described(closed))
+    with open(case.minutes, "a") as minutes:
+        minutes.write(dropped.replace("<item>", "item 3 of 9") + "\n")
+    later = case.run(WAITING_ITEM_READ, environment=environment)
+    check("after that line, a step reports no work as waiting or free to start, and no ruling is posted",
+          "work waits" not in later.stdout and not work_may_start(later) and case.gh_calls.read_text() == "",
+          described(later))
+
+
 def test_an_answer_whose_work_waits_is_closed_as_any_other():
     case = Case()
     case.run("check")
@@ -6182,7 +6198,7 @@ def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown()
           and f"\nitem 3 of 9: already decided by `walk x's minutes, item 3 ({RECENT_RULING_DATE})`; the walk does not come back to "
               "it. <accepted>\n" in case.minutes.read_text()
           and lines[:2] == ["item 3 of 9 is recorded in the minutes as settled without being shown to the user.",
-                            "Its change may not be made yet: it waits for the fast reads of the texts it adds, which "
+                            "item 3 of 9's change may not be made yet: it waits for the fast reads of the texts it adds, which "
                             "run in the background, until this program says that item 3 of 9's work may start."]
           and "\nBackground cold-read-fast-reads of item 3 of 9's added texts: running; its work waits for them.\n"
           in case.minutes.read_text()
@@ -6208,7 +6224,7 @@ def test_an_item_an_earlier_ruling_decides_against_its_recommendation_is_recorde
           and "\nitem 3 of 9: already decided by `walk x's minutes, item 3 (2026-10-20)`; the walk does not come back "
               "to it. <rejected>\n" in case.minutes.read_text()
           and lines[:2] == ["item 3 of 9 is recorded in the minutes as settled without being shown to the user.",
-                            "It is recorded as disapproved: the change its recommendation describes may not be made, "
+                            "item 3 of 9 is recorded as disapproved: the change its recommendation describes may not be made, "
                             "and the change its alternative describes waits for the fast reads of the texts it adds, "
                             "which run in the background, until this program says that item 3 of 9's work may start."]
           and work_may_start(closed)
