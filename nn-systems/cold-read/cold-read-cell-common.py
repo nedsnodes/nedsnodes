@@ -56,7 +56,7 @@ PROMPTS_DIR = REPO_ROOT / ".claude" / "skills" / "cold-read" / "prompts"
 # beside its prompt; the runner, not the model, writes its report from the
 # answer, with the function named here.
 STRUCTURED_ANSWER_CELL_TO_REPORT_BUILDER = {
-    "terminology": terminology_answer.terminology_report_from_answer,
+    "terminology": terminology_answer.cold_read_terminology_report_render_from_json_answer,
 }
 STRUCTURED_ANSWER_SCHEMA_SUFFIX = "-answer-schema.json"
 INVALID_ANSWER_CAUSE_CLASS = "invalid-answer"
@@ -75,17 +75,17 @@ PROMPT_FILE_CELL_LABEL_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 EXIT_BAD_INVOCATION = 64
 
 
-class StructuredAnswerRejected(Exception):
+class ColdReadCellStructuredAnswerMissingOrRejectedError(Exception):
     """A run exited 0 without an answer the runner accepts; the message says why."""
 
 
-class StructuredAnswerSupport(typing.NamedTuple):
+class ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(typing.NamedTuple):
     """How one launcher asks its agent-binary for a JSON answer and reads it back.
 
     invocation_builder(effort, schema_path, answer_file) returns the
     build_invocation callback run_model_chain calls for each model;
     answer_from_run(completed, answer_file) returns the parsed answer, or
-    raises StructuredAnswerRejected naming what the run left instead.
+    raises ColdReadCellStructuredAnswerMissingOrRejectedError naming what the run left instead.
     """
 
     invocation_builder: typing.Callable
@@ -389,7 +389,7 @@ def structured_answer_to_report_function(
             f"restore --source=origin/main --worktree {schema_path.relative_to(REPO_ROOT)}`, "
             f"then rerun this command.")
     try:
-        entries = glossary_entries.glossary_entries_of_checkout(REPO_ROOT)
+        entries = glossary_entries.glossary_entries_read_from_every_glossary_in_git_checkout(REPO_ROOT)
     except glossary_entries.GlossaryFilesUnreadable as error:
         raise CellRefusal(
             f"the {cell} cell looks terms up in the glossaries, and they could not be read: "
@@ -402,10 +402,10 @@ def structured_answer_to_report_function(
         answer = structured_answer_support.answer_from_run(completed, answer_file)
         try:
             return build_report(answer, schema, document, entries)
-        except terminology_answer.TerminologyAnswerRejected as rejected:
-            raise StructuredAnswerRejected(
+        except terminology_answer.ColdReadTerminologyAnswerRejectedError as rejected:
+            raise ColdReadCellStructuredAnswerMissingOrRejectedError(
                 f"the answer breaks its schema, or more than half its flags break a rule of "
-                f"{terminology_answer.RULES_PAGE}: " + "; ".join(rejected.problems)) from None
+                f"{terminology_answer.COLD_READ_TERMINOLOGY_ANSWER_RULES_PAGE_PATH}: " + "; ".join(rejected.problems)) from None
     return answer_to_report
 
 
@@ -1046,7 +1046,7 @@ def run_model_chain(
         if answer_to_report is not None:
             try:
                 report_text = answer_to_report(completed)
-            except StructuredAnswerRejected as rejected:
+            except ColdReadCellStructuredAnswerMissingOrRejectedError as rejected:
                 failed_attempts.append(f"{model}({INVALID_ANSWER_CAUSE_CLASS})")
                 print(f"{program}: {model} exited 0, but no report was written, because "
                       f"{rejected}", file=sys.stderr)

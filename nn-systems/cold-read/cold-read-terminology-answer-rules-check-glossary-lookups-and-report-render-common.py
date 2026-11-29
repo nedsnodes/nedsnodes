@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Turn the terminology reviewer's JSON answer into its report.
 
-The cold-read-cells call terminology_report_from_answer with the answer the
+The cold-read-cells call cold_read_terminology_report_render_from_json_answer with the answer the
 agent-binary returned, the schema the model was given
 (.claude/skills/cold-read/prompts/terminology-answer-schema.json), the text
 of the frozen-copy and the entries of every glossary. It:
 
-1. checks the answer against the schema, and raises TerminologyAnswerRejected
+1. checks the answer against the schema, and raises ColdReadTerminologyAnswerRejectedError
    listing every break when it fails; then checks it against every rule of
    nn-systems/cold-read/cold-read-terminology-answer-rules-the-runner-validates-beyond-the-schema.md,
    one function per row of that page's table, each break tied to the flag it
-   is about or to the answer as a whole, and raises TerminologyAnswerRejected
+   is about or to the answer as a whole, and raises ColdReadTerminologyAnswerRejectedError
    only when more than half the flags break a rule;
 2. makes the lookups that page's last section lists: the glossary entry of a
    term defined twice, the key-terms no glossary lists, where each flagged
@@ -36,7 +36,7 @@ frozen-copy word for word, whitespace aside, so a quotation that drops
 Markdown markup such as ** or backticks is rejected.
 
 It does not handle a schema keyword json-schema-keyword-subset-answer-check-common.py
-does not check: such a schema raises TerminologyAnswerRejected before any
+does not check: such a schema raises ColdReadTerminologyAnswerRejectedError before any
 answer is read.
 
 Load it by path, under the snake_case form of its file name:
@@ -58,8 +58,9 @@ _json_schema_check_spec = importlib.util.spec_from_file_location(
 json_schema_check = importlib.util.module_from_spec(_json_schema_check_spec)
 _json_schema_check_spec.loader.exec_module(json_schema_check)
 
-RULES_PAGE = ("nn-systems/cold-read/"
-              "cold-read-terminology-answer-rules-the-runner-validates-beyond-the-schema.md")
+COLD_READ_TERMINOLOGY_ANSWER_RULES_PAGE_PATH = (
+    "nn-systems/cold-read/"
+    "cold-read-terminology-answer-rules-the-runner-validates-beyond-the-schema.md")
 TESTS = (1, 2, 3, 4, 5)
 WORDS_A_RESTATEMENT_AVOIDS = ("kind", "type", "category", "sort", "class", "form")
 QUOTED_SPAN_PATTERN = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
@@ -86,7 +87,7 @@ NOT_PROSE_PATTERNS = (
 PASSAGE_CONTEXT_CHARACTERS = 200
 
 
-class TerminologyAnswerRejected(Exception):
+class ColdReadTerminologyAnswerRejectedError(Exception):
     """The answer breaks the schema or a rule; problems lists each break."""
 
     def __init__(self, problems):
@@ -153,16 +154,16 @@ def contains_term(text, term):
 
 # --- The rules: one function per row of the rules page's table -------------
 #
-# Each rule returns RuleBreak entries: `flag` is the 1-based number of the flag
+# Each rule returns ColdReadTerminologyAnswerRuleBreak entries: `flag` is the 1-based number of the flag
 # the break is about, or None for a break of the answer as a whole.
 
-class RuleBreak(typing.NamedTuple):
+class ColdReadTerminologyAnswerRuleBreak(typing.NamedTuple):
     flag: typing.Optional[int]
     message: str
 
 
 def meaning_compared_only_for_test_1(answer, document, glossary):
-    return [RuleBreak(index, f"meaning_compared is {flag['meaning_compared']!r}, but it is "
+    return [ColdReadTerminologyAnswerRuleBreak(index, f"meaning_compared is {flag['meaning_compared']!r}, but it is "
                              f"filled exactly when tests_failed has 1")
             for index, flag in enumerate(answer["flags"], 1)
             if (flag["meaning_compared"] != "") != (1 in flag["tests_failed"])]
@@ -174,15 +175,15 @@ def fix_count_matches_tests(answer, document, glossary):
         fixes = flag["fixes"]
         if 3 in flag["tests_failed"]:
             if len(fixes) < 2 or not all(fix["uses"] for fix in fixes):
-                breaks.append(RuleBreak(index, f"it fails test (3), so it needs one fix per "
+                breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"it fails test (3), so it needs one fix per "
                                                f"meaning, at least two, each naming its uses; "
                                                f"it has {len(fixes)}"))
         elif not flag["tests_failed"]:
             if fixes:
-                breaks.append(RuleBreak(index, "it fails no test, so its fixes must be empty; "
+                breaks.append(ColdReadTerminologyAnswerRuleBreak(index, "it fails no test, so its fixes must be empty; "
                                                "the runner adds its fix"))
         elif len(fixes) != 1 or fixes[0]["uses"]:
-            breaks.append(RuleBreak(index, f"it needs exactly one fix with empty uses; it has "
+            breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"it needs exactly one fix with empty uses; it has "
                                            f"{len(fixes)}"))
     return breaks
 
@@ -200,7 +201,7 @@ def every_use_of_a_test_3_term_takes_one_fix(answer, document, glossary):
                            for spans in fix_spans)
             if covering != 1:
                 line = document.count("\n", 0, start) + 1
-                breaks.append(RuleBreak(index, f"its use on line {line} of the frozen-copy lies "
+                breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"its use on line {line} of the frozen-copy lies "
                                                f"inside the uses of {covering} fixes, not one"))
     return breaks
 
@@ -209,22 +210,22 @@ def test_1_or_2_names_the_clashing_term(answer, document, glossary):
     breaks = []
     for index, flag in enumerate(answer["flags"], 1):
         if {1, 2} & set(flag["tests_failed"]) and not flag["clashes_with"].strip():
-            breaks.append(RuleBreak(index, "it fails test (1) or (2), so clashes_with must name "
+            breaks.append(ColdReadTerminologyAnswerRuleBreak(index, "it fails test (1) or (2), so clashes_with must name "
                                            "the term it clashes with"))
         if not flag["clashes_with"].strip() and flag["clashes_with_location"] != "":
-            breaks.append(RuleBreak(index, "clashes_with is empty, so clashes_with_location "
+            breaks.append(ColdReadTerminologyAnswerRuleBreak(index, "clashes_with is empty, so clashes_with_location "
                                            "must be empty too"))
     return breaks
 
 
 def flag_fails_a_test_or_quotes_a_second_definition(answer, document, glossary):
-    return [RuleBreak(index, "it fails no test and quotes no second definition")
+    return [ColdReadTerminologyAnswerRuleBreak(index, "it fails no test and quotes no second definition")
             for index, flag in enumerate(answer["flags"], 1)
             if not flag["tests_failed"] and not flag["second_definition"].strip()]
 
 
 def term_defined_twice_is_a_glossary_term(answer, document, glossary):
-    return [RuleBreak(index, "it quotes a second definition, but no glossary lists the term")
+    return [ColdReadTerminologyAnswerRuleBreak(index, "it quotes a second definition, but no glossary lists the term")
             for index, flag in enumerate(answer["flags"], 1)
             if flag["second_definition"].strip() and glossary.entry_for(flag["term"]) is None]
 
@@ -245,19 +246,19 @@ def strings_carry_content(answer, document, glossary):
     for index, proposal in enumerate(answer["proposed_definitions"], 1):
         named += [(None, f"proposed definition {index}'s {field}", proposal[field])
                   for field in ("project_term", "definition")]
-    return [RuleBreak(flag, f"{where} is empty") for flag, where, value in named
+    return [ColdReadTerminologyAnswerRuleBreak(flag, f"{where} is empty") for flag, where, value in named
             if not value.strip()]
 
 
 def document_kind_is_one_line(answer, document, glossary):
     kind = answer["document_kind"]
     if "\n" in kind or "\r" in kind:
-        return [RuleBreak(None, "document_kind holds a line break; it is one line")]
+        return [ColdReadTerminologyAnswerRuleBreak(None, "document_kind holds a line break; it is one line")]
     return []
 
 
 def test_number_once_per_flag(answer, document, glossary):
-    return [RuleBreak(index, "it lists a test number twice in tests_failed")
+    return [ColdReadTerminologyAnswerRuleBreak(index, "it lists a test number twice in tests_failed")
             for index, flag in enumerate(answer["flags"], 1)
             if len(set(flag["tests_failed"])) != len(flag["tests_failed"])]
 
@@ -271,22 +272,22 @@ def proposed_terms_match_fixes_d(answer, document, glossary):
             if fix["fix"] == FIX_NEW_PROJECT_TERM:
                 proposing.add(fix["words"].strip())
                 if fix["words"].strip() not in proposed:
-                    breaks.append(RuleBreak(index, f"fix (d) {fix['words']!r} has no entry in "
+                    breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"fix (d) {fix['words']!r} has no entry in "
                                                    f"proposed_definitions"))
-    breaks += [RuleBreak(None, f"proposed_definitions has {term!r}, which no fix (d) proposes")
+    breaks += [ColdReadTerminologyAnswerRuleBreak(None, f"proposed_definitions has {term!r}, which no fix (d) proposes")
                for term in sorted(proposed - proposing)]
     return breaks
 
 
 def term_is_flagged_or_kept(answer, document, glossary):
     kept = {term.strip().casefold() for term in answer["terms_kept"]}
-    return [RuleBreak(index, "it is also in terms_kept")
+    return [ColdReadTerminologyAnswerRuleBreak(index, "it is also in terms_kept")
             for index, flag in enumerate(answer["flags"], 1)
             if flag["term"].strip().casefold() in kept]
 
 
 def key_terms_are_the_documents_words(answer, document, glossary):
-    return [RuleBreak(None, f"key-term {term!r} does not occur in the frozen-copy")
+    return [ColdReadTerminologyAnswerRuleBreak(None, f"key-term {term!r} does not occur in the frozen-copy")
             for term in answer["key_terms"] if term.strip() and not contains_term(document, term)]
 
 
@@ -296,7 +297,7 @@ def restatement_avoids_the_term_and_six_words(answer, document, glossary):
         avoided = [flag["term"], *WORDS_A_RESTATEMENT_AVOIDS]
         used = [word for word in avoided if contains_term(flag["restatement"], word)]
         if used:
-            breaks.append(RuleBreak(index, f"its restatement uses "
+            breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"its restatement uses "
                                            f"{', '.join(repr(word) for word in used)}"))
     return breaks
 
@@ -315,7 +316,7 @@ def strings_avoid_flagged_terms_outside_quotation_marks(answer, document, glossa
     breaks = []
     for flag, where, value in named:
         outside = QUOTED_SPAN_PATTERN.sub(" ", value)
-        breaks += [RuleBreak(flag, f"{where} uses the flagged term {term!r} outside quotation "
+        breaks += [ColdReadTerminologyAnswerRuleBreak(flag, f"{where} uses the flagged term {term!r} outside quotation "
                                    f"marks and backquotes")
                    for term in terms if contains_term(outside, term)]
     return breaks
@@ -328,15 +329,15 @@ def fix_a_is_listed_and_fix_d_is_new(answer, document, glossary):
             listed = glossary.entry_for(fix["words"]) is not None
             if fix["fix"] == FIX_GLOSSARY_NAME and not listed and glossary.entry_for(
                     LEADING_ARTICLE_PATTERN.sub("", unquoted(fix["words"]))) is None:
-                breaks.append(RuleBreak(index, f"fix (a) {fix['words']!r} is in no glossary"))
+                breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"fix (a) {fix['words']!r} is in no glossary"))
             if fix["fix"] == FIX_NEW_PROJECT_TERM and ("-" not in fix["words"] or listed):
-                breaks.append(RuleBreak(index, f"fix (d) {fix['words']!r} must be hyphenated "
+                breaks.append(ColdReadTerminologyAnswerRuleBreak(index, f"fix (d) {fix['words']!r} must be hyphenated "
                                                f"and in no glossary"))
     return breaks
 
 
 def passage_uses_the_term(answer, document, glossary):
-    return [RuleBreak(index, "its passage does not contain the term")
+    return [ColdReadTerminologyAnswerRuleBreak(index, "its passage does not contain the term")
             for index, flag in enumerate(answer["flags"], 1)
             if flag["term"].strip() and not contains_term(flag["passage"], flag["term"])]
 
@@ -350,7 +351,7 @@ def quotations_are_in_the_document(answer, document, glossary):
         quotations += [(f"fix {fix_index}'s use {use_index}", use)
                        for fix_index, fix in enumerate(flag["fixes"], 1)
                        for use_index, use in enumerate(fix["uses"], 1)]
-        breaks += [RuleBreak(index, f"its {where} is not in the frozen-copy word for word")
+        breaks += [ColdReadTerminologyAnswerRuleBreak(index, f"its {where} is not in the frozen-copy word for word")
                    for where, quotation in quotations
                    if quotation.strip() and not found_in(quotation, document)]
     return breaks
@@ -387,7 +388,7 @@ def schema_problems(answer, schema):
 
 
 def rule_breaks(answer, document, glossary):
-    """Every RuleBreak of a schema-valid answer, in rule order."""
+    """Every ColdReadTerminologyAnswerRuleBreak of a schema-valid answer, in rule order."""
     return [found for rule in RULE_CHECKS for found in rule(answer, document, glossary)]
 
 
@@ -397,7 +398,7 @@ def described(answer, found):
     return f"flag {found.flag} {answer['flags'][found.flag - 1]['term']!r}: {found.message}"
 
 
-def terminology_answer_problems(answer, schema, document, glossary):
+def cold_read_terminology_answer_schema_and_rule_problems_list(answer, schema, document, glossary):
     """Every way the answer breaks the schema or a rule, each a line; empty when it keeps all."""
     problems = schema_problems(answer, schema)
     if problems:
@@ -405,7 +406,7 @@ def terminology_answer_problems(answer, schema, document, glossary):
     return [described(answer, found) for found in rule_breaks(answer, document, glossary)]
 
 
-def too_many_flags_break_a_rule(answer, breaks):
+def cold_read_terminology_answer_has_rule_breaks_in_more_than_half_its_flagged_terms(answer, breaks):
     """True when more than half the flags break a rule: the answer is then rejected."""
     broken = {found.flag for found in breaks if found.flag is not None}
     return 2 * len(broken) > len(answer["flags"])
@@ -442,7 +443,7 @@ def spelled_as_the_glossary_spells_it(written, term):
         written[:1].lower() + written[1:], term)
 
 
-def glossary_terms_written_differently(document, glossary):
+def cold_read_target_glossary_terms_spelled_differently_find(document, glossary):
     """[(glossary entry, first different spelling, its offset)], in document order."""
     prose = prose_only(document)
     matches = []
@@ -467,7 +468,7 @@ def glossary_terms_written_differently(document, glossary):
     return sorted(found.values(), key=lambda item: item[2])
 
 
-def line_around(document, offset):
+def cold_read_target_text_line_excerpt_around_character_offset(document, offset):
     start = document.rfind("\n", 0, offset) + 1
     end = document.find("\n", offset)
     line = document[start:end if end != -1 else len(document)]
@@ -486,9 +487,9 @@ def glossary_fix(entry):
     return {"fix": FIX_GLOSSARY_NAME, "words": entry.term, "uses": []}
 
 
-def terminology_answer_with_runner_lookups(answer, document, glossary, breaks=()):
+def cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, document, glossary, breaks=()):
     """The answer with every lookup of the rules page's last section made, and each
-    RuleBreak in breaks kept with its flag, or with the answer when it names none."""
+    ColdReadTerminologyAnswerRuleBreak in breaks kept with its flag, or with the answer when it names none."""
     looked_up = copy.deepcopy(answer)
     looked_up["rule_breaks"] = [found.message for found in breaks if found.flag is None]
     for index, flag in enumerate(looked_up["flags"], 1):
@@ -502,7 +503,7 @@ def terminology_answer_with_runner_lookups(answer, document, glossary, breaks=()
         flag["glossary_entry_path"] = entry.glossary_path if entry else ""
         if entry and not flag["tests_failed"]:
             flag["fixes"] = [glossary_fix(entry)]
-    for entry, written, offset in glossary_terms_written_differently(document, glossary):
+    for entry, written, offset in cold_read_target_glossary_terms_spelled_differently_find(document, glossary):
         flagged = next((flag for flag in looked_up["flags"]
                         if glossary.entry_for(flag["term"]) == entry
                         or flag["term"].strip() == written), None)
@@ -513,7 +514,7 @@ def terminology_answer_with_runner_lookups(answer, document, glossary, breaks=()
                 flagged["fixes"].append(glossary_fix(entry))
             continue
         looked_up["flags"].append({
-            "term": written, "passage": line_around(document, offset),
+            "term": written, "passage": cold_read_target_text_line_excerpt_around_character_offset(document, offset),
             "clashes_with": entry.term, "clashes_with_location": LOCATION_GLOSSARY,
             "second_definition": "", "meaning_compared": "", "restatement": "",
             "tests_failed": [DIFFERENTLY_WRITTEN_GLOSSARY_TERM_TEST],
@@ -610,19 +611,19 @@ def terminology_report(looked_up, document):
     return "\n".join(lines) + "\n"
 
 
-def terminology_report_from_answer(answer, schema, document, glossary_entries):
+def cold_read_terminology_report_render_from_json_answer(answer, schema, document, glossary_entries):
     """The rendered report, each rule break marked on its flag or on the answer; raises
-    TerminologyAnswerRejected when the answer breaks the schema, or when more than half
+    ColdReadTerminologyAnswerRejectedError when the answer breaks the schema, or when more than half
     its flags break a rule."""
     glossary = Glossary.of(glossary_entries)
     problems = schema_problems(answer, schema)
     if problems:
-        raise TerminologyAnswerRejected(problems)
+        raise ColdReadTerminologyAnswerRejectedError(problems)
     breaks = rule_breaks(answer, document, glossary)
-    if too_many_flags_break_a_rule(answer, breaks):
+    if cold_read_terminology_answer_has_rule_breaks_in_more_than_half_its_flagged_terms(answer, breaks):
         broken = len({found.flag for found in breaks if found.flag is not None})
-        raise TerminologyAnswerRejected(
+        raise ColdReadTerminologyAnswerRejectedError(
             [f"{broken} of its {len(answer['flags'])} flags break a rule, more than half"]
             + [described(answer, found) for found in breaks])
     return terminology_report(
-        terminology_answer_with_runner_lookups(answer, document, glossary, breaks), document)
+        cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, document, glossary, breaks), document)

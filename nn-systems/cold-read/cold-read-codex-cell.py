@@ -219,8 +219,8 @@ def invocation_builder(effort: str, report_staging_directory: pathlib.Path = Non
     return build_invocation
 
 
-def structured_answer_invocation_builder(effort: str, schema_path: pathlib.Path,
-                                         answer_file: pathlib.Path, tier: str = None):
+def cold_read_cell_structured_answer_invocation_builder(
+        effort: str, schema_path: pathlib.Path, answer_file: pathlib.Path, tier: str = None):
     """Return a callback producing (argv, None) that ask codex for an answer to schema_path,
     written by codex to answer_file."""
     plain = invocation_builder(effort, tier=tier)
@@ -236,17 +236,17 @@ def structured_answer_invocation_builder(effort: str, schema_path: pathlib.Path,
 
 
 def structured_answer_from_run(completed, answer_file: pathlib.Path):
-    """Return the JSON object codex wrote to answer_file; raise StructuredAnswerRejected when it wrote none."""
+    """Return the JSON object codex wrote to answer_file; raise ColdReadCellStructuredAnswerMissingOrRejectedError when it wrote none."""
     del completed
     try:
         text = answer_file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        raise common.StructuredAnswerRejected(
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
             f"codex wrote no readable last message to {answer_file} ({error})")
     try:
         return json.loads(text)
     except ValueError as error:
-        raise common.StructuredAnswerRejected(
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
             f"codex's last message is not JSON ({error}): {text.strip()[:200]}")
 
 
@@ -274,8 +274,8 @@ def main() -> int:
             name: value for name, value in os.environ.items()
             if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES},
         pass_cold_read_tier_to_invocation_builder=True,
-        structured_answer_support=common.StructuredAnswerSupport(
-            structured_answer_invocation_builder, structured_answer_from_run),
+        structured_answer_support=common.ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(
+            cold_read_cell_structured_answer_invocation_builder, structured_answer_from_run),
     )
 
 
