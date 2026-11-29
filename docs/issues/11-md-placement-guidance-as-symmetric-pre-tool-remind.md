@@ -7,7 +7,7 @@ kind: design
 
 ## Context
 
-Notes the user (called "the boss" in this issue's July text) requested were landing in arbitrary peer-local paths or not being written at all. The intake spot ruled on 2026-07-22 was `nn-queue/` (verbatim unreviewed drops, 90-day TTL, dispersal when the note was first walked with the user — rule of record: the founding plan's section "Project organization", `git show 22a2be1:docs/cross-project/nedschorus-founding-plan.md`; the plan was retired from main in commit 7e172e8c3); today `nn-queue/` takes no new notes, and a new requested note waits in `docs/drafts/`, as `nn-queue/README.md` says. The remaining question was how agents get *taught* the placement rule mechanically.
+Notes the user (called "the boss" in this issue's July text) requested were landing in arbitrary peer-local paths or not being written at all. The intake spot ruled on 2026-07-22 was `nc-queue/`, now `nn-queue/` (verbatim unreviewed drops, 90-day TTL, dispersal when the note was first walked with the user — rule of record: the founding plan's section "Project organization", `git show 22a2be1:docs/cross-project/nedschorus-founding-plan.md`; the plan was retired from main in commit 7e172e8c3); today `nn-queue/` takes no new notes, and a new requested note waits in `docs/drafts/`, as `nn-queue/README.md` says. The remaining question was how agents get *taught* the placement rule mechanically.
 
 ## Boss-directed design (2026-07-22, build deferred to a later boss pick)
 
@@ -34,28 +34,26 @@ A Stop-hook delta report that **reports and never judges**, reusing the proven c
 
 Known limit to state in the code rather than discover later: `git status --porcelain --untracked-files=all` does not list gitignored paths, which that module's docstring recorded at [lines 37-38](https://github.com/nedsnodes/nedsnodes/blob/d9bd94c9406d6baeec3aefe9bc04d13f5351654f/scripts/cold-read-cell-common.py#L37-L38) before it moved to `nn-systems/cold-read/`. A file misplaced into `docs/walk/` stays invisible.
 
-Use plain stdout, not a block decision — see GHI [checkout-freshness catch-up's block decision overwrites the answer of a claude -p subprocess whose output a program reads](https://github.com/nedsnodes/nedsnodes/issues/334), where this repository's other Stop hook's block consumed a subagent's answer.
+Use plain stdout, not a block decision — see GHI [checkout-freshness catch-up's block decision overwrites the answer of a claude -p subprocess whose output a program reads](https://github.com/nedsnodes/nedsnodes/issues/334), where this repository's other Stop hook's block consumed a subagent's answer. The half against a block still holds. The half for plain stdout does not work: `flush_hook_output()` in `scripts/checkout-freshness-catch-up.py` records that a Stop hook's plain stdout reaches neither the user nor the agent, and the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks) does not list Stop among the events whose plain stdout reaches the agent. What carries the report instead is in "Deferred-decisions".
 
 ### Half two, the missing precondition, user-directed
 
 The user directed the rule built anyway, minimally: "It can be minimal to start, just the obvious cases." The framing that makes it tractable is **shape, not meaning** — whether a path matches the pattern its directory requires is decidable by code; whether a document is standing knowledge is not. Lifecycle is explicitly out of scope for version one.
 
-Four obvious cases proposed to him and **not yet corrected by him**: the repository root accepts only a known list of files (the 2026-08-21 incident); `docs/issues/` accepts only `<number>-<slug>.md` plus its queue and archived subdirectories; `scripts/` accepts code, so a Markdown file there is reported; and every directory under `docs/` must have a row in the single homes table.
+Four obvious cases proposed to him and **not yet corrected by him**: the repository root accepts only a known list of files (the 2026-08-21 incident); `docs/issues/` accepts only `<number>-<slug>.md` plus its queue and archived subdirectories; `scripts/` accepts code, so a Markdown file there is reported; and every directory under `docs/` must have a row in the single homes table. The second case must also accept a filed design, which the file-naming page, `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md`, puts in `docs/issues/` as `<issue number>-<multi-part-name>.<kind>.design.md`.
 
-The fourth is the valuable one, because it gives the homes table its **first consumer**. Both copies are prose nothing reads, which is why they drifted unnoticed. It depends on the table consolidation landing first: today the homes table is stated in the "Where things live" section of `docs/nedsnodes-wiki/nedsnodes-founding-principles-actors-and-repository-layout.md` and again in the "Project organization" section of `docs/nedsnodes-wiki/nedsnodes-ai-native-software-development-objective.md`; `docs/issues/142-draft-md-skill.tool.design.md` says GHI 11, this document's issue, consolidates them.
+The fourth is the valuable one, because it gives the homes table its **first consumer**. Both copies are prose nothing reads, which is why they drifted unnoticed. It depends on the table consolidation landing first: today the homes table is stated in the "Where things live" section of `docs/nedsnodes-wiki/nedsnodes-founding-principles-actors-and-repository-layout.md` and again in the "Project organization" section of `docs/nedsnodes-wiki/nedsnodes-ai-native-software-development-objective.md`. On 2026-09-30 the user approved a placing step for draft-md that waits until GHI 11, this document's issue, has consolidated a third statement, the file-naming page's table of homes (walk-minutes `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/ghi-md-reconciliation-disagreements-2026-09-30-minutes.md`, item 6; `docs/issues/142-draft-md-skill.tool.design.md` records it).
 
 ## Deferred-decisions
 
 - Where the Stop hook gets its baseline `working_tree_state()` and what it subtracts as expected output, such as a snapshot written per agent-session at SessionStart and refreshed at each Stop, to be set when Half one is built.
-- Which of Claude Code and Codex get the Stop hook, where it is registered, how its report reaches the agent (GHI 334 says a Stop hook's plain stdout reaches the transcript display and never the agent) without changing a `claude -p` answer, and what the agent does with the paths it reports, to be set when Half one is built.
+- Which of Claude Code and Codex get the Stop hook, where it is registered, which channel carries its report, in place of the plain stdout that reaches nobody, without changing a `claude -p` answer, and what the agent does with the paths it reports, to be set when Half one is built.
 - Which program checks Half two's rules (the Stop hook, a pull request check or a git hook) and what each rule's failure does, to be set when Half two is built.
 - Where the repository root's known list of files lives and who keeps it, to be set when Half two is built.
-- Whether, once Half two's rules exist, the Stop hook reports only the paths that break one, rather than the whole delta.
-- Whether Half two waits until the user has corrected the four cases, whether `docs/issues/` accepts a name such as `142-draft-md-skill.tool.design.md`, and what `scripts/` accepts besides code, to be set when Half two is built.
+- Whether Half two waits until the user has corrected the four cases, and what `scripts/` accepts besides code, to be set when Half two is built.
 - Whether the homes are held as data, from which the table is generated, or the check reads the table in a fixed row format, to be set when Half two is built.
 - Whether the check of the homes table also fails on a row that names a directory or a mechanism that does not exist, the drift the 2026-09-10 survey found by hand.
 - Whether the check of the homes table fails when it finds no homes table or more than one, so that it cannot run before the consolidation lands.
-- Whether the delta also lists ignored files in the directories Half two's rules cover, from `git ls-files --others --ignored --exclude-standard`.
 
 Supersedes nedlern/nedlern#2159 (filed there first, moved here 2026-07-22 by boss direction: NN-related GHIs live on the NN repo).
 
