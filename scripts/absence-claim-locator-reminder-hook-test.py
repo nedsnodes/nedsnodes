@@ -224,7 +224,8 @@ if LABELLED_REPLIES.exists():
           result.returncode == 0 and result.stdout.strip() == EXPECTED_PRECISION_LINE,
           (result.returncode, result.stdout, result.stderr))
 else:
-    print(f"SKIP  labelled-reply precision: {LABELLED_REPLIES} is not on this machine")
+    marker = "" if sys.platform.startswith("linux") else "[this machine cannot run it] "
+    print(f"SKIP  {marker}labelled-reply precision: {LABELLED_REPLIES} is not on this machine")
 
 # --- the trigger, phrase by phrase --------------------------------------------
 
