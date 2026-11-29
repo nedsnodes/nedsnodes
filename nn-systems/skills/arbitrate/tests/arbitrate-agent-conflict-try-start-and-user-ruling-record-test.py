@@ -315,6 +315,66 @@ def failing_arbitrator_cases(fixture):
         arbitrate.RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH = original
 
 
+def repeated_failure_cases(fixture):
+    fixture.plan(exit_code=3, output="first failure")
+    code, first = fixture.arbitrate("fails-twice", "p1")
+    check("the first failure says to run the command again",
+          (code, first["next"], first["earlier_causes"]) == (2, arbitrate.NEXT_FAILED_FIRST_TIME, []), first)
+    fixture.plan(exit_code=3, output="second failure")
+    code, second = fixture.arbitrate("fails-twice", "p1")
+    check("the second failure in a row says to tell the user, with both causes",
+          code == 2 and second["next"] == arbitrate.NEXT_FAILED_AGAIN.format(count=2)
+          and "second failure" in second["cause"] and len(second["earlier_causes"]) == 1
+          and "first failure" in second["earlier_causes"][0], second)
+    code, third = fixture.arbitrate("fails-twice", "p1")
+    check("a third failure in a row still says to tell the user",
+          third["next"] == arbitrate.NEXT_FAILED_AGAIN.format(count=3) and len(third["earlier_causes"]) == 2, third)
+    fixture.plan(verdicts={"p1": "side-a", "p2": "side-a"})
+    fixture.arbitrate("fails-twice", "p1")
+    fixture.plan(exit_code=3, output="after a try")
+    code, after = fixture.arbitrate("fails-twice", "p2")
+    check("a try ends the run of failures, so the next failure is a first one",
+          (after["next"], after["earlier_causes"]) == (arbitrate.NEXT_FAILED_FIRST_TIME, []), after)
+
+    original = arbitrate.append_to_record
+    attempts = []
+
+    def failing(times):
+        def append(path, entries):
+            attempts.append(path)
+            if len(attempts) <= times:
+                raise OSError("disk full")
+            original(path, entries)
+        return append
+
+    arbitrate.append_to_record = failing(1)
+    try:
+        code, result = fixture.rule("ruling-write", "p1")
+    finally:
+        arbitrate.append_to_record = original
+    check("a ruling write that fails once is tried again and recorded",
+          (code, len(attempts), [e["kind"] for e in fixture.record("ruling-write")]) == (0, 2, ["user-ruling"]), result)
+    attempts.clear()
+    arbitrate.append_to_record = failing(2)
+    try:
+        code, result = fixture.rule("ruling-write-fails", "p1")
+    finally:
+        arbitrate.append_to_record = original
+    check("a ruling write that fails twice says to tell the user, and not to run it again",
+          (code, result["state"], result["next"], len(attempts))
+          == (2, "user-ruling-on-conflict-point-record-failed", arbitrate.NEXT_RULING_FAILED, 2)
+          and "disk full" in result["cause"], result)
+
+    original_family = arbitrate.first_model_family_no_side_ran_on
+    arbitrate.first_model_family_no_side_ran_on = lambda package: 1 / 0
+    try:
+        code, result = fixture.arbitrate("defect", "p1")
+    finally:
+        arbitrate.first_model_family_no_side_ran_on = original_family
+    check("a failure the program does not handle says not to run it again",
+          (code, result["next"]) == (2, arbitrate.NEXT_PROGRAM_DEFECT) and "ZeroDivisionError" in result["cause"], result)
+
+
 def wrong_call_cases(fixture):
     fixture.forget_calls()
     point = {"id": "p1", "question": "q", "side_a_answer": "a", "side_b_answer": "b"}
@@ -382,7 +442,7 @@ def wrong_call_cases(fixture):
 def main():
     with tempfile.TemporaryDirectory(prefix="arbitrate-test-") as directory:
         fixture = Fixture(Path(directory))
-        for cases in (settled_and_to_the_user_cases, tries_cases, model_cases, failing_arbitrator_cases, wrong_call_cases):
+        for cases in (settled_and_to_the_user_cases, tries_cases, model_cases, failing_arbitrator_cases, repeated_failure_cases, wrong_call_cases):
             cases(fixture)
     verdict_line.test_suite_verdict_line_print_and_exit(len(passed), len(failed))
 
