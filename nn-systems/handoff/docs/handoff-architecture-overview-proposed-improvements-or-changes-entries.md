@@ -1295,3 +1295,19 @@ The claim check's evidence:
 > - The "either ... or" assigns the spawned-subagent-roster to the conversation-tail case only. The instructions written after a failed extraction carry it too: nn-systems/handoff/handoff-supervisor.py:1552 `for line in session_handoff_field_lines_for_successor(self.handoff_fields, transcript_directory):`, and :1361 `lines.append(ORPHANED_SUBAGENT_ROSTER_SENTENCE_TEMPLATE.format(` sits inside that shared function.
 > - The rest is borne out: :476-477 `if getattr(launch_time_git_sync_report, "checkout_has_main_after_a_fetch", False):` / `return branch_state_instruction`; :1866-1867 `if mark_module.this_machine_is_ned_box():` / `return ()`; :535 `AGENT_SEAT_GIVEN_OVERVIEW_REFRESH_LINES = "agent-instructions-editor"`; :1850 `if overview_path not in changing_pull_request_by_path:`
 State: open
+
+## E111 — possible problem: an assertion of the overview is contradicted
+
+Claim: No program but the handoff-supervisor starts or resumes an agent-seat's agent-session, apart from `scripts/ghi-guide-agent-ask.py`, which starts and resumes the ghi-guide-agent's agent-sessions itself: the launchers, `recover-crashed-seats.py` and `resupervise-seat.py` start a handoff-supervisor, the agent-crash-watcher and the restart program run `recover-crashed-seats.py`, and the writer script starts nothing, because an agent cannot end its own agent-session, so the program that starts a successor must be the one that ends the agent-session.
+Found by: the overview claim check of 2026-11-29 against commit 45f38b50a181a12e5474e565c8f5959aac32298c; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/55281c39ac1695caacee7c4ec4b4fbc1cdb277ae-2026-11-29T21-40-27-087450Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The absence holds. I searched the whole repository, tests left out, for `\[\s*["'](claude)["']|CLAUDE_BINARY|claude_binary|"claude",|exec claude|claude --resume|claude -p`. Every program hit outside `nn-systems/handoff/handoff-supervisor.py` and `scripts/ghi-guide-agent-ask.py` (line 728 `command += ["--resume", resume_session_id]`) is either a headless or scratch run that is not an agent-seat's agent-session, or a comment. Two examples of the second kind:
+>   - `scripts/recover-crashed-seats.py:11`, a docstring.
+>   - `scripts/launch-claude-mac:443`, a comment.
+> - A narrower search for `\[\s*["']claude["']|"claude",|exec claude|claude --resume` in `scripts/recover-crashed-seats.py`, `scripts/launch-claude-mac`, `scripts/launch-claude-ubuntu`, `scripts/resupervise-seat.py` and `scripts/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py` found only those two comments.
+> - The launchers run the handoff-supervisor: `scripts/launch-claude-ubuntu:246` `python3 \$HOME/Projects/nedsnodes/nn-systems/handoff/handoff-supervisor.py`, and `scripts/recover-crashed-seats.py:831` `python3 {... SUPERVISOR_SCRIPT_WITHIN_A_CHECKOUT}`.
+> - The callers named are right: `nn-systems/handoff/handoff-agent-crash-watcher.py:133` `RECOVERY_PROGRAM = REPOSITORY / "scripts" / "recover-crashed-seats.py"`, and `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:620` `recover = [sys.executable, str(REFERENCE_CHECKOUT / "scripts" / "recover-crashed-seats.py"), ...`.
+> - Contradicted as incomplete: the list of programs that run `recover-crashed-seats.py` leaves out the login restart. `scripts/restart-live-seats-at-login.py:118` reads `RECOVERY_TOOL_PATH = Path(__file__).with_name("recover-crashed-seats.py")`, and line 8 reads "handed to recover-crashed-seats.py". The overview's own Entry points list it (`recover-crashed-seats.py`: "a person, `restart-live-seats-at-login.py`, the restart program, or ... the agent-crash-watcher").
+State: open
