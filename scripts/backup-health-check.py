@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -88,28 +89,36 @@ def newest_run_log_age(log_directory: Path):
 
 
 def newest_scheduled_snapshot_age(snapshot_directory: Path):
-    """Return seconds since the newest scheduled snapshot, or None."""
+    """Return (age in seconds, path that prevented checking), newest first."""
     # A purely on-demand snapshot says nothing about scheduler health.
     try:
         entries = sorted((entry for entry in snapshot_directory.iterdir()
                           if entry.is_dir()), reverse=True)
+    except FileNotFoundError:
+        return None, None
     except OSError:
-        return None
+        return None, snapshot_directory
     for entry in entries:
         try:
             info = json.loads((entry / "info.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except FileNotFoundError:
+            # Timeshift writes info.json last, so this snapshot is still being written.
             continue
-        tags = str(info.get("tags", "")).split()
-        if not any(tag in ("hourly", "daily", "weekly", "monthly") for tag in tags):
-            continue
+        except (OSError, ValueError):
+            return None, entry
         try:
-            created = float(info.get("created", 0))
-        except (TypeError, ValueError):
-            continue
-        if created:
-            return time.time() - created
-    return None
+            if not isinstance(info, dict):
+                return None, entry
+            tags = str(info.get("tags", "")).split()
+            if not any(tag in ("hourly", "daily", "weekly", "monthly") for tag in tags):
+                continue
+            created = float(info["created"])
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return None, entry
+        if math.isfinite(created) and created > 0:
+            return time.time() - created, None
+        return None, entry
+    return None, None
 
 
 def diagnose():
@@ -122,7 +131,7 @@ def diagnose():
 
     if not is_mounted(BACKUP_MOUNT):
         detail.append(f"{BACKUP_MOUNT} is not a mount point — the backup drive is absent.")
-        snapshot_age = newest_scheduled_snapshot_age(TIMESHIFT_SNAPSHOT_DIRECTORY)
+        snapshot_age, _ = newest_scheduled_snapshot_age(TIMESHIFT_SNAPSHOT_DIRECTORY)
         age_text = format_age(snapshot_age) if snapshot_age is not None else "unknown"
         detail.append(f"Last scheduled snapshot: {age_text} ago.")
         detail.append("Check the drive's connection, then remount it.")
@@ -140,7 +149,9 @@ def diagnose():
         detail.append("The scheduler is not firing. Check that file and whether cron is running.")
         return f"BACKUP STALLED {age_text}", detail
 
-    snapshot_age = newest_scheduled_snapshot_age(TIMESHIFT_SNAPSHOT_DIRECTORY)
+    snapshot_age, unchecked = newest_scheduled_snapshot_age(TIMESHIFT_SNAPSHOT_DIRECTORY)
+    if unchecked is not None:
+        return f"BACKUP UNCHECKED {unchecked.name}", [f"Could not read snapshot metadata at {unchecked}."]
     if snapshot_age is None or snapshot_age > MAXIMUM_SNAPSHOT_AGE_SECONDS:
         age_text = format_age(snapshot_age) if snapshot_age is not None else "never"
         detail.append(f"Timeshift is running (last run {format_age(log_age)} ago) but the "
