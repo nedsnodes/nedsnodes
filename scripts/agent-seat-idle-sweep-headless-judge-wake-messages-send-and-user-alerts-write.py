@@ -950,11 +950,11 @@ def sent_texts_other_than_code_wrote(outcome, refs, text):
 
 
 def texts_sent_to(outcome, refs, seat, text):
-    """The message of each send to the agent-seat that succeeded, in order, or [code's text] when
-    none did; the delivery check looks for the last."""
-    sent = [send["message"] for send in outcome.sends
-            if send["succeeded"] and entry_seat(send["to"], refs) == seat]
-    return sent or [text]
+    """The message of each send to the agent-seat that succeeded, in order; when none did, of each
+    tried; when none was, [code's text]. The delivery check looks for the last."""
+    tried = [send for send in outcome.sends if entry_seat(send["to"], refs) == seat]
+    sent = [send for send in tried if send["succeeded"]]
+    return [send["message"] for send in sent or tried] or [text]
 
 
 def open_pull_request_events_task(seat, tasks_root):

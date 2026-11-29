@@ -2998,6 +2998,16 @@ check("an account notice whose sender called no SendMessage: no send for the del
       machine.events("headless_failed")[0]["purpose"] == "send the account-change notice"
       and not machine.events("message_sent"), machine.events())
 
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+machine.script({"sends": [send_to("alpha", "Another text.", is_error=True)],
+                "answer": {"sent": False, "reason": "r"}})
+machine.run(0)
+check("a send reported failed with a text other than code's: the delivery check looks for that text",
+      [event["text"] for event in machine.events("message_sent")] == ["Another text."],
+      machine.events())
+
 # --- the delivery check after a session-handoff -----------------------------------------------------
 
 
