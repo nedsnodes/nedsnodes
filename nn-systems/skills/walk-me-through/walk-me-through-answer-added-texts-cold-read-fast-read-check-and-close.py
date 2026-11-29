@@ -439,7 +439,8 @@ scripts/agent-reply-possibly-stale-system-status-claim-recheck-reminder-hook.py
 uses too, unless --possibly-stale-system-status-claims-rechecked says which
 commands the agent ran, and when, to recheck them; the step then prints that
 value beside the claims when it hands the item over, and repeats the flag in
-every command it prints. An empty value is refused. When the line names one item that has
+every command it prints but those that put a fresh-agent's rewrite in place,
+whose new text nothing has rechecked. An empty value is refused. When the line names one item that has
 numbered sub-steps, such as `### Item 3.1 of 9`, the walk-minutes do not all
 decide, the step then adds a `#next_to_present` line naming the first of them
 the walk-minutes do not decide, since the user is shown such an item one sub-step at a time, and
@@ -4239,7 +4240,8 @@ def waiting_item_read(arguments, sub_step_of=None):
     rechecked = arguments.possibly_stale_system_status_claims_rechecked
     if rechecked is not None and not rechecked.strip():
         raise Failure(SYSTEM_STATUS_CLAIMS_RECHECKED_EMPTY)
-    # Repeated in every command the step prints, so a rerun it asks for is not refused again for the same claims.
+    # Repeated in the commands the step prints, so a rerun it asks for is not refused again for the same claims; not
+    # in one that puts a fresh-agent's rewrite in place, whose new text nothing has rechecked.
     rechecked_words = flag_and_value_words(SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG, rechecked) if rechecked else []
     rerun = read_step_command_with_cwd(
         top, *([AFTER_FIXES_FLAG] if arguments.after_fixes_reread_only_when_facts_change else []), *rechecked_words)
@@ -4284,8 +4286,7 @@ def waiting_item_read(arguments, sub_step_of=None):
         for above in (sub_step_of[2] if sub_step_of else []):
             approval_walk_item_text_over_word_limit_refused(*above[:6], above[7], command, skipped_start=unit[3])
         # Run again, this command finds the rewrite already in place and only counts, so it is the one to repeat.
-        rewrite_command = read_step_command_with_cwd(top, FRESH_AGENT_REWRITE_FLAG, str(rewrite_file),
-                                                     *rechecked_words)
+        rewrite_command = read_step_command_with_cwd(top, FRESH_AGENT_REWRITE_FLAG, str(rewrite_file))
         for line in approval_walk_item_text_replace_with_fresh_agent_rewrite_file(
                 walk_finder, parser, document, unit, numbers[0], rewrite_file, item, rewrite_command,
                 command_reading_again):
@@ -4329,7 +4330,7 @@ def waiting_item_read(arguments, sub_step_of=None):
             rewrite = reads / FRESH_AGENT_REWRITE_FILE.format(number=numbers[0])
             values = dict(item=item, count=revisions, whole_number=whole_number, rewrite_file=rewrite,
                           document=document, command=read_step_command_with_cwd(
-                              top, FRESH_AGENT_REWRITE_FLAG, str(rewrite), *rechecked_words),
+                              top, FRESH_AGENT_REWRITE_FLAG, str(rewrite)),
                           count_file=reads / PROPOSED_TEXT_REVISIONS_FILE.format(number=whole_number),
                           read_command=command_reading_again)
             brief = approval_walk_item_fresh_agent_rewrite_brief_lines(

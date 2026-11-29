@@ -9496,6 +9496,18 @@ def test_the_fresh_agent_brief_holds_the_bumped_item_s_raising_reply_and_not_a_n
           brief)
 
 
+def test_the_printed_fresh_agent_rewrite_command_leaves_out_the_status_claims_rechecked_evidence():
+    case, _, _ = revised_item_case_revised_three_times_across_a_split()
+    again = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change",
+                     "--possibly-stale-system-status-claims-rechecked", "ran gh pr view 1 at 10:00Z", expected_exit=1)
+    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
+    command = next((line for line in again.stdout.split("\n") if shlex.join([FRESH_AGENT_REWRITE_FLAG, str(rewrite)])
+                    in line), "")
+    check("a read run with the rechecked evidence prints the rewrite command without it, since nothing has rechecked "
+          "the rewrite's own text", again.returncode == 1 and command
+          and "--possibly-stale-system-status-claims-rechecked" not in command, described(again))
+
+
 def test_the_fresh_agent_rewrite_takes_the_place_of_the_item_s_text_and_starts_the_count_again():
     case, _, _ = revised_item_case_revised_three_times_across_a_split()
     rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
