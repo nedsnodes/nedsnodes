@@ -59,10 +59,7 @@ USER_ONLY_NOTICE = "a systemMessage Claude Code shows the user and not the agent
 CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     # fork A
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
-    (".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
-    (".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", "UNCHECKED_NOTE_FIRST_LINE"): HOOK_FAILED,
-    (".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", "UNCHECKED_NOTE_NO_RETRY_TEMPLATE"): HOOK_FAILED,
-    (".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", "UNCHECKED_NOTE_RETRY_TEMPLATE"): HOOK_FAILED,
+    (".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "CLOSE_LINES"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "LABELS_ONLY_LINE"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
@@ -225,6 +222,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py", "UNCHECKED_INSTRUCTION"): LATER_PART,
     ("scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py", "UNCHECKED_STDERR_LINE"): HOOK_FAILED,
     ("scripts/file-name-collision-warning-hook.py", "GIT_FAILURE_TEMPLATE"): HOOK_FAILED,
+    ("scripts/handoff-context-threshold-hook.py", "HANDOFF_GET_READY_NOTICE_NOT_RECORDED_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "MARKER_NOT_WRITTEN_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "MODEL_ID_NOT_IN_CONTEXT_WINDOW_TABLE_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION"): LATER_PART,
@@ -275,6 +273,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/style-guide-word-checker-markdown-edit-hook-hack.py", "HIT_LINE"): LATER_PART,
     ("scripts/style-guide-word-checker-markdown-edit-hook-hack.py", "MORE_HITS_LINE"): LATER_PART,
     ("scripts/uncommitted-work-snapshot-hook.py", "NOT_PROTECTED_MESSAGE"): HOOK_FAILED,
+    ("nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py", "BRANCHES_NOT_FULLY_ON_GITHUB_NEXT_STEP_MESSAGE"): LATER_PART,
 }
 
 # Hook path: why the hook prints no message for a rule.
@@ -289,7 +288,6 @@ HOOKS_THAT_PRINT_NO_RULE_MESSAGE = {
 # more than one; each is a variant of the one rule's message.
 MESSAGE_VARIANTS_OF_ONE_RULE = {
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "bash-guard-tmux-kill-without-socket-option"): {"REFUSAL_WITHOUT_COMMAND_MESSAGE", "REFUSAL_WITH_COMMAND_TEMPLATE"},
-    (".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", "bash-guard-git-push-force"): {"DENY_REASON_TEMPLATE", "UNRESOLVED_REASON_TEMPLATE"},
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "bash-guard-gh-issue-body-or-title-set-by-hand"): {"EDIT_BODY_REFUSAL", "EDIT_TITLE_REFUSAL"},
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "bash-guard-gh-issue-comment"): {"CLOSE_WITH_COMMENT_REFUSAL", "COMMENT_REFUSAL", "NO_COMMENTS_LINE", "REOPEN_WITH_COMMENT_REFUSAL"},
     (".claude/guard-hooks/git-worktree-remove-cold-read-record-and-sanity-check-record-ship-to-log-store-first-guard-hook.py", "bash-guard-git-worktree-remove-record-being-written"): {"RECORD_BEING_WRITTEN_IN_REMOVED_WORKTREE_REFUSAL_TEMPLATE", "REMOVED_WORKTREE_UNRESOLVED_REFUSAL_TEMPLATE"},
@@ -365,10 +363,10 @@ check("a listed group whose ID now opens one constant fails",
       == [("r", ["A_MESSAGE"], ["A_MESSAGE", "B_MESSAGE"])])
 
 # The pattern, on texts whose answer is known.
-for text, expected in (("[rule bash-guard-git-push-force] Refused on purpose", "bash-guard-git-push-force"),
+for text, expected in (("[rule bash-guard-tmux-kill-without-socket-option] Refused on purpose", "bash-guard-tmux-kill-without-socket-option"),
                        ("[rule a1-b2] x", "a1-b2"),
                        ("[rule stop] x", "stop"),
-                       ("Refused [rule bash-guard-git-push-force] x", None),
+                       ("Refused [rule bash-guard-tmux-kill-without-socket-option] x", None),
                        ("[rule Bash-guard] x", None),
                        ("[rule bash_guard] x", None),
                        ("[rule bash-guard]x", None),

@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import datetime
 import errno
+import http.server
 import importlib.util
 import io
 import json
@@ -30,6 +31,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import types
@@ -209,8 +211,8 @@ Item 7 of 9 drops a sentence.
 # written without one; rated() gives each item opening in such a document a `#case_against none.` line, or a line
 # with the rating given.
 # The walk-document holds five of the walk's items, numbered 3 to 7 under `of 9`; close counts M from the items it
-# holds, so the `#next_to_present` lines close writes say `of 5`.
-WALK_DOCUMENT_COUNTED_M = "5"
+# holds, at least the highest number among them, so the `#next_to_present` lines close writes say `of 7`.
+WALK_DOCUMENT_COUNTED_M = "7"
 ITEM_OPENING = re.compile(r"^(?:#+\s*)?\**Items? [\d.]+(?: (?:and|to) [\d.]+)* of \d+\b.*$", re.M)
 
 
@@ -1142,6 +1144,45 @@ def test_the_waiting_item_read_step_searches_an_item_under_a_shared_heading_by_i
           described(result))
 
 
+def test_every_walk_hashtag_is_read_in_its_closed_form_as_in_its_open_form():
+    program = load_program()
+    finder = program.load_walk_finder()
+    for form in ("#next_to_present", "#next_to_present#"):
+        found = finder.NEXT_MARKER.search(f"{form} item 3 of 9")
+        check(f"the walk marker `{form} item 3 of 9` gives the value `item 3 of 9`",
+              found is not None and found.group(2) == "item 3 of 9", repr(found and found.group(2)))
+        page = finder.ITEM_PAGE_LINE_PATTERN.search(f"{form.replace('next_to_present', 'item_page')} item 4 of 9 "
+                                                    "https://claude.ai/artifact/x")
+        check(f"an item page line opening `{form.replace('next_to_present', 'item_page')}` gives item 4 and its link",
+              page is not None and page.group(1) == "4" and page.group(4) == "https://claude.ai/artifact/x",
+              repr(page and page.groups()))
+    for form in ("#new", "#new#", "#new_if_d", "#new_if_d#"):
+        mark = finder.APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN.match(f"{form} Show every row.")
+        check(f"the mark line `{form} Show every row.` gives the mark and the text without the closing `#`",
+              mark is not None and mark.group(1) == form.rstrip("#") and mark.group(2) == "Show every row.",
+              repr(mark and mark.groups()))
+    for form in ("#case_against", "#case_against#"):
+        line = program.CASE_AGAINST_LINE.match(f"{form} weak: it costs an hour.")
+        check(f"the line `{form} weak: ...` gives its rating and reason",
+              line is not None and line.group(1) == "weak: it costs an hour.", repr(line and line.groups()))
+    for form in ("#not_asked_touches", "#not_asked_touches#"):
+        line = program.EVIDENCE_LINE.match(f"{form} scripts/a.py")
+        check(f"the evidence line `{form} scripts/a.py` gives the marker without the closing `#` and its files",
+              line is not None and line.groups() == ("#not_asked_touches", "scripts/a.py"), repr(line and line.groups()))
+    for form in ("#approval_walk_item_waits_on", "#approval_walk_item_waits_on#"):
+        line = program.WALK_WAITS_ON_LINE.match(f"{form} The first item")
+        check(f"the line `{form} The first item` gives the title waited on",
+              line is not None and line.group(1) == "The first item", repr(line and line.groups()))
+    answer = program.ANSWER_LINE.match("item 3 of 9: the user answered approved #approved_obvious# #case_against_weak# "
+                                       "(2026-11-26 01:00Z) in his words \"AO\", which makes its change. Fast reads:")
+    check("an answer line with closed hashtags gives the answer word alone",
+          answer is not None and answer.group("answered") == "approved", repr(answer and answer.groupdict()))
+    closed = program.pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag(
+        "#held_on_ruling w item 3")
+    check("a held-on-ruling line's closed form closes its hashtag alone",
+          closed == "#held_on_ruling# w item 3", repr(closed))
+
+
 def test_an_items_title_is_the_same_from_every_form_of_its_heading_or_opening():
     program = load_program()
     finder = program.load_walk_finder()
@@ -1348,9 +1389,9 @@ def test_the_waiting_item_read_step_names_and_reads_the_first_undecided_numbered
           and "item 3 of 9" not in items_read, described(result) + repr(items_read))
     case.run("check", "--moved-on-no-decision", reply="next")
     closed = case.run("close")
-    # close counts M from the walk-document, which holds item 3 alone.
+    # close counts M from the walk-document, which holds item 3 alone, so M is at least 3.
     check("the close after sub-step 3.1 names sub-step 3.2", closed.returncode == 0
-          and marker(case) == "#next_to_present item 3.2 of 1", described(closed) + case.minutes.read_text())
+          and marker(case) == "#next_to_present item 3.2 of 3", described(closed) + case.minutes.read_text())
     case.minutes.write_text(case.minutes.read_text() + "#next_to_present item 3 of 9\n")
     again = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("with sub-step 3.1 decided, a line naming item 3 again is moved to sub-step 3.2",
@@ -1363,6 +1404,205 @@ def test_the_waiting_item_read_step_names_and_reads_the_first_undecided_numbered
     check("an item whose numbered sub-steps the walk-minutes all decide stays named and is read",
           result.returncode == 0 and marker(case) == "#next_to_present item 2 of 2"
           and "item 2 of 2: its cold-read-fast-read" in result.stdout, described(result))
+
+
+UNNUMBERED_SUB_STEPS_WITH_PARTS_DOCUMENT = """# A walk
+
+## Item 1 of 2: one
+
+#case_against none.
+
+Recommendation: approve.
+
+## Item 2 of 2: Five changes to the design
+
+### How recordings are ordered
+
+Part 1. Old: none.
+
+#new "Sub-step one, part one."
+
+Part 2. Old: "the old order."
+
+#new "Sub-step one, part two."
+
+#case_against weak: a longer time limit.
+
+The alternative: keep the old sentences.
+
+Recommendation: approve Parts 1 and 2 as written.
+
+### What saving does with other files
+
+Part 1. Old: "removes the old file."
+
+#new "Sub-step two, part one."
+
+Part 2. Old: none.
+
+#new "Sub-step two, part two."
+
+Part 3. Old: "a failed removal is reported."
+
+#new "Sub-step two, part three."
+
+#case_against weak: old files stay.
+
+The alternative: keep the old sentences.
+
+Recommendation: approve Parts 1 to 3 as written.
+
+#### Withdrawn version 1 of item 2
+
+### How recordings are ordered
+
+#new "An older sub-step one."
+
+### What saving does with other files
+
+#new "An older sub-step two."
+"""
+
+
+def test_an_answer_to_the_first_of_two_unnumbered_sub_steps_with_parts_decides_only_that_sub_step():
+    case = Case(next_to_present="item 2 of 2", document=UNNUMBERED_SUB_STEPS_WITH_PARTS_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    read = case.run(WAITING_ITEM_READ_STEP_NAME)
+    document = walk_document(case)
+    check("the read step numbers the item's unnumbered `###` sub-steps, leaves its Withdrawn version's as they are, "
+          "and names sub-step 2.1",
+          read.returncode == 0 and marker(case) == "#next_to_present item 2.1 of 2"
+          and "\n### Item 2.1 of 2: How recordings are ordered\n" in document
+          and "\n### Item 2.2 of 2: What saving does with other files\n" in document
+          and document.count("\n### How recordings are ordered\n") == 1
+          and document.count("\n### What saving does with other files\n") == 1, described(read) + document)
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a second read step numbers nothing again", again.returncode == 0 and walk_document(case) == document
+          and marker(case) == "#next_to_present item 2.1 of 2", described(again))
+    checked = case.run("check", "--part-answer", "1=A", "--part-answer", "2=A", reply="A should this be cpc")
+    check("check on the answer to sub-step 2.1 adds only 2.1's two texts",
+          checked.returncode == 0 and "\n`#new` text 1, \"`Sub-step one, part one.`\"" in "\n" + checked.stdout
+          and "\n`#new` text 2, \"`Sub-step one, part two.`\"" in checked.stdout
+          and "`#new` text 3" not in checked.stdout and "Sub-step two" not in checked.stdout
+          and "Sub-step two" not in case.minutes.read_text(), described(checked) + case.minutes.read_text())
+    closed = case.run("close")
+    minutes = case.minutes.read_text()
+    check("close records sub-step 2.1, not item 2, and names sub-step 2.2 next",
+          closed.returncode == 0 and "\nitem 2.1 of 2: part 1 approved <accepted>, part 2 approved <accepted>" in minutes
+          and "\nitem 2 of 2:" not in minutes and marker(case) == "#next_to_present item 2.2 of 2",
+          described(closed) + minutes)
+
+
+def test_a_sub_step_its_new_running_count_takes_over_the_word_limit_is_refused_with_its_heading_numbered():
+    # 500 words unnumbered: `first` and 499 body words; `Item 2.1 of 2:` adds four.
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### first\n\n" + words_of_body(499)
+                + "\n### second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    minutes = case.minutes.read_text()
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a sub-step of 500 words that its new running count takes to 504 is refused, its heading numbered and the "
+          "walk-minutes as they were",
+          result.returncode == 1 and "has 504 words, over the limit of 500 words" in result.stderr
+          and "\n### Item 2.1 of 2: first\n" in walk_document(case) and case.minutes.read_text() == minutes
+          and case.calls.read_text() == "", described(result) + walk_document(case))
+
+
+def test_an_unnumbered_sub_step_beside_numbered_ones_is_refused_with_nothing_written():
+    # As after a running-count refusal: the agent splits sub-step 2.1 and adds an unnumbered sibling.
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\n#new \"First text.\"\n\n"
+                "### middle\n\n#new \"Middle text.\"\n\n"
+                "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                # An item with no first-entered line yet, which the read step's other steps would stamp.
+                + unshown_item("later", f"{CATEGORY_TAG}fix_next"))
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    minutes = case.minutes.read_text()
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step refuses an unnumbered `###` sub-step beside numbered ones, naming each heading, and writes "
+          "nothing, not even another item's first-entered line",
+          result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
+          and "### middle" in result.stderr and "### Item 2.1 of 2: first" in result.stderr
+          and "### Item 2.2 of 2: second" in result.stderr
+          and walk_document(case) == document and case.minutes.read_text() == minutes
+          and case.calls.read_text() == "", described(result) + walk_document(case))
+
+
+def test_a_sub_step_count_a_heading_above_the_item_holds_is_refused_with_nothing_written():
+    document = ("# A walk\n\n### Item 2.1 of 2: an older first\n\nOld.\n\n"
+                "## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### first\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step refuses to write a sub-step count a heading above the waiting item already holds, naming "
+          "both headings, and writes nothing",
+          result.returncode == 1 and "already has a heading with that count" in result.stderr
+          and "\"### first\"" in result.stderr and "### Item 2.1 of 2: an older first" in result.stderr
+          and walk_document(case) == document, described(result) + walk_document(case))
+
+
+def test_an_unnumbered_heading_above_the_first_numbered_sub_step_is_refused_as_beside_numbered_ones():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### above\n\n#new \"Above text.\"\n\n"
+                "### Item 2.1 of 2: first\n\n#new \"First text.\"\n\n"
+                "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step refuses an unnumbered `###` heading above the item's first numbered sub-step as one beside "
+          "numbered ones, not as a count another heading holds, and writes nothing",
+          result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
+          and "### above" in result.stderr and "already has a heading with that count" not in result.stderr
+          and walk_document(case) == document, described(result) + walk_document(case))
+
+
+def test_a_withdrawn_heading_or_another_item_s_heading_between_numbered_sub_steps_is_not_read_as_unnumbered():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n"
+                "### Withdrawn: Item 2.1 of 2: an older first\n\nOld.\n\n"
+                + unshown_item("urgent", f"{CATEGORY_TAG}must_fix_now", "### its detail\n\nDetail.")
+                + "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a Withdrawn `###` heading and another item's `###` heading between item 2's numbered sub-steps are not "
+          "the item's own, so the read step names sub-step 2.1",
+          result.returncode == 0 and marker(case) == "#next_to_present item 2.1 of 2", described(result))
+
+
+def test_a_sub_step_heading_with_no_title_is_refused_by_line_with_nothing_written():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n###\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step refuses a bare `###` heading in the waiting item, naming its line, instead of crashing",
+          result.returncode == 1 and "line 11 of the walk-document is a `###` heading with no title" in result.stderr
+          and "Traceback" not in result.stderr and walk_document(case) == document, described(result))
+
+
+def test_a_sub_step_count_another_heading_already_holds_is_refused_with_nothing_written():
+    # A revised item 2 whose earlier version's numbered sub-step heading is still in the walk-document, below it,
+    # where the walk finder takes it for item 2's own numbered sub-step.
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2 revised: two, revised\n\n### first\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n"
+                "#### Withdrawn version 1 of item 2\n\n### Item 2.1 of 2: an older first\n\n#new \"Old.\"\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    minutes = case.minutes.read_text()
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step refuses to write a sub-step count another heading already holds, naming both headings and "
+          "the Withdrawn remedy, and writes nothing",
+          result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
+          and "put `Withdrawn: ` just before `Item`" in result.stderr
+          and "line 11: ### first" in result.stderr and "### Item 2.1 of 2: an older first" in result.stderr
+          and walk_document(case) == document and case.minutes.read_text() == minutes
+          and case.calls.read_text() == "", described(result) + walk_document(case))
 
 
 def test_the_waiting_item_read_step_leaves_the_walk_minutes_as_they_were_when_the_sub_step_it_moves_to_is_refused():
@@ -3379,14 +3619,14 @@ def test_the_summary_item_picks_the_order_and_headings_of_another_m_are_walked()
     case.run("check")
     case.run("close")
     check("a deferred item comes back before the heading whose point is summary, not before a later item or one "
-          "that only mentions a summary", marker(case) == "#next_to_present item 3 of 8", case.minutes.read_text())
+          "that only mentions a summary", marker(case) == "#next_to_present item 3 of 9", case.minutes.read_text())
     case = Case(next_to_present="item 6 of 16", document=STRAY_TOTALS_DOCUMENT)
     case.minutes.write_text("# Minutes\n\n" + "".join(approved_line(f"item {n} of 16") for n in range(1, 6))
                             + "#next_to_present item 6 of 16\n")
     case.run("check")
     closed = case.run("close")
     check("headings whose `of M` is not the minutes' are walked like any other, and M counts them",
-          closed.returncode == 0 and marker(case) == "#next_to_present item 7 of 8", case.minutes.read_text())
+          closed.returncode == 0 and marker(case) == "#next_to_present item 7 of 9", case.minutes.read_text())
 
 
 FIX_NEXT_LINE = "#approval_walk_item_in_category_fix_next"
@@ -3454,6 +3694,38 @@ def test_an_unnumbered_item_is_numbered_when_it_is_shown_and_nothing_else_is_ren
           walk_document(case))
 
 
+def test_an_item_numbered_past_a_number_gone_from_the_walk_document_is_not_numbered_past_m():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                f"## four\n\n{FIX_NEXT_LINE}\n\n#case_against none.\n")
+    case = Case(next_to_present="item 3 of 3", document=document)
+    case.run("check")
+    closed = case.run("close")
+    check("with item 2's heading gone, close numbers the next unnumbered item 4 of 4, not 4 of 3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 4 of 4"
+          and "\n## Item 4 of 4: four\n" in walk_document(case), described(closed) + walk_document(case))
+
+
+def test_a_numbered_item_after_a_number_gone_from_the_walk_document_keeps_m_at_its_number():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "## Item 4 of 4: four\n\n#case_against none.\n")
+    case = Case(next_to_present="item 3 of 3", document=document)
+    case.run("check")
+    closed = case.run("close")
+    check("with item 2's heading gone and item 4 already numbered, close names the next item 4 of 4, not 4 of 3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 4 of 4", described(closed) + walk_document(case))
+
+
+def test_a_numbered_sub_step_after_a_number_gone_from_the_walk_document_keeps_m_at_its_item_number():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "## Item 4 of 4: four\n\n### Item 4.1 of 4: first part\n\n#case_against none.\n\n"
+                "### Item 4.2 of 4: second part\n\n#case_against none.\n")
+    case = Case(next_to_present="item 4.1 of 4", document=document)
+    case.run("check")
+    closed = case.run("close")
+    check("with item 2's heading gone, close names sub-step 4.2 of 4, not 4.2 of 3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 4.2 of 4", described(closed) + walk_document(case))
+
+
 def test_an_unnumbered_summary_heading_is_the_summary_item():
     case = Case(next_to_present="item 1 of 4", document=UNNUMBERED_ITEMS_DOCUMENT)
     case.run("check")
@@ -3506,7 +3778,7 @@ def test_a_heading_that_opens_with_an_item_label_and_no_m_is_not_an_unnumbered_i
     case.run("check")
     closed = case.run("close")
     check("a `## Item 3: ...` heading that groups sub-steps is not numbered, and the walk goes on to item 3.2",
-          closed.returncode == 0 and marker(case) == "#next_to_present item 3.2 of 2" and walk_document(case) == before,
+          closed.returncode == 0 and marker(case) == "#next_to_present item 3.2 of 3" and walk_document(case) == before,
           described(closed) + walk_document(case))
 
 
@@ -3891,7 +4163,7 @@ def test_a_note_on_unanswered_sub_items_does_not_skip_them_or_count_as_a_second_
     closed = case.run("close")
     check("after item 5.2 is approved, a note on its unanswered sub-items that says `he approved` inside a "
           "parenthesis leaves them unrecorded, so the first sub-item comes next",
-          closed.returncode == 0 and marker(case) == "#next_to_present item 5.2.1 of 3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 5.2.1 of 7",
           described(closed) + case.minutes.read_text())
     case = Case(next_to_present="item 6 of 24", document=SUB_ITEMS_DOCUMENT)
     case.minutes.write_text(
@@ -3909,7 +4181,7 @@ def test_a_note_on_unanswered_sub_items_does_not_skip_them_or_count_as_a_second_
     closed = case.run("close")
     check("a note on several items that says one of them was deferred is not a second deferral of it, so the "
           "once-deferred item is named before the summary item instead of leaving the walk",
-          closed.returncode == 0 and marker(case) == "#next_to_present item 5.2.2 of 3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 5.2.2 of 7",
           described(closed) + case.minutes.read_text())
 
 
@@ -3956,7 +4228,7 @@ def test_a_note_that_adds_parts_and_says_approved_or_deferred_in_another_sense_d
         closed = case.run("close")
         check(f"after item {answered} is approved, a note adding item {expected} that says approved or deferred in "
               f"another sense leaves it unrecorded, so close names item {expected} next",
-              closed.returncode == 0 and marker(case) == f"#next_to_present item {expected} of 3",
+              closed.returncode == 0 and marker(case) == f"#next_to_present item {expected} of 18",
               described(closed) + case.minutes.read_text())
 
 
@@ -5065,6 +5337,7 @@ def test_a_glossary_term_put_in_or_a_marker_no_program_reads_settles_as_kind_6_a
                             ("#not_asked_glossary_term `poem index page`",
                              {"docs/poems-glossary.md": "- **poem index page** — the page that lists poems.\n"}),
                             ("#not_asked_hashtag_marker #poem_date", {"docs/about.md": "Mark a dated poem #poem_date.\n"}),
+                            ("#not_asked_hashtag_marker #poem_date#", {"docs/about.md": "Mark a dated poem #poem_date#.\n"}),
                             ("#not_asked_hashtag_marker #poem_date", {"tools/poems.py": "TAG = '#poem_date_old'\n"}),
                             ("#not_asked_hashtag_marker #poem_date-note", {"tools/poems.py": "TAG = '#poem_date-old'\n"}),
                             ("#not_asked_glossary_term poem-index\n\n#not_asked_hashtag_marker #poem_date", None)):
@@ -5103,6 +5376,10 @@ def test_kind_6_is_refused_unless_markdown_prose_outside_a_glossary_gets_a_liste
         check(f"kind 6 is refused when the marker is in {reader}, which a program runs or reads",
               *refused(kind_6_case("#not_asked_hashtag_marker #poem_date", {reader: 'if "#poem_date" in line: pass\n'}), 6,
                        f"the marker `#poem_date` is in {reader}, which are not Markdown"))
+    check("kind 6 reads a marker written with the hashtag's closing # as the marker, and is refused when a program "
+          "reads it",
+          *refused(kind_6_case("#not_asked_hashtag_marker #poem_date#", {"tools/poems.py": 'TAG = "#poem_date#"\n'}), 6,
+                   "the marker `#poem_date` is in tools/poems.py, which are not Markdown"))
     for marker, code, why in (
             ("#POEM_DATE", 'if "#poem_date" in line: pass\n', "in another letter case"),
             ("#poem_date-note", 'PAUSE = re.compile(r"#poem_date\\b")\n', "through a pattern that ends at its `-`"),
@@ -6246,10 +6523,10 @@ Recommendation: close the issue.
 """
 
 
-def close_the_issue_case(touches="", recorded=""):
+def close_the_issue_case(touches="", recorded="", root_name_suffix=""):
     document = ("# A walk\n\n" + CLOSE_THE_ISSUE_ITEM.format(touches=touches)
                 + "\n## Item 23 of 26: a later item\n\n#case_against weak: a line more.\n\nRecommendation: add it.\n")
-    case = Case(next_to_present="item 22 of 26", document=document)
+    case = Case(next_to_present="item 22 of 26", document=document, root_name_suffix=root_name_suffix)
     case.minutes.write_text(f"# Minutes\n\n{recorded}#next_to_present item 22 of 26\n")
     return case
 
@@ -6280,6 +6557,18 @@ def test_the_read_step_says_an_item_rated_none_that_asks_a_decision_is_not_shown
           settled.returncode == 0
           and "item 22 of 26 is recorded as settled without asking the user, case against none;" in settled.stdout,
           described(settled))
+
+
+def test_the_read_step_prints_a_brace_pair_in_a_no_answer_row_as_it_is():
+    # {review} names no placeholder and crashed the step; {item} names one and was silently replaced.
+    for suffix in ("{review}", "{item}"):
+        case = close_the_issue_case(root_name_suffix=suffix)
+        result = case.run(WAITING_ITEM_READ)
+        rows = [line for line in result.stdout.splitlines() if "--cwd" in line]
+        check(f"the read step, on an item rated none whose checkout path holds {suffix}, exits 0 and prints the path "
+              "unchanged in every line that holds --cwd",
+              result.returncode == 0 and rows and all(str(case.checkout) in line for line in rows),
+              described(result))
 
 
 def test_the_read_step_presents_an_item_rated_none_that_is_shown_all_the_same():
@@ -7229,6 +7518,24 @@ def test_an_item_can_wait_on_an_item_whose_title_ends_in_inline_code():
           shown == ["run `close`", "the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
 
 
+def test_an_item_can_wait_on_a_numbered_item_whose_title_starts_with_hyphens():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        numbered_item(2, "--help in one format"),
+        unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now",
+                     "#approval_walk_item_waits_on --help in one format")))
+    shown = titles_shown_in_turn(case)
+    check("a waits-on line naming a numbered item whose title starts with `--` finds that item, and the item waiting "
+          "comes after it", shown == ["--help in one format", "the waiting one", "Summary"],
+          f"{shown}\n{walk_document(case)}")
+    program = load_program()
+    finder = program.load_walk_finder()
+    for heading in ("## Item 2 of 9: --help", "## Item 2 of 9 - --help", "## Item 2 of 9 \u2014 --help",
+                    "## **Item 2 of 9**: --help", "## **Item 2 of 9:** --help"):
+        title = program.heading_title(finder, heading)
+        check(f"`{heading}` has the title `--help`, the separator after its count taken out and the title's own "
+              "hyphens kept", title == "--help", repr(title))
+
+
 def test_a_category_tag_in_underscore_emphasis_is_read_without_the_closing_underscores():
     for tag in (f"_{CATEGORY_TAG}must_fix_now_", f"__{CATEGORY_TAG}must_fix_now__"):
         case = Case(next_to_present="item 1 of 9", document=ordered_walk(
@@ -7478,6 +7785,36 @@ def held_pull_requests(*held):
     return json.dumps([{"number": number, "reviews": [{"body": body} for body in bodies]} for number, bodies in held])
 
 
+def gh_jq_run_on(jq, response):
+    """Run `gh api --jq jq` on response, served by a local stand-in for GitHub, since `gh --jq` runs gojq, whose
+    regular expressions differ from standalone jq's."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = response.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *arguments):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proxy = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with tempfile.TemporaryDirectory() as configuration:
+            # gh sends a request for the host github.localhost over plain http, so it goes through HTTP_PROXY.
+            return subprocess.run(["gh", "api", "pulls", "--jq", jq], capture_output=True, text=True, timeout=60,
+                                  env=dict(os.environ, HTTP_PROXY=proxy, http_proxy=proxy, NO_PROXY="", no_proxy="",
+                                           GH_HOST="github.localhost", GH_TOKEN="stand-in",
+                                           GH_CONFIG_DIR=configuration))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def gh_environment(pull_requests="[]", mode="", comment_fails=""):
     return dict(os.environ, GH_STAND_IN_PULL_REQUESTS=pull_requests, GH_STAND_IN_MODE=mode,
                 GH_STAND_IN_COMMENT_FAILS=comment_fails)
@@ -7592,15 +7929,16 @@ def test_the_by_hand_lookup_command_lists_exactly_the_pull_requests_held_on_the_
     closed = case.run("close", environment=gh_environment(mode="list-fails"))
     command = re.search(r"--jq ('[^']*')", closed.stdout)
     jq = shlex.split(command.group(1))[0] if command else ""
-    program = shutil.which("jq")
-    if not program:
-        print("SKIP  the by-hand lookup's filter is run only where jq is installed")
+    if not shutil.which("gh"):
+        print("SKIP  the by-hand lookup's filter is run only where gh is installed, since it runs gh's own jq")
         return
-    listed = subprocess.run([program, "-r", jq], capture_output=True, text=True, input=held_pull_requests(
-        (101, [f"x\n  {HELD_ON_ITEM_4} \ny"]), (103, [f"#held_on_ruling {WALK_NAME} item 44"]), (106, [])))
-    check("the --jq filter the lookup failure prints picks the pull request whose review holds item 4's line, "
-          "and not one held on item 44",
-          listed.returncode == 0 and listed.stdout.split() == ["101"], described(listed) + jq)
+    listed = gh_jq_run_on(jq, held_pull_requests(
+        (101, [f"x\n  {HELD_ON_ITEM_4} \ny"]), (103, [f"#held_on_ruling {WALK_NAME} item 44"]), (106, []),
+        (108, [HELD_ON_ITEM_4.replace("#held_on_ruling ", "#held_on_ruling# ")]),
+        (109, [f"#held_on_ruling# {WALK_NAME} item 44"])))
+    check("the --jq filter the lookup failure prints picks the pull requests whose review holds item 4's line, "
+          "with or without the hashtag's closing #, and not one held on item 44",
+          listed.returncode == 0 and listed.stdout.split() == ["101", "108"], described(listed) + jq)
 
 
 def test_a_lookup_that_prints_json_of_another_shape_or_fails_silently_is_reported():
