@@ -759,7 +759,9 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
             ["git", "-C", str(worktree), "merge-base", "--is-ancestor", last, merge_commit],
             capture_output=True, text=True, env=environment, stdin=subprocess.DEVNULL)
         if ancestor.returncode not in (0, 1):
-            undecided[test_named(suite, test)] = git_error(ancestor)
+            undecided.setdefault(test_named(suite, test), []).append(
+                f"git could not say whether the commit it last failed at, {last}, is an ancestor "
+                f"of {merge_commit}: {git_error(ancestor)}")
         return ancestor.returncode == 0
 
     def earlier_than_earliest_failed(suite, test, fields):
@@ -772,7 +774,9 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
             ["git", "-C", str(worktree), "merge-base", "--is-ancestor", merge_commit, earliest],
             capture_output=True, text=True, env=environment, stdin=subprocess.DEVNULL)
         if ancestor.returncode not in (0, 1):
-            undecided[test_named(suite, test)] = git_error(ancestor)
+            undecided.setdefault(test_named(suite, test), []).append(
+                f"git could not say whether {merge_commit} is an ancestor of the earliest commit "
+                f"it is known to fail at, {earliest}: {git_error(ancestor)}")
         return ancestor.returncode == 0
 
     def why_it_leaves(suite, test, fields):
@@ -959,10 +963,9 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
               f"from its STOP line through this line. If you are a subagent, tell the agent that "
               f"dispatched you instead.")
         kept["complete"] = False
-    for name, error in sorted(undecided.items()):
-        print(f"STOP: merged, but {name} stays on the failed suites record: git could not say "
-              f"whether the commit it last failed at is an ancestor of {merge_commit}: {error}\n"
-              f"{tell_the_user}")
+    for name, what_git_could_not_say in sorted(undecided.items()):
+        print(f"STOP: merged, but {name} stays on the failed suites record: "
+              f"{'; '.join(what_git_could_not_say)}\n{tell_the_user}")
         kept["complete"] = False
     for suite, test, why in sorted(removed):
         print(f"{test_named(suite, test)} left the failed suites record: {why}")
