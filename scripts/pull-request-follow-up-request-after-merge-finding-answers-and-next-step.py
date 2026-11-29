@@ -59,7 +59,7 @@ because the agent harness removes a worktree with no change when its subagent en
 checked out, whose pre-push hook runs no test suites; gh pr create --draft against main; the worktree's own copy of
 scripts/pull-request-ready-for-review-mark-after-description-defect-line-and-test-suites-check.py, below "the
 ready-for-review program", run on the pull request, which runs the test suites and marks it ready for review only when
-they pass, or, when it is already ready for review, exits 0 with no test run; print what it printed; read
+they pass, or, when it is already ready for review, exits 0 with no test run; print what it printed, its PASS lines left out; read
 FINDING_ANSWERS_FILE_NAME_FORMAT and the saved request again, since either can have been written while the
 ready-for-review program ran; refuse, recording nothing and keeping the title and description file, when the saved
 request is now another one, whose finding numbers can mean other findings; and record the pull
@@ -763,8 +763,9 @@ def set_title_and_description_of_pull_request_found_already_open(number, link, t
 
 def mark_ready_for_review_after_its_test_suites_pass(branch, worktree, link, description_file):
     """Run the ready-for-review program on the pull request at link, which it leaves as it is, with no test run, when
-    it is already ready for review, and print what it prints: on success too, that can be a scratch worktree it could
-    not remove, a run whose failing cases are main's, or that it ran no test suites."""
+    it is already ready for review, and print what it prints, on success without its PASS lines: that can be a scratch
+    worktree it could not remove,
+    a run whose failing cases are main's, or that it ran no test suites."""
     ready_for_review_program = PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
     pull_request_number = link.rstrip("/").rsplit("/", 1)[-1]
     try:
@@ -788,8 +789,10 @@ def mark_ready_for_review_after_its_test_suites_pass(branch, worktree, link, des
             "If it printed nothing, run the same open-pull-request command again once in that state.\n"
             "If the output names a cause you cannot fix, tell the user, quoting it; if you are a subagent, tell the "
             "agent that dispatched you instead.") from None
-    if printed:
-        print(f"What {ready_for_review_program} {pull_request_number} printed:\n{printed}")
+    # Not the line per passing suite, which can be a hundred.
+    shown = "\n".join(line for line in printed.splitlines() if not line.startswith("PASS "))
+    if shown:
+        print(f"What {ready_for_review_program} {pull_request_number} printed, beside its PASS lines:\n{shown}")
 
 
 def link_gh_pr_list_finds(number, branch, create_output):

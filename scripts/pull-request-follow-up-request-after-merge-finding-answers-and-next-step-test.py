@@ -119,6 +119,7 @@ if os.environ.get("FAKE_MARK_READY_REFUSES"):
     sys.exit(1)
 if os.environ.get("FAKE_MARK_READY_KILLED"):
     os.kill(os.getpid(), int(os.environ["FAKE_MARK_READY_KILLED"]))
+print("PASS scripts/suite-test.py (1.0s)")
 print("pull request ready for review: marked ready")
 print("pull request ready for review: the scratch worktree was not removed", file=sys.stderr)
 """
@@ -127,7 +128,7 @@ READY_PROGRAM_PATH = program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITE
 
 def ready_program_printed(number="2001"):
     """What open-pull-request prints of a fake ready-for-review program's run that exits 0."""
-    return (f"What {READY_PROGRAM_PATH} {number} printed:\npull request ready for review: marked ready\n"
+    return (f"What {READY_PROGRAM_PATH} {number} printed, beside its PASS lines:\npull request ready for review: marked ready\n"
             "pull request ready for review: the scratch worktree was not removed\n")
 
 
