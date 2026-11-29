@@ -166,6 +166,28 @@ with tempfile.TemporaryDirectory() as workspace:
 
 
 with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    build_repository(root)
+    (root / "scripts/undecodable.py").write_bytes(b"# \xff\n")
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\n")
+    base = git(root, "rev-parse", "HEAD").stdout.strip()
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/already-here.py`.\n")
+    code, out, err = run_check(root, base)
+    check("an unreadable script a Markdown file cites leaves the check of its changed lines complete",
+          code == 0 and "Could not check" not in err, (code, out, err))
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/absent.py`.\n")
+    code, out, err = run_check(root, base)
+    check("a dangling path beside a citation of an unreadable script is still found",
+          code == 1 and "docs/citing.md:2:" in out, (code, out, err))
+    (root / "docs/undecodable.md").write_bytes(b"\xff\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "undecodable Markdown")
+    code, out, err = run_check(root, base)
+    check("a changed Markdown file that cannot be decoded is still reported as unchecked",
+          code == 2 and "docs/undecodable.md" in err and "scripts/undecodable.py" not in err, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
     root = Path(workspace) / "repo"
     root.mkdir()
     base = build_repository(root)

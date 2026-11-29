@@ -238,11 +238,15 @@ def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: 
     if is_project_test_file(path, REPOSITORY_ROOT, lint):
         return
     if path.suffix == ".md":
-        for line_number, problem in lint.lint_markdown(path, REPOSITORY_ROOT, unchecked=unchecked):
+        # The linter also reads the scripts the file cites, for findings dropped here; only the file's own read counts.
+        linter_unchecked = {}
+        for line_number, problem in lint.lint_markdown(path, REPOSITORY_ROOT, unchecked=linter_unchecked):
             if line_number in changed and ("does not exist" in problem):
                 yield line_number, problem
+        if path in linter_unchecked:
+            unchecked[path] = linter_unchecked[path]
         return
-    text = lint.read_text_for_check(path, unchecked, skip_binary=True)
+    text = lint.read_text_or_record_file_as_could_not_be_checked(path, unchecked, skip_binary=True)
     if text is None:
         return
     for line_number, line in enumerate(text.splitlines(), 1):
@@ -348,7 +352,7 @@ def citations_of_removed_paths(removed: list, repository_root: pathlib.Path, lin
         if any(fnmatch.fnmatchcase(citing, pattern)
                for pattern in CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE):
             continue
-        text = lint.read_text_for_check(citing_path, unchecked, skip_binary=True)
+        text = lint.read_text_or_record_file_as_could_not_be_checked(citing_path, unchecked, skip_binary=True)
         if text is None:
             continue
         for number, line in enumerate(text.splitlines(), 1):
@@ -437,7 +441,7 @@ def run_check(argv) -> int:
           f"{len(removed)} path(s) this change removed, against {arguments.base}.",
           file=sys.stderr)
     if unchecked:
-        lint.report_unchecked_files(unchecked)
+        lint.files_that_could_not_be_checked_and_reasons_print(unchecked)
         return 2
     return EXIT_FINDINGS if findings else 0
 
