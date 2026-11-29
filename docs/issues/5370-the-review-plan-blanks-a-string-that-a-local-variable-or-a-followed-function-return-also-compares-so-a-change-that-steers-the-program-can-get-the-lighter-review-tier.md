@@ -26,13 +26,13 @@ def main(r):
     return r == mode()
 ```
 
-Main already handles this case for a module constant, such as `MODE = "old"` used in `print(MODE)` and `r == MODE`: the collector marks such an entry `collected_string_is_module_constant_whose_value_also_steers_the_program`, and the review plan leaves it unblanked. No such check covers a local variable's binding or a followed function's return.
+Main already handles this case for a module constant, such as `MODE = "old"` used in `print(MODE)` and `r == MODE`: `tool_message_to_agent_string_literal_positions` never blanks a string inside the value of an assignment made at module level, which `module_level_assignment_value_node_ids` in `scripts/pull-request-review-plan.py` finds from the file's structure, without checking how the value is used. Nothing like it covers a local variable's binding or a followed function's return.
 
 This matters because the review plan is meant to send every behaviour change to a full review. A change to a value that steers the program can get a lighter review, with no warning.
 
 ## Why it happens
 
-The collector decides a string is message text from where it is shown, here `print`, without checking whether the same value is also compared. Commit `7c23fe915` added the check that the value is also used another way only for module constants, in `module_constant_names_that_steer_the_program`. The strings the collector reaches through a local's binding, or through a function it follows for its return value, never get that check.
+The collector decides a string is message text from where it is shown, here `print`, without checking whether the same value is also compared. The review plan keeps only module constants out of the blanked set, through `module_level_assignment_value_node_ids`. The strings the collector reaches through a local's binding, or through a function it follows for its return value, are not left out that way, so they are blanked.
 
 ## Reproduction
 
@@ -56,12 +56,12 @@ local compared -> same dump for old/new: True
 followed return compared -> same dump for old/new: True
 ```
 
-Both are `True`: the dumps match, so the review plan reads each change as wording only.
+Both are `True`: the dumps match, so the review plan reads each change as wording only. The same script, run on ned-box on 2026-11-28 at main commit `860cd2d5e`, after pull request 5287 below merged, gives the same output.
 
 The agent-seat mac-claude, the Claude reviewer on the user's Mac, found this defect in its review of pull request [Review plan blanks no module constant, and the tool-message-to-agent collector stops guessing which constants steer](https://github.com/nedsnodes/nedsnodes/pull/5287), finding on line 518 of `scripts/pull-request-review-plan.py` in review https://github.com/nedsnodes/nedsnodes/pull/5287#pullrequestreview-6090751761, and reproduced it at that pull request's merge base and at its head. That pull request leaves local bindings and followed returns as they are, which its approved scope allows, and does not cause this defect.
 
 ## What to do
 
 1. Turn the reproduction script into two tests in `scripts/pull-request-review-plan-test.py`, one for each example above, each asserting that changing `"old"` to `"new"` gives a different dump. Run them against main and check that both fail.
-2. In the collector, leave out of the blanked set every string it reaches through a local's binding or a followed function's return, as mac-claude's review suggests, the same way main leaves out a module constant that `module_constant_names_that_steer_the_program` finds. Any use other than being shown as text counts, as it does for module constants, not only `==`.
-3. Run `scripts/run-all-test-suites.py --only-suites-whose-recorded-inputs-changed-since origin/main`, since the collector is a common module that other programs import, then open the pull request.
+2. In `tool_message_to_agent_string_literal_positions` in `scripts/pull-request-review-plan.py`, leave out of the blanked set every string the collector reaches through a local's binding or a followed function's return, as mac-claude's review suggests, the way that function already leaves out the strings that `module_level_assignment_value_node_ids` finds in a module-level assignment's value. Such a string is one whose text `nearest_call_prints_its_argument` carries up to the value of an assignment, annotated assignment or `+=` statement inside a function body, or to a `return` statement, rather than to a printing call: that function counts any statement as showing the text. Leave each such string out whatever its use, as main does for module constants, because any use other than being shown as text, not only `==`, can make it steer the program.
+3. Run `scripts/run-all-test-suites.py --only-suites-whose-recorded-inputs-changed-since origin/main`, which runs every nn-test-suite the change may affect, then open the pull request.

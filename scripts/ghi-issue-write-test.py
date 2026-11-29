@@ -172,6 +172,13 @@ def run_group(group, directory: Path):
 MAIN_COMMIT = "5f0fd4c5ebc6a44d8d9acbf9cccf83a6b78de43d"
 MAIN_COMMIT_CALL = "git rev-parse --verify origin/main"
 GHI_MD_LISTING_CALL = f"git ls-tree -r --name-only -z {MAIN_COMMIT} docs/issues/"
+OPEN_ISSUES_CALL = "/issues?state=open"
+
+
+def listed_in_one_page(issues_json):
+    """The open-issue read's answer when every open issue fits one page:
+    `gh api --paginate --slurp` prints a JSON array of pages."""
+    return Completed("[" + issues_json + "]")
 
 
 class Completed:
@@ -718,7 +725,7 @@ def run_cases(scratch: Path):
 
     titled = written(scratch, "titled.md",
                      "# Stamp the launch time (user-ruled 2026-08-27)\n\nBody.\n")
-    refusing = Recorder({"gh issue list": Completed("[]")})
+    refusing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
     try:
         tool.create(titled, REPO, scratch, refusing, quiet)
         check("create refuses a dated heading before filing anything",
@@ -735,7 +742,7 @@ def run_cases(scratch: Path):
     # goes on to file it. The stubs run out past that point.
     pathed = written(scratch, "pathed.md",
                      "# Group the components under nn-systems/\n\nBody.\n")
-    pathed_run = Recorder({"gh issue list": Completed("[]")})
+    pathed_run = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
     try:
         tool.create(pathed, REPO, scratch, pathed_run, quiet)
         pathed_refusal = ""
@@ -759,7 +766,7 @@ def run_cases(scratch: Path):
     dated_file_text = FILE_TEXT.replace(
         "A statusline that drops its branch name", DATED)
     dated_in_flight = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "' + DATED + '", '
             '"body": "Filing in progress, pairing key ghipairOTHER."}]'),
         "gh pr list": Completed(
@@ -779,7 +786,7 @@ def run_cases(scratch: Path):
 
     dated_landed_path = f"docs/issues/570-{tool.slug(DATED)}.md"
     dated_landed = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(dated_landed_path + "\0"),
         "git show": Completed(
             tool.with_issue_frontmatter(dated_file_text, REPO, 570, DATED)),
@@ -832,7 +839,7 @@ def run_cases(scratch: Path):
                    + KEY + '"}]')
 
     first = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -879,7 +886,7 @@ def run_cases(scratch: Path):
                                                quiet), first.answers)
 
     second = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed(STAGED),
         "git ls-tree": Completed(LANDED + "\0"),
     })
@@ -900,8 +907,32 @@ def run_cases(scratch: Path):
           and not second.ran("git commit")
           and not second.ran("gh pr create"), str(second.commands()))
 
+    # Four pages of 100: the placeholder sits at position 351, past where a
+    # fixed listing limit of 300 stopped, and a pull request ahead of it
+    # carries the same key, as the issues endpoint returns pull requests too.
+    others = [{"number": 1000 + index, "title": f"other {index}",
+               "body": "unrelated"} for index in range(399)]
+    others.insert(350, json.loads(PLACEHOLDER)[0])
+    others.insert(0, {"number": 9, "title": "t", "body": "cites " + KEY,
+                      "pull_request": {"url": "https://example.invalid/9"}})
+    pages = [others[start:start + 100] for start in range(0, 400, 100)]
+    deep = Recorder({
+        OPEN_ISSUES_CALL: Completed(json.dumps(pages)),
+        "git show": Completed(STAGED),
+        "git ls-tree": Completed(LANDED + "\0"),
+    })
+    number, finished = tool.create(source, REPO, scratch, deep, quiet)
+    check("a rerun finds its placeholder past the 300th open issue, on the "
+          "fourth page, and files no second issue",
+          number == 570 and finished is True
+          and deep.count("gh issue create") == 0, str(deep.commands()))
+    check("and the open-issue read asks for every page",
+          any("--paginate" in call and "--slurp" in call
+              for call in deep.calls if OPEN_ISSUES_CALL in " ".join(call)),
+          str(deep.calls))
+
     stale = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("---\nissue: [x](https://example.invalid/1)\n"
                               "---\n\n# Someone else's file\n"),
         "git ls-remote": Completed(""),
@@ -999,7 +1030,7 @@ def run_cases(scratch: Path):
 
     source = written(scratch, "for-frontmatter.md")
     reader = Reader({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         # A file main has under a filed name, and not this source. Read
@@ -1025,7 +1056,7 @@ def run_cases(scratch: Path):
     # --- Step 4 is a move, not a copy -------------------------------------
 
     tracked = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -1039,7 +1070,7 @@ def run_cases(scratch: Path):
           tracked.ran("git rm"), str(tracked.commands()))
 
     untracked = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -1056,7 +1087,7 @@ def run_cases(scratch: Path):
     # and the document lands at two paths. git's own exit code for
     # ls-tree given a revision that does not exist is 128.
     failed_tracking = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -1081,7 +1112,7 @@ def run_cases(scratch: Path):
     # --- Resuming: the property the design promises -----------------------
 
     resumed = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         f"git show {MAIN_COMMIT}:docs/issues/570-a.md": Completed(
             "# Another file for the issue\n"),
         "git show": Completed("", returncode=1),
@@ -1096,7 +1127,7 @@ def run_cases(scratch: Path):
           not resumed.ran(ASK), str(resumed.commands()))
 
     open_branch = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
         "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
@@ -1119,7 +1150,7 @@ def run_cases(scratch: Path):
     # this state. Reported as a pull request waiting for merge-lane, it
     # would be reported that way forever, because nothing else opens one.
     pushed_only = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
         "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
@@ -1137,7 +1168,7 @@ def run_cases(scratch: Path):
           and not pushed_only.ran("git push"), str(pushed_only.commands()))
 
     two_on_branch = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
         "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
@@ -1157,7 +1188,7 @@ def run_cases(scratch: Path):
           and not two_on_branch.ran("gh issue edit"), str(two_refusal))
 
     unlanded = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
         "git show": Completed("", returncode=1),
@@ -1181,7 +1212,7 @@ def run_cases(scratch: Path):
                + "docs/issues/queue/statusline-drops-branch.md\0")
 
     already_landed = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(LISTING),
         "git show": Completed(STAGED),
     })
@@ -1223,7 +1254,7 @@ def run_cases(scratch: Path):
     old_name_copy = STAGED.replace(f"github.com/{REPO}/",
                                    f"github.com/{tool.repository_names.OLD_REPOSITORY}/")
     landed_before_rename = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(LISTING),
         "git show": Completed(old_name_copy),
     })
@@ -1322,7 +1353,7 @@ def run_cases(scratch: Path):
     # content landed under a different issue is a different file, and must
     # not stop this one being filed.
     landed_elsewhere = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(LISTING),
@@ -1341,7 +1372,7 @@ def run_cases(scratch: Path):
     # belong to no issue. Read as filed, one would be compared under a
     # number that does not exist.
     queue_only = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed("docs/issues/queue/statusline.md\0"),
@@ -1362,7 +1393,7 @@ def run_cases(scratch: Path):
     # stood on 2026-09-22 — and this source would be refused under a number
     # no file on main holds it under.
     nested_number = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(
@@ -1386,7 +1417,7 @@ def run_cases(scratch: Path):
     # 2026-09-22 — it differs from what this source would become, the loop
     # goes on, and the run files the second issue this check exists to stop.
     unreadable = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(LISTING),
@@ -1421,7 +1452,7 @@ def run_cases(scratch: Path):
                      FILE_TEXT.replace("Body.", "Body, edited."))
 
     in_flight = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed(
             '[{"number": 9, "title": "GHI-MD for issue 570: ' + TITLE + '", '
             '"url": "https://github.com/x/y/pull/9"}]'),
@@ -1447,14 +1478,14 @@ def run_cases(scratch: Path):
               and not in_flight.ran("git worktree add")
               and not in_flight.ran(ASK),
               str(in_flight.commands()))
-    check("and the check costs no issue list of its own",
-          in_flight.count("gh issue list") == 1,
+    check("and the check costs no open-issue read of its own",
+          in_flight.count(OPEN_ISSUES_CALL) == 1,
           str(in_flight.commands()))
 
     # A run that died between step 3 and its push leaves the issue in flight
     # with no pull request on it. The refusal still has to instruct.
     no_pull_request = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed("[]"),
     })
     try:
@@ -1471,7 +1502,7 @@ def run_cases(scratch: Path):
     # nobody looked up and sends the author to wait for a pull request that
     # may already be open.
     lookup_failed = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed("", returncode=1,
                                 stderr="gh: could not authenticate"),
     })
@@ -1492,7 +1523,7 @@ def run_cases(scratch: Path):
     # fails open, so two open issues can carry one title, and the design
     # rejected title matching for exactly that reason.
     finished_same_title = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "' + TITLE + '", '
             '"body": "- [570-a.md](https://github.com/x/y/blob/main/a.md)"}]'),
         "gh issue create": Completed(
@@ -1510,7 +1541,7 @@ def run_cases(scratch: Path):
           refused_wrongly or str(finished_same_title.commands()))
 
     other_heading = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "Some other heading", '
             '"body": "Filing in progress, pairing key ghipairOTHER."}]'),
         "gh issue create": Completed(
@@ -1865,7 +1896,7 @@ def run_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -1906,7 +1937,7 @@ def run_cases(scratch: Path):
         # tells the agent to dispatch the subagent, since the run that wrote
         # the file stopped before its last lines.
         resumed_create = StagedReader({
-            "gh issue list": Completed(json.dumps([{
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 571, "title": "t",
                 "body": "in progress " + tool.pairing_key(
                     conflicting_text)}])),
@@ -1948,7 +1979,7 @@ def run_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/573\n"),
             "git show": Completed("", returncode=1),
@@ -1990,7 +2021,7 @@ def run_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed("", returncode=1,
                                          stderr="HTTP 502"),
             "git show": Completed("", returncode=1),
@@ -2000,7 +2031,7 @@ def run_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
             "git show": Completed("", returncode=1),
@@ -2046,7 +2077,7 @@ def run_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -2110,7 +2141,7 @@ def run_cases(scratch: Path):
             settled_create = StagedReader({
                 ASK: ruling_answer(
                 46, "closed issues are frozen"),
-                "gh issue list": Completed("[]"),
+                OPEN_ISSUES_CALL: listed_in_one_page("[]"),
                 "gh issue create": Completed(
                     "https://github.com/nedsnodes/nedsnodes/issues/575\n"),
                 "git show": Completed("", returncode=1),
@@ -2132,7 +2163,7 @@ def run_cases(scratch: Path):
         quiet_store = log_store_at(scratch / "quiet-store")
         quiet_create = StagedReader({
             ASK: verdict_answer("unrelated"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/574\n"),
             "git show": Completed("", returncode=1),
@@ -3014,7 +3045,7 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
     original = written(scratch)
     key = tool.pairing_key(FILE_TEXT)
     from_original = Recorder({
-        "gh issue list": Completed(json.dumps([{
+        OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
             "number": 570, "title": "Handoff dialog: older words",
             "body": tool.placeholder_body(key, REPO)}])),
         title_view: Completed(json.dumps(
@@ -3114,7 +3145,7 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
     def rerun_on_original_after_review_renamed(merged,
                                                on_main=(EDIT_RELATIVE,)):
         answers = {
-            "gh issue list": Completed(json.dumps([{
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 570, "title": EDIT_TITLE,
                 "body": tool.placeholder_body(key, REPO)}])),
             title_view: Completed(json.dumps({"title": EDIT_TITLE})),
@@ -3167,7 +3198,7 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
             return super().__call__(arguments, timeout, cwd, check)
 
     staging = MergedIntoStaging({
-        "gh issue list": Completed(json.dumps([{
+        OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
             "number": 570, "title": EDIT_TITLE,
             "body": tool.placeholder_body(key, REPO)}])),
         title_view: Completed(json.dumps({"title": EDIT_TITLE})),
@@ -5147,7 +5178,7 @@ def run_stop_signal_cleanup_cases(scratch: Path):
 
         previous = signal.signal(stop_signal, sentinel)
         recorder = StopSignalOnPush(stop_signal, {
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
             "git show": Completed("", returncode=1),
@@ -5880,8 +5911,8 @@ def run_resumed_create_after_older_name_merged_real_git_cases(scratch: Path):
     def runner(arguments, timeout=None, cwd=None, check=True):
         if arguments[0] == "gh":
             gh_calls.append(" ".join(arguments))
-            if "issue list" in gh_calls[-1]:
-                return Completed(json.dumps([{
+            if OPEN_ISSUES_CALL in gh_calls[-1]:
+                return listed_in_one_page(json.dumps([{
                     "number": number, "title": title,
                     "body": tool.placeholder_body(tool.pairing_key(text), REPO)}]))
             if "pr list" in gh_calls[-1]:
@@ -6035,7 +6066,7 @@ def run_whole_file_set_cases(scratch: Path):
             ASK: ruling_answer(
                 46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -6051,7 +6082,7 @@ def run_whole_file_set_cases(scratch: Path):
                         "already landed, and pushes nothing")
         resumed_lines = []
         resumed = StagedReader({
-            "gh issue list": Completed(json.dumps([{
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 571, "title": title,
                 "body": "placeholder " + tool.pairing_key(text)}])),
             f"git show {MAIN_COMMIT}:{destination}": Completed(landed),
@@ -6072,7 +6103,7 @@ def run_whole_file_set_cases(scratch: Path):
         linked_name = ("a create rerun after its body is linked refuses the "
                        "draft as already on main")
         linked = Recorder({
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             GHI_MD_LISTING_CALL: Completed(destination + "\0"),
             f"git show {MAIN_COMMIT}:{destination}": Completed(landed),
             "git ls-tree": Completed(""),
