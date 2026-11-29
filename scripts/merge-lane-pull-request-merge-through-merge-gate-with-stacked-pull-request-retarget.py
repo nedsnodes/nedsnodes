@@ -124,6 +124,9 @@ Every gh call runs with GH_TOKEN read from the merge account's token file,
 the file merge-gate.sh reads, so the gate, the retargets and the merge use one
 token.
 
+A gh read that fails with HTTP 502 or 504 is run once more, at once; a retarget,
+the merge command and the deletion of the branch are not, because they write.
+
 Before the gate runs, this program fetches origin in
 --review-tools-worktree-at-main and checks that worktree out, detached, at
 origin/main, so a stale worktree never lets an older gate decide a merge. It
@@ -194,6 +197,12 @@ _common_spec = importlib.util.spec_from_file_location(
         "merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 _head_test_run_spec = importlib.util.spec_from_file_location(
     "pull_request_head_test_run", Path(__file__).resolve().with_name(
         "pull-request-head-test-run.py"))
@@ -268,6 +277,11 @@ def parse_arguments(argv):
 def run(command, environment):
     return subprocess.run(command, capture_output=True, text=True, env=environment,
                           stdin=subprocess.DEVNULL)
+
+
+def gh_read(command, environment):
+    return gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+        command, text=True, env=environment)
 
 
 git_error = common.run_all_test_suites.git_failure_stderr_first_line_or_printed_no_error_text
@@ -409,8 +423,8 @@ def stacked_pull_requests_retarget(pull_request, environment):
 
     Return (exit code, the pull request's branch, None when it could not be read).
     """
-    view = run(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
-                "--json", "headRefName,baseRefName"], environment)
+    view = gh_read(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
+                    "--json", "headRefName,baseRefName"], environment)
     if view.returncode != 0:
         print(f"STOP: not merged: could not read pull request {pull_request}'s branch, so the "
               f"pull requests based on it could not be found: {gh_error(view)}\n"
@@ -420,9 +434,9 @@ def stacked_pull_requests_retarget(pull_request, environment):
     branches = json.loads(view.stdout)
     branch, base = branches["headRefName"], branches["baseRefName"]
 
-    listing = run(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
-                   "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
-                   "--json", "number,baseRefName"], environment)
+    listing = gh_read(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
+                       "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
+                       "--json", "number,baseRefName"], environment)
     if listing.returncode != 0:
         print(f"STOP: not merged: could not list the open pull requests, so those based on "
               f"{branch} could not be found: {gh_error(listing)}\n"
@@ -456,7 +470,7 @@ def merged_branch_deleted(branch, environment):
     """Delete the merged pull request's branch from GitHub when it is still there; return
     an exit code."""
     path = f"repos/{REPOSITORY}/branches/{branch}"
-    read = run(["gh", "api", path], environment)
+    read = gh_read(["gh", "api", path], environment)
     if read.returncode != 0 and "HTTP 404" in read.stderr:
         print(f"the branch {branch} is gone from GitHub")
         return EXIT_MERGED
@@ -474,7 +488,7 @@ def merged_branch_deleted(branch, environment):
         # GitHub's own deletion for the merge can remove the branch between the read and the
         # delete; a second read tells that apart from a delete that failed, whatever error
         # text the delete got.
-        reread = run(["gh", "api", path], environment)
+        reread = gh_read(["gh", "api", path], environment)
         if reread.returncode != 0 and "HTTP 404" in reread.stderr:
             print(f"the branch {branch} is gone from GitHub")
             return EXIT_MERGED
@@ -1685,9 +1699,9 @@ def merged_and_main_tested(arguments, wait):
     print(f"merge exit {merge.returncode}", flush=True)
     merge_error = f"the merge command exited {merge.returncode}" + (
         f": {merge.stderr.strip()}" if merge.stderr.strip() else "")
-    state = run(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
-                 "--json", "state,mergedAt,mergeCommit,baseRefName",
-                 "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
+    state = gh_read(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
+                     "--json", "state,mergedAt,mergeCommit,baseRefName",
+                     "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
     try:
         read = json.loads(state.stdout) if state.returncode == 0 else None
     except ValueError:
