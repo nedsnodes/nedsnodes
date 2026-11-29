@@ -108,7 +108,7 @@ try:
     search_programs = [("grep", shutil.which("grep")), ("rg", shutil.which("rg"))]
     for name, path in search_programs:
         if path is None:
-            print(f"SKIP  {name} reproduction: {name} is not on PATH here")
+            print(f"SKIP  [this machine cannot run it] {name} reproduction: {name} is not on PATH here")
             continue
         broken = run_in_shell(f"{path} -l needle */*.jsonl", scratch)
         fixed = run_in_shell(f"{path} -l needle -- */*.jsonl", scratch)

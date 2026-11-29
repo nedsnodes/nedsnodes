@@ -124,6 +124,20 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           result.stdout)
     check("STALLED carries the age", "5h00m" in result.stdout, result.stdout)
 
+    build_layout(root, log_age_seconds=None, snapshot_age_seconds=1800)
+    log_path = root / "log"
+    log_path.rmdir()
+    log_path.write_text("not a directory\n", encoding="utf-8")
+    for status_line in (False, True):
+        result = run_check(root, mounted=True, status_line=status_line)
+        check(f"a log directory that cannot be listed reports an incomplete check (status line={status_line})",
+              result.returncode == 2 and "BACKUP UNCHECKED" in result.stdout
+              and "BACKUP STALLED" not in result.stdout, result.stdout)
+        if not status_line:
+            check("the incomplete report identifies the run-log directory",
+                  str(log_path) in result.stdout, result.stdout)
+    log_path.unlink()
+
     # Running but not producing: fresh log, stale snapshot.
     build_layout(root, log_age_seconds=300, snapshot_age_seconds=10 * 3600)
     result = run_check(root, mounted=True)
@@ -176,6 +190,11 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     check("a machine that never ran Timeshift is reported", "BACKUP STALLED" in result.stdout,
           result.stdout)
     check("never-run says 'never' rather than an age", "never" in result.stdout, result.stdout)
+    (root / "log").rmdir()
+    result = run_check(root, mounted=True)
+    check("an absent run-log directory is still treated as never run",
+          result.returncode == 1 and "BACKUP STALLED never" in result.stdout, result.stdout)
+
 
 # Age formatting is the part the user reads under stress, so pin it directly.
 # Loaded by path because the script's filename is hyphenated and not importable.

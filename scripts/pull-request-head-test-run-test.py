@@ -1633,7 +1633,7 @@ def run_cases_of_the_write_command_under_each_shell(workspace: Path):
     second = "the second run's whole record, which is longer\nline two\nline three\n"
     for shell in ("/bin/sh", "/bin/bash", "/bin/dash"):
         if not Path(shell).is_file():
-            print(f"SKIP  the write command under {shell}: this machine has no {shell}")
+            print(f"SKIP  [this machine cannot run it] the write command under {shell}: this machine has no {shell}")
             continue
         root = workspace / f"a root with a space and a ' quote under {Path(shell).name}"
         test_log = root / "pull-request-head-test-runs" / "ned-box" / "a-head.txt"

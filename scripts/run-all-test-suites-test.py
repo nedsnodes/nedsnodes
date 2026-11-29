@@ -554,7 +554,7 @@ with tempfile.TemporaryDirectory() as scratch:
     lock_file = root / "waited.lock"
     flock_program = shutil.which("flock")
     if flock_program is None:
-        print("SKIP the case of a flock -w waiter beside a waiting run: flock is not installed")
+        print("SKIP  [this machine cannot run it] the case of a flock -w waiter beside a waiting run: flock is not installed")
     else:
         order_file = root / "order.txt"
         with open(lock_file, "a+") as held:
