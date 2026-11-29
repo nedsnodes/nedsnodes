@@ -292,13 +292,27 @@ def markdown_parser():
 
 
 def approval_walk_item_last_recommendation_or_alternative_text_from_item_lines(lines, label=RECOMMENDATION):
-    """The last recommendation in an item's prose_lines, the text after `Recommendation:` as written, without
-    emphasis or one trailing period; or None when there is none, or the last one has no text after it. With
-    label APPROVAL_WALK_ITEM_ALTERNATIVE_TO_RECOMMENDATION_LINE_PATTERN, the same for the item's last
-    `The alternative:` line."""
-    found = [match[1].strip(" *_") for match in label.finditer("\n".join(lines))]
-    found = [text[:-1].rstrip(" *_") if text.endswith(".") else text for text in found]
+    """The last recommendation in an item's prose_lines, the text after `Recommendation:` as written, without the
+    emphasis around the label, emphasis around the whole text or one trailing period; or None when there is none, or
+    the last one has no text after it. With label APPROVAL_WALK_ITEM_ALTERNATIVE_TO_RECOMMENDATION_LINE_PATTERN, the
+    same for the item's last `The alternative:` line."""
+    found = [without_edge_emphasis(match[1]) for match in label.finditer("\n".join(lines))]
+    found = [without_edge_emphasis(text[:-1]) if text.endswith(".") else text for text in found]
     return found[-1] if found and found[-1] else None
+
+
+def without_edge_emphasis(text):
+    """text without the spaces and emphasis marks at its ends, but for a mark there whose other half is inside text,
+    as in `the *wiki*`."""
+    inner = text.strip(" *_")
+    start = text.index(inner)
+    # A mark with a space after it opens no emphasis: it is the closing half of the label's.
+    opening = "" if text[:start].endswith(" ") else text[:start].strip()
+    closing = text[start + len(inner):].strip()
+    if opening and opening == closing and inner.count(opening) % 2 == 0 < inner.count(opening):
+        return opening + inner + closing
+    return ((opening if opening and inner.count(opening) % 2 else "") + inner
+            + (closing if closing and inner.count(closing) % 2 else ""))
 
 
 def approval_walk_closing_line_answer_letters_with_named_choices_pattern_source(answer_letters):

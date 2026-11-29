@@ -296,8 +296,8 @@ def test_the_closing_lines_shown_are_the_ones_the_answer_hook_builds():
 def test_a_closing_line_whose_words_differ_from_the_walk_document_is_sent_back_with_the_line_expected():
     document = WALK_DOCUMENT.replace(
         "**Recommendation: Y.**", "\n\nThe alternative: keep it in `docs/` [here](https://example.com/x).\n\n"
-        "Recommendation: put the [draft] page in the *wiki* now.")
-    expected = (f"[Item 2 of 9, where the poem page lives]({page(2)}) · A approve: put the \\[draft\\] page in the *wiki* now"
+        "Recommendation: put the [draft] page in the *wiki*.")
+    expected = (f"[Item 2 of 9, where the poem page lives]({page(2)}) · A approve: put the \\[draft\\] page in the *wiki*"
                 " · D disapprove: keep it in `docs/` here · M more responses")
     case = Case()
     case.walk_files(minutes="#next_to_present item 2 of 9.", document=document)
@@ -317,7 +317,7 @@ def test_a_closing_line_whose_words_differ_from_the_walk_document_is_sent_back_w
     case.walk_files(minutes="#next_to_present item 2 of 9.", document=document.replace("put the [draft]", "drop the"))
     case.reply("Recorded.\n\n" + expected)
     check_reminded("a closing line left stale after the item was rewritten is sent back with the new recommendation",
-                   case.run(), "differs from the line built", "· A approve: drop the page in the *wiki* now ·")
+                   case.run(), "differs from the line built", "· A approve: drop the page in the *wiki* ·")
     case.walk_files(minutes="#next_to_present item 2 of 9.", document=document,
                     pages="#item_page item 2 of 9 publish failed: the Artifact tool timed out\n")
     unlinked = expected.replace(f"]({page(2)})", "")[1:]

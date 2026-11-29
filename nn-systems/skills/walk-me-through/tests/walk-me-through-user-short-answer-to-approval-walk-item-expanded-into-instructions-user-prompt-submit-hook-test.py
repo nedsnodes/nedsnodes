@@ -990,6 +990,18 @@ def test_the_closing_line_names_the_recommendation_and_the_alternative():
                                                  "M more responses", parser, LETTERS_AFTER_LINK) is None)
 
 
+def test_a_choice_keeps_the_emphasis_inside_it_and_drops_the_labels():
+    finder = load_finder()
+    read = finder.approval_walk_item_last_recommendation_or_alternative_text_from_item_lines
+    for line, text in (("**Recommendation: leave it.**", "leave it"), ("**Recommendation:** leave it.", "leave it"),
+                       ("Recommendation: **leave it.**", "leave it"), ("Recommendation: use the *wiki*.", "use the *wiki*"),
+                       ("Recommendation: *use* the wiki.", "*use* the wiki"),
+                       ("Recommendation: **Use** the **wiki.**", "**Use** the **wiki.**"),
+                       ("**Recommendation:** use the *wiki*.", "use the *wiki*"),
+                       ("Recommendation: **.**", None), ("Recommendation:", None)):
+        check(f"{line!r} gives the choice {text!r}", read([line]) == text, repr(read([line])))
+
+
 def load_finder():
     specification = importlib.util.spec_from_file_location("item_finder", FINDER_MODULE_FILE)
     finder = importlib.util.module_from_spec(specification)

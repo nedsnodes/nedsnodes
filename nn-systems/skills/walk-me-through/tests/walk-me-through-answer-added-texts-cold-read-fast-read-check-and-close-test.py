@@ -6664,11 +6664,12 @@ def test_close_reads_the_item_after_the_next_one_ahead_and_the_read_step_uses_it
           lines[0].startswith("item 3 of 5: its cold-read-fast-read, of its text as it stands, had to be run now: ")
           and lines[0].endswith("/cold-read-fast-read.md") and times_read(case, "## Item 3 of 5: three") == 1
           and lines[-1] == prerequisite_line(case, "item 3 of 5", "## Item 3 of 5: three")
-          and lines[-2] == ("Then present item 3 of 5, unless its only choice is whether to build something now or "
+          and lines[-3:-1] == closing_line_waits_for_page_lines(case, "item 3 of 5")
+          and lines[-4] == ("Then present item 3 of 5, unless its only choice is whether to build something now or "
                             "later and it recommends now: then run "
                             f"`{check_command_for(case, '--now-over-later-already-decided')}`, then the "
                             "close command it prints.")
-          and f"{WAITING_ITEM_READ} {AFTER_FIXES} --cwd" in lines[-3], described(first))
+          and f"{WAITING_ITEM_READ} {AFTER_FIXES} --cwd" in lines[-5], described(first))
     answered_and_closed(case)
     ahead = case.run(WAITING_ITEM_READ)
     check("the read step hands over the read ahead of an unchanged item without reading it again",
