@@ -5,7 +5,15 @@ Each machine reads the other's store as one tar archive. The Mac reads
 ned-box's over ssh; ned-box reads the Mac's by sending the request
 read-agent-seat-task-lists to the Mac's forced command for ned-box's key,
 through scripts/open-mac-window-from-ned-box.py's ssh command. A requested
-store that cannot be read is a failure, not an empty task list."""
+store that cannot be read is a failure, not an empty task list.
+
+Not handled, for the store copied from the other machine:
+- A task list that is a symlink there is reported and not read, because tar
+  sends the link alone.
+- A task file that is a symlink there is dropped without a word, and its task
+  list counts as read.
+- An OSError while listing the copied store ends the run with a traceback, and
+  neither machine's task lists are shown."""
 
 import argparse
 import importlib.util
@@ -127,33 +135,17 @@ def mac_clone_needs_pull_notice():
             f"Pass --machine ned-box to read this machine alone.")
 
 
-class ReadInFullWarning(str):
-    """A problem reported about a store that was nevertheless read in full."""
+class MacWarning(str):
+    """What the Mac said on stderr while exiting 0.
+
+    It says nothing about whether the Mac's lists were read, which the run
+    does not know until it has opened the task files."""
 
 
-class MacSentWithWarning(str):
-    """What the Mac said on stderr while exiting 0, before its archive is unpacked."""
-
-
-def mac_sent_with_warning_notice(what_the_mac_said):
-    return ReadInFullWarning(
-        f"mac's task lists arrived in full and were read, but its forced "
-        f"command also said: {what_the_mac_said}\n"
+def mac_warning_notice(what_the_mac_said):
+    return MacWarning(
+        f"mac's forced command also said: {what_the_mac_said}\n"
         f"Tell the user what it said.")
-
-
-def mac_warned_about_unreadable_archive_notice(what_the_mac_said):
-    return (f"mac's forced command also said: {what_the_mac_said}\n"
-            f"Tell the user what it said.")
-
-
-def settle_fetch_problem(problem, read_in_full):
-    """Turn what a Mac said while exiting 0 into a notice that matches whether its archive unpacked."""
-    if not isinstance(problem, MacSentWithWarning):
-        return problem
-    if read_in_full:
-        return mac_sent_with_warning_notice(problem)
-    return mac_warned_about_unreadable_archive_notice(problem)
 
 
 def mac_read_failed_notice(exit_code, what_the_mac_said):
@@ -164,10 +156,7 @@ def mac_read_failed_notice(exit_code, what_the_mac_said):
 
 
 def fetch_mac_task_store_archive(runner):
-    """Return (archive_bytes_or_None, problems) for the Mac's store, read from ned-box.
-
-    A warning from a Mac that exited 0 comes back as MacSentWithWarning, which
-    read_task_lists settles once it knows whether the archive unpacked."""
+    """Return (archive_bytes_or_None, problems) for the Mac's store, read from ned-box."""
     destination = (os.environ.get("NEDSNODES_MAC_SSH_DESTINATION")
                    or mac_window.DEFAULT_MAC_SSH_DESTINATION)
     completed = runner(mac_window.ssh_command(
@@ -175,8 +164,7 @@ def fetch_mac_task_store_archive(runner):
     what_it_said = (completed.stderr or b"").decode("utf-8", "replace").strip()
     if completed.returncode == 0:
         # The Mac exits 0 when it sent the store but could not log the outcome.
-        # Whether the store was read in full is known only after unpacking.
-        return completed.stdout, ([MacSentWithWarning(what_it_said)]
+        return completed.stdout, ([mac_warning_notice(what_it_said)]
                                   if what_it_said else [])
     if completed.returncode == SSH_ITSELF_FAILED_EXIT:
         return None, ["\n".join(mac_window.explain_connection_failure(
@@ -284,7 +272,8 @@ def read_task_lists(machines, store, scratch, runner):
             except OSError as error:
                 problems.append(f"Could not read the task store on {machine} at {store}: {error}")
                 continue
-            machines_read.append(machine)
+            if found or not store_problems:
+                machines_read.append(machine)
             locations.extend(found)
             problems.extend(store_problems)
             continue
@@ -292,13 +281,12 @@ def read_task_lists(machines, store, scratch, runner):
             machine, runner)
         unpacked, unpack_problems = (None, []) if archive_bytes is None else (
             unpack_task_store_archive(archive_bytes, scratch, machine))
-        problems.extend(settle_fetch_problem(problem, unpacked is not None)
-                        for problem in fetch_problems)
-        problems.extend(unpack_problems)
+        problems.extend(fetch_problems + unpack_problems)
         if unpacked is None:
             continue
         found, store_problems = task_lists_in_store(unpacked, machine)
-        machines_read.append(machine)
+        if found or not (unpack_problems or store_problems):
+            machines_read.append(machine)
         locations.extend(found)
         problems.extend(store_problems)
     return sorted(locations), problems, machines_read
@@ -362,7 +350,7 @@ def read_tasks(directory):
     tasks, unreadable = [], []
     try:
         # Path.glob() yields nothing, and does not raise, for a directory it cannot list.
-        paths = sorted(path for path in directory.iterdir() if path.suffix == ".json")
+        paths = sorted(path for path in directory.iterdir() if path.name.endswith(".json"))
     except OSError:
         return tasks, [directory.name]
     for path in paths:
@@ -447,8 +435,8 @@ def machines_read_line(machines_read):
 
 
 def print_problems(problems):
-    warnings = [p for p in problems if isinstance(p, ReadInFullWarning)]
-    unread = [p for p in problems if not isinstance(p, ReadInFullWarning)]
+    warnings = [p for p in problems if isinstance(p, MacWarning)]
+    unread = [p for p in problems if not isinstance(p, MacWarning)]
     if unread:
         print()
         print("This answer is incomplete; what follows was not read.")
@@ -456,7 +444,7 @@ def print_problems(problems):
             print(problem)
     if warnings:
         print()
-        print("Read in full, but with a warning:")
+        print("Warnings:")
         for warning in warnings:
             print(warning)
 
