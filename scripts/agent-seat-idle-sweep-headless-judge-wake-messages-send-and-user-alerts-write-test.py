@@ -3,7 +3,8 @@
 
 The cases of `reminded_subjects`, at the end, are log-only: they import the program and run it in
 this process on a log file this suite wrote, with the real HOME, which that method never reads.
-Every other case runs the program as a subprocess against folders this suite made, never the real ones:
+Every other case runs the program in a forked child of one loaded copy, or as a subprocess when the
+case changes how it starts, against folders this suite made, never the real ones:
 a handoff directory, agents, projects and tasks roots, a ~/.claude.json, a log file, a state
 directory and HOME, under which user-alerts are written. `claude` is a fake placed first on PATH:
 it answers each call with the next scripted answer, as stream-json, and records the call's
@@ -15,14 +16,19 @@ fixes the time with --now.
 import atexit
 import fcntl
 import hashlib
+import importlib.util
+import io
 import json
 import os
 import re
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import tempfile
+import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -379,16 +385,86 @@ class Machine:
         environment["FAKE_CLAUDE_CALLS"] = str(self.calls)
         environment["FAKE_CLAUDE_ANSWERS"] = str(self.answers)
         environment["FAKE_CLAUDE_PROJECTS"] = str(self.projects)
+        arguments = ["--now", at(minutes), "--handoff-directory",
+                     str(self.handoffs), "--agents-root", str(self.agents), "--projects-root",
+                     str(self.projects), "--tasks-root", str(self.tasks), "--claude-json",
+                     str(self.claude_json), "--due-task-raise-state-directory",
+                     str(self.root / "due-task-raise-state"), "--log-file", str(self.log), "--state-directory",
+                     str(self.state), "--machine-name", "ned-box", *extra]
+        if runner_source is None and path_has_fake:
+            return self.run_forked(arguments, environment)
         runner = ["-c", runner_source] if runner_source else []
-        completed = subprocess.run(
-            [sys.executable, *runner, str(PROGRAM), "--now", at(minutes), "--handoff-directory",
-             str(self.handoffs), "--agents-root", str(self.agents), "--projects-root",
-             str(self.projects), "--tasks-root", str(self.tasks), "--claude-json",
-             str(self.claude_json), "--due-task-raise-state-directory",
-             str(self.root / "due-task-raise-state"), "--log-file", str(self.log), "--state-directory",
-             str(self.state), "--machine-name", "ned-box", *extra],
-            capture_output=True, text=True, env=environment, check=False)
+        completed = subprocess.run([sys.executable, *runner, str(PROGRAM), *arguments],
+                                   capture_output=True, text=True, env=environment, check=False)
         return completed.returncode, completed.stdout + completed.stderr
+
+    program_loaded_once = None
+
+    def run_forked(self, arguments, environment):
+        """Run the program's main() in a forked child of the program, loaded once, ending the child as
+        the interpreter would end it: starting an interpreter and running the program's imports is most
+        of what a launch costs."""
+        if Machine.program_loaded_once is None:
+            # Modules the program imports fix paths under HOME as they load; never the real one.
+            real_home, scratch_home = os.environ.get("HOME"), SUITE_ROOT / "home-at-load"
+            scratch_home.mkdir()
+            os.environ["HOME"] = str(scratch_home)
+            try:
+                specification = importlib.util.spec_from_file_location("idle_sweep_program_to_fork", PROGRAM)
+                program = importlib.util.module_from_spec(specification)
+                specification.loader.exec_module(program)
+            finally:
+                if real_home is None:
+                    del os.environ["HOME"]
+                else:
+                    os.environ["HOME"] = real_home
+            Machine.program_loaded_once = program
+        program = Machine.program_loaded_once
+        with tempfile.TemporaryFile("w+", dir=self.root) as stdout, \
+                tempfile.TemporaryFile("w+", dir=self.root) as stderr:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            child = os.fork()
+            if child == 0:
+                exit_code = 1
+                try:
+                    os.dup2(stdout.fileno(), 1)
+                    os.dup2(stderr.fileno(), 2)
+                    sys.stdout = io.TextIOWrapper(io.FileIO(1, "w", closefd=False), encoding="utf-8")
+                    sys.stderr = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8",
+                                                  errors="backslashreplace", line_buffering=True)
+                    os.environ.clear()
+                    os.environ.update(environment)
+                    time.tzset()
+                    tempfile.tempdir = None
+                    sys.argv = [str(PROGRAM), *arguments]
+                    try:
+                        exit_code = program.main()
+                    except SystemExit as stopped:
+                        exit_code = stopped.code
+                    if exit_code is None:
+                        exit_code = 0
+                    elif not isinstance(exit_code, int):
+                        print(exit_code, file=sys.stderr)
+                        exit_code = 1
+                except BaseException:
+                    traceback.print_exc()
+                    exit_code = 1
+                finally:
+                    try:
+                        sys.stdout.flush()
+                        sys.stderr.flush()
+                    finally:
+                        os._exit(exit_code & 0xFF if isinstance(exit_code, int) else 1)
+            try:
+                _, status = os.waitpid(child, 0)
+            except BaseException:
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+                raise
+            stdout.seek(0)
+            stderr.seek(0)
+            return os.waitstatus_to_exitcode(status), stdout.read() + stderr.read()
 
 
 HANDOFF_TEXT_START = "Your handoff was put off at"
