@@ -16,7 +16,7 @@ A suite whose test cases time work against a short wall-clock limit can fail in 
 
 ## What happened
 
-On 2026-11-27 (UTC), the fix-round of pull request [Guarded-file hook and find-deleted-path-across-backups put a saved copy back with one shared function](https://github.com/nedsnodes/nedsnodes/pull/4825) had round commit 0056be630 on frozen-head 2a33f5a0ac55. The round changed four files: `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`, its test, and `nn-systems/general-tools/saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py` and its test, which that pull request adds and main does not have yet. `--check` refused three times:
+On 2026-11-27 (UTC), the fix-round of pull request [Guarded-file hook and find-deleted-path-across-backups put a saved copy back with one shared function](https://github.com/nedsnodes/nedsnodes/pull/4825) had round commit 0056be630 on frozen-head 2a33f5a0ac55. The round changed four files: `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`, its test, and `nn-systems/general-tools/saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py` and its test, which that pull request added and main did not yet have when the runs below were made. `--check` refused three times:
 
 | Run | Suites that failed at the round's commit (`-j 8`, 274 suites) | Blamed on the round |
 |---|---|---|
