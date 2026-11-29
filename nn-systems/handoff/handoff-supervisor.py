@@ -542,6 +542,19 @@ OVERVIEW_REFRESH_CHECK_GIT_TIMEOUT_SECONDS = 15
 
 OVERVIEW_REFRESH_CHECK_GH_TIMEOUT_SECONDS = 30
 
+# gh's --paginate reads every page by setting $endCursor. GitHub gives at most 100 files per pull request here.
+OVERVIEW_REFRESH_CHECK_OPEN_PULL_REQUESTS_QUERY = """
+query($endCursor: String) {
+  repository(owner: "nedsnodes", name: "nedsnodes") {
+    pullRequests(states: OPEN, first: 100, after: $endCursor,
+                 orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { url title files(first: 100) { nodes { path } pageInfo { hasNextPage } } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
 OVERVIEW_REFRESH_DUE_INSTRUCTION_TEMPLATE = (
     " — Dispatch a subagent to refresh {overview_path} against the commits "
     "`{commit_listing_command}` lists, as "
@@ -1796,8 +1809,8 @@ def overview_refresh_due_lines(working_directory: Path) -> tuple:
         return ()
     try:
         answered = subprocess.run(
-            ["gh", "pr", "list", "--repo", "nedsnodes/nedsnodes", "--state", "open",
-             "--json", "url,title,files", "--limit", "200"],
+            ["gh", "api", "graphql", "--paginate", "--slurp",
+             "-f", f"query={OVERVIEW_REFRESH_CHECK_OPEN_PULL_REQUESTS_QUERY}"],
             capture_output=True, text=True, check=False,
             timeout=OVERVIEW_REFRESH_CHECK_GH_TIMEOUT_SECONDS)
         if answered.returncode != 0:
@@ -1806,11 +1819,15 @@ def overview_refresh_due_lines(working_directory: Path) -> tuple:
         else:
             unanswered = None
             changing_pull_request_by_path = {}
-            for pull_request in json.loads(answered.stdout):
-                title_and_url = (pull_request["title"], pull_request["url"])
-                for changed_file in pull_request["files"]:
-                    changing_pull_request_by_path.setdefault(
-                        changed_file["path"], title_and_url)
+            pull_requests_with_files_cut_off = []
+            for page in json.loads(answered.stdout):
+                for pull_request in page["data"]["repository"]["pullRequests"]["nodes"]:
+                    title_and_url = (pull_request["title"], pull_request["url"])
+                    for changed_file in pull_request["files"]["nodes"]:
+                        changing_pull_request_by_path.setdefault(
+                            changed_file["path"], title_and_url)
+                    if pull_request["files"]["pageInfo"]["hasNextPage"]:
+                        pull_requests_with_files_cut_off.append(title_and_url)
     except Exception as error:
         unanswered = f"{type(error).__name__}: {error}"
     # An unavailable PR list must not suppress a needed reminder; a duplicate is preferable to silence.
@@ -1829,6 +1846,12 @@ def overview_refresh_due_lines(working_directory: Path) -> tuple:
         print(f"handoff-supervisor: overview check for {system} withheld its line: "
               f"the open pull request \"{title}\" ({url}) already changes "
               f"{overview_path}")
+    if still_to_give and pull_requests_with_files_cut_off:
+        print("handoff-supervisor: overview check read only the first 100 files of these "
+              "open pull requests, so a line it gave may be for an overview one of them "
+              "changes: "
+              + ", ".join(f'"{title}" ({url})'
+                          for title, url in pull_requests_with_files_cut_off))
     return tuple(still_to_give)
 
 

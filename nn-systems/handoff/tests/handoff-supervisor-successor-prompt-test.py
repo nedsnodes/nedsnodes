@@ -1906,9 +1906,17 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
         recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return due, console.getvalue(), recorded
 
-    def gh_answering(pull_requests):
+    def open_pull_request(url, title, paths, more_files=False):
+        return {"url": url, "title": title,
+                "files": {"nodes": [{"path": path} for path in paths],
+                          "pageInfo": {"hasNextPage": more_files}}}
+
+    def gh_answering(*pages):
+        """Pages of pull requests, as `gh api graphql --paginate --slurp` prints them."""
         answer = root / f"answer-{uuid.uuid4().hex}.json"
-        answer.write_text(json.dumps(pull_requests), encoding="utf-8")
+        answer.write_text(json.dumps(
+            [{"data": {"repository": {"pullRequests": {"nodes": page}}}}
+             for page in pages]), encoding="utf-8")
         return f"cat '{answer}'"
 
     widget_overview = "docs/nedsnodes-wiki/nedsnodes-widget-architecture-overview.md"
@@ -1929,8 +1937,8 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
     refresh_url = "https://github.com/nedsnodes/nedsnodes/pull/9001"
 
     due, console, calls = due_with_a_fake_gh(gh_answering([
-        {"url": refresh_url, "title": refresh_title,
-         "files": [{"path": widget_overview}, {"path": "nn-systems/widget/widget-design.md"}]}]))
+        open_pull_request(refresh_url, refresh_title,
+                          [widget_overview, "nn-systems/widget/widget-design.md"])]))
     check("a due system whose overview an open pull request changes gets no line",
           due == (), f"{due!r}\n{console}")
     check("the console names the system and the open pull request that changes its "
@@ -1939,15 +1947,58 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
           f"pull request \"{refresh_title}\" ({refresh_url}) already changes "
           f"{widget_overview}" in console, console)
     check("gh is asked once, for the open pull requests and the files each changes",
-          calls == ["pr list --repo nedsnodes/nedsnodes --state open "
-                    "--json url,title,files --limit 200"], repr(calls))
+          calls[:1] == ["api graphql --paginate --slurp -f query="]
+          and sum(line.startswith("api ") for line in calls) == 1
+          and any("pullRequests(states: OPEN, first: 100, after: $endCursor" in line
+                  for line in calls)
+          and any("files(first: 100)" in line for line in calls), repr(calls))
+
+    # This fake also answers `gh pr list --limit 200`, with the newest 200 as gh prints them.
+    pull_requests = [
+        open_pull_request(f"https://github.com/nedsnodes/nedsnodes/pull/{8000 - index}",
+                          f"Other work {index}", ["scripts/other.py"])
+        for index in range(250)]
+    pull_requests[230] = open_pull_request(refresh_url, refresh_title, [widget_overview])
+    newest_200 = root / "newest-200.json"
+    newest_200.write_text(json.dumps(
+        [{**pull_request, "files": pull_request["files"]["nodes"]}
+         for pull_request in pull_requests[:200]]), encoding="utf-8")
+    due, console, calls = due_with_a_fake_gh(
+        f"if [ \"$1\" = pr ]; then cat '{newest_200}'; exit; fi\n"
+        + gh_answering(pull_requests[:100], pull_requests[100:200], pull_requests[200:]))
+    check("a due system whose overview an open pull request past the newest 200 changes "
+          "gets no line",
+          due == ()
+          and f"the open pull request \"{refresh_title}\" ({refresh_url}) already "
+              f"changes {widget_overview}" in console, f"{due!r}\n{console}")
+
+    first_100_paths = [f"scripts/file-{index}.py" for index in range(100)]
+    due, console, calls = due_with_a_fake_gh(gh_answering([
+        open_pull_request(refresh_url, refresh_title, first_100_paths, more_files=True),
+        open_pull_request("https://github.com/nedsnodes/nedsnodes/pull/9003",
+                          "Exactly 100 files", first_100_paths)]))
+    check("when GitHub gave only an open pull request's first 100 files, the line is given "
+          "and the console names that pull request and no other",
+          due == (expected,)
+          and "handoff-supervisor: overview check read only the first 100 files of these "
+              "open pull requests, so a line it gave may be for an overview one of them "
+              f"changes: \"{refresh_title}\" ({refresh_url})\n" in console,
+          f"{due!r}\nexpected: {expected!r}\n{console}")
 
     due, console, calls = due_with_a_fake_gh(gh_answering([
-        {"url": refresh_url, "title": "The widget grows a second handle",
-         "files": [{"path": "nn-systems/widget/widget.py"},
-                   {"path": "docs/nedsnodes-wiki/nedsnodes-glossary.md"}]}]))
-    check("an open pull request that changes other files only leaves the line given",
-          due == (expected,), f"{due!r}\nexpected: {expected!r}\n{console}")
+        open_pull_request(refresh_url, refresh_title, [widget_overview], more_files=True)]))
+    check("when every line is withheld, the console says nothing of files GitHub left out",
+          due == () and "read only the first 100 files" not in console,
+          f"{due!r}\n{console}")
+
+    due, console, calls = due_with_a_fake_gh(gh_answering([
+        open_pull_request(refresh_url, "The widget grows a second handle",
+                          ["nn-systems/widget/widget.py",
+                           "docs/nedsnodes-wiki/nedsnodes-glossary.md"])]))
+    check("an open pull request that changes other files only leaves the line given, and "
+          "the console says nothing of files GitHub left out",
+          due == (expected,) and "read only the first 100 files" not in console,
+          f"{due!r}\nexpected: {expected!r}\n{console}")
 
     due, console, calls = due_with_a_fake_gh(
         "echo 'gh: To get started with GitHub CLI, please run:  gh auth login' >&2\n"
@@ -1992,7 +2043,7 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
     gadget_title = "The gadget overview is refreshed against what landed"
     gadget_url = "https://github.com/nedsnodes/nedsnodes/pull/9002"
     due, console, calls = due_with_a_fake_gh(gh_answering([
-        {"url": gadget_url, "title": gadget_title, "files": [{"path": gadget_overview}]}]))
+        open_pull_request(gadget_url, gadget_title, [gadget_overview])]))
     check("of two due systems, only the one whose overview no open pull request "
           "changes gets its line",
           due == (expected,), f"{due!r}\nexpected: {expected!r}\n{console}")
