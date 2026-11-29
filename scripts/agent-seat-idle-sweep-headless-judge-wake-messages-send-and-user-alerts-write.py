@@ -50,7 +50,8 @@ Each invocation, under a lock that keeps two from overlapping:
    already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
    wait no rule 2 message was sent on, whose nudge reached the agent-seat, and named the task
    when it was an events task's wake, ends then with no
-   escalation unless the user has typed in the agent-session since that nudge, as `typed_by_user`
+   escalation unless the user has typed in the agent-session after that nudge arrived and by the
+   escalation's due time (`Sweep.escalation_withheld`), as `typed_by_user`
    or `queued_by_user` in `scripts/search-user-messages-in-transcripts.py` accepts a transcript
    record; what that nudge raised is not raised again until the user types, and a nudge about
    anything else goes out as with no wait open. The escalation
@@ -92,7 +93,7 @@ usage limit (rule 1), starts a
 new agent-session, or spends tokens after the step that follows the escalation. So an agent-seat that answers a
 rule 3 or rule 5 message with a tool call and goes idle again is nudged again only about something
 new, or once the user has typed, and is not escalated; one that does not answer it is escalated
-only when the user has typed since that message, and is otherwise nudged again likewise; a
+only when the user has typed since that message as step 5 says, and is otherwise nudged again likewise; a
 command that hangs after the one question about it reaches
 nobody until the agent-seat or the user looks. One that answers a rule 2 message
 with a tool call and a fresh promise is escalated, unless the re-check finds every sentence
@@ -336,7 +337,6 @@ SEND_ANSWER_SCHEMA = {"type": "object", "required": ["sent", "reason"],
                       "properties": {"sent": {"type": "boolean"}, "reason": {"type": "string"}}}
 OPEN_TASK_IDS_RAISED = "open_task_ids_raised"
 OPEN_TASK_IDS_OFFERED_NOT_RAISED = "open_task_ids_offered_not_raised"
-EARLIER_TEXTS_SENT = "earlier_texts_sent"
 IDLE_JUDGE_ANSWER_SCHEMA = {
     "type": "object", "required": ["send", "message", "reason", OPEN_TASK_IDS_RAISED],
     "properties": {"send": {"type": "boolean"}, "message": {"type": "string"},
@@ -1190,7 +1190,6 @@ class Sweep:
         # for minutes after its SendMessage, and the record is written when it ends.
         return self.record({"event": "message_sent", "agent_seat": seat, "step": step,
                             "text": texts[-1],
-                            **({EARLIER_TEXTS_SENT: texts[:-1]} if texts[1:] else {}),
                             "send_started_at": iso(started_at), "message_id": message_id,
                             "session_id": verdict.get(fields.SESSION_ID),
                             "transcript_path": verdict.get(fields.TRANSCRIPT_PATH), **details})
@@ -1613,7 +1612,7 @@ class Sweep:
                     # A wake logs no reminder, so that a tool call ending its wait hands the task
                     # to the judge; a wake left unanswered must not be followed by the judge's own.
                     self.reminder_sent(seat, verdict, self.delivered_wake_naming_events_task(
-                        seat, wait)[0], [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
+                        seat, wait), [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
                 self.end_wait(seat, "its escalation waits for the user to type")
                 return WAIT_ENDED_UNTIL_THE_USER_TYPES
             # None: a rule 2 message's sentences are not in the log, so no judge can answer for them.
@@ -1729,7 +1728,8 @@ class Sweep:
         due time. Such a wait ends with no escalation, and a later nudge may raise its subjects
         once the user has typed. A nudge whose send was not made, or that the delivery check did
         not find, is not withheld, since the escalation is then its only delivery; nor is an events
-        task's wake none of whose delivered texts names the task, since a sender may rewrite it.
+        task's wake whose last text, the one the delivery check looks for, leaves the task out,
+        since a sender may rewrite the text.
 
         Only the last typing is known, so typing both before the due time and after it, before a
         late sweep, counts as typing after it: the wait ends unescalated, and the user's typing
@@ -1740,7 +1740,7 @@ class Sweep:
             delivered = self.delivered_wake_naming_events_task(seat, wait)
             if not delivered:
                 return False
-            arrived = delivered[1]
+            arrived = self.arrival(delivered)
         else:
             not_found = self.delivery_not_found(seat)
             arrivals = [self.arrival(event) for event in self.log.of_seat(seat, "message_sent")
@@ -1767,32 +1767,17 @@ class Sweep:
         return parse_time(received or sent["at"])
 
     def delivered_wake_naming_events_task(self, seat, wait):
-        """(message_sent event, time of arrival) for a message sent on the wait one of whose
-        delivered texts names the wait's events task as the wake's text does, or None: the last
-        text when the delivery check did not report it missing, an earlier one when the
-        transcript holds it. Runs of whitespace count as one space, as the delivery check has it.
-        A transcript that cannot be read is a read failure, and its earlier texts count as not
-        delivered."""
+        """The message_sent event of a message sent on the wait, not reported undelivered, whose
+        last text names the wait's events task as the wake's text does, or None. Only the last
+        text is matched, because the delivery check looks for that text alone, and runs of
+        whitespace count as one space, as that check has it."""
         not_found = self.delivery_not_found(seat)
         named = re.compile(rf"(?<![\w#-])Task {re.escape(wait[PULL_REQUEST_EVENTS_TASK_ID])} on "
                            "your task list")
-        for event in self.log.of_seat(seat, "message_sent"):
-            if event["message_id"] not in wait[MESSAGE_IDS]:
-                continue
-            if event["message_id"] not in not_found and named.search(" ".join(event["text"].split())):
-                return event, self.arrival(event)
-            for text in event.get(EARLIER_TEXTS_SENT, []):
-                if not named.search(" ".join(text.split())):
-                    continue
-                try:
-                    found = message_in_transcript(Path(event["transcript_path"]), text, parse_time(
-                        event.get("send_started_at", event["at"])))
-                except verdicts_print.ReadFailure as error:
-                    self.read_failure(seat, str(error))
-                    return None
-                if found:
-                    return event, found
-        return None
+        return next((event for event in self.log.of_seat(seat, "message_sent")
+                     if event["message_id"] in wait[MESSAGE_IDS]
+                     and event["message_id"] not in not_found
+                     and named.search(" ".join(event["text"].split()))), None)
 
     def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
         # The listing, not the judge's own words, says which tasks the message covers, and a task

@@ -4927,66 +4927,19 @@ machine.run(16)
 check("an events task's wake sent twice, the first text naming the task and the last, which alone "
       "reached the agent-seat, leaving it out: the escalation goes out, and the task is not "
       "recorded as reminded",
-      machine.events("message_sent")[0].get("earlier_texts_sent")
-      and machine.events("message_sent")[0]["text"].startswith("New pull-request events wait for you.")
+      machine.events("message_sent")[0]["text"].startswith("New pull-request events wait for you.")
       and [event["step"] for event in machine.events("wait_step")] == ["nudge", "escalate"]
       and not machine.events("wait_ended")
       and all("open task: 1" not in event["subjects"] for event in machine.events("reminder_sent")),
       (machine.events("message_sent"), machine.events("wait_step"), machine.events("wait_ended"),
        machine.events("reminder_sent")))
 
-WAKE_NAMING_TASK_1 = ("Task 1 on your task list holds new pull-request events. Read the event-file "
-                      "lines it names, act on them, and mark the task completed.")
-WAKE_LEAVING_TASK_1_OUT = f"New pull-request events wait for you.\n\n{DO_NOT_REPLY}"
-
-
-def wake_sent_twice_both_delivered():
-    machine = Machine()
-    machine.seat(EVENTS_SEAT, DONE_TURN)
-    events_task(machine)
-    machine.script({"sends": [send_to(EVENTS_SEAT, WAKE_NAMING_TASK_1),
-                              send_to(EVENTS_SEAT, WAKE_LEAVING_TASK_1_OUT)],
-                    "answer": {"sent": True, "reason": "sent"}})
-    machine.run(0)
-    machine.append(EVENTS_SEAT, cross_session(WAKE_NAMING_TASK_1, at(0.2)),
-                   cross_session(WAKE_LEAVING_TASK_1_OUT, at(0.5)),
-                   assistant("Done.", when=at(1)), turn_end(at(1)))
-    machine.script()
-    return machine
-
-
-machine = wake_sent_twice_both_delivered()
-machine.run(16)
-check("an events task's wake sent twice, the first text naming the task and the last leaving it "
-      "out, both reaching the agent-seat, answered in text alone: no escalation, and the task is "
-      "recorded as reminded",
-      machine.events("message_sent")[0].get("earlier_texts_sent") == [WAKE_NAMING_TASK_1]
-      and [event["step"] for event in machine.events("wait_step")] == ["nudge"]
-      and [event["why"] for event in machine.events("wait_ended")]
-      == ["its escalation waits for the user to type"]
-      and any("open task: 1" in event["subjects"] for event in machine.events("reminder_sent")),
-      (machine.events("wait_step"), machine.events("wait_ended"), machine.events("reminder_sent")))
-
-machine = wake_sent_twice_both_delivered()
-machine.run(2)
-checked = [event["found"] for event in machine.events("delivery_checked")] == [True]
-events = [json.loads(line) for line in machine.log.read_text().splitlines()]
-for event in events:
-    if event.get("event") == "message_sent":
-        event["transcript_path"] = str(machine.root / "no-such-transcript.jsonl")
-machine.log.write_text("".join(json.dumps(event) + "\n" for event in events))
-machine.script(sent_ok(EVENTS_SEAT))
-machine.run(16)
-check("an events task's wake whose earlier, task-naming text cannot be looked for because the "
-      "transcript cannot be read: a read failure, and the escalation goes out",
-      checked and [event["agent_seat"] for event in machine.events("read_failure")] == [EVENTS_SEAT]
-      and [event["step"] for event in machine.events("wait_step")] == ["nudge", "escalate"],
-      (machine.events("read_failure"), machine.events("wait_step")))
-
 machine = Machine()
 machine.seat(EVENTS_SEAT, DONE_TURN)
 events_task(machine)
-machine.script({"sends": [send_to(EVENTS_SEAT, WAKE_NAMING_TASK_1.replace("on your", "on\nyour"))],
+machine.script({"sends": [send_to(EVENTS_SEAT, "Task 1 on\nyour task list holds new pull-request "
+                                  "events. Read the event-file lines it names, act on them, and "
+                                  "mark the task completed.")],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
 machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
