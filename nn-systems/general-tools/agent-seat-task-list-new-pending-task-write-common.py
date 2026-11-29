@@ -116,8 +116,9 @@ def agent_seat_task_list_high_water_mark_write(list_directory, value):
 
 
 def agent_seat_task_list_open_tasks_in_id_order(list_directory):
-    """Yield (id, task) for each task on the list not marked completed, lowest id first; none
-    when the list directory does not exist. A file deleted since the listing, or one that is not
+    """Yield (id, task) for each task on the list whose status is anything but completed, as
+    pending, in_progress or a status this module does not know, lowest id first; none when the
+    list directory does not exist. A file deleted since the listing, or one that is not
     a JSON object, is skipped. Raises OSError."""
     list_directory = Path(list_directory)
     if not list_directory.is_dir():
