@@ -1347,7 +1347,8 @@ def main(argv=None):
     review_id, mac_claude_token, mac_claude_review_id = None, None, None
     post_failed, read_back_failed = POST_FAILED, READ_BACK_FAILED
     # A verdict ned-review-merge posts as a COMMENT, since it opened the pull request.
-    if verdict and account == MERGE_LANE_ACCOUNT and event == "COMMENT":  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives; and the event of a verdict is APPROVE, COMMENT or REQUEST_CHANGES
+    if (verdict and event == "COMMENT"
+            and account == MERGE_LANE_ACCOUNT):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         try:
             tier = (plan or review_tier_of_commit(arguments.pull_request_review_plan_program, number, head))[0]
         except CodexRunRecordUnusable as error:
