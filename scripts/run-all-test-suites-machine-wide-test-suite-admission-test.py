@@ -1736,26 +1736,58 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and "PASS a-test.py" not in printed and "Traceback" not in printed,
               (code, printed[-800:]))
 
-        class AdmissionBusyForTwelveSeconds(runner.MachineWideTestSuiteAdmission):
+        class RunClockMovedOnlyByAdmissionWaits:
+            """The runner's time module, its monotonic clock moved only by admission's sleeps,
+            so the real time a loaded machine takes outside the wait, which has no bound,
+            never counts toward the run time limit."""
+
+            def __init__(self):
+                self.now = time.monotonic()
+
+            def monotonic(self):
+                return self.now
+
+            def admission_sleep(self, seconds):
+                # Really slept, so the run loop checks the limit many times during the wait.
+                time.sleep(seconds)
+                self.now += seconds
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+        run_clock = RunClockMovedOnlyByAdmissionWaits()
+
+        class AdmissionBusyForThreeSeconds(runner.MachineWideTestSuiteAdmission):
             busy_until = None
 
+            def __init__(self, *arguments, **options):
+                super().__init__(*arguments, clock=run_clock.monotonic,
+                                 sleep=run_clock.admission_sleep, **options)
+
             def why_not_now(self):
-                if AdmissionBusyForTwelveSeconds.busy_until is None:
-                    AdmissionBusyForTwelveSeconds.busy_until = time.monotonic() + 12
-                if time.monotonic() < AdmissionBusyForTwelveSeconds.busy_until:
+                if AdmissionBusyForThreeSeconds.busy_until is None:
+                    AdmissionBusyForThreeSeconds.busy_until = run_clock.now + 3
+                if run_clock.now < AdmissionBusyForThreeSeconds.busy_until:
                     return "the machine is busy in this test"
                 return super().why_not_now()
 
-        code, printed, seconds = main_given(
+        def suite_passes_on_a_slow_machine(*arguments, **options):
+            time.sleep(3)
+            return suite_passes(*arguments, **options)
+
+        run_clock_started = run_clock.now
+        code, printed, _ = main_given(
             "admission-wait-not-counted", run_repository,
-            "--run-time-limit-seconds-not-counting-admission-waits", "10",
-            run_one_suite=suite_passes, MachineWideTestSuiteAdmission=AdmissionBusyForTwelveSeconds,
+            "--run-time-limit-seconds-not-counting-admission-waits", "2",
+            run_one_suite=suite_passes_on_a_slow_machine,
+            MachineWideTestSuiteAdmission=AdmissionBusyForThreeSeconds, time=run_clock,
             **as_if_bwrap)
-        check("a run whose suite waits 12 s for admission is not stopped by a run time limit of "
-              "10 s, which does not count that wait",
-              code == runner.EXIT_ALL_PASSED and seconds >= 12
+        check("a run whose suite waits 3 s for admission is not stopped by a run time limit of "
+              "2 s, which does not count that wait, even when the suite then takes 3 s of real "
+              "time on a slow machine",
+              code == runner.EXIT_ALL_PASSED and run_clock.now - run_clock_started >= 3
               and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
-              not in printed, (code, seconds, printed[-800:]))
+              not in printed, (code, run_clock.now - run_clock_started, printed[-800:]))
 
         slices_given = []
 
