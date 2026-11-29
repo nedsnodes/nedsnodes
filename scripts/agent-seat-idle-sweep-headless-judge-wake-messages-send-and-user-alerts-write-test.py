@@ -2273,6 +2273,31 @@ check("a notice missing from a listed agent-seat's transcript: a task for reboot
       and "its account notice message" in machine.owner_tasks()[0]["description"],
       (machine.alerts(), machine.owner_tasks()))
 
+for first_seen, account_file in (("in the run that sees the account change", None),
+                                 ("while the account was missing, in the middle of a switch", "{}")):
+    for notice_answer, send in (("not made", {"answer": {"sent": True, "reason": "r"}}),
+                                ("failed", {"sends": [send_to("alpha", is_error=True)],
+                                            "answer": {"sent": False, "reason": "r"}})):
+        machine = Machine()
+        machine.seat("alpha", DONE_TURN)
+        machine.script()
+        machine.run(0)
+        machine.seat("alpha", [user("go"), usage_limit(RESET_PASSED + 86400)])
+        if account_file is not None:
+            machine.claude_json.write_text(account_file)
+            machine.script()
+            machine.run(1)
+        machine.account("account-2")
+        machine.script(send, sent_ok())
+        machine.run(2)
+        check(f"a limit first seen {first_seen}, the notice's send {notice_answer}: the limit wake "
+              "itself follows in the same run",
+              len(machine.claude_calls()) == 2
+              and [event["why"] == "the account-change notice is its wake"
+                   for event in machine.events("limit_wake")] == [False]
+              and "the claude.ai account logged in on ned-box changed"
+              in machine.claude_calls()[1]["prompt"], machine.events())
+
 # --- a sender that sends a text other than the one code wrote --------------------------------------
 # Every such case seen dropped the do-not-reply sentence and still reached the agent-seat.
 SENT_TEXT_TASK_SUBJECT = "Idle sweep: a headless sender sent a text other than the one code wrote"
