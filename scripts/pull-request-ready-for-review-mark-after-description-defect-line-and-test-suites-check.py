@@ -27,11 +27,13 @@ foreground command at its time limit. In order, it:
    nn-head-commit holds the main commit whose after-merge test run first failed it, as the merge
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
-   each suite ran to the end, the last line of each failing suite's log is, whole, its failed
+   each failing suite ran to the end, exited with status 1 and left no process holding its output
+   open, the last line of its log is, whole, its failed
    verdict line, such as `END <UTC time> passed=12 failed=1 #nc_test_suite_fail`,
    which a suite prints with
    nn-systems/general-tools/nn-test-suite-verdict-line-print-and-exit-common.py once it has run
-   every case, and the cases are named. The log merges the suite's standard error into its
+   every case, that line's failed count is the number of its failing cases in junit.xml, and no
+   other case of the suite shares a failing case's name. The log merges the suite's standard error into its
    standard output, so a standard error line after the verdict line refuses. The run's log
    directory is the runner's own temporary one, which a later run removes two days after the run
    on Linux; this command removes it once the pull request is marked ready, and names it when it
@@ -90,6 +92,7 @@ GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 UNCOMMITTED_CHANGES_COMMAND = ["git", "status", "--porcelain", "--untracked-files=normal"]
 # The runner's FAIL line for a suite with a process killed at its memory ceiling holds this.
 SUITE_KILLED_AT_MEMORY_CEILING_MARK = ", OUT OF MEMORY: "
+EXIT_STATUS_OF_SUITE_WITH_FAILED_CASES = 1
 MESSAGE_PREFIX = "pull request ready for review: "
 # Messages follow docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 NOTHING_CHANGED_LINE = "Nothing was changed on GitHub."
@@ -228,17 +231,43 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
     if cut_short:
         return [], (f"{', '.join(cut_short)} did not run to the end, so its later cases have no "
                     "verdict")
+    # The runner reports only its own exit status, 1 for any failing suite.
+    other_exits = sorted(f"{suite} (exit {verdict['exit']})" for suite, verdict in failing.items()
+                         if verdict["exit"] != str(EXIT_STATUS_OF_SUITE_WITH_FAILED_CASES))
+    if other_exits:
+        return [], (f"{', '.join(other_exits)} did not exit with status "
+                    f"{EXIT_STATUS_OF_SUITE_WITH_FAILED_CASES}, the exit status of a suite that ran "
+                    "every case and failed some, so it may have failed in another way too")
+    still_open = sorted(suite for suite, verdict in failing.items()
+                        if not verdict["output_complete"])
+    if still_open:
+        return [], (f"the runner could not tell that {', '.join(still_open)} had stopped writing "
+                    "its log, as when a process the suite started still holds its output open or "
+                    "the run is not on Linux, so the log may not hold its last line")
+    # The record and junit.xml name a case, not where in the suite it is. A FAIL line whose case
+    # shares a passing case's name keeps its detail, as in "<name>: <detail>".
+    shared_names = sorted(f"{suite}: {test}" for suite, verdict in failing.items()
+                          for test in verdict["failed"]
+                          if sum(1 for name in verdict["test_names"]
+                                 if name == test or test.startswith(name + ": ")) > 1)
+    if shared_names:
+        return [], (f"another case of its suite shares the name of {'; '.join(shared_names)}, so "
+                    "which of them main's record holds cannot be told; give each case of the suite "
+                    "a name of its own")
     # The runner's ran_to_the_end passes a sh -e suite that stopped after a FAIL line, so a waiver
     # needs the verdict line the suite prints only once it has run every case.
     no_verdict_line = sorted(
         f"{suite} (log {log})" for suite, verdict in failing.items()
         for log in [next(iter(verdict["failed"].values()))]
-        if not test_suite_runner.does_test_suite_log_end_with_its_failed_verdict_line(log))
+        if not test_suite_runner.does_test_suite_log_end_with_its_failed_verdict_line(
+            log, len(verdict["failed"])))
     if no_verdict_line:
         return [], (f"the log of {', '.join(no_verdict_line)} does not end with a whole failed "
-                    "verdict line, such as \"END <UTC time> passed=12 failed=1 "
+                    "verdict line whose failed count is the number of the suite's failing cases in "
+                    "junit.xml, such as \"END <UTC time> passed=12 failed=1 "
                     f"{test_suite_runner.test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_HASHTAG}\", which a suite "
-                    "prints last, once it has run every case, so its later cases may not have run. "
+                    "prints last, once it has run every case, so a failure may be unnamed or its "
+                    "later cases may not have run. "
                     "The log holds the suite's standard error too, so a standard error line after "
                     "the verdict line also ends it. A suite prints the line by ending with "
                     "test_suite_verdict_line_print_and_exit of "

@@ -24,11 +24,10 @@ TEST_SUITE_PASSED_VERDICT_HASHTAG = "#nc_test_suite_pass"
 TEST_SUITE_FAILED_VERDICT_HASHTAG = "#nc_test_suite_fail"
 TEST_SUITE_EXIT_PASSED = 0
 TEST_SUITE_EXIT_FAILED = 1
-# The whole line, as the exit-code page writes it; the hashtag glossary's spelling, with a closing
-# "#", and the bare hashtag the page wrote before the END line count too.
+# The whole line; its "failed" group is the count of failed test cases.
 TEST_SUITE_FAILED_VERDICT_LINE_PATTERN = re.compile(
-    r"(?:END \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ passed=\d+ failed=[1-9]\d* )?"
-    + re.escape(TEST_SUITE_FAILED_VERDICT_HASHTAG) + "#?")
+    r"END \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ passed=\d+ failed=(?P<failed>[1-9]\d*) "
+    + re.escape(TEST_SUITE_FAILED_VERDICT_HASHTAG))
 
 
 def test_suite_verdict_line(passed_count, failed_count, now=None):

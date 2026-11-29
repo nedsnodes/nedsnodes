@@ -2444,7 +2444,7 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           "unless step 2 of the /cold-read skill exempts this change" in result.stderr
           and "the cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
@@ -2552,7 +2552,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           "cold-read-fast-read: bare issue, pull request or task numbers in this "
           "walk draft: 2; the suggestions file lists each one." in result.stderr,
           repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the bare-number count, stdout is still exactly the report path",
           result.stdout.strip() == str(draft_suggestions)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     suggestions_text = (draft_suggestions.read_text(encoding="utf-8")

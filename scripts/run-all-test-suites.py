@@ -2788,20 +2788,23 @@ def test_suite_verdict_line_module():
     return module
 
 
-def does_test_suite_log_end_with_its_failed_verdict_line(log):
-    """Whether the suite's log ends with a line that is, whole, its failed verdict line.
+def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
+    """Whether the suite's log ends with a line that is, whole, its failed verdict line, counting
+    failed_count failed test cases.
 
     The log holds the suite's standard error merged with its standard output, so a verdict line
     written to standard error counts too, and a standard error line written after the verdict
     line ends the log in its place: the suite is then judged to have given no verdict line.
-    Trailing line breaks are ignored; a blank or space-filled last line is not the verdict line."""
+    One line break may end the verdict line; a blank line after it is the last line, and is not
+    the verdict line."""
     try:
         text = read_text_without_following_symlinks(log, errors="replace")
     except (OSError, TypeError):
         return False
-    lines = text.rstrip("\r\n").split("\n")
+    last_line = text.removesuffix("\n").split("\n")[-1].removesuffix("\r")
     pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
-    return pattern.fullmatch(lines[-1].rstrip("\r")) is not None
+    verdict_line = pattern.fullmatch(last_line)
+    return verdict_line is not None and int(verdict_line["failed"]) == failed_count
 
 
 def test_suite_ran_to_the_end(result):
@@ -2859,6 +2862,8 @@ def write_case_times_suite_resources_and_junit_xml_of_run(log_dir, results):
             failures=str(failed + failed_after_last_case if cases else int(result["exit"] != 0)),
             skipped=str(len(result["skips"])), time=f"{result['seconds']:.3f}",
             ran_to_the_end=str(test_suite_ran_to_the_end(result)).lower(),
+            exit=str(result["exit"]),
+            output_complete=str(bool(result.get("output_complete"))).lower(),
             judged=str(not (suite_not_run(result) or result.get("stopped by"))).lower())
         for line in result["skips"]:
             skipped_element = xml.etree.ElementTree.SubElement(
@@ -3540,6 +3545,9 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
                   time_limit=None, run_stops=None, cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """Run one suite; return its result, on Linux with each case line it printed timed.
 
+    The result's "output_complete" is whether every process holding the suite's output had closed
+    it when the result was made. It is False on another platform, where the runner cannot tell.
+
     time_limit is (limit seconds, recorded seconds or None) from
     suite_timeout_and_the_recorded_seconds_it_came_from(); a suite still running at its limit
     is killed by kill_test_suite_process_group_and_descendants(), and its result carries
@@ -3636,6 +3644,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
     cases = []
     copy_failures = []
     output_note = None
+    output_complete = False
     # Case lines are timed on Linux only; elsewhere the output goes to the log as it always did.
     time_case_lines = platform.startswith("linux")
     started = time.monotonic()
@@ -3691,7 +3700,8 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         seconds = time.monotonic() - started
         if copier is not None:
             copier.join(TEST_SUITE_OUTPUT_DRAIN_SECONDS)
-            if copier.is_alive():
+            output_complete = not copier.is_alive()
+            if not output_complete:
                 output_note = (f"a process the suite started still held its output open "
                                f"{TEST_SUITE_OUTPUT_DRAIN_SECONDS} s after the suite ended; "
                                f"its log may grow after this report")
@@ -3763,6 +3773,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
             list(cases), [skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marker(line)
                           for line in skips]),
         "output_note": output_note,
+        "output_complete": output_complete,
         "cpu_seconds": None,
         "peak_memory_bytes": None,
         "resources_note": None,
@@ -5069,8 +5080,10 @@ def run_verdicts_by_suite(lines, junit_file):
     None.
 
     A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
-    text of each SKIP line; and "ran_to_the_end", whether the suite ended on its own after every
-    case it would run. This program names each test in junit.xml, a suite that printed no case
+    text of each SKIP line; "ran_to_the_end", whether the suite ended on its own after every
+    case it would run; "exit", the suite's own exit status as junit.xml writes it;
+    "output_complete", whether its log could no longer grow; and "test_names", every test name in
+    junit.xml, once for each time it is there. This program names each test in junit.xml, a suite that printed no case
     line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
     verdict."""
     logs = suites_on_runner_lines(lines, FAILED_SUITE_LINE_PREFIX)
@@ -5086,10 +5099,14 @@ def run_verdicts_by_suite(lines, junit_file):
             continue
         suite = element.get("name")
         verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
-                                              "ran_to_the_end": True})
+                                              "ran_to_the_end": True, "exit": element.get("exit"),
+                                              "output_complete": True, "test_names": []})
         verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
                                      and element.get("ran_to_the_end") == "true")
+        verdict["output_complete"] = (verdict["output_complete"]
+                                      and element.get("output_complete") == "true")
         for case in element.iter("testcase"):
+            verdict["test_names"].append(case.get("name"))
             if case.find("skipped") is not None:
                 verdict["skipped"].append(case.get("name"))
             elif case.find("failure") is not None:

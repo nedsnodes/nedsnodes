@@ -957,7 +957,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
           and all(case["seconds"] == case["ended"] - case["began"] for case in cases)
           and cases[1]["seconds"] >= 0.35, cases)
     check("the suite's output still reaches its log whole",
-          "a detail line" in result["log"].read_text(), result["log"].read_text())
+          "a detail line" in result["log"].read_text() and result["output_complete"] is True,
+          (result["output_complete"], result["log"].read_text()))
 
     leaver = repository / "leaves-a-writer-test.py"
     leaver.write_text(
@@ -980,7 +981,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
     check("a process the suite leaves holding its output open does not hold up the run, "
           "and the result says so",
           writer_state and not writer_state.startswith("Z")
-          and leaver_result["output_note"] is not None and leaver_result["exit"] == 0,
+          and leaver_result["output_note"] is not None and leaver_result["exit"] == 0
+          and leaver_result["output_complete"] is False,
           (writer_state, leaver_result))
 
     # A log that cannot be written while the suite runs, such as on a full disk.
