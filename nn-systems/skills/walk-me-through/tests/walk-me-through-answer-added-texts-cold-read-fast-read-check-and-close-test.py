@@ -7671,9 +7671,9 @@ def test_the_prepare_step_refuses_what_the_read_step_refuses_naming_the_walks_ow
           and str(document) in refused.stderr and f"Then run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} {AFTER_FIXES}"
           in refused.stderr and str(case.temporary_directory) not in refused.stderr, described(refused))
     document.write_text(document.read_text().replace('#new "The page lists\none poem."\n', "word " * 501 + "\n"))
-    refused = case.run(PREPARE)
-    check("a next item over the word limit is refused", refused.returncode == 1 and "words" in refused.stderr
-          and str(case.temporary_directory) not in refused.stderr, described(refused))
+    prepared = case.run(PREPARE)
+    check("a next item of more than 500 words is not refused for its length", "words" not in prepared.stderr,
+          described(prepared))
     document.write_text(document.read_text().replace("word " * 501, "The agent-seat is offline.", 1))
     refused = case.run(PREPARE)
     flag = "--possibly-stale-system-status-claims-rechecked"

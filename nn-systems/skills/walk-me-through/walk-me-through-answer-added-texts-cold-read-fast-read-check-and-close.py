@@ -5847,7 +5847,6 @@ def next_item_prepared(walk_finder, top, minutes, parser, arguments, after, item
             print(NEXT_ITEM_HOLDS_SUB_STEPS.format(after=after_named, item=item))
             return None
         item_text(*copied, refused_unless_marks_read=(after_named, command))
-        approval_walk_item_text_over_word_limit_refused(*copied, after_named, command)
         rows = [row.replace(str(copy_document), str(document)) for row in no_answer_rows_for_waiting_item_lines(
             walk_finder, top, copy, after_named, numbers, total, parser, after_named, after_named)]
         if rated_none_item_not_to_be_shown(walk_finder, top, copy, after_named, numbers, total, parser,
