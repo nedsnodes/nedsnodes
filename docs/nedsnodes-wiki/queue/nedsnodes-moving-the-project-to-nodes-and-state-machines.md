@@ -138,11 +138,12 @@ A loop needs no count limit when it passes through a `user` state-node whose out
 
 ## 5. The state-runner
 
-One state-runner has three commands (item 4):
+One state-runner has four commands:
 
 - `start <state-machine>` creates a state-machine-run and prints its id.
 - `next <state-machine-run>` runs `code` and `cpc-node` state-nodes itself until the state-machine ends, a state-node waits, as a state-node holding `running` or a `parallel` state-node's join does, or a state-node needs the agent-seat's interactive agent or the user, then prints that step and returns. It is also what notices a crash: it reads the state-machine-run's record and finds a state-node started and never ended.
 - `answer <state-machine-run>` takes that state-node's output state and output JSON, and refuses any other output state or output that fails the state-node's schema.
+- `stop <state-machine-run>` ends a state-machine-run that has not ended: it records `state-machine-run-ended` with `end:stopped`, an end state the state-machine file need not name, and then stops every state-node the run is running, those of nested and parallel state-machines included.
 
 The state-runner validates each state-node's output against the input schema of the state-node that receives it, so no state-node repeats that validation. The state-runner's schema check rests on the user's approval of item 4; no state-node adds its own validation, and `CLAUDE.md`'s two conditions for a guard stay as they are. It counts every loop. The project will use one JSON Schema library, compared in section 5.1, which will replace the hand-written `answer_problems()` validator in `scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py`.
 
@@ -320,6 +321,7 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - Whether `answer` runs the following state-nodes as `next` does, who notices a `user` state-node's window closed without an `answer`, and when the window closes if `answer` refuses the output.
 - How the state-runner's process wrapper stops a state-node's own child processes at its limit, what a `parallel` state-node does when one branch fails to start or the state-machine cannot start every branch at once, and what makes a branch succeed or fail.
 - What the state-runner does when an append to the record fails while ned-box can be reached, and how it keeps the outcome of a state-node that ends while the Mac has lost ned-box.
+- What the state-runner does while an emergency stop is in force.
 - What a waiting state-machine-run follows when its state-machine file changes before it resumes.
 - Whether the state-runner built at step 4 has `user` state-nodes before step 6's test, and what step 6 must leave built besides the test.
 - Which agent-binaries step 3's shared fresh-agent call covers, and whether step 3 also moves the ten programs onto it.
