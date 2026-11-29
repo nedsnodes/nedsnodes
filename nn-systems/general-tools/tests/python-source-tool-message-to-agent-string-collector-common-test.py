@@ -227,6 +227,12 @@ KINDS = (
      'def main():\n    text = "Twice."\n    print(text)\n    print(text)\n', ["message"]),
     ("a local returned through a string literal's join from a function whose name holds prompt",
      'def build_prompt():\n    note = "Read the transcript."\n    return "\\n".join([note])\n', ["prompt"]),
+    ("a local returned in a + chain without a literal from a function whose name holds prompt",
+     'END = " Then stop."\ndef build_prompt():\n    instruction = "Read the old file."\n    return instruction + END\n',
+     ["prompt"]),
+    ("a local named prompt in a + chain without a literal as a hook output value",
+     'import json\nEND = " Then stop."\ndef main():\n    prompt = "Read the old file."\n'
+     '    print(json.dumps({"additionalContext": prompt + END}))\n', ["message", "prompt"]),
     ("a string printed directly in a function whose name holds prompt",
      'def prompt_failure():\n    print("the prompt could not be built")\n', ["message"]),
 )

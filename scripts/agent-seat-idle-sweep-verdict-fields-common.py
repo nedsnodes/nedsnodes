@@ -48,7 +48,7 @@ TURN_ENDED = "turn_ended"
 APPROVAL_WALK_ITEMS_WAITING_ON_THE_USER = "approval_walk_items_waiting_on_the_user"
 IDLE = "idle"
 NOT_IDLE_BECAUSE = "not_idle_because"      # [reason]
-# {"subagents": [{"id", "started"}], "background_commands": [a background command entry],
+# {"subagents": [{"id", "started", SUBAGENT_DESCRIPTION}], "background_commands": [a background command entry],
 #  "workflows": [{"id", "started"}]}, a workflow being a Workflow-tool run
 RUNNING = "running"
 # A background command entry is {"id", "started", BACKGROUND_COMMAND_DESCRIPTION,
@@ -61,6 +61,9 @@ BACKGROUND_COMMAND_LINE_CHARACTERS_KEPT = 120
 # command, its start plus the duration; null when the line starts with no such timeout, runs another
 # command after the timed one other than through a pipe, the duration is 0, or the start is unknown.
 BACKGROUND_COMMAND_TIMEOUT_ENDS_AT = "timeout_ends_at"
+# The description of the Agent call that started the subagent; absent when the call gave none or no
+# such call was found.
+SUBAGENT_DESCRIPTION = "description"
 # Keys a running subagent entry also carries when the subagent has stopped and reported, and is
 # counted only because background commands it launched still run: when it stopped (ISO time), and
 # those commands, [a background command entry].
@@ -114,9 +117,7 @@ PROMISE_AFTER_EVENT = "promise_after_event"
 STANDING_RULE = "standing_rule"
 HOLD = "hold"
 CONDITIONAL_ON_USER = "conditional_on_user"
-NEGATIVE = "negative"
-SENTENCE_KINDS = (ANNOUNCED_ACTION, PROMISE_AFTER_EVENT, STANDING_RULE, HOLD, CONDITIONAL_ON_USER,
-                  NEGATIVE)
+SENTENCE_KINDS = (ANNOUNCED_ACTION, PROMISE_AFTER_EVENT, STANDING_RULE, HOLD, CONDITIONAL_ON_USER)
 
 NOT_RAISED = "not_raised"
 UNBACKED = "unbacked"
