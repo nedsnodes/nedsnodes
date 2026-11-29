@@ -2039,6 +2039,212 @@ with tempfile.TemporaryDirectory() as tmp:
           "list writer does", report.status == FOUND and older.name in report.versions[0].source,
           "%s %s" % (report.status, report.lines))
 
+# One path, resolved inside the snapshot on every route that reads one: each row fails when its route follows the
+# snapshot's absolute symlink to the live tree. A live file present would be recovered; one deleted, NOT FOUND.
+for live_present in (True, False):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        box, snapshots = Path(tmp, "box"), Path(tmp, "snaps")
+        box.mkdir()
+        inside = Path(snapshots, "2026-08-14_11-35-50", "localhost")
+        live_target = Path(tmp, "live", "seat")
+        live_target.mkdir(parents=True)
+        if live_present:
+            Path(live_target, "notes.md").write_text("LIVE")
+        held_target = Path(str(inside) + str(live_target))
+        held_target.mkdir(parents=True)
+        Path(held_target, "notes.md").write_text("SNAP")
+        held_link = Path(str(inside) + tmp, "repo", "link")
+        held_link.parent.mkdir(parents=True)
+        os.symlink(live_target, held_link)
+        asked = tmp + "/repo/link/notes.md"
+        os.makedirs(tmp + "/repo")
+        runner = LocalShellRunner([], box)
+        state = "with the live file %s" % ("present" if live_present else "deleted")
+        seen = int(time.mktime(time.strptime("2026-08-14 11:00:00", "%Y-%m-%d %H:%M:%S")) * 1e9)
+        for route, report in (
+                ("a full path", finder.search_timeshift(asked, "nedlern@ned-box", str(snapshots), str(box), runner)),
+                ("a full path beside another spelling", finder.search_timeshift(
+                    [tmp + "/elsewhere.md", asked], "nedlern@ned-box", str(snapshots), str(box), runner)),
+                ("a blob id, run on ned-box", finder.search_timeshift_after(
+                    finder.git_blob_id_of(b"SNAP"), asked, seen, "", str(snapshots), on_ned_box=True))):
+            source = report.versions[0].source if report.versions else None
+            check("timeshift, real shell: %s through an absolute symlink is recovered from the snapshot, %s"
+                  % (route, state), report.status == FOUND and source and Path(source).read_text() == "SNAP"
+                  and os.path.realpath(source).startswith(str(snapshots) + "/"),
+                  "%s %s %s" % (report.status, source, report.lines))
+        if live_present:
+            report = finder.search_timeshift_after(finder.git_blob_id_of(b"LIVE"), asked, seen, "", str(snapshots),
+                                                   on_ned_box=True)
+            check("blob id, real shell: the live file's own version is not found in the snapshot through its symlink",
+                  report.status == NOT_FOUND, "%s %s" % (report.status, report.lines))
+
+# The spellings Timeshift searches for a full path in --repo, on the Mac and on ned-box, run through main().
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    box, snapshots, lists = Path(tmp, "box"), Path(tmp, "snaps"), Path(tmp, "lists")
+    box.mkdir()
+    lists.mkdir()
+    snapshot = Path(snapshots, "2026-08-14_11-35-50")
+    home = tmp + "/Users/ned"
+    checkout = home + "/Projects/nedsnodes"
+    os.makedirs(checkout)
+
+    def held_at(path, text):
+        target = Path(str(Path(snapshot, "localhost")) + path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    held_at("/home/nedlern/Projects/nedsnodes/docs/gone.md", "SNAP-GONE")
+    held_at("/home/nedlern/agents/seat-a/scripts/only-a-seat-had.py", "SNAP-SEAT")
+    Path(snapshot, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+    list_writer.write_list(str(snapshots), snapshot.name, str(lists), finder.DEFAULT_BOX_SEARCH_ROOTS)
+
+    def through_main(path, on_ned_box, repo=checkout, use_list=True):
+        """Run main() for path with Timeshift alone searched; return its report and what main printed."""
+        real_search, real_where, home_before = finder.search_timeshift, finder.running_on_ned_box, os.environ.get("HOME")
+        reports, out = [], io.StringIO()
+        finder.search_timeshift = lambda wanted, host, root, directory, runner, **keywords: reports.append(real_search(
+            wanted, "nedlern@ned-box", str(snapshots), str(lists if use_list else box),
+            finder.run_command if on_ned_box else LocalShellRunner([], box), **keywords)) or reports[-1]
+        finder.running_on_ned_box = lambda hostname=None: on_ned_box
+        os.environ["HOME"] = home
+        try:
+            with contextlib.redirect_stdout(out):
+                finder.main([path, "--repo", repo, "--transcripts-dir", "/nonexistent",
+                             "--found-copies-root", tmp + "/found", "--skip", "timemachine", "--skip",
+                             "localsnapshots", "--skip", "git", "--skip", "reflog", "--skip", "logstore",
+                             "--skip", "transcripts"],
+                            runner=FakeRunner([("rev-parse --show-toplevel", (0, repo + "\n", ""))]))
+        finally:
+            finder.search_timeshift, finder.running_on_ned_box = real_search, real_where
+            if home_before is None:
+                del os.environ["HOME"]
+            else:
+                os.environ["HOME"] = home_before
+        return reports[0], out.getvalue()
+
+    def texts(report):
+        return [Path(version.source).read_text() for version in report.versions]
+
+    report, _ = through_main(checkout + "/docs/gone.md", on_ned_box=False)
+    check("timeshift, through main: a Mac full path inside --repo is searched as ned-box spells it, and FOUND",
+          report.status == FOUND and texts(report) == ["SNAP-GONE"], "%s %s" % (report.status, report.lines))
+    report, _ = through_main(checkout + "/scripts/only-a-seat-had.py", on_ned_box=False)
+    check("timeshift, through main: a Mac full path inside --repo that only another ned-box checkout held is FOUND "
+          "from the list", report.status == FOUND and texts(report) == ["SNAP-SEAT"],
+          "%s %s" % (report.status, report.lines))
+    report, _ = through_main(checkout + "/docs/never-was.md", on_ned_box=False)
+    check("timeshift, through main: a Mac full path no snapshot holds is NOT FOUND, naming what was searched",
+          report.status == NOT_FOUND and report.lines == [
+              "searched every snapshot under %s on nedlern@ned-box for /home/nedlern/Projects/"
+              "nedsnodes/docs/never-was.md" % snapshots,
+              "searched only snapshot 2026-08-14_11-35-50 on nedlern@ned-box, from its file-name list, for "
+              "docs/never-was.md"], "%s %s" % (report.status, report.lines))
+    report, _ = through_main(checkout + "/docs/never-was.md", on_ned_box=False, use_list=False)
+    check("timeshift, through main: a Mac full path no snapshot holds, with no list yet, is UNAVAILABLE, not NOT "
+          "FOUND", report.status == UNAVAILABLE and report.lines[0].startswith("docs/never-was.md not looked up"),
+          "%s %s" % (report.status, report.lines))
+    report, _ = through_main(checkout + "/docs/gone.md", on_ned_box=False, use_list=False)
+    check("timeshift, through main: a Mac full path a snapshot holds is FOUND with no list, and says the list was "
+          "not read", report.status == FOUND and texts(report) == ["SNAP-GONE"]
+          and any(l.startswith("docs/gone.md not looked up") for l in report.lines), "%s" % report.lines)
+    report, _ = through_main("docs/gone.md", on_ned_box=False)
+    check("timeshift, through main: a repo-relative path on the Mac ranks its ned-box spelling as the exact path",
+          report.status == FOUND and texts(report) == ["SNAP-GONE"], "%s %s" % (report.status, report.lines))
+    held_at("/home/nedlern/notes/outside.md", "SNAP-OUTSIDE")
+    report, _ = through_main(home + "/notes/outside.md", on_ned_box=False)
+    check("timeshift, through main: a Mac full path outside --repo is FOUND at ned-box's spelling",
+          report.status == FOUND and texts(report) == ["SNAP-OUTSIDE"], "%s %s" % (report.status, report.lines))
+
+    # On ned-box, a live symlink made after the snapshot: the snapshot holds only the target.
+    os.makedirs(checkout + "/other")
+    os.symlink(checkout + "/other", checkout + "/mirror")
+    held_at(checkout + "/other/x.md", "SNAP-TARGET")
+    report, printed = through_main(checkout + "/mirror/x.md", on_ned_box=True)
+    check("timeshift, through main: a full path through a live symlink, where the snapshot holds only the target's "
+          "path, is FOUND there", report.status == FOUND and texts(report) == ["SNAP-TARGET"],
+          "%s %s" % (report.status, report.lines))
+    check("timeshift, through main: ... and the printed line says Timeshift tests both spellings in every snapshot",
+          "mirror/x.md runs through a symlink, so every surface searches other/x.md, where the symlink leads now"
+          in printed and "Timeshift tests both spellings in every snapshot" in printed, printed)
+    held_at(checkout + "/mirror/x.md", "SNAP-TYPED")
+    report, _ = through_main(checkout + "/mirror/x.md", on_ned_box=True)
+    check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
+          "typed first", report.status == FOUND and texts(report) == ["SNAP-TYPED", "SNAP-TARGET"],
+          "%s %s" % (report.status, report.lines))
+
+# A path that cannot be looked at is not a miss, and a file on the way is.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    box, snapshots = Path(tmp, "box"), Path(tmp, "snaps")
+    box.mkdir()
+    for name in ("2026-08-13_10-00-00", "2026-08-14_11-35-50"):
+        Path(snapshots, name, "localhost", "d", "shut").mkdir(parents=True)
+        Path(snapshots, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+        Path(snapshots, name, "localhost", "d", "other.md").write_text("OTHER")
+        Path(snapshots, name, "localhost", "d", "notes.md").write_text("NOTES")
+        Path(snapshots, name, "localhost", "d", "up.md").symlink_to("/d/notes.md/../other.md")
+        for held_file in ("b.md", "a.md"):
+            Path(snapshots, name, "localhost", "d", "shut", held_file).write_text("SHUT")
+
+    class UnreadableSnapshotRunner(LocalShellRunner):
+        """Runs the probe with lstat failing with an injected EACCES below d/shut, in the snapshots named."""
+
+        def __init__(self, shut_in):
+            super().__init__([], box)
+            self.shut_in = shut_in
+
+        def __call__(self, argv, timeout=None, cwd=None):
+            shut_in = [str(Path(snapshots, name, "localhost", "d", "shut")) + "/" for name in self.shut_in]
+            injected = ("import os, errno\nreal_lstat = os.lstat\ndef failing_lstat(path, *a, **k):\n"
+                        "    if any(str(path).startswith(p) for p in %r):\n"
+                        "        raise PermissionError(errno.EACCES, 'injected refusal', str(path))\n"
+                        "    return real_lstat(path, *a, **k)\nos.lstat = failing_lstat\n" % (shut_in,))
+            real = finder.TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER
+            return super().__call__([argument.replace(shlex.quote(real), shlex.quote(injected + real))
+                                     for argument in argv], timeout=timeout, cwd=cwd)
+
+    both = ("2026-08-13_10-00-00", "2026-08-14_11-35-50")
+    report = finder.search_timeshift("/d/shut/a.md", "nedlern@ned-box", str(snapshots), str(box),
+                                     UnreadableSnapshotRunner(both))
+    check("timeshift, real shell: a directory on the way that cannot be searched makes a full path UNAVAILABLE, with "
+          "the error, not NOT FOUND", report.status == UNAVAILABLE
+          and any("injected refusal" in l for l in report.lines),
+          "%s %s" % (report.status, report.lines))
+    report = finder.search_timeshift("/d/shut/a.md", "nedlern@ned-box", str(snapshots), str(box),
+                                     UnreadableSnapshotRunner(both[1:]))
+    check("timeshift, real shell: a snapshot that cannot be searched does not hide another's copy, and the report "
+          "says which error it met", report.status == FOUND and both[0] in report.versions[0].source
+          and any("injected refusal" in l for l in report.lines), "%s %s" % (report.status, report.lines))
+    lists = Path(tmp, "lists")
+    lists.mkdir()
+    list_writer.write_list(str(snapshots), both[1], str(lists), ("/d",))
+    report = finder.search_timeshift("a.md", "nedlern@ned-box", str(snapshots), str(lists),
+                                     UnreadableSnapshotRunner(both))
+    check("timeshift, real shell: a listed path that cannot be looked at is UNAVAILABLE, not NOT FOUND",
+          report.status == UNAVAILABLE and any("injected refusal" in l for l in report.lines),
+          "%s %s" % (report.status, report.lines))
+
+    class EveryModeFailsRunner(LocalShellRunner):
+        def __call__(self, argv, timeout=None, cwd=None):
+            real = finder.TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER
+            failing = "import sys\nif sys.argv[1] == 'every': sys.exit('injected resolver failure')\n"
+            return super().__call__([argument.replace(shlex.quote(real), shlex.quote(failing + real))
+                                     for argument in argv], timeout=timeout, cwd=cwd)
+
+    report = finder.search_timeshift(["/d/other.md", "other.md"], "nedlern@ned-box", str(snapshots), str(lists),
+                                     EveryModeFailsRunner([], box))
+    check("timeshift, real shell: a resolver that fails on the full paths is UNAVAILABLE, not hidden by the list's "
+          "lookup after it", report.status == UNAVAILABLE and any("injected resolver failure" in l
+                                                                  for l in report.lines),
+          "%s %s" % (report.status, report.lines))
+    for name, asked in (("a query", "/d/notes.md/../other.md"), ("a symlink's target", "/d/up.md"),
+                        ("a trailing slash on a file", "/d/notes.md/")):
+        report = finder.search_timeshift(asked, "nedlern@ned-box", str(snapshots), str(box), LocalShellRunner([], box))
+        check("timeshift, real shell: %s that runs through a regular file is NOT FOUND, as the path does not exist"
+              % name, report.status == NOT_FOUND, "%s %s" % (report.status, report.lines))
+
 fetched_argv = []
 finder._version_bytes(finder.FoundVersion("x", "box-file", "/snaps/s/localhost/a/b \n", host="nedlern@ned-box"),
                       lambda argv: fetched_argv.append(argv) or (0, b"", ""))
@@ -3206,6 +3412,8 @@ NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or 
 
 searched_by_timeshift = []
 real_search_timeshift = finder.search_timeshift
+real_running_on_ned_box = finder.running_on_ned_box
+finder.running_on_ned_box = lambda hostname=None: True
 exact_paths_given_timeshift = []
 finder.search_timeshift = lambda wanted, *arguments, **keywords: (
     searched_by_timeshift.append(wanted) or exact_paths_given_timeshift.append(keywords.get("exact_path"))
@@ -3226,13 +3434,15 @@ try:
                  FakeRunner([("rev-parse --show-toplevel", top_level_is_the_directory_given)]))
 finally:
     finder.search_timeshift = real_search_timeshift
-check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot as the NOLIST and "
-      "NOT FOUND lines say, while the git surfaces get it repo-relative",
-      len(searched_by_timeshift) == 3 and searched_by_timeshift[0] == checkout + "/scripts/x.py",
+    finder.running_on_ned_box = real_running_on_ned_box
+check("a full path inside --repo reaches Timeshift whole, so it is tested in every snapshot, while the git surfaces "
+      "get it repo-relative",
+      len(searched_by_timeshift) == 3 and searched_by_timeshift[0] == [checkout + "/scripts/x.py"],
       str(searched_by_timeshift))
-check("a full path inside --repo that crosses a symlink reaches Timeshift as typed, for the probe to resolve "
-      "inside each snapshot, where the snapshot's own symlinks may differ from the live checkout's",
-      len(searched_by_timeshift) == 3 and searched_by_timeshift[1] == checkout + "/link/x.md",
+check("a full path inside --repo that crosses a symlink reaches Timeshift as typed and as the symlink leads, since a "
+      "snapshot may hold the file under either",
+      len(searched_by_timeshift) == 3
+      and searched_by_timeshift[1] == [checkout + "/link/x.md", checkout + "/real/x.md"],
       str(searched_by_timeshift))
 check("a repo-relative path reaches Timeshift repo-relative, with the full path it names in --repo, which the "
       "list's matches rank first", searched_by_timeshift[2:] == ["scripts/x.py"]
@@ -3877,10 +4087,10 @@ with tempfile.TemporaryDirectory() as tmp:
           "exit=%s\n%s" % (code, text))
     check("... and git reflog is searched under both spellings too",
           sum(1 for l in text.splitlines() if l.startswith("git reflog")) == 2, text)
-    # Timeshift gets the full path, as for any full path given inside --repo, so that every snapshot is tested.
+    # Timeshift gets the full path too, to test in every snapshot; this run is not on ned-box, so it gets both.
     check("... and every other surface is searched once, where the symlink leads, never as written",
           sorted(searched_by) == sorted(replaced)
-          and all(spellings == ([os.path.join(os.path.realpath(str(repo)), "real-a", "b.md")]
+          and all(spellings == ([[os.path.join(os.path.realpath(str(repo)), "real-a", "b.md"), "real-a/b.md"]]
                                 if name == "search_timeshift" else ["real-a/b.md"])
                   for name, spellings in searched_by.items()), repr(searched_by))
     check("... and the run's line says only git and the git reflog search the spelling as written",
@@ -4408,8 +4618,13 @@ with tempfile.TemporaryDirectory() as tmp:
         held_directory.chmod(0o700)
     check("blob id: a snapshot directory that cannot be searched is UNAVAILABLE, not NOT FOUND",
           report.status == UNAVAILABLE and any("Permission denied" in l for l in report.lines), "%s" % report.lines)
+    report = finder.search_timeshift_after(absent, path + "/below", seen, "", str(snapshots), runner, on_ned_box=True)
     check("blob id: a path under a file is missing, not unreadable",
-          finder._missing_on_this_machine(str(held_file / "below")), "")
+          report.status == NOT_FOUND and any("does not hold" in l for l in report.lines), "%s" % report.lines)
+    resolver_fails = FakeRunner([("ls -1", (0, "2026-10-15_13-00-00\n", "")), ("python3 -c", (1, "", "injected"))])
+    report = finder.search_timeshift_after(absent, path, seen, "", str(snapshots), resolver_fails, on_ned_box=True)
+    check("blob id: a resolver that fails is UNAVAILABLE, with its words, not NOT FOUND",
+          report.status == UNAVAILABLE and any("injected" in l for l in report.lines), "%s" % report.lines)
 
     report = finder.search_git_for_blob(absent, str(repo), FakeRunner([("cat-file -e", (128, "", "fatal: injected"))]))
     check("blob id: git that fails is UNAVAILABLE in git, not NOT FOUND",
