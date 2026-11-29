@@ -381,10 +381,12 @@ class Fixture:
         fake_ssh.chmod(0o755)
         return directory
 
-    def arguments(self, checkout=None, runner_program=THE_REFERENCE_CLONES_RUNNER):
+    def arguments(self, checkout=None, runner_program=THE_REFERENCE_CLONES_RUNNER,
+                  temporary_directory_given=True):
         arguments = ["--checkout", str(checkout or self.checkout),
                      "--log-store-root", str(self.log_store),
-                     "--temporary-directory", str(self.temporary)]
+                     *(["--temporary-directory", str(self.temporary)]
+                       if temporary_directory_given else [])]
         if runner_program is THE_REFERENCE_CLONES_RUNNER:
             runner_program = self.runner
         if runner_program is not None:
@@ -396,7 +398,8 @@ class Fixture:
             runner_program=THE_REFERENCE_CLONES_RUNNER,
             lock_wait_bound_seconds=None, changed_while_the_runner_waits=None,
             runner_changes_the_checkout=None, moment=THE_MOMENT,
-            started_in=None, stand_in_runner_behaviour=None) -> RunResult:
+            started_in=None, stand_in_runner_behaviour=None,
+            temporary_directory_given=True) -> RunResult:
         """main's exit code and output, with the fake ssh's calls, the stand-in
         runner's calls. The clock stands still, so a case takes no time.
         changed_while_the_runner_waits is what the stand-in runner changes in
@@ -441,7 +444,8 @@ class Fixture:
         try:
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 code = program.main(
-                    [*self.arguments(checkout, runner_program), *extra_arguments],
+                    [*self.arguments(checkout, runner_program, temporary_directory_given),
+                     *extra_arguments],
                     now=moment, monotonic=lambda: clock[0])
         finally:
             os.chdir(directory_before)
@@ -2070,6 +2074,34 @@ def run_cases_of_a_git_status_that_fails_after_a_warning(workspace: Path):
           result == (None, "fatal: unknown index entry format 0x61740000"), repr(result))
 
 
+def run_cases_without_a_temporary_directory_argument(workspace: Path):
+    fixture = Fixture(workspace / "without-a-temporary-directory-argument")
+    runner = program.run_all_test_suites
+    # The fixture's own temporary directory becomes the parent the runner makes its log
+    # directories in when TMPDIR is unset, so the fixture's paths name where the run should be.
+    fixture.temporary = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
+    # Stands in for /tmp, so a program that still used it would not write there.
+    system_temporary = workspace / "system-temporary-directory"
+    system_temporary.mkdir()
+    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = fixture.temporary
+    tempfile.tempdir = str(system_temporary)
+    try:
+        result = fixture.run(temporary_directory_given=False)
+    finally:
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+        tempfile.tempdir = saved_tempfile_tempdir
+        if saved_tmpdir is not None:
+            os.environ["TMPDIR"] = saved_tmpdir
+    record = fixture.record("ned-box")
+    check("with no --temporary-directory and TMPDIR unset, the run's directory is in the "
+          "parent the runner makes its own log directories in, on disk, not the tmpfs /tmp",
+          result.code == 0 and f"logs: {fixture.logs()} on ned-box" in (record or "")
+          and not any(system_temporary.iterdir()),
+          f"{result!r}\nrecord: {record}")
+
+
 with tempfile.TemporaryDirectory() as temporary_directory:
     # Resolved, because the program resolves the paths it is given and the
     # Mac's temporary directory is reached through a symbolic link.
@@ -2077,6 +2109,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     run_cases_on_ned_box(workspace_root)
     run_cases_of_a_subject_that_holds_line_boundaries_that_are_no_line_feed(workspace_root)
     run_cases_on_the_mac(workspace_root)
+    run_cases_without_a_temporary_directory_argument(workspace_root)
     run_cases_of_a_record_cut_short_on_the_way(workspace_root)
     run_cases_of_a_record_the_test_log_takes_part_of(workspace_root)
     run_cases_of_the_write_command_under_each_shell(workspace_root)

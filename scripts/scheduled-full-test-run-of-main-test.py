@@ -320,15 +320,17 @@ class Fixture:
         fake_ssh.chmod(0o755)
         return directory
 
-    def arguments(self, clone=None):
+    def arguments(self, clone=None, temporary_directory_given=True):
         return ["--clone", str(clone or self.clone), "--log-store-root", str(self.log_store),
-                "--temporary-directory", str(self.temporary)]
+                *(["--temporary-directory", str(self.temporary)] if temporary_directory_given
+                  else [])]
 
     def run(self, exits=(0,), lines=PASSING_RUNNER_LINES, hostname="ned-box",
             now=PACIFIC_EVENING_THAT_IS_TOMORROW_IN_UTC,
             ssh_body=SSH_THAT_RUNS_THE_COMMAND_HERE, extra_arguments=(), clone=None,
             lock_wait_bound_seconds=None, runner_step_raises=False,
-            stand_in_runner_behaviour=None, chmod_is_refused=False) -> RunResult:
+            stand_in_runner_behaviour=None, chmod_is_refused=False,
+            temporary_directory_given=True) -> RunResult:
         """main's exit code and output, with the fake ssh's calls, the stand-in
         runner's calls. The clock stands still, so a case takes no time. With
         `runner_step_raises`, running the runner raises. Whatever leaves main, except a
@@ -372,7 +374,8 @@ class Fixture:
             if chmod_is_refused:
                 os.chmod = refused_chmod
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = program.main([*self.arguments(clone), *extra_arguments], now=now,
+                code = program.main([*self.arguments(clone, temporary_directory_given),
+                                     *extra_arguments], now=now,
                                     monotonic=lambda: clock[0])
         except BaseException as error:  # every one but a real Ctrl-C fails the case that reads the result unless it expects it
             if isinstance(error, KeyboardInterrupt) and not isinstance(error, InjectedInterrupt):
@@ -1394,12 +1397,41 @@ def pid_is_running(pid: int) -> bool:
     return True
 
 
+def run_cases_without_a_temporary_directory_argument(workspace: Path):
+    fixture = Fixture(workspace / "without-a-temporary-directory-argument")
+    runner = program.run_all_test_suites
+    parent = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
+    # Stands in for /tmp, so a program that still used it would not touch the machine's real
+    # scheduled run's directory there.
+    system_temporary = workspace / "system-temporary-directory"
+    system_temporary.mkdir()
+    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = parent
+    tempfile.tempdir = str(system_temporary)
+    try:
+        result = fixture.run(temporary_directory_given=False)
+    finally:
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+        tempfile.tempdir = saved_tempfile_tempdir
+        if saved_tmpdir is not None:
+            os.environ["TMPDIR"] = saved_tmpdir
+    logs = parent / "nedschorus-scheduled-full-test-run-of-main" / "logs"
+    check("with no --temporary-directory and TMPDIR unset, as under cron, the run's directory "
+          "is in the parent the runner makes its own log directories in, on disk, not the "
+          "tmpfs /tmp",
+          result.code == 0 and f"logs: {logs} on ned-box" in (fixture.record("ned-box") or "")
+          and not any(system_temporary.iterdir()),
+          f"{result!r}\nrecord: {fixture.record('ned-box')}")
+
+
 with tempfile.TemporaryDirectory() as temporary_directory:
     # Resolved, because the program resolves the paths it is given and the
     # Mac's temporary directory is reached through a symbolic link.
     workspace_root = Path(temporary_directory).resolve()
     run_cases_on_ned_box(workspace_root)
     run_cases_on_the_mac(workspace_root)
+    run_cases_without_a_temporary_directory_argument(workspace_root)
     run_cases_as_a_program(workspace_root)
     run_log_store_readme_cases()
     run_line_copying_cases(workspace_root)

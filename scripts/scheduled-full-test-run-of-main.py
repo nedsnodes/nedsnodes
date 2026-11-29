@@ -19,7 +19,10 @@ Usage:
   --temporary-directory
                 where this program keeps its one directory, which holds the
                 worktree, the run's logs, the record's local copies and this
-                program's lock; default, the system temp directory
+                program's lock; default, the directory the runner makes its
+                own log directories in: TMPDIR when it is set, and otherwise
+                ~/.cache/run-all-test-suites-temporary-log-directories, on
+                disk, since ned-box's /tmp is a tmpfs that holds RAM
   --recorded-inputs-directory
                 passed through to the runner, as its --recorded-inputs-directory
                 and its --suite-files-only-strace-saw-lists-directory; default,
@@ -111,8 +114,7 @@ answers. A later run on the same day replaces the day's local copy, as it
 replaces the day's record; a run on another day writes another file, so the
 command a refusal named still writes that day's record under that day's name
 after later runs. This program removes no local copy: one is left per day a
-run was made, each about a kilobyte, until the machine clears its temporary
-directory.
+run was made, each about a kilobyte.
 
 THE LOGS stay on the machine: <temporary directory>/
 nedschorus-scheduled-full-test-run-of-main/logs, which each run replaces and the
@@ -186,7 +188,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -480,7 +481,8 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
                else SCHEDULED_FULL_TEST_RUN_MACHINE_NAME_ELSEWHERE)
     pacific_date = mark.pacific_time_of(now).date().isoformat()
     clone = Path(arguments.clone).resolve()
-    directory = (Path(arguments.temporary_directory or tempfile.gettempdir()).resolve()
+    directory = (Path(arguments.temporary_directory or run_all_test_suites
+                      .temporary_log_directories_parent_from_tmpdir_or_home_cache()).resolve()
                  / SCHEDULED_FULL_TEST_RUN_DIRECTORY_NAME)
     directory.mkdir(parents=True, exist_ok=True)
     lock_file = directory / SCHEDULED_FULL_TEST_RUN_LOCK_FILE_NAME
