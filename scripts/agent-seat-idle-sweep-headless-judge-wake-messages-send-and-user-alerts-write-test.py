@@ -10,7 +10,8 @@ directory and HOME, under which user-alerts are written. `claude` is a fake plac
 it answers each call with the next scripted answer, as stream-json, and records the call's
 arguments and prompt. `gh` is never reached: the one case that gives a task prerequisites runs the
 program through GITHUB_BUDGET_SPENT_RUNNER, which starts the GitHub budget spent. Each invocation
-fixes the time with --now.
+fixes the time with --now. A run in a forked child reads the time it has taken from a clock that only
+a scripted answer's "clock_seconds" moves; a run in a process of its own reads the real clock.
 """
 
 import atexit
@@ -29,6 +30,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +56,11 @@ if answer.get("overwrite"):
     with open(answer["overwrite"][0], "w") as stream:
         stream.write(answer["overwrite"][1])
 time.sleep(answer.get("sleep", 0))
+if answer.get("clock_seconds"):
+    clock = os.environ["FAKE_CLOCK"]
+    seconds = float(open(clock).read()) + answer["clock_seconds"]
+    with open(clock, "w") as stream:
+        stream.write(str(seconds))
 def emit(event):
     print(json.dumps(event), flush=True)
 if "session_id" in answer:
@@ -298,6 +305,15 @@ def load_program_with_scratch_home(path, module_name):
 idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program")
 
 
+def fake_clock():
+    with open(os.environ["FAKE_CLOCK"]) as stream:
+        return float(stream.read())
+
+
+# How long a forked run really takes changes nothing it logs: only a "clock_seconds" moves its clock.
+idle_sweep_program.time = types.SimpleNamespace(**dict(vars(time), monotonic=fake_clock))
+
+
 def main_run_in_forked_child(main, argv, environment):
     """(exit code, output) of main() in a forked child, ended as the interpreter would end it, but for atexit
     handlers, threads and a KeyboardInterrupt's status (1, not SIGINT's), and read to the pipe's end as subprocess.run reads: starting an interpreter and
@@ -380,6 +396,8 @@ class Machine:
         self.calls = self.root / "claude-calls.jsonl"
         self.answers = self.root / "claude-answers.json"
         self.answers.write_text("[]")
+        self.clock = self.root / "clock-seconds"
+        self.clock.write_text("0")
         self.transcripts = {}
 
     def account(self, account):
@@ -468,6 +486,7 @@ class Machine:
         environment["FAKE_CLAUDE_CALLS"] = str(self.calls)
         environment["FAKE_CLAUDE_ANSWERS"] = str(self.answers)
         environment["FAKE_CLAUDE_PROJECTS"] = str(self.projects)
+        environment["FAKE_CLOCK"] = str(self.clock)
         arguments = ["--now", at(minutes), "--handoff-directory",
                      str(self.handoffs), "--agents-root", str(self.agents), "--projects-root",
                      str(self.projects), "--tasks-root", str(self.tasks), "--claude-json",
@@ -634,7 +653,7 @@ machine.seat("alpha", DONE_TURN)
 machine.task("alpha", "1")
 # The judge takes over a second, as under load, so its answer is logged after the invocation's time.
 machine.script(dict(judged(False, reason="a subagent started 3 minutes ago is still running"),
-                    sleep=1.2))
+                    clock_seconds=1.2))
 code, _ = machine.run(0)
 calls = machine.claude_calls()
 check("rule 5: the judge is handed the open task and the agent-seat's last message, and no tool",
@@ -1248,7 +1267,7 @@ check("rule 2: a task call for each promise, the failed message's included, ends
            [PROMISE, OTHER_PROMISE])], machine.events("wait_ended"))
 
 # The sender runs on after its SendMessage, and the agent-seat records the task before it ends.
-machine = promise_sent_on_rule_five_wait(dict(sent_ok(), sleep=2.5))
+machine = promise_sent_on_rule_five_wait(dict(sent_ok(), clock_seconds=2.5))
 machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(7.01)),
                assistant(tool=("TaskCreate", {"subject": "report on PR 927", "metadata": {
                    "prerequisites": [{"pr_merged": 927}]}}), when=at(7.025), tool_id="t-early"),
@@ -3594,7 +3613,7 @@ machine.seat("alpha", DONE_TURN)
 machine.seat("beta", DONE_TURN, session="s-beta")
 machine.handoff_put_off()
 machine.handoff_put_off("s-beta")
-machine.script(dict(sent_ok(), sleep=2.5), sent_ok("beta"))
+machine.script(dict(sent_ok(), clock_seconds=2.5), sent_ok("beta"))
 machine.run(0)
 nudges = {event["agent_seat"]: event["at"] for event in machine.events("wait_step")}
 check("a nudge logged after an earlier headless agent-session carries the time it was logged",
@@ -3607,7 +3626,7 @@ machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
 machine.seat("beta", DONE_TURN, session="s-beta")
 (machine.handoffs / "beta-supervisor-state.json").write_text("{not json")
-machine.script(dict(sent_ok(), sleep=1.2))
+machine.script(dict(sent_ok(), clock_seconds=1.2))
 machine.run(0)
 machine.script()
 code, _ = machine.run(2)
@@ -3655,6 +3674,9 @@ check("a sender past its time whose child holds its output open: stopped in seco
       code == 1 and took < 15
       and any("stopped after" in event["problem"] for event in machine.events("headless_failed")),
       (code, took, machine.events("headless_failed")))
+check("an event logged a second or more into a run on the real clock carries a later time than the run's",
+      [event["at"] > at(0) for event in machine.events("headless_failed")] == [True],
+      machine.events("headless_failed"))
 
 # --- an older open task that waits on something reaches the judge ---------------------------------
 machine = Machine()
@@ -3680,7 +3702,7 @@ check("a promise with an older open task held by blockedBy: the judge is handed 
 machine = Machine()
 machine.seat("alpha", [user("go"), assistant(PROMISE), turn_end()])
 machine.seat("beta", [user("go"), assistant(PROMISE), turn_end()], session="s-2")
-machine.script(dict(sent_ok(), sleep=2), sent_ok("beta"))
+machine.script(dict(sent_ok(), clock_seconds=2), sent_ok("beta"))
 machine.run(0)
 beta_checks = [event for event in machine.events("checked") if event["agent_seat"] == "beta"]
 check("a check record keeps the time the transcript was read, apart from the time it was written",
@@ -3701,7 +3723,7 @@ check("a promise written between the transcript read and the check record is rea
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
-machine.script(dict(sent_ok(), sleep=2))
+machine.script(dict(sent_ok(), clock_seconds=2))
 machine.run(0)
 sent = machine.events("message_sent")
 check("a send logs the time it started, apart from the time the record is written",
@@ -5267,10 +5289,11 @@ check("a batch judged again with one sentence already on the wait and one new: o
       (groups, machine.events("promise_message")))
 
 # A promise found in the run the escalation falls due in, which only the escalation names.
-def promise_named_only_by_escalation(escalation_sender, recheck_sleep=0):
+def promise_named_only_by_escalation(escalation_sender, recheck_clock_seconds=0):
     machine = rule_five_wait_with_promises(user("go on", at(8)), assistant(PROMISE, at(8.1)),
                                            turn_end(at(8.1)))
-    machine.script(dict(rechecked(False), sleep=recheck_sleep), escalation_sender, sent_ok())
+    machine.script(dict(rechecked(False), clock_seconds=recheck_clock_seconds), escalation_sender,
+                   sent_ok())
     machine.run(16)
     return machine
 
@@ -5287,7 +5310,7 @@ check("an escalation sender that drops the promise from the text it sends: the e
       == ["escalate"],
       (machine.events("message_sent"), machine.events("sent_text_differs_from_code_text")))
 
-machine = promise_named_only_by_escalation(sent_ok(), recheck_sleep=2)
+machine = promise_named_only_by_escalation(sent_ok(), recheck_clock_seconds=2)
 named = [event for event in machine.events("message_sent") if event.get("escalation_named_records")]
 check("an escalation that names a promise no message named: the sentence's time moves to the "
       "escalation's send, recorded in the escalation's own message_sent event",
