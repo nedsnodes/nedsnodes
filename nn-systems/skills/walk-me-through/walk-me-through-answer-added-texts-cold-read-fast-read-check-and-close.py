@@ -2135,7 +2135,7 @@ def item_lines(walk_finder, minutes, value, numbers, total, parser):
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     shown = walk_finder.prose_lines(text, parser, tokens)
     marks = new_marks(text, tokens, ranges, shown)
-    inside_pairs = walk_finder.lines_inside_numbered_new_text_pairs(text, parser, tokens)
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens)
     lines = lines_emptied(shown, inside_pairs)
     tag_comments_kept = lines_emptied(walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser),
                                       inside_pairs)
@@ -2200,7 +2200,7 @@ def approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value,
     in."""
     document, text, tokens, _, spans = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     lines = text.split("\n")
-    inside_pairs = walk_finder.lines_inside_numbered_new_text_pairs(text, parser, tokens)
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens)
     sub_steps = {token.map[0] for token in tokens if token.type == "heading_open" and token.level == 0
                  and token.map is not None and token.markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
                  and token.map[0] not in inside_pairs}
@@ -3944,7 +3944,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
         return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
 
     withdrawn = withdrawn_version_line_ranges(walk_finder, headings, all_units, len(lines))
-    inside_pairs = walk_finder.lines_inside_numbered_new_text_pairs(text, parser, tokens)
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens)
     owned = [(line, content) for line, _, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
              and line not in inside_pairs
@@ -4632,7 +4632,7 @@ def prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser):
     """The walk finder's prose_lines of text, each line inside a numbered pair made empty."""
     tokens = parser.parse(text)
     return lines_emptied(walk_finder.prose_lines(text, parser, tokens),
-                         walk_finder.lines_inside_numbered_new_text_pairs(text, parser, tokens))
+                         walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens))
 
 
 def unshown_items_first_entered_stamped(walk_finder, text, units, parser, today):

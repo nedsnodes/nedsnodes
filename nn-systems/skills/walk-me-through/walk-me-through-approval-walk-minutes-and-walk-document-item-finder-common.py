@@ -333,7 +333,7 @@ def prose_lines(text, parser, tokens=None):
     return lines
 
 
-def lines_inside_numbered_new_text_pairs(text, parser, tokens=None):
+def approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens=None):
     """Return the 0-based numbers of the walk-document's lines between a numbered start mark and the first end mark of
     its kind and number, with no start mark of that kind and number between them: they are a proposed text, so their
     headings and hashtag lines are not the item's. Marks that have between them a heading that could start or end an
@@ -653,7 +653,9 @@ def item_unit_spans(document_text, parser):
     starts on a heading, the next top-level heading as high as that heading or higher, such as
     `## Item 3: corrections` or `## Part 2` below `### Item 2.1 of 9`, or, in a unit that
     names at most one item, the next heading WITHDRAWN_HEADING reads, whichever is soonest. A heading inside a pair of
-    numbered new-text marks, as lines_inside_numbered_new_text_pairs finds them, ends none. In a unit that names several
+    numbered new-text marks, as
+    approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks finds them, ends none. In a unit
+    that names several
     items, such a heading ends only the item it falls in, as
     approval_walk_item_line_range_within_heading_shared_by_several_items reads it.
 
@@ -669,7 +671,7 @@ def item_unit_spans(document_text, parser):
     """
     lines = document_text.split("\n")
     tokens = parser.parse(document_text)
-    inside_pairs = lines_inside_numbered_new_text_pairs(document_text, parser, tokens)
+    inside_pairs = approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(document_text, parser, tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
                  and WITHDRAWN_HEADING.match(tokens[index + 1].content)]

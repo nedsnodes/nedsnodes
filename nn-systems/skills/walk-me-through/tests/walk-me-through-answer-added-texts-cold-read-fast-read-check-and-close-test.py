@@ -933,12 +933,14 @@ def test_a_start_mark_whose_end_mark_is_forgotten_never_hides_the_headings_and_l
                          ("a Withdrawn version", "#### Withdrawn version 1 of item 3"),
                          ("another start mark of its number", "#new_start_1")):
         document = f"# A walk\n\n## Item 3 of 9: three\n\n#new_start_1\n\n{hidden}\n\nWords.\n\n#new_end_1\n"
-        inside = walk_finder.lines_inside_numbered_new_text_pairs(document, walk_finder.markdown_parser())
+        inside = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(
+              document, walk_finder.markdown_parser())
         check(f"the lines from a start mark to an end mark below {name} are not a pair's text, so it is not hidden",
               5 not in inside and 6 not in inside, inside)
     document = "# A walk\n\n#new_start_1\n\n#new_start_2\n\n### A\n\n#new_end_2\n\n    #new_end_1\n"
     check("a start mark with no end mark outside code leaves the pair below it a pair",
-          walk_finder.lines_inside_numbered_new_text_pairs(document, walk_finder.markdown_parser()) == {5, 6, 7})
+          walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(
+              document, walk_finder.markdown_parser()) == {5, 6, 7})
 
 
 def test_a_heading_inside_a_pair_does_not_split_the_words_counted():
