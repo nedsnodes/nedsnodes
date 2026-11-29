@@ -335,7 +335,7 @@ def slot_files_cannot_be_made():
             text = run.error_path.read_text()
             check(f"slot files that cannot be made: the {name} program fails, says so and starts no agy",
                   run.returncode == code and words in text and one.started_pids() == []
-                  and "Traceback" not in text,
+                  and "Traceback" not in text and "agent-binary-missing" not in text,
                   repr((run.returncode, text, one.started_pids())))
 
 

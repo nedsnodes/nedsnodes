@@ -888,12 +888,11 @@ def run_model_chain(
             try:
                 model_run_slot.take()
             except OSError as error:
-                failed_attempts.append(f"{model}({type(error).__name__})")
+                # No cause line, so the reader names exit-1: start_error's class, agent-binary-missing,
+                # would tell the user to repair an agent-binary that is not broken.
+                failed_attempts.append(f"{model}(run-slot-not-taken)")
                 print(f"{program}: {model} was not started: its run slot could not be taken: {error}",
                       file=sys.stderr)
-                print(cause_line(program, *classify_failed_attempt(
-                    stdout="", stderr="", exit_code=None, recognised_texts=(),
-                    start_error=str(error))), file=sys.stderr)
                 continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.
         attempt_started_at = time.time()

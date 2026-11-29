@@ -21,7 +21,7 @@ import time
 
 AGY_RUNS_AT_ONCE_ON_NED_BOX_CEILING = 12
 AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS = 1.0
-AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE = "agy runs are going on on this machine, the most allowed; waiting for one to end"
+AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE = "agy runs, the most allowed at once, are going on this machine; waiting for one to end"
 
 
 def agy_run_slot_files_directory():

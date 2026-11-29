@@ -61,7 +61,7 @@ Exit codes, and where each comes from:
 - 2: argument parsing, on any argument error, such as a missing --model or
   PROMPT or an unknown option. Nothing was run.
 - 1, with a line on stderr: agy or the sandbox program is not on PATH, or the
-  run slot below could not be taken. Nothing was run.
+  run slot could not be taken. Nothing was run.
 - any other outcome: the code the sandbox program exited with. That is agy's
   own code when agy ran. When the sandbox program failed before agy started,
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
