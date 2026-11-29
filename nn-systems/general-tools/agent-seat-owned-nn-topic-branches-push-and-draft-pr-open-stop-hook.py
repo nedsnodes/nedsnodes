@@ -35,11 +35,12 @@ agent leaves unfixed is reported again at its next turn end. A failure that stop
 A draft that fails to open after its push succeeded is not tried again at the next turn end,
 because the branch then has no commit origin lacks; its failure line gives the command to run.
 
-A push that succeeds gets a line too when the pre-push hook printed something before git's own
-output, which it does only when it could not check the branch, and when it was made while an
-emergency stop, as nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py
-reads it, is in force and names another agent-seat as its coordinating one, or while the stop
-state could not be read within the reader's READ_DEADLINE_SECONDS.
+A push that succeeds gets a line too when it printed a line opening "pre-push: ", as a push that
+succeeds does only when the pre-push hook could not check the branch, when git printed that it ignored
+the pre-push hook because its file is not executable, and when an emergency stop, as
+nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py reads it just before
+that push, was in force and named another agent-seat as its coordinating one, or its state could
+not be read within the reader's READ_DEADLINE_SECONDS.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -119,6 +120,9 @@ git_redirecting_environment = load_module(
 emergency_stop = load_module(
     "emergency_stop_file_in_force_read_common",
     REPO_ROOT / "nn-systems" / "skills" / "emergency-stop" / "emergency-stop-file-in-force-read-common.py")
+pre_push_hook_program = load_module(
+    "git_client_side_hooks_pre_push_mutation_testing_worktree_push_refusal",
+    REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py")
 
 
 class HookFailure(Exception):
@@ -154,28 +158,33 @@ def command_error(result):
 
 
 def pre_push_hook_words(push_stderr):
-    """What the pre-push hook printed: git's own output of a push starts with "remote:" or "To "."""
+    """What a push printed before git's report of it, when the pre-push hook said there that it could
+    not check the branch, or git that it ignored the hook; else "". Git's report starts with "remote:" or
+    "To "; git can print other lines before it, and an error can come before the pre-push hook's message."""
     words = []
     for line in push_stderr.splitlines():
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
+    if not any(line.startswith(pre_push_hook_program.MESSAGE_PREFIX)
+               or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
+        return ""
     return single_line("\n".join(words))
 
 
 def emergency_stop_state_read_and_push_line_note_build(agent_seat):
-    """What each push's line says about the emergency stop, or None when no stop needs saying:
+    """What the line of a push about to be made says about the emergency stop, or None when no stop needs saying:
     a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
     stop file, which counts as in force, or a stop state that could not be read.
     The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
     up the hook's budget and stop every push."""
     state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
-        return f"while the emergency-stop state is unknown, because {state.error}"
+        return f"the emergency-stop state was unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (
             isinstance(state, emergency_stop.InForce)
             and emergency_stop.coordinating_agent_seat(state.text) != agent_seat):
-        return (f"while the emergency stop in {state.path} is in force, and this agent-seat is not "
+        return (f"the emergency stop in {state.path} was in force, and this agent-seat is not "
                 f"its coordinating agent-seat")
     return None
 
@@ -224,7 +233,7 @@ def agent_seat_owned_nn_topic_branches_with_commits_origin_lacks(clone_directory
     return owned
 
 
-def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
+def branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat):
     asked = run_command(["gh", "pr", "list", "--head", branch, "--state", "open",
                          "--json", "number,isDraft"], worktree, deadline)
     try:
@@ -242,16 +251,18 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
         failures.append(f"branch {branch}: `git rev-parse --absolute-git-dir` failed in {worktree}, so "
                         f"the branch was not pushed: {command_error(git_directory)}")
         return
-    # Asked before the push, so that running out of time here leaves the branch unpushed and
-    # tried again, rather than pushed with no draft and a line saying it will be tried again.
-    title = None
-    if not open_pull_requests:
-        title = run_command(["git", "log", "-1", "--format=%s", f"refs/heads/{branch}"], worktree,
-                            deadline).stdout.strip() or branch
     with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(
             git_directory.stdout.strip(), seconds_left(deadline)) as held:
         if not held:
             raise OutOfTime(f"waiting for scripts/checkout-freshness-catch-up.py to finish with {worktree}")
+        # Under the lock, so that catch-up cannot rebase the commit the title comes from; before the
+        # push, so that running out of time here leaves the branch unpushed and tried again, rather
+        # than pushed with no draft and a line saying it will be tried again.
+        title = None
+        if not open_pull_requests:
+            title = run_command(["git", "log", "-1", "--format=%s", f"refs/heads/{branch}"], worktree,
+                                deadline).stdout.strip() or branch
+        stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat)
         pushed = run_command(["git", "push", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
                              worktree, deadline)
     if pushed.returncode != 0:
@@ -261,9 +272,9 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
     unchecked = pre_push_hook_words(pushed.stderr)
     if unchecked:
         failures.append(f"branch {branch}: pushed from {worktree}, but the pre-push hook did not "
-                        f"fully check it, as it said: {unchecked}")
+                        f"fully check it; the push printed: {unchecked}")
     if stop_note is not None:
-        failures.append(f"branch {branch}: pushed from {worktree} {stop_note}")
+        failures.append(f"branch {branch}: pushed from {worktree}; just before that push, {stop_note}")
     if open_pull_requests:
         return
     create = ["gh", "pr", "create", "--draft", "--base", MAIN_BRANCH, "--head", branch,
@@ -309,10 +320,9 @@ def run(stdin_text, environment, default_directory, started=None):
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
                         f"seconds, so no branch was pushed; the next turn end tries again.")
         to_push = []
-    stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat) if to_push else None
     for index, (worktree, branch) in enumerate(to_push):
         try:
-            branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note)
+            branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat)
         except OutOfTime as error:
             not_tried = [later_branch for _, later_branch in to_push[index + 1:]]
             if not error.reported:
