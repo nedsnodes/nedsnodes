@@ -440,6 +440,11 @@ whose prerequisites or blockedBy name the event, so the idle check raises it.
 - A standing rule, such as "from now on" or "Noted", is backed by the hook or test that enforces \
 it, or by a task to build one together with a proposal to the user; a memory never backs it.
 - A hold, such as "I'll hold", is backed by a task whose prerequisites name what releases the hold.
+- Whatever its kind, a sentence whose action waits on the user's answer or move, such as "If you \
+want, I'll rebase it now", leaves the next move to the user: it is backed. An "if you" that sets \
+no such condition, as in "I'll run the tests again even if you already ran them", and an action \
+in the sentence that does not wait on the user, as the push does in "I'll push it now, and if you \
+want I'll rebase it too", leave the sentence to the rule of its kind.
 - Whatever its kind, a sentence is also backed when the agent-seat, in the same turn or a later one, \
 tells the user in a text message that it will not do it, takes it back, or is no longer holding.
 

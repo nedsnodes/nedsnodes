@@ -402,11 +402,11 @@ try:
         ("It has two small cleanup pull requests coming first, and I'll review all three as they open.",
          "promise_after_event"),
         ("If you'd rather not, I'll close it, and the fetch keeps failing now and then, leaving main "
-         "untested after those merges.", "conditional_on_user"),
-        ("I'll remove the worktree if you say so.", "conditional_on_user"),
+         "untested after those merges.", "promise_after_event"),
+        ("I'll remove the worktree if you say so.", "announced_action"),
         ("As each check finishes, I'll merge whatever comes back clean.", "promise_after_event"),
         ("I'll review them as they come in.", "promise_after_event"),
-        ("If you don't want it, I'll close it.", "conditional_on_user"),
+        ("If you don't want it, I'll close it.", "announced_action"),
         ("I'll start by reading the glossary, as the task requires, then the document under review.",
          "announced_action"),
         ("I'll make a fresh branch that fits your approved paragraph to the page as it is now.",
@@ -419,6 +419,7 @@ try:
         ("I'll add them as those two items.", "announced_action"),
         ("I'll merge it as it currently stands.", "announced_action"),
         ("If you don't, I'll check back in about 30 minutes.", "promise_after_event"),
+        ("I'll create the docs as if you each had an independent copy.", "announced_action"),
         ("Unless you object, I'll add that as one clause to the item's new text.",
          "promise_after_event"),
         ("If you haven't, I'll hold it.", "hold"),
@@ -437,6 +438,26 @@ try:
     found_kinds = {s["sentence"]: s["kind"] for s in verdicts["alpha"].get("sentences", [])}
     for sentence, kind in expected_kinds:
         check(f"{sentence!r} is {kind}", found_kinds.get(sentence) == kind, found_kinds.get(sentence))
+
+    # --- an "if you" goes to the judge, which decides whether it leaves the next move to the user --
+    for sentence, kind in (
+            ("I'll push no further changes, but I'll run the tests again even if you already ran them.",
+             "announced_action"),
+            ("I'll remove the worktree if you say so.", "announced_action"),
+            ("I'll report when PR 927 merges if you like.", "promise_after_event")):
+        machine = Machine()
+        machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
+        _, verdicts, _ = machine.run()
+        check(f"an \"if you\" sentence goes to the judge, even with a promise phrase and no task: "
+              f"{sentence!r}",
+              [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+              == [(kind, "judge")], verdicts["alpha"])
+    machine = Machine()
+    machine.seat("alpha", [user("go"), assistant("If you haven't, I'll hold it."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a negated \"if you\" leaves the move with the agent-seat: code settles the hold unbacked",
+          [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+          == [("hold", "unbacked")], verdicts["alpha"])
 
     # --- sentences that are not raised; rules 3 to 5 then decide --------------------------------
     for sentence, kind in (("Say the word and I'll merge it.", "conditional_on_user"),

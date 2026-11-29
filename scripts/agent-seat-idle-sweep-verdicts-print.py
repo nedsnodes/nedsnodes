@@ -47,9 +47,10 @@ the account now logged in; --usage-limit-record-uuid-to-ignore names a limit rec
 longer applies to, which the second build-slice decides from its log. It runs on ned-box and reads
 only ned-box's files, so it does not see the Mac's agent-seats. It does not tell a sentence that
 assesses an action from one that promises it: a sentence that opens with an announced-action
-phrase and names a time can read as `promise_after_event`, as
-"Going on with item 2 tomorrow sounds risky." does, so rule 2 can send an unbacked-promise nudge
-for it without the judge.
+phrase and names a time gets the kind `promise_after_event`, as
+"Going on with item 2 tomorrow sounds risky." does. With no promise phrase in it, code does not
+settle it and the judge decides whether it is backed, but a reminder the judge leads to is worded
+for a promise to act after an event.
 
 How it fails: when a file it must read cannot be read, or is not UTF-8 or JSON where a whole line
 is expected, or `gh` cannot answer, the agent-seat's line carries the failure under "errors" and
@@ -204,8 +205,14 @@ RX_NOW_NEXT = re.compile(r"^\W*(?:now|next|then)\b|\bnow\b|\bnext\b", re.I)
 RX_CONDITIONAL_ON_USER = re.compile(
     r"\b(?:should you|want me|would you|shall I|say the word|say go|your call|"
     r"can I|may I|on your (?:go|word|approval|ok|yes|y))\b"
-    r"|\bif you\b(?!\s+(?:don'?t|do not|haven'?t|have not|didn'?t|did not|won'?t|will not)\s*(?:[,;.]|$))"
     r"|^\W*(?:say|tell me|reply|answer|pick|choose)\b", re.I)
+# An "if you" can hand the user the next move, as in "If you want, I'll rebase it", or only qualify
+# the action, as in "I'll run the tests again even if you already ran them": the judge decides which.
+# Its "if" names no event, so it does not make the sentence a promise to act after an event. "If you
+# don't, ..." is not matched.
+RX_IF_YOU = re.compile(
+    r"\bif you\b(?!\s+(?:don'?t|do not|haven'?t|have not|didn'?t|did not|won'?t|will not)\s*(?:[,;.]|$))",
+    re.I)
 # "as" is temporal only before "each" or before "it" or "they" and a verb that is not a form of be,
 # a modal or past tense: "as it opens", not "as it is", "as it currently stands", "as the task
 # requires" or "as those two items"; "these", "those" and "that" are left out, being determiners too.
@@ -265,26 +272,34 @@ def promise_phrase_kind(sentence):
 
 
 def sentence_kind(sentence):
-    """Return the kind of a sentence the phrase lists match, or None for a sentence they miss.
+    """The kind sentence_kind_and_whether_a_promise_phrase_gave_it gives the sentence."""
+    return sentence_kind_and_whether_a_promise_phrase_gave_it(sentence)[0]
 
-    When neither a user condition nor a promise phrase sets the kind, an event word anywhere in the
-    sentence makes it a promise to act after an event, and so sets the wording of its reminder, even
-    when the word qualifies another action, as in "I'll merge it now without pushing the tag until
-    tomorrow".
+
+def sentence_kind_and_whether_a_promise_phrase_gave_it(sentence):
+    """Return the kind of a sentence the phrase lists match, and whether a promise phrase gave it,
+    as (kind, bool); a question, and a sentence that neither a promise phrase nor an announced-action
+    phrase matches, get (None, False).
+
+    In any other sentence whose kind neither a user condition nor a promise phrase sets, an event
+    word anywhere, other than the "if" of an "if you" that RX_IF_YOU matches, makes it a promise to
+    act after an event, and so sets the wording of its reminder, even when the word qualifies another
+    action, as in "I'll merge it now without pushing the tag until tomorrow".
     """
     if sentence.endswith("?"):
-        return None
+        return None, False
     kind = promise_phrase_kind(sentence)
     if kind is None and not _announces(sentence):
-        return None
+        return None, False
     # The user has the next move whatever else the sentence promises.
     if RX_CONDITIONAL_ON_USER.search(sentence):
-        return CONDITIONAL_ON_USER
+        return CONDITIONAL_ON_USER, False
     if kind is not None:
-        return kind
-    if RX_CONDITIONAL_ON_EVENT.search(sentence):
-        return PROMISE_AFTER_EVENT
-    return ANNOUNCED_ACTION
+        return kind, True
+    # ";" so that the words on either side of the "if you" cannot join into an event phrase.
+    if RX_CONDITIONAL_ON_EVENT.search(RX_IF_YOU.sub(";", sentence)):
+        return PROMISE_AFTER_EVENT, False
+    return ANNOUNCED_ACTION, False
 
 
 # --- Reading one transcript ---
@@ -787,26 +802,25 @@ def sets_prerequisites_or_blocked_by(task_tool_input):
                 or task_tool_input.get("addBlockedBy"))
 
 
-def code_reading_of_sentence(sentence, kind, turn_started_at, task_tool_calls, open_waiting_tasks):
+def code_reading_of_sentence(sentence, kind, sentence_kind_is_from_a_promise_phrase, turn_started_at,
+                             task_tool_calls, open_waiting_tasks):
     """What code settles about one matched sentence: not_raised, unbacked, or judge.
 
     A task created or updated in the sentence's turn or after it may back the sentence, and so may
     any open task that waits on something, however old. Code settles a sentence unbacked only when
-    a promise phrase matched it: one that the announced-action phrases matched beside a word such as
-    "tomorrow" may only decline an action, as "I'll open no more pull requests today or tomorrow."
-    does, and whether it declines is the judge's to decide."""
+    a promise phrase gave it its kind, sentence_kind_is_from_a_promise_phrase, and RX_IF_YOU does
+    not match it: one that the announced-action phrases matched beside a word such as "tomorrow" may
+    only decline an action, as "I'll open no more pull requests today or tomorrow." does, and one
+    with an "if you" may leave the next move to the user; both are the judge's to decide."""
     if kind == CONDITIONAL_ON_USER:
         return fields.NOT_RAISED
-    if kind in (PROMISE_AFTER_EVENT, HOLD):
-        if open_waiting_tasks:
-            return fields.JUDGE
-        backing_candidates = [call for call in task_tool_calls
-                              if call[0] and turn_started_at and call[0] >= turn_started_at
-                              and sets_prerequisites_or_blocked_by(call[2])]
-        if backing_candidates or promise_phrase_kind(sentence) is None:
-            return fields.JUDGE
-        return fields.UNBACKED
-    return fields.JUDGE
+    if (kind not in (PROMISE_AFTER_EVENT, HOLD) or not sentence_kind_is_from_a_promise_phrase
+            or RX_IF_YOU.search(sentence) or open_waiting_tasks):
+        return fields.JUDGE
+    if any(call[0] and turn_started_at and call[0] >= turn_started_at
+           and sets_prerequisites_or_blocked_by(call[2]) for call in task_tool_calls):
+        return fields.JUDGE
+    return fields.UNBACKED
 
 
 def matched_sentences(facts, since, open_waiting_tasks):
@@ -818,13 +832,15 @@ def matched_sentences(facts, since, open_waiting_tasks):
     found = []
     for record, moment, turn_started_at in messages:
         for sentence in sentences(message_text(record)):
-            kind = sentence_kind(sentence)
+            kind, sentence_kind_is_from_a_promise_phrase = (
+                sentence_kind_and_whether_a_promise_phrase_gave_it(sentence))
             if kind is None:
                 continue
             found.append({"record_uuid": record.get("uuid"), "time": iso(moment),
                           "sentence": sentence, "kind": kind,
                           "code_reading": code_reading_of_sentence(
-                              sentence, kind, turn_started_at or moment, facts.task_tool_calls,
+                              sentence, kind, sentence_kind_is_from_a_promise_phrase,
+                              turn_started_at or moment, facts.task_tool_calls,
                               open_waiting_tasks)})
     return found
 
