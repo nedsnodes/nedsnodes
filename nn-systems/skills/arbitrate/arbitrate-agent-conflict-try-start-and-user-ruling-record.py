@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Did the agent-arbitrator settle every point of this conflict (arbitrate), or is the user's ruling recorded (user-ruling)?
+
+Usage, on ned-box, from the top of a checkout of this repository:
+  python3 nn-systems/skills/arbitrate/arbitrate-agent-conflict-try-start-and-user-ruling-record.py \\
+      arbitrate --conflict <conflict id> --package <package file>
+  python3 nn-systems/skills/arbitrate/arbitrate-agent-conflict-try-start-and-user-ruling-record.py \\
+      user-ruling --conflict <conflict id> --point <point id> --words <the user's words>
+
+arbitrate reads the package file, whose form is
+arbitrate-agent-conflict-points-and-both-sides-answers-package-schema.json beside this
+program, and gives the points that may be ruled on, in one batch, to one fresh-agent, the
+agent-arbitrator. One run of it is a try. The try runs on the first model family of
+MODEL_FAMILIES_IN_ORDER that neither side ran on, with the family's current model id from
+arbitrate-model-family-to-current-model-id.json. The agent-arbitrator can only read, and
+answers as arbitrate-agent-arbitrator-verdict-schema.json says, one verdict for each point.
+
+A conflict gets TRIES_PER_CONFLICT tries; the next one is refused. A point that has a
+verdict goes to the user instead of into a later try, until user-ruling records his ruling
+on it. An attempt that fails is recorded and spends no try. Each try, verdict, failed
+attempt and ruling is one line of <records directory>/<conflict id>.jsonl, by default in the
+log-store's arbitrate-agent-conflict-records directory.
+
+Prints one JSON object on stdout, whose `state` is one of:
+  settled                exit 0: every point has a side.
+  to-the-user            exit 1: at least one point goes to the user.
+  arbitrator-failed      exit 2: no verdict, because the call or the package was wrong, or
+                         the agent-arbitrator could not be started, failed or timed out, or
+                         its answer does not fit its schema. `cause` says which.
+  user-ruling-recorded   exit 0: the ruling is recorded.
+  user-ruling-failed     exit 2: it is not; `cause` says why.
+`next` says what the calling agent does. Progress and causes go to stderr. A try can take up
+to ARBITRATOR_TIMEOUT_MINUTES, so run it as a background task.
+
+Does not handle: counting the rounds of disagreement before the first try; two calls for
+one conflict at the same time, which could both start a try; a calling agent that gives a
+conflict or a point a new id, which starts its count again; a machine without the
+log-store, where it fails and says so; child processes of a Claude agent-arbitrator killed
+at the time limit, which may outlive it.
+"""
+
+import argparse
+import datetime
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+PROGRAM = "arbitrate-agent-conflict-try-start-and-user-ruling-record"
+PROGRAM_FILE = Path(__file__).resolve()
+SKILL_DIRECTORY = PROGRAM_FILE.parent
+REPOSITORY_ROOT = PROGRAM_FILE.parents[3]
+
+
+def _load(module_name, relative_path):
+    specification = importlib.util.spec_from_file_location(module_name, REPOSITORY_ROOT / relative_path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+ned_box_home_path_constants = _load(
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+    "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+cold_read_claude_cell = _load("cold_read_claude_cell", "nn-systems/cold-read/cold-read-claude-cell.py")
+command_line_prefix = _load(
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "nn-systems/general-tools/claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+claude_reviewer = _load(
+    "merge_lane_pull_request_claude_reviewer_headless_run_and_review_post",
+    "scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py")
+
+LOG_STORE_DIRECTORY = Path(ned_box_home_path_constants.NED_BOX_HOME) / "nedsnodes-logs"
+RECORDS_DIRECTORY_NAME = "arbitrate-agent-conflict-records"
+PACKAGE_SCHEMA_FILE = SKILL_DIRECTORY / "arbitrate-agent-conflict-points-and-both-sides-answers-package-schema.json"
+VERDICT_SCHEMA_FILE = SKILL_DIRECTORY / "arbitrate-agent-arbitrator-verdict-schema.json"
+PROMPT_FILE = SKILL_DIRECTORY / "arbitrate-agent-arbitrator-verdict-per-conflict-point-prompt.md"
+MODEL_IDS_FILE = SKILL_DIRECTORY / "arbitrate-model-family-to-current-model-id.json"
+RUN_CODEX_TASK = REPOSITORY_ROOT / "scripts" / "run-codex-task-from-brief.py"
+
+MODEL_FAMILIES_IN_ORDER = ("astra", "opus", "fable")
+MODEL_FAMILY_TO_EFFORT = {"astra": "xhigh", "opus": "max", "fable": "high"}
+MODEL_FAMILY_RUN_BY_CODEX = "astra"
+TRIES_PER_CONFLICT = 2
+ARBITRATOR_TIMEOUT_MINUTES = 120
+CLAUDE_TOOLS = "Read,Grep,Glob"
+ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+QUOTED_OUTPUT_CHARACTERS = 4000
+
+SIDE_VERDICTS = ("side-a", "side-b")
+STATE_SETTLED, STATE_TO_THE_USER, STATE_FAILED = "settled", "to-the-user", "arbitrator-failed"
+STATE_RULING_RECORDED, STATE_RULING_FAILED = "user-ruling-recorded", "user-ruling-failed"
+EXIT_CODE_BY_STATE = {STATE_SETTLED: 0, STATE_TO_THE_USER: 1, STATE_FAILED: 2,
+                      STATE_RULING_RECORDED: 0, STATE_RULING_FAILED: 2}
+POINT_REASON_NEEDS_THE_USER = "the agent-arbitrator answered needs-the-user"
+POINT_REASON_DISPUTED_AGAIN = "the point already has a verdict, and was disputed again"
+POINT_REASON_TRIES_SPENT = f"the conflict has had its {TRIES_PER_CONFLICT} tries"
+POINT_REASON_NO_MODEL_FAMILY = "the sides ran on every model family an agent-arbitrator may run on"
+
+NEXT_SETTLED = ("Act on each point's verdict: side-a means side a's answer holds, side-b means side b's. "
+                "Do not ask the user about these points.")
+NEXT_TO_THE_USER = (
+    "For each point whose outcome is settled, act on its verdict: side-a means side a's answer holds, side-b means "
+    "side b's.\n"
+    "Put each point whose outcome is to-the-user in your approval-walk, with /walk-me-through: its question, both "
+    "answers, its verdict and evidence when it has them, its reason, and your recommendation.\n"
+    "When the user rules on a point, record his ruling, then act on it: {command}\n"
+    "If you are a subagent, give the points whose outcome is to-the-user to the agent that dispatched you instead of the "
+    "user.")
+NEXT_CORRECT_THE_CALL = "Nothing was started or recorded. Correct what `cause` names and run the same command again."
+NEXT_FAILED = (
+    "No try was spent. If `cause` says that `claude` or Codex is logged out, or that a usage limit is reached: tell the "
+    "user so, and run the same command again once that is fixed.\n"
+    "If `cause` says anything else: run the same command again once.\n"
+    "If that second run also ends in arbitrator-failed: tell the user which points wait and what failed, and wait for "
+    "him.\n"
+    "If you are a subagent, tell the agent that dispatched you instead of the user.")
+NEXT_RULING_RECORDED = "Act on the user's ruling."
+NEXT_RULING_FAILED = (
+    "Run the same command again once. A ruling recorded twice does no harm.\n"
+    "If it fails again: act on the user's ruling, and tell him that it could not be recorded, so this conflict's next try "
+    "may not count it, and why.\n"
+    "If you are a subagent, tell the agent that dispatched you instead of the user.")
+
+
+class WrongCall(Exception):
+    """The call, the package or one of this program's files is wrong; nothing was started or recorded."""
+
+
+class ArbitratorFailure(Exception):
+    """The agent-arbitrator could not be started, or gave no usable verdict."""
+
+
+class RaisingArgumentParser(argparse.ArgumentParser):
+    """Argparse exits by itself on a wrong call, and the JSON object would not be printed."""
+
+    def error(self, message):
+        raise WrongCall(f"{message}\n{self.format_usage().strip()}")
+
+
+def utc_now_text():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_json_file(path, what):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise WrongCall(f"could not read {what} {path}: {error}") from error
+
+
+def check_id(value, what):
+    if not ID_PATTERN.fullmatch(value):
+        raise WrongCall(f"{what} {value!r} must start with a letter or digit and hold only letters, digits, '.', '_' and '-'")
+
+
+def read_package(path):
+    package = read_json_file(path, "the package file")
+    problems = claude_reviewer.answer_problems(
+        package, read_json_file(PACKAGE_SCHEMA_FILE, "the package schema"), "the package")
+    if problems:
+        raise WrongCall(f"the package file {path} does not fit {PACKAGE_SCHEMA_FILE}: {'; '.join(problems)}")
+    for side in ("side_a", "side_b"):
+        if not package[side]["model_families"]:
+            raise WrongCall(f"the package names no model family for {side}, so the agent-arbitrator's cannot be chosen")
+        # Joining an absolute path to the repository root gives the absolute path.
+        package[side]["files"] = [str(REPOSITORY_ROOT / name) for name in package[side]["files"]]
+        missing = [name for name in package[side]["files"] if not Path(name).exists()]
+        if missing:
+            raise WrongCall(f"{side} names files that are not there: {', '.join(missing)}")
+    ids = [point["id"] for point in package["points"]]
+    if not ids:
+        raise WrongCall("the package names no point")
+    for point_id in ids:
+        check_id(point_id, "the point id")
+    repeated = sorted({point_id for point_id in ids if ids.count(point_id) > 1})
+    if repeated:
+        raise WrongCall(f"the package names these point ids more than once: {', '.join(repeated)}")
+    return package
+
+
+def record_path(records_directory, conflict):
+    check_id(conflict, "the conflict id")
+    if records_directory is None:
+        if not LOG_STORE_DIRECTORY.is_dir():
+            raise WrongCall(f"the log-store {LOG_STORE_DIRECTORY} is not on this machine, so the conflict's record "
+                            "cannot be read; run this on ned-box")
+        records_directory = LOG_STORE_DIRECTORY / RECORDS_DIRECTORY_NAME
+    return Path(records_directory) / f"{conflict}.jsonl"
+
+
+def read_record(path):
+    if not path.exists():
+        return []
+    try:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError) as error:
+        raise WrongCall(f"could not read the conflict's record {path}: {error}") from error
+
+
+def append_to_record(path, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    time = utc_now_text()
+    text = "".join(json.dumps({"time": time, **entry}) + "\n" for entry in entries)
+    # One write, so that a try does not stand in the record without its verdicts.
+    with path.open("a", encoding="utf-8") as record:
+        record.write(text)
+
+
+def point_id_to_verdict_with_no_user_ruling_after_it(record):
+    verdicts = {}
+    for entry in record:
+        if entry["kind"] == "verdict":
+            verdicts[entry["point"]] = entry
+        elif entry["kind"] == "user-ruling":
+            verdicts.pop(entry["point"], None)
+    return verdicts
+
+
+def first_model_family_no_side_ran_on(package):
+    used = {*package["side_a"]["model_families"], *package["side_b"]["model_families"]}
+    return next((family for family in MODEL_FAMILIES_IN_ORDER if family not in used), None)
+
+
+def current_model_id(family):
+    model_ids = read_json_file(MODEL_IDS_FILE, "the model id file")
+    model_id = model_ids.get(family) if isinstance(model_ids, dict) else None
+    if not isinstance(model_id, str) or not model_id.strip():
+        raise WrongCall(f"{MODEL_IDS_FILE} has no line for the model family {family}; add the family's current model id")
+    return model_id
+
+
+def arbitrator_prompt(points_file):
+    try:
+        template = PROMPT_FILE.read_text(encoding="utf-8")
+    except OSError as error:
+        raise WrongCall(f"could not read the agent-arbitrator's prompt {PROMPT_FILE}: {error}") from error
+    # str.replace, not str.format: the schema holds braces.
+    return template.replace("{points_file}", str(points_file)).replace(
+        "{verdict_schema}", VERDICT_SCHEMA_FILE.read_text(encoding="utf-8").strip())
+
+
+def run_codex_arbitrator(model_id, effort, prompt, scratch):
+    brief, report = scratch / "brief.md", scratch / "report.json"
+    brief.write_text(prompt, encoding="utf-8")
+    try:
+        run = subprocess.run(
+            [sys.executable, str(RUN_CODEX_TASK), "-C", str(REPOSITORY_ROOT), "--brief", str(brief), "-o", str(report),
+             "--sandbox", "read-only", "-m", model_id, "--effort", effort,
+             "--deadline-minutes", str(ARBITRATOR_TIMEOUT_MINUTES)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    except OSError as error:
+        raise ArbitratorFailure(f"could not start {RUN_CODEX_TASK}: {error}") from error
+    if run.returncode:
+        run_log = report.with_name(report.name + ".run.log")
+        log_text = run_log.read_text(encoding="utf-8", errors="replace").strip() if run_log.exists() else ""
+        raise ArbitratorFailure(f"the Codex run exited {run.returncode}: {run.stderr.strip()}\n"
+                                f"The end of its run log: {log_text[-QUOTED_OUTPUT_CHARACTERS:] or 'empty'}")
+    return report.read_text(encoding="utf-8")
+
+
+def run_claude_arbitrator(model_id, effort, prompt, scratch):
+    command = [*command_line_prefix.claude_code_headless_run_command_line_prefix_build(
+                   "dontAsk", caller_claude_code_session_settings=cold_read_claude_cell.SETTINGS),
+               "--model", model_id, "--effort", effort, "--output-format", "json",
+               "--json-schema", VERDICT_SCHEMA_FILE.read_text(encoding="utf-8"),
+               "--add-dir", str(scratch), "--tools", CLAUDE_TOOLS, "--allowedTools", CLAUDE_TOOLS]
+    try:
+        # The prompt goes on stdin: variadic --allowedTools can swallow a trailing positional argument.
+        run = subprocess.run(command, input=prompt, cwd=REPOSITORY_ROOT, capture_output=True, text=True,
+                             timeout=ARBITRATOR_TIMEOUT_MINUTES * 60)
+    except subprocess.TimeoutExpired as error:
+        raise ArbitratorFailure(f"claude was still running after {ARBITRATOR_TIMEOUT_MINUTES} minutes and was "
+                                "stopped") from error
+    except OSError as error:
+        raise ArbitratorFailure(f"could not start claude: {error}") from error
+    output_quoted = (f"Its stdout: {run.stdout.strip()[-QUOTED_OUTPUT_CHARACTERS:] or 'empty'}\n"
+                     f"Its stderr: {run.stderr.strip()[-QUOTED_OUTPUT_CHARACTERS:] or 'empty'}")
+    if run.returncode:
+        raise ArbitratorFailure(f"claude exited {run.returncode}.\n{output_quoted}")
+    try:
+        result = json.loads(run.stdout)
+    except ValueError as error:
+        raise ArbitratorFailure(f"claude's output is not JSON: {error}.\n{output_quoted}") from error
+    if not isinstance(result, dict) or result.get("structured_output") is None:
+        raise ArbitratorFailure(f"claude gave no structured answer.\n{output_quoted}")
+    return json.dumps(result["structured_output"])
+
+
+def verdicts_from_answer(answer_text, point_ids):
+    """Return {point id: {"verdict", "evidence"}} for exactly point_ids, or raise ArbitratorFailure."""
+    quoted = f"The answer: {answer_text.strip()[:QUOTED_OUTPUT_CHARACTERS]}"
+    try:
+        answer = json.loads(answer_text)
+    except ValueError as error:
+        raise ArbitratorFailure(f"the agent-arbitrator's answer is not JSON: {error}. {quoted}") from error
+    problems = claude_reviewer.answer_problems(answer, read_json_file(VERDICT_SCHEMA_FILE, "the verdict schema"))
+    if not problems:
+        answered = [point["id"] for point in answer["points"]]
+        problems += [f"it leaves out the point {point_id}" for point_id in point_ids if point_id not in answered]
+        problems += [f"it names {point_id}, a point it was not given" for point_id in answered if point_id not in point_ids]
+        problems += [f"it gives the point {point_id} more than one verdict"
+                     for point_id in sorted({point_id for point_id in answered if answered.count(point_id) > 1})]
+    if problems:
+        raise ArbitratorFailure(f"the agent-arbitrator's answer does not fit: {'; '.join(problems)}. {quoted}")
+    return {point["id"]: {"verdict": point["verdict"], "evidence": point["evidence"]} for point in answer["points"]}
+
+
+def verdicts_from_one_try(package, points, family, model_id):
+    with tempfile.TemporaryDirectory(prefix="arbitrate-") as directory:
+        scratch = Path(directory)
+        points_file = scratch / "points.json"
+        points_file.write_text(json.dumps({
+            "work": package["work"], "side_a_files": package["side_a"]["files"],
+            "side_b_files": package["side_b"]["files"], "points": points}, indent=2), encoding="utf-8")
+        prompt = arbitrator_prompt(points_file)
+        run = run_codex_arbitrator if family == MODEL_FAMILY_RUN_BY_CODEX else run_claude_arbitrator
+        print(f"{PROGRAM}: the agent-arbitrator runs on {model_id}, on {len(points)} point(s)", file=sys.stderr, flush=True)
+        return verdicts_from_answer(run(model_id, MODEL_FAMILY_TO_EFFORT[family], prompt, scratch),
+                                    [point["id"] for point in points])
+
+
+def reported_point(point, outcome, verdict=None, reason=None):
+    return {**point, "outcome": outcome, "verdict": verdict and verdict["verdict"],
+            "evidence": verdict and verdict["evidence"], "reason": reason}
+
+
+def user_ruling_command(arguments):
+    records = "" if arguments.records_directory is None else f" --records-directory {arguments.records_directory}"
+    return (f"python3 {PROGRAM_FILE.relative_to(REPOSITORY_ROOT)} user-ruling --conflict {arguments.conflict} "
+            f"--point <point id> --words \"<his words>\"{records}")
+
+
+def arbitrate(arguments):
+    path = record_path(arguments.records_directory, arguments.conflict)
+    package = read_package(arguments.package)
+    record = read_record(path)
+    tries = sum(1 for entry in record if entry["kind"] == "try")
+    earlier_verdicts = point_id_to_verdict_with_no_user_ruling_after_it(record)
+    disputed_again = {point["id"] for point in package["points"]} & set(earlier_verdicts)
+    open_points = [point for point in package["points"] if point["id"] not in disputed_again]
+    verdicts, reason_not_tried, family, model_id = {}, None, None, None
+    if tries >= TRIES_PER_CONFLICT:
+        reason_not_tried = POINT_REASON_TRIES_SPENT
+    elif open_points:
+        family = first_model_family_no_side_ran_on(package)
+        if family is None:
+            reason_not_tried = POINT_REASON_NO_MODEL_FAMILY
+        else:
+            model_id = current_model_id(family)
+            open_point_ids = [point["id"] for point in open_points]
+            try:
+                verdicts = verdicts_from_one_try(package, open_points, family, model_id)
+            except ArbitratorFailure as failure:
+                append_to_record(path, [{"kind": "failed-attempt", "model_family": family, "model_id": model_id,
+                                         "points": open_point_ids, "cause": str(failure)}])
+                raise
+            tries += 1
+            append_to_record(path, [
+                {"kind": "try", "try": tries, "model_family": family, "model_id": model_id,
+                 "effort": MODEL_FAMILY_TO_EFFORT[family], "work": package["work"], "points": open_point_ids},
+                *({"kind": "verdict", "try": tries, "point": point["id"], "question": point["question"],
+                   "side_a_answer": point["side_a_answer"], "side_b_answer": point["side_b_answer"],
+                   **verdicts[point["id"]]} for point in open_points)])
+    points = []
+    for point in package["points"]:
+        if point["id"] in disputed_again:
+            points.append(reported_point(point, STATE_TO_THE_USER, earlier_verdicts[point["id"]], POINT_REASON_DISPUTED_AGAIN))
+        elif reason_not_tried:
+            points.append(reported_point(point, STATE_TO_THE_USER, reason=reason_not_tried))
+        elif verdicts[point["id"]]["verdict"] in SIDE_VERDICTS:
+            points.append(reported_point(point, STATE_SETTLED, verdicts[point["id"]]))
+        else:
+            points.append(reported_point(point, STATE_TO_THE_USER, verdicts[point["id"]], POINT_REASON_NEEDS_THE_USER))
+    settled = all(point["outcome"] == STATE_SETTLED for point in points)
+    return {"state": STATE_SETTLED if settled else STATE_TO_THE_USER, "conflict": arguments.conflict,
+            "tries_spent": tries, "model_family": family, "model_id": model_id, "points": points, "record": str(path),
+            "next": NEXT_SETTLED if settled else NEXT_TO_THE_USER.format(command=user_ruling_command(arguments))}
+
+
+def record_user_ruling(arguments):
+    path = record_path(arguments.records_directory, arguments.conflict)
+    check_id(arguments.point, "the point id")
+    if not arguments.words.strip():
+        raise WrongCall("--words is empty; give the user's words")
+    had_verdict = arguments.point in point_id_to_verdict_with_no_user_ruling_after_it(read_record(path))
+    append_to_record(path, [{"kind": "user-ruling", "point": arguments.point, "words": arguments.words}])
+    return {"state": STATE_RULING_RECORDED, "conflict": arguments.conflict, "point": arguments.point,
+            "point_had_a_verdict": had_verdict, "record": str(path), "next": NEXT_RULING_RECORDED}
+
+
+def build_argument_parser():
+    parser = RaisingArgumentParser(prog=PROGRAM, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subcommands = parser.add_subparsers(dest="subcommand", required=True)
+    for name, run, question in (
+            ("arbitrate", arbitrate, "Did the agent-arbitrator settle every point of this conflict?"),
+            ("user-ruling", record_user_ruling, "Is the user's ruling recorded?")):
+        subcommand = subcommands.add_parser(name, help=question, description=question)
+        subcommand.set_defaults(run=run)
+        subcommand.add_argument("--conflict", required=True, help="the conflict's id, the same in every call on it")
+        subcommand.add_argument("--records-directory", help="keep the conflict's record here instead of in the log-store")
+        if name == "arbitrate":
+            subcommand.add_argument("--package", required=True, help="the package file")
+        else:
+            subcommand.add_argument("--point", required=True, help="the point's id")
+            subcommand.add_argument("--words", required=True, help="the user's words")
+    return parser
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    is_ruling = argv[:1] == ["user-ruling"]
+    failed_state = STATE_RULING_FAILED if is_ruling else STATE_FAILED
+    try:
+        arguments = build_argument_parser().parse_args(argv)
+        result = arguments.run(arguments)
+    except WrongCall as failure:
+        result = {"state": failed_state, "cause": str(failure), "next": NEXT_CORRECT_THE_CALL}
+    except ArbitratorFailure as failure:
+        result = {"state": failed_state, "cause": str(failure), "next": NEXT_FAILED}
+    except Exception as failure:
+        traceback.print_exc()
+        result = {"state": failed_state, "cause": f"{type(failure).__name__}: {failure}",
+                  "next": NEXT_RULING_FAILED if is_ruling else NEXT_FAILED}
+    if "cause" in result:
+        print(f"{PROGRAM}: {result['cause']}", file=sys.stderr)
+    print(json.dumps(result, indent=2))
+    return EXIT_CODE_BY_STATE[result["state"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
