@@ -328,7 +328,7 @@ class StopHookTest(unittest.TestCase):
         with mock.patch.object(hook, "run_command", rev_list_runs_out):
             stdout = self.run_hook_in_process_with_seconds_left(60)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("branch topic-a: the owner file of worktree", context)
+        self.assertIn("branch topic-a: the file that says which agent-seat owns worktree", context)
         self.assertIn("`git rev-list", context)
         self.assertIn("so no branch was pushed; the next turn end tries again", context)
         self.assertFalse(self.on_origin("topic-b"))
@@ -411,7 +411,7 @@ class StopHookTest(unittest.TestCase):
         path = self.worktree("topic-a", owner_seat=None)
         worktree_owner_file.worktree_owner_file_path_find(path).write_text("not json")
         context = self.context(self.run_hook())
-        self.assertIn("branch topic-a: the owner file of worktree", context)
+        self.assertIn("branch topic-a: the file that says which agent-seat owns worktree", context)
         self.assertFalse(self.on_origin("topic-a"))
 
     def test_failed_rev_list_is_reported(self):

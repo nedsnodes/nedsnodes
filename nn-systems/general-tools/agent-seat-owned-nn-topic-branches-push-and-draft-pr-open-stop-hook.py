@@ -80,14 +80,18 @@ DRAFT_PULL_REQUEST_DESCRIPTION = (
     "owner replaces it with what the pull request changes, ending with the defect line CLAUDE.md "
     "asks for.\n")
 BRANCHES_NOT_FULLY_ON_GITHUB_OPENING_MESSAGE = (
-    "[rule turn-end-push-branches-not-fully-on-github] At this turn end, these branches may not "
-    "have fully reached GitHub; a line saying a worktree's owner file could not be read may "
-    "name another agent-seat's branch:")
+    "[rule turn-end-push-branches-not-fully-on-github] At each turn end, a hook pushes your "
+    "agent-seat's branches and opens their draft pull requests. Each line below says what is "
+    "missing, such as a push, a draft pull request or the pre-push hook's check of a push, or that "
+    "a push was made while an emergency stop was, or may have been, in force:")
 BRANCHES_NOT_FULLY_ON_GITHUB_NEXT_STEP_MESSAGE = (
-    "When a line quotes the pre-push hook's refusal, follow that refusal's steps, including "
-    "any push. Otherwise, for a branch whose line says it was not pushed, fix what the line "
-    "names, and the next turn end pushes it; do not push it by hand, because its pull request "
-    "may be ready.")
+    "When a line quotes the pre-push hook's refusal, the branch's pull request is not ready, since "
+    "the turn-end hook pushes no branch whose pull request is, so follow that refusal's steps, "
+    "including any push.\n"
+    "When any other line says a branch was not pushed, fix what the line names, and leave the push "
+    "to the next turn end, which asks GitHub first and skips a ready pull request; do not push it "
+    "by hand, because its pull request may be ready.\n"
+    "When only the user can fix what a line names, ask him in an approval-walk.")
 
 
 def load_module(name, path):
@@ -203,8 +207,10 @@ def agent_seat_owned_nn_topic_branches_with_commits_origin_lacks(clone_directory
         try:
             owner = worktree_owner_file.worktree_owner_file_read(worktree)
         except worktree_owner_file.WorktreeOwnerFileError as error:
-            failures.append(f"branch {branch}: the owner file of worktree {worktree} could not be read, "
-                            f"so the branch was not pushed even if it is yours: {single_line(str(error))}")
+            failures.append(f"branch {branch}: the file that says which agent-seat owns worktree {worktree} "
+                            f"could not be read, so the branch, which may be yours or another agent-seat's, "
+                            f"was not pushed; fix the file only if you know the worktree is yours: "
+                            f"{single_line(str(error))}")
             continue
         if owner is None or owner["agent_seat"] != agent_seat:
             continue
