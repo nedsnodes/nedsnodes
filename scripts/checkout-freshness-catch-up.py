@@ -563,7 +563,8 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "cut from, it belongs to that pull request: leave it, and rebase nothing."
 )
 FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
-    "checkout-freshness: the fix-round frozen-heads record {record} could not be read ({cause}), "
+    "[rule checkout-freshness-frozen-heads-record-unreadable-error] checkout-freshness: the "
+    "fix-round frozen-heads record {record} could not be read ({cause}), "
     "so the merges on {checkout} were not checked for a merge from main; the rest of the check ran. "
     "Make the file readable again; `ls -l {record}` shows its owner and mode. "
     "This check runs again at the end of the agent's next turn."

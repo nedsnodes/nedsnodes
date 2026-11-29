@@ -2701,6 +2701,7 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
     check("an unreadable frozen-heads record makes merges_from_main return None and tell the user "
           "the file and the cause",
           found is None and len(unreadable_lines) == 1
+          and unreadable_lines[0].startswith("[rule checkout-freshness-frozen-heads-record-unreadable-error] ")
           and f"the fix-round frozen-heads record {record_path} could not be read" in unreadable_lines[0]
           and "Permission denied" in unreadable_lines[0]
           and "runs again at the end of the agent's next turn" in unreadable_lines[0],
