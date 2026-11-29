@@ -87,6 +87,11 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/nn-systems/handoff/handoff-asked-stop-typing-user-notice-user-prompt-submit-hook.py",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/nn-systems/general-tools/claude-code-hook-rule-firing-relevance-rating-request-to-agent-once-per-rule-per-agent-session-hook.py",
+            "timeout": 10
           }
         ]
       }
@@ -342,6 +347,11 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/nn-systems/general-tools/claude-code-hook-rule-firing-relevance-rating-request-to-agent-once-per-rule-per-agent-session-hook.py",
+            "timeout": 10
           }
         ]
       }
