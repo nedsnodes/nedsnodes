@@ -202,9 +202,23 @@ class GeminiTaskTests(unittest.TestCase):
     def test_deadline_kills_children_during_discovery_and_task(self):
         for mode in ("models-sleep", "sleep"):
             with self.subTest(mode=mode):
-                result = self.run_cli(mode, extra=("--deadline-minutes", "0.03"))
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("deadline passed", result.stderr)
+                self.child.unlink(missing_ok=True)
+                # The launcher runs in this process, and each wait of its starts only once the
+                # fake agy's child runs or agy has exited: on a loaded machine the deadline can
+                # otherwise pass before agy starts the child whose death this test checks.
+                popen_wait = subprocess.Popen.wait
+
+                def wait_once_child_runs(process, timeout=None):
+                    while process.poll() is None and not (self.child.exists()
+                                                          and self.child.read_text()):
+                        time.sleep(0.02)
+                    return popen_wait(process, timeout)
+                with patch.dict(os.environ, dict(self.env, FAKE_AGY_MODE=mode)), \
+                        patch.object(subprocess.Popen, "wait", wait_once_child_runs), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    code = runner.main([*self.args, "--deadline-minutes", "0.03"])
+                self.assertEqual(code, 1, stderr.getvalue())
+                self.assertIn("deadline passed", stderr.getvalue())
                 self.assert_process_dies(int(self.child.read_text()))
 
     def assert_process_dies(self, pid, timeout=10):
