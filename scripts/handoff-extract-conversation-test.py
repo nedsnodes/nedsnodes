@@ -511,6 +511,11 @@ with tempfile.TemporaryDirectory() as workspace:
     tail_text = tail_output.read_text(encoding="utf-8")
     check("extract points at the companion", str(companion_output) in tail_text)
     check("extract names thinking in the transcript pointer", "thinking" in tail_text)
+    tail_header, tail_body = tail_text.split("\n---\n", 1)
+    check("extract points at the companion and the full transcript in its header, so that a reader sees the last "
+          "dialog turn at the end of the file",
+          str(companion_output) in tail_header and str(path) in tail_header
+          and tail_body.rstrip("\n").endswith("chapter9 chapter9"), tail_text[-600:])
     check("extract header counts only real turns", " of 20 (" in tail_text, tail_text[:300])
 
     whole_session = ordinary_records()[:-1] + [assistant_record(" ".join(["closing"] * 80))]
