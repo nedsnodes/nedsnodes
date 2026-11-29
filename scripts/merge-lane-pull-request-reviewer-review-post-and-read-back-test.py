@@ -18,7 +18,9 @@ writes its pid to gh-hanging and sleeps, for a case that signals the program the
 The reads scripts/merge-gate.sh makes when the program asks it to count new activity
 are answered with FAKE_GH_GATE_REVIEWS, FAKE_GH_GATE_INLINE and FAKE_GH_GATE_ISSUE, each
 an empty page unless given, and are named gate-reviews, gate-inline and gate-issue for
-FAKE_GH_FAILS.
+FAKE_GH_FAILS. The read of the pull request's reviews for earlier Codex grades,
+named earlier-reviews, is answered with FAKE_GH_EARLIER_REVIEWS, one empty page
+unless given.
 
 The round-trip cases load the fix-round program, which reads blocking findings,
 and hand its blocking_findings the posted body and comments in place of what
@@ -64,7 +66,8 @@ with open(state / "calls.jsonl", "a") as log:
     log.write(json.dumps({"arguments": arguments, "token": os.environ.get("GH_TOKEN"),
                           "stdin": stdin}) + "\\n")
 path = next(argument for argument in arguments if argument.startswith("repos/"))
-call = ("post" if "POST" in arguments else "read-back" if "/reviews/" in path
+call = ("post" if "POST" in arguments else "earlier-reviews" if "/reviews?" in path
+        else "read-back" if "/reviews/" in path
         else "files" if "/files" in path else "gate-reviews" if path.endswith("/reviews")
         else "gate-issue" if path.endswith("/comments") and "/issues/" in path
         else "gate-inline" if path.endswith("/comments") else "author")
@@ -74,7 +77,9 @@ if os.environ.get("FAKE_GH_HANGS") == call:
 if os.environ.get("FAKE_GH_FAILS") == call:
     print("gh: HTTP 502: Bad Gateway", file=sys.stderr)
     sys.exit(1)
-if call.startswith("gate-"):
+if call == "earlier-reviews":
+    print(os.environ.get("FAKE_GH_EARLIER_REVIEWS", "[[]]"))
+elif call.startswith("gate-"):
     print(os.environ.get("FAKE_GH_" + call.upper().replace("-", "_"), "[]"))
 elif call == "author":
     print(json.dumps({"user": {"login": os.environ.get("FAKE_GH_AUTHOR", "an author")}}))
@@ -127,11 +132,15 @@ def running(pid):
 
 
 def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", "7", "--head-commit", HEAD),
-                interrupt=None, merge_token=MERGE_TOKEN, codex_runs=None, review_plan=None, **fake_gh_environment):
+                interrupt=None, merge_token=MERGE_TOKEN, codex_runs=None, review_plan=None, findings_record_match=None,
+                **fake_gh_environment):
     """Run the program; with interrupt, a signal, send it once the stand-in gh is hanging. For merge-lane-2's
     review, codex_runs lists the (head, exit code, report text or None) Codex run records it finds, by
     default one clean run on HEAD, and review_plan is the (exit code, stdout, stderr) of a stand-in review
-    plan program, which by default fails, so that a case that should not read the plan shows it."""
+    plan program, which by default fails, so that a case that should not read the plan shows it;
+    findings_record_match maps the subcommands match and add of a stand-in findings record program to the
+    (exit code, stdout, stderr) each gives, and each one not given fails; run.match_calls lists the
+    (arguments, standard input as JSON) of each of its runs."""
     case = Path(tempfile.mkdtemp(dir=scratch))
     home, state, fake_gh_directory = case / "home", case / "state", case / "fake-gh"
     for directory in (home, state, fake_gh_directory):
@@ -152,8 +161,18 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
         plan_exit, plan_stdout, plan_stderr = review_plan or (9, "", "the stand-in plan was not expected to run")
         plan_program.write_text(f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
                                 f"sys.exit({plan_exit})\n")
+        match_program = case / "stand-in-findings-record-match.py"
+        replies = {"match": (9, "", "the stand-in findings record program's match was not expected to run"),
+                   "add": (9, "", "the stand-in findings record program's add was not expected to run"),
+                   **(findings_record_match or {})}
+        match_program.write_text(
+            f"import json, sys\nwith open({str(case / 'match-calls.jsonl')!r}, 'a') as log:\n"
+            f"    log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.read())]) + '\\n')\n"
+            f"code, out, err = {replies!r}[sys.argv[1]]\n"
+            f"sys.stdout.write(out)\nsys.stderr.write(err)\nsys.exit(code)\n")
         arguments = (*arguments, "--merge-lane-worktrees-and-outputs-directory", str(case / "helpers"),
-                     "--pull-request-review-plan-program", str(plan_program))
+                     "--pull-request-review-plan-program", str(plan_program),
+                     "--findings-record-codex-finding-match-program", str(match_program))
         for index, (run_head, exit_code, report) in enumerate(
                 CLEAN_CODEX_RUN if codex_runs is None else codex_runs):
             outputs = case / "helpers" / "cx" / f"pr7-base{index}"
@@ -188,6 +207,9 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     posted_file = state / "posted.json"
     posted = json.loads(posted_file.read_text()) if posted_file.exists() else None
     run = Run(completed, calls, posted)
+    match_calls_file = case / "match-calls.jsonl"
+    run.match_calls = ([json.loads(line) for line in match_calls_file.read_text().splitlines()]
+                       if match_calls_file.exists() else [])
     time.sleep(0.2 if interrupt is not None else 0)
     run.gh_left_running = hanging.exists() and running(int(hanging.read_text()))
     return run
@@ -310,6 +332,16 @@ def finding_fact_line_count_cases(scratch):
           result.code == 0 and "; 2 of 2 finding(s) lack an answered fact line: "
           "scripts/thing.py:4 lacks '#defect_evidence' | scripts/thing.py:5 lacks '#defect_evidence'"
           in result.stdout, result.detail)
+    closed = {"path": "scripts/thing.py", "line": 4, "body": (
+        "A finding.\n#defect_already_on_main# no\n- `#pull_request_triggers_the_defect#` `yes`\n"
+        "#false_report_of_success_on_failure# no\n#defect_evidence# judged from the code only")}
+    closed_bare = {"path": "scripts/thing.py", "line": 5, "body": closed["body"].replace(
+        "#defect_evidence# judged from the code only", "#defect_evidence#")}
+    result = run_program(scratch, review("APPROVE", comments=[closed, closed_bare]))
+    check("a hashtag line with the closing # counts as that hashtag's line, and one whose only text after the "
+          "hashtag is its closing # counts as lacking",
+          result.code == 0 and "; 1 of 2 finding(s) lack an answered fact line: "
+          "scripts/thing.py:5 lacks '#defect_evidence'" in result.stdout, result.detail)
     older = {"path": "scripts/thing.py", "line": 6, "body": f"A finding.\n\n{OLDER_LABEL_FACT_LINES}"}
     older_short = {"path": "scripts/thing.py", "line": 7, "body": OLDER_LABEL_FACT_LINES.replace(
         "- `Main has it:` `no`\n", "")}
@@ -365,6 +397,369 @@ def finding_fact_line_count_cases(scratch):
           f"{codex_finding_id('P2', first)} lacks '#defect_already_on_main'" in result.stdout, result.detail)
 
 
+def findings_record_cases(scratch):
+    on_main, on_pull_request = "Delete only captures — scripts/thing.py:2-2", "New bug — scripts/thing.py:3-3"
+    main_lines = FACT_LINES.replace("`#defect_already_on_main` `no`", "`#defect_already_on_main` `yes`").replace(
+        "`#pull_request_triggers_the_defect` `yes`", "`#pull_request_triggers_the_defect` `no`")
+    indent = "\n".join("  " + line for line in main_lines.splitlines())
+    report = (f"<!-- provenance -->\n\n- [Codex priority P1 (P0 highest)] {on_main}\n  Body.\n{indent}\n\n"
+              f"- [Codex priority P2 (P0 highest)] {on_pull_request}\n  Body.\n"
+              + "\n".join("  " + line for line in FACT_LINES.splitlines()) + "\n")
+    main_id, pull_request_id = codex_finding_id("P1", on_main), codex_finding_id("P2", on_pull_request)
+    row = {"record_id": 17, "state": "decided-not-worth-fixing", "grade": "fix-in-maintenance",
+           "decision": "the captures directory holds only captures"}
+    pull_request_grade = {"finding": pull_request_id, "grade": "does-not-hold", "reason": "Unreachable."}
+    main_grade = {"finding": main_id, "grade": "file-for-later"}
+    main_comment = finding(2, "file-for-later", f"Delete only captures (Codex finding {main_id})")
+
+    def file(grades, comments=()):
+        return json.dumps({"verdict": "APPROVE", "body": "The review body.", "comments": list(comments),
+                           "merge_lane_codex_review_finding_grades": grades})
+
+    def posting(review_file, **replies):
+        return run_program(scratch, review_file, arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, report),),
+                           findings_record_match=replies)
+
+    same = (0, json.dumps({main_id: {"answer": "SAME", "record": row, "possible_regression": False}}), "")
+    result = posting(file([pull_request_grade]), match=same)
+    sent = result.match_calls[0] if result.match_calls else None
+    check("only a Codex finding that says main has it goes to the findings record program's match, with its "
+          "text and no grade", sent is not None
+          and sent[0] == ["match", "--pull-request", "7", "--head-commit", HEAD]
+          and [entry["finding_id"] for entry in sent[1]] == [main_id]
+          and sent[1][0]["heading"] == on_main and sent[1][0]["text"].startswith("- [Codex priority P1")
+          and "grade" not in sent[1][0], result.detail)
+    check("a Codex finding the findings record already holds needs no grade and is not added, and the posted body "
+          "quotes its row's state, grade and decision",
+          result.code == 0 and len(result.match_calls) == 1 and f"- {main_id}: the same defect as findings record "
+          "row 17, state decided-not-worth-fixing, grade fix-in-maintenance, decision: the captures directory "
+          "holds only captures" in (result.posted or {}).get("body", "")
+          and "; findings record: 1 already held, 0 added" in result.stdout, result.detail)
+
+    closed_report = report.replace("`#defect_already_on_main` `yes`", "`#defect_already_on_main#` `yes`")
+    result = run_program(scratch, file([pull_request_grade]), arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, closed_report),), findings_record_match={"match": same})
+    check("a Codex finding whose #defect_already_on_main# line, with the closing #, answers yes also goes to the "
+          "findings record program's match", closed_report != report and bool(result.match_calls)
+          and [entry["finding_id"] for entry in result.match_calls[0][1]] == [main_id], result.detail)
+
+    both_lines = FACT_LINES.replace("`#defect_already_on_main` `no`", "`#defect_already_on_main` `yes`")
+    both_report = (f"<!-- provenance -->\n\n- [Codex priority P1 (P0 highest)] {on_main}\n  Body.\n"
+                   + "\n".join("  " + line for line in both_lines.splitlines()) + "\n")
+    result = run_program(scratch, file([]), arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, both_report),),
+                         findings_record_match={"match": same})
+    check("a Codex finding the findings record already holds that also says this pull request makes it happen "
+          "still needs a grade, so nothing is posted without one",
+          result.code == 2 and result.posted is None and main_id in result.stderr and "have no grade" in result.stderr
+          and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    result = run_program(scratch, file([main_grade], [main_comment]), arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, both_report),), findings_record_match={"match": same})
+    check("graded, such a finding posts with its own grade and is not added again",
+          result.code == 0 and f"- {main_id} (P1): file-for-later" in (result.posted or {}).get("body", "")
+          and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+
+    unchecked_lines = main_lines.replace("`#pull_request_triggers_the_defect` `no`",
+                                         "`#pull_request_triggers_the_defect` `not checked`")
+    unchecked_report = (f"<!-- provenance -->\n\n- [Codex priority P1 (P0 highest)] {on_main}\n  Body.\n"
+                        + "\n".join("  " + line for line in unchecked_lines.splitlines()) + "\n")
+    result = run_program(scratch, file([]), arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, unchecked_report),), findings_record_match={"match": same})
+    check("a Codex finding the findings record already holds whose entry answers that this pull request makes it "
+          "happen `not checked` still needs a grade, so nothing is posted without one",
+          result.code == 2 and result.posted is None and main_id in result.stderr and "have no grade" in result.stderr,
+          result.detail)
+    conflicting_report = report.split("\n\n- [Codex priority P2")[0] + "\n\n" + both_report.split("\n\n", 1)[1]
+    result = run_program(scratch, file([]), arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, conflicting_report),), findings_record_match={"match": same})
+    check("a Codex finding the findings record already holds whose two entries answer that this pull request makes "
+          "it happen no and yes still needs a grade, so nothing is posted without one",
+          result.code == 2 and result.posted is None and main_id in result.stderr and "have no grade" in result.stderr,
+          result.detail)
+
+    fixed = (0, json.dumps({main_id: {"answer": "SAME", "record": {**row, "state": "fixed", "decision": None},
+                                      "possible_regression": True}}), "")
+    result = posting(file([pull_request_grade]), match=fixed)
+    check("a match to a fixed row is reported as a possible regression in the body and the success line",
+          result.code == 0 and "state fixed, grade fix-in-maintenance; a possible regression, since the row is "
+          "fixed" in (result.posted or {}).get("body", "")
+          and f"possible regression: {main_id} matches fixed row 17" in result.stdout, result.detail)
+
+    new = (0, json.dumps({main_id: {"answer": "NEW", "record_id": None}}), "")
+    result = posting(file([main_grade, pull_request_grade], [main_comment]), match=new,
+                     add=(0, json.dumps({main_id: {"record_id": 18, "possible_miss_of": [9]}}), ""))
+    sent = result.match_calls[1] if len(result.match_calls) == 2 else None
+    check("once the grades are accepted, a NEW finding goes to add with its grade, and the success line names "
+          "the row it was added as and the possible miss",
+          result.code == 0 and sent is not None and sent[0][0] == "add"
+          and [(entry["finding_id"], entry["grade"]) for entry in sent[1]] == [(main_id, "file-for-later")]
+          and f"; findings record: 0 already held, 1 added ({main_id} as row 18); possible miss: {main_id} cites "
+          "the same line as row(s) 9, logged for review" in result.stdout, result.detail)
+    result = posting(file([main_grade, pull_request_grade]), match=new)
+    check("a NEW finding whose grade is refused, for lacking its comment, is not added",
+          result.code == 2 and result.posted is None and [call[0][0] for call in result.match_calls] == ["match"],
+          result.detail)
+    result = posting(file([pull_request_grade]), match=new)
+    check("a NEW finding with no grade is refused as before, and not added",
+          result.code == 2 and result.posted is None and main_id in result.stderr and "have no grade" in result.stderr
+          and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    result = posting(file([{**main_grade, "grade": "does-not-hold", "reason": "Unreachable."}, pull_request_grade]),
+                     match=new, add=(0, json.dumps({main_id: {"record_id": 19, "possible_miss_of": []}}), ""))
+    sent = result.match_calls[1][1][0] if len(result.match_calls) == 2 else {}
+    check("a does-not-hold grade goes to add with its reason",
+          result.code == 0 and sent.get("grade") == "does-not-hold" and sent.get("reason") == "Unreachable.",
+          result.detail)
+
+    for subcommand, replies in (("match", {"match": (1, "", "FAILED: the nn-shared-database service did not answer")}),
+                                ("add", {"match": new, "add": (1, "", "FAILED: the nn-shared-database service did "
+                                                                      "not answer")})):
+        result = posting(file([main_grade, pull_request_grade], [main_comment]), **replies)
+        check(f"a failing {subcommand} stops the post and passes on what it printed",
+              result.code == 2 and result.posted is None and f"{subcommand} exited 1" in result.stderr
+              and "FAILED: the nn-shared-database service did not answer" in result.stderr, result.detail)
+    for name, replies in (
+            ("match answers with text that is not JSON", {"match": (0, "not json", "")}),
+            ("match answers other than SAME or NEW", {"match": (0, json.dumps({main_id: {"answer": "MAYBE"}}), "")}),
+            ("match answers for another finding", {"match": (0, json.dumps({"0123": {"answer": "NEW"}}), "")}),
+            ("match answers SAME without its row",
+             {"match": (0, json.dumps({main_id: {"answer": "SAME", "possible_regression": False}}), "")}),
+            ("add answers without a row id",
+             {"match": new, "add": (0, json.dumps({main_id: {"possible_miss_of": []}}), "")})):
+        result = posting(file([main_grade, pull_request_grade], [main_comment]), **replies)
+        check(f"the post stops when {name}",
+              result.code == 2 and result.posted is None and "printed an answer this program cannot read"
+              in result.stderr, result.detail)
+
+
+def reads_only_earlier_reviews(result):
+    """Whether the run's only GitHub call read the pull request's reviews for earlier Codex grades, and nothing
+    was posted."""
+    return result.posted is None and [call["arguments"][-1] for call in result.calls] == [
+        "repos/nedsnodes/nedsnodes/pulls/7/reviews?per_page=100"]
+
+
+def earlier_review(review_id, body, commit=HEAD, login="ned-review-merge"):
+    return {"id": review_id, "commit_id": commit, "user": {"login": login}, "body": body}
+
+
+def earlier_review_grade_cases(scratch):
+    """Round 1 graded a must-fix-now Codex finding on head H; a description edit settled it, so
+    round 2 is on the same head, with the same Codex run, and its APPROVE file grades nothing."""
+    text = "Keep the error \u2014 scripts/thing.py:2-2"
+    finding_id = codex_finding_id("P1", text)
+    runs = ((HEAD, 0, f"<!-- provenance -->\nSummary.\n\n- [P1] {text}\n"),)
+    round_one_body = (f"REQUEST_CHANGES\n\nPosted by merge-lane-3.\n\n**Codex findings graded:**\n"
+                      f"- {finding_id} (P1): must-fix-now: {text}")
+    approve = json.dumps({"verdict": "APPROVE", "body": "The description edit settles it.", "comments": []})
+
+    def posting(reviews, **environment):
+        return run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                           FAKE_GH_EARLIER_REVIEWS=json.dumps([reviews]), **environment)
+    round_one = [earlier_review(6090833372, round_one_body)]
+    result = posting(round_one)
+    check("a round-2 APPROVE on the same head that answers neither settled nor still-open for round 1's "
+          "must-fix-now Codex finding is refused, naming the finding and its earlier review",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr
+          and f"- {finding_id}: graded in review 6090833372" in result.stderr, result.detail)
+
+    def answered(answer, verdict="APPROVE", comments=()):
+        return json.dumps({"verdict": verdict, "body": "Round 2.", "comments": list(comments),
+                           "merge_lane_codex_review_earlier_must_fix_now_finding_answers":
+                               [{"finding": finding_id, "answer": answer}]})
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    body = (result.posted or {}).get("body", "")
+    check("PR 5314's case: a round-2 APPROVE on the same head, grading nothing and answering settled for round "
+          "1's must-fix-now Codex finding, posts as APPROVE with no comment, and its body lists the finding with "
+          "its earlier grade, review and answer",
+          result.code == 0 and result.posted is not None and result.posted["event"] == "APPROVE"
+          and f"**Codex findings graded:**\n- {finding_id} (P1): must-fix-now, graded in review 6090833372, "
+              f"settled in this round: {text}" in body and not result.posted["comments"], result.detail)
+    result = run_program(scratch, answered("still-open"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    check("an APPROVE file that answers still-open for an earlier must-fix-now finding is refused",
+          result.code == 2 and result.posted is None and "has the verdict APPROVE but answers" in result.stderr,
+          result.detail)
+    result = run_program(scratch, answered("still-open", "REQUEST_CHANGES"), arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=runs, FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    check("a REQUEST_CHANGES file that answers still-open with no must-fix-now comment naming the finding is "
+          "refused", result.code == 2 and result.posted is None, result.detail)
+    blocking = finding(2, "must-fix-now", f"Still missing (Codex finding {finding_id}).")
+    result = run_program(scratch, answered("still-open", "REQUEST_CHANGES", [blocking]),
+                         arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    check("a REQUEST_CHANGES file that answers still-open with a must-fix-now comment naming the finding posts "
+          "as REQUEST_CHANGES, and its body keeps the earlier grade and review with the answer",
+          result.code == 0 and (result.posted or {}).get("event") == "REQUEST_CHANGES"
+          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, still-open in this round: {text}"
+          in result.posted["body"], result.detail)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[]]))
+    check("an answer for a finding no earlier review graded must-fix-now is refused",
+          result.code == 2 and result.posted is None and "Remove each such answer" in result.stderr, result.detail)
+    main_lines = FACT_LINES.replace("`#defect_already_on_main` `no`", "`#defect_already_on_main` `yes`")
+    on_main_runs = ((HEAD, 0, f"<!-- provenance -->\nSummary.\n\n- [P1] {text}\n"
+                     + "\n".join("  " + line for line in main_lines.splitlines()) + "\n"),)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": 17}}), "")})
+    check("a settled finding the findings record matches as NEW, since round 1 added its row at this head, "
+          "posts without asking the findings record to add it again",
+          result.code == 0 and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                                                "add": (0, json.dumps(
+                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+    sent = result.match_calls[1] if len(result.match_calls) == 2 else None
+    check("a settled finding the findings record matches as NEW with no row, since round 1's report answered "
+          "#defect_already_on_main no, goes to add with round 1's grade before the review posts",
+          result.code == 0 and result.posted is not None and sent is not None and sent[0][0] == "add"
+          and [(entry["finding_id"], entry["grade"]) for entry in sent[1]] == [(finding_id, "must-fix-now")],
+          result.detail)
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[]]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), "")})
+    check("a NEW finding with no row and no grade in the file or an earlier review is refused before the add",
+          result.code == 2 and result.posted is None and "1 Codex finding(s)" in result.stderr
+          and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    does_not_hold_body = round_one_body.replace(": must-fix-now: ", ": does-not-hold, Unreachable: here: ")
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(5, does_not_hold_body)]]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                                                "add": (0, json.dumps(
+                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+    sent = result.match_calls[1] if len(result.match_calls) == 2 else None
+    check("a finding an earlier review graded does-not-hold, which the findings record matches as NEW with no row, "
+          "goes to add with that review's reason, and the body keeps the reason beside the earlier grade",
+          result.code == 0 and sent is not None and sent[0][0] == "add"
+          and [(entry["grade"], entry.get("reason")) for entry in sent[1]] == [("does-not-hold", "Unreachable: here")]
+          and f"- {finding_id} (P1): does-not-hold, Unreachable: here, graded in review 5: {text}"
+          in (result.posted or {}).get("body", ""), result.detail)
+    inherited_body = (f"APPROVE\n\n**Codex findings graded:**\n- {finding_id} (P1): does-not-hold, Unreachable: "
+                      f"here, graded in review 5: {text}")
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(6, inherited_body)]]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                                                "add": (0, json.dumps(
+                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+    sent = result.match_calls[1] if len(result.match_calls) == 2 else None
+    check("a does-not-hold grade a later review inherited keeps its reason for the next round's add",
+          result.code == 0 and sent is not None
+          and [entry.get("reason") for entry in sent[1]] == ["Unreachable: here"], result.detail)
+    no_then_yes = ((HEAD, 0, f"<!-- provenance -->\nSummary.\n\n- [P1] {text}\n"
+                    + "\n".join("  " + line for line in FACT_LINES.splitlines()) + "\n"),
+                   on_main_runs[0])
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=no_then_yes,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
+                         findings_record_match={"match": (0, json.dumps(
+                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                                                "add": (0, json.dumps(
+                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+    sent_texts = [entry["text"] for call in result.match_calls for entry in call[1]]
+    check("when one report's entry answers #defect_already_on_main no and a later one yes, match and add are "
+          "both sent the entry that answers yes",
+          result.code == 0 and len(sent_texts) == 2
+          and all("`#defect_already_on_main` `yes`" in sent for sent in sent_texts), result.detail)
+    record_row = {"record_id": 17, "state": "open", "grade": "fix-next", "decision": None}
+    same_lines = main_lines.replace("`#pull_request_triggers_the_defect` `yes`",
+                                    "`#pull_request_triggers_the_defect` `no`")
+    same_runs = ((HEAD, 0, f"<!-- provenance -->\nSummary.\n\n- [P1] {text}\n"
+                  + "\n".join("  " + line for line in same_lines.splitlines()) + "\n"),)
+    same_match = {"match": (0, json.dumps({finding_id: {"answer": "SAME", "record_id": 17, "possible_regression": False,
+                                                        "record": record_row}}), "")}
+    result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same_match)
+    check("a finding the findings record already holds still needs an answer when an earlier review on this "
+          "commit graded it must-fix-now",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr, result.detail)
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same_match)
+    body = (result.posted or {}).get("body", "")
+    check("a settled answer for an earlier must-fix-now finding the findings record already holds is accepted, "
+          "and the body keeps its row's number and state, with the earlier grade and not the row's",
+          result.code == 0 and (result.posted or {}).get("event") == "APPROVE"
+          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, settled in this round: {text}\n" in body
+          and body.endswith(f"- {finding_id}: the same defect as findings record row 17, state open"), result.detail)
+    fixed_row = {**record_row, "state": "fixed", "decision": "Fixed in PR 12."}
+    fixed_match = {"match": (0, json.dumps({finding_id: {"answer": "SAME", "record_id": 17, "possible_regression": True,
+                                                         "record": fixed_row}}), "")}
+    fixed_row_line = (f"- {finding_id}: the same defect as findings record row 17, state fixed, decision: Fixed in "
+                      f"PR 12.; a possible regression, since the row is fixed")
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=fixed_match)
+    body = (result.posted or {}).get("body", "")
+    check("the body of a finding an earlier review graded must-fix-now, which matches a fixed row, keeps the row's "
+          "decision and possible-regression mark, and not the row's grade",
+          result.code == 0 and body.endswith(fixed_row_line), result.detail)
+    graded_in_file = json.dumps({"verdict": "APPROVE", "body": "Round 2.", "comments": [],
+                                 "merge_lane_codex_review_finding_grades":
+                                     [{"finding": finding_id, "grade": "does-not-hold", "reason": "Unreachable."}]})
+    result = run_program(scratch, graded_in_file, arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         findings_record_match=fixed_match)
+    body = (result.posted or {}).get("body", "")
+    check("the body of a finding the findings record already holds, which the file grades, lists the file's grade, "
+          "and the row's decision and possible-regression mark, and not the row's grade",
+          result.code == 0 and f"- {finding_id} (P1): does-not-hold, Unreachable.: {text}\n" in body
+          and body.endswith(fixed_row_line), result.detail)
+    result = run_program(scratch, answered("settled", "REQUEST_CHANGES", [blocking]),
+                         arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    check("a settled answer for a finding a must-fix-now comment in the same file names is refused",
+          result.code == 2 and result.posted is None and "is named by a must-fix-now comment in it" in result.stderr,
+          result.detail)
+    quoting_title = [earlier_review(5, round_one_body.replace(
+        f": must-fix-now: {text}", f": must-fix-now: {text}\n- 0123456789ab (P2): fix-next: Quote "
+                                   f"**Codex findings graded:** here"))]
+    result = posting(quoting_title)
+    check("a graded heading that quotes the graded-findings heading does not cut off the grades before it",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr, result.detail)
+    pending = [earlier_review(6090833372, round_one_body) | {"state": "PENDING"}]
+    result = posting(pending)
+    check("a PENDING review's grades are not read as an earlier review's",
+          result.code == 2 and result.posted is None and "1 Codex finding(s)" in result.stderr
+          and "have no answer" not in result.stderr, result.detail)
+    quoted = [earlier_review(5, round_one_body.replace(
+        "Posted by merge-lane-3.", f"Quoting:\n**Codex findings graded:**\n- {finding_id} (P1): fix-next: {text}\n"))]
+    result = posting(quoted)
+    check("only the last graded-findings heading of an earlier review is read, so a quoted fix-next grade cannot "
+          "hide the program's own must-fix-now grade",
+          result.code == 2 and result.posted is None and "have no answer" in result.stderr, result.detail)
+    fix_next_body = round_one_body.replace("REQUEST_CHANGES", "APPROVE").replace("must-fix-now", "fix-next")
+    result = posting([earlier_review(5, fix_next_body)])
+    check("a finding an earlier review graded fix-next needs no new grade and no answer, and the body lists its "
+          "earlier grade",
+          result.code == 0 and f"- {finding_id} (P1): fix-next, graded in review 5: {text}"
+          in (result.posted or {}).get("body", ""), result.detail)
+    regraded = json.dumps({"verdict": "APPROVE", "body": "Round 2.", "comments": [],
+                           "merge_lane_codex_review_finding_grades":
+                               [{"finding": finding_id, "grade": "does-not-hold", "reason": "Unreachable."}]})
+    result = run_program(scratch, regraded, arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
+    check("a file that grades an earlier-graded finding again needs no answer and reads no earlier review",
+          result.code == 0 and "does-not-hold, Unreachable." in (result.posted or {}).get("body", "")
+          and not any(call["arguments"][-1].endswith("reviews?per_page=100") for call in result.calls),
+          result.detail)
+    for name, reviews in (
+            ("no earlier review", []),
+            ("an earlier review on another commit", [earlier_review(1, round_one_body, commit="f" * 40)]),
+            ("an earlier review by another account", [earlier_review(1, round_one_body, login="mac-claude")]),
+            ("an earlier review grading another finding",
+             [earlier_review(1, round_one_body.replace(finding_id, "0" * 12))])):
+        result = posting(reviews)
+        check(f"the ungraded finding is still refused with {name}",
+              result.code == 2 and result.posted is None and "1 Codex finding(s)" in result.stderr
+              and finding_id in result.stderr, result.detail)
+    result = posting([], FAKE_GH_FAILS="earlier-reviews")
+    check("a failed read of the earlier reviews is refused, naming the read, and posts nothing",
+          result.code == 2 and result.posted is None and "reviews, to find the Codex findings" in result.stderr
+          and "502" in result.stderr, result.detail)
+
+
 def codex_finding_grade_cases(scratch):
     first, second = "Keep the error \u2014 scripts/thing.py:2-2", "Old format \u2014 scripts/thing.py:3-3"
     report = (f"<!-- provenance -->\nSummary.\n\n- [Codex priority P2 (P0 highest)] Keep the error \u2014 "
@@ -380,7 +775,7 @@ def codex_finding_grade_cases(scratch):
     result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs)
     check("a verdict review with ungraded Codex findings of both report formats is refused before GitHub, "
           "listing each finding's id, priority and text",
-          result.code == 2 and not result.calls and "2 Codex finding(s)" in result.stderr
+          result.code == 2 and reads_only_earlier_reviews(result) and "2 Codex finding(s)" in result.stderr
           and f"- {first_id}: P2 {first}" in result.stderr and f"- {second_id}: P3 {second}" in result.stderr,
           result.detail)
     result = run_program(scratch, graded(merge_lane_codex_review_finding_grades=all_grades[:1]),
@@ -568,7 +963,7 @@ def codex_finding_grade_cases(scratch):
                              codex_runs=((HEAD, 0, "<!-- provenance: runtime=codex-exec-review -->\n" + report_text),))
         check(f"a successful run whose report is Codex's review object, {form}, is read through the cell's "
               "conversion, so its finding needs a grade under the id it has in prose",
-              result.code == 2 and not result.calls and "1 Codex finding(s)" in result.stderr
+              result.code == 2 and reads_only_earlier_reviews(result) and "1 Codex finding(s)" in result.stderr
               and f"- {first_id}: P2 {first}" in result.stderr, result.detail)
     unconvertible = "<!-- provenance: runtime=codex-exec-review -->\n" + json.dumps({"findings": ["x"],
                                                                                     "overall_explanation": "E"})
@@ -1147,6 +1542,8 @@ def main():
     try:
         merge_lane_cases(scratch)
         codex_finding_grade_cases(scratch)
+        earlier_review_grade_cases(scratch)
+        findings_record_cases(scratch)
         finding_fact_line_count_cases(scratch)
         merge_account_comment_review_cases(scratch)
         verdict_review_marks_cases(scratch)

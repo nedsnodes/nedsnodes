@@ -13,6 +13,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -71,9 +72,9 @@ def machine_shown(machine):
 
 
 def task_list_directories(store):
-    if not store.is_dir():
-        return []
-    return sorted(path for path in store.iterdir() if path.is_dir())
+    """Return the store's task list directories; raises OSError when the store cannot be listed or a child cannot be stat'd."""
+    # Path.is_dir() returns False on a failed stat, which would read as an empty store.
+    return sorted(path for path in store.iterdir() if stat.S_ISDIR(path.stat().st_mode))
 
 
 def task_lists_in_store(store, machine):
@@ -242,6 +243,15 @@ def unpack_task_store_members(archive, store, machine):
         if member.isdir() and len(parts) == 1:
             (store / parts[0]).mkdir(exist_ok=True)
             continue
+        if len(parts) == 1 and not member.isfile():
+            # tar sends a symlinked task list as the link alone, without the tasks behind it.
+            problems.append(
+                f"{member.name} in {machine}'s task store is neither a "
+                f"directory nor a plain file, such as a symlink, so it was "
+                f"not read.\n"
+                f"Read it on {machine} itself if it is a task list you "
+                f"want.")
+            continue
         if not member.isfile() or len(parts) != 2:
             continue
         extracted = archive.extractfile(member)
@@ -265,8 +275,13 @@ def read_task_lists(machines, store, scratch, runner):
             if not store.is_dir():
                 problems.append(no_store_notice(machine, store))
                 continue
+            try:
+                found = task_lists_in_store(store, machine)
+            except OSError as error:
+                problems.append(f"Could not read the task store on {machine} at {store}: {error}")
+                continue
             machines_read.append(machine)
-            locations.extend(task_lists_in_store(store, machine))
+            locations.extend(found)
             continue
         archive_bytes, fetch_problems = fetch_task_store_archive(
             machine, runner)
@@ -277,8 +292,13 @@ def read_task_lists(machines, store, scratch, runner):
         problems.extend(unpack_problems)
         if unpacked is None:
             continue
+        try:
+            found = task_lists_in_store(unpacked, machine)
+        except OSError as error:
+            problems.append(f"Could not read the task store copied from {machine}: {error}")
+            continue
         machines_read.append(machine)
-        locations.extend(task_lists_in_store(unpacked, machine))
+        locations.extend(found)
     return sorted(locations), problems, machines_read
 
 
@@ -572,6 +592,10 @@ def main(argv=None, runner=None):
             prefix="seat-task-list-read-hack-") as scratch:
         locations, problems, machines_read = read_task_lists(
             machines, store, Path(scratch), runner)
+        if not locations and not problems and (arguments.seats or arguments.every_task_list):
+            print("No task lists.")
+            print(machines_read_line(machines_read))
+            return EXIT_EVERYTHING_ASKED_FOR_WAS_READ
         try:
             task_lists = task_lists_or_refuse(locations, machines_read)
 

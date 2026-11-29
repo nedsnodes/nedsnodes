@@ -382,6 +382,10 @@ def main():
         program_spec = importlib.util.spec_from_file_location("brief_compose", PROGRAM)
         program = importlib.util.module_from_spec(program_spec)
         program_spec.loader.exec_module(program)
+        found = program.FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER.findall(
+            "#follow_up_request pull request 31\n#follow_up_request# pull request 32\n")
+        check("a follow-up request line is read in its open form and in its closed form, with the closing `#`",
+              found == ["31", "32"], repr(found))
         log_store = Path("/home/nedlern/nedsnodes-logs")
         default_parent = program.DEFAULT_MERGE_LANE_PULL_REQUEST_REVIEWER_SCRATCH_DIRECTORIES_PARENT_DIRECTORY
         check("the default reviewer scratch parent is outside the log-store, which the "
@@ -435,6 +439,62 @@ def main():
               in brief,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}"
               f"\n--- brief ---\n{brief}")
+
+        # New branches only: the cases above and below read main and topic as they stand.
+        git(repository, "checkout", "-q", "-b", "main-advanced", main_commit)
+        advanced_main = commit_file(repository, "docs/mains-own.md", "main\n", "main's own change")
+        git(repository, "checkout", "-q", "-b", "topic-merged-main", rename_head)
+        git(repository, "merge", "-q", "--no-ff", "-m", "merge main", "main-advanced")
+        merged_main_head = commit_file(repository, "scripts/round-fix.py", "fix\n", "fix after merging main")
+        git(repository, "checkout", "-q", "-b", "topic-rewritten", main_commit)
+        rewritten_head = commit_file(repository, "scripts/rewritten.py", "rewritten\n", "rewritten head")
+        git(repository, "checkout", "-q", "main")
+        for name, spec, reason, files in (
+                ("a fix-round whose head merged main lists the whole pull request's files from the merge base, "
+                 "none of main's",
+                 {"tag": "7r4", "head": merged_main_head, "main": advanced_main, "reviewed_before": rename_head},
+                 "the commits since the nn-head-commit reviewed before hold merge commit(s) ",
+                 "`docs/côté notes.md` (+1/-0), `scripts/round-fix.py` (+1/-0), `scripts/thing renamed.py` (+2/-0)"),
+                ("a fix-round whose head does not descend from the nn-head-commit reviewed before lists the whole "
+                 "pull request's files from the merge base",
+                 {"tag": "7r5", "head": rewritten_head, "reviewed_before": rename_head},
+                 "the head does not descend from the nn-head-commit reviewed before",
+                 "`scripts/rewritten.py` (+1/-0)")):
+            completed = run_program(scratch, helpers, [{**fix_round, **spec}])
+            brief_file = helpers / "briefs" / f"brief-{spec['tag']}-mac-claude.md"
+            brief = brief_file.read_text() if brief_file.exists() else ""
+            fact = next((line for line in brief.splitlines() if line.startswith("- Files the ")), "")
+            check(name,
+                  completed.returncode == 0
+                  and fact.startswith("- Files the whole pull request touches, from the merge base, because "
+                                      + reason)
+                  and fact.endswith(": " + files + "."),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- fact ---\n{fact}")
+
+        for reviewed_before, said in (("", "which names no commit"), ("0" * 40, "which names no commit"),
+                                      (None, "is null; set it to a string"), (7, "is 7; set it to a string")):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
+            check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
+                  "field, writing no brief",
+                  completed.returncode == 1
+                  and "brief not composed: StepFailed: field `reviewed_before` of entry `7r6`" in completed.stderr
+                  and said in completed.stderr
+                  and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        git_stand_in = scratch / "gh-stand-in" / "git"
+        git_stand_in.write_text("#!/bin/sh\n"
+                                'case "$*" in *"rev-parse --verify --quiet"*) kill -KILL $$ ;; esac\n'
+                                f'exec "{shutil.which("git")}" "$@"\n')
+        git_stand_in.chmod(0o755)
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r7"}])
+        git_stand_in.unlink()
+        check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
+              "reviewed_before that names no commit, writing no brief",
+              completed.returncode == 1 and "exited -9" in completed.stderr
+              and "names no commit" not in completed.stderr
+              and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         completed = run_program(scratch, helpers, [{**first_round, "tag": "8", "number": 8}])
         check("a pull request with no merged worktree exits 1, writing no brief",

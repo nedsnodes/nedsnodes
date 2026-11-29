@@ -9,7 +9,11 @@ Usage:
 
 The file holds a JSON list. Each entry has tag, number, title, author, head,
 main, tests and hazards, and may have overlaps. A fix-round entry also has
-reviewed_before, previous_reviews, new_commits and answer.
+reviewed_before, previous_reviews, new_commits and answer. A fix-round's
+files-touched fact lists the files changed since reviewed_before; but when the
+first-parent commits since it hold a merge commit, as when the author merged
+main, or the head does not descend from it, the fact lists the whole pull
+request's files from the merge base, so it names none of main's changes.
 
 Each brief is three parts: the standing text, composed by --review-tools-worktree-at-main's
 scripts/compose-pull-request-reviewer-brief.py with the reviewing
@@ -83,7 +87,11 @@ _defect_line_reader_spec.loader.exec_module(defect_line_reader)
 
 
 class StepFailed(Exception):
-    pass
+    """A failed step; exit_status is the failed command's, or None when no command failed."""
+
+    def __init__(self, message, exit_status=None):
+        super().__init__(message)
+        self.exit_status = exit_status
 
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
@@ -91,7 +99,7 @@ GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
 # Far above the merged count, so gh lists them all.
 MERGED_PULL_REQUESTS_LIMIT = "100000"
 FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME = "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
-FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER = re.compile(r"#follow_up_request pull request ([0-9]+)\b")
+FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER = re.compile(r"#follow_up_request#? pull request ([0-9]+)\b")
 _follow_up_request_program_spec = importlib.util.spec_from_file_location(
     "pull_request_follow_up_request_after_merge_finding_answers_and_next_step",
     Path(__file__).resolve().with_name(FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME))
@@ -138,7 +146,7 @@ def run(command, gh_token=None, refusal_allowed=False):
         raise Refused(completed.stderr.strip())
     if completed.returncode != 0:
         raise StepFailed(f"{' '.join(command)} exited {completed.returncode}: "
-                         f"{completed.stderr.strip()}")
+                         f"{completed.stderr.strip()}", exit_status=completed.returncode)
     return completed.stdout
 
 
@@ -257,6 +265,23 @@ def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
     return texts
 
 
+def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_before):
+    """Refuse a reviewed_before that names no commit: as a range end, an empty one means HEAD."""
+    field = f"field `reviewed_before` of entry `{tag}` in the brief specifications file"
+    if not isinstance(reviewed_before, str):
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, the nn-head-commit "
+                         "reviewed in the earlier round")
+    try:
+        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
+    except StepFailed as failure:
+        # --verify --quiet exits 1 when the value names no commit, and with another status for any other failure.
+        if failure.exit_status != 1:
+            raise
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
+                         f"{review_tools_worktree}; set it to the nn-head-commit reviewed in the earlier "
+                         "round") from None
+
+
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
     tag, number = spec["tag"], spec["number"]
     head, main = spec["head"], spec["main"]
@@ -278,12 +303,20 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
              f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
+        check_reviewed_before_names_a_commit(review_tools_worktree, tag, spec["reviewed_before"])
         facts.append(f"- This nn-head-commit is a fix-round. nn-head-commit reviewed before: "
                      f"`{spec['reviewed_before']}` ({spec['previous_reviews']}). "
                      f"{spec['new_commits']}")
-        facts.append("- Files the new commit touches: "
-                     + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
-                     + ".")
+        reviewed_whole_because = common.fix_round_reviewed_whole_because(
+            git, review_tools_worktree, spec["reviewed_before"], head)
+        if reviewed_whole_because:
+            facts.append(f"- Files the whole pull request touches, from the merge base, because "
+                         f"{reviewed_whole_because}: "
+                         + files_touched_text(review_tools_worktree, merge_base, head) + ".")
+        else:
+            facts.append("- Files the new commit touches: "
+                         + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
+                         + ".")
         facts.append(f"- The author's answer to each finding: {spec['answer']}")
         facts.append("- Test files the whole pull request touches: "
                      + ", ".join(f"`{t}`" for t in spec["tests"]) + ".")
