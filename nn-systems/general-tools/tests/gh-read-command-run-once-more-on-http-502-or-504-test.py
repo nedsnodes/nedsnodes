@@ -7,6 +7,7 @@ The program's function is tested through the programs that load it, in their own
 Run: python3 nn-systems/general-tools/tests/gh-read-command-run-once-more-on-http-502-or-504-test.py
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -14,6 +15,11 @@ import tempfile
 from pathlib import Path
 
 PROGRAM = Path(__file__).resolve().parents[1] / "gh-read-command-run-once-more-on-http-502-or-504.py"
+_verdict_line_spec = importlib.util.spec_from_file_location(
+    "nn_test_suite_verdict_line_print_and_exit_common",
+    PROGRAM.with_name("nn-test-suite-verdict-line-print-and-exit-common.py"))
+verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
+_verdict_line_spec.loader.exec_module(verdict_line)
 FAKE_GH = """#!/bin/bash
 printf '%s\\n' "$*" >>"$FAKE_GH_DIRECTORY/calls"
 number=$(wc -l <"$FAKE_GH_DIRECTORY/calls")
@@ -26,13 +32,12 @@ exit "$(cat "$FAKE_GH_DIRECTORY/exit-$number")"
 GOOD = (b"page \xff\r\n", b"hint: \xfe\n", 0)
 GATEWAY_502 = (b"cut off", b"HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)\n", 1)
 GATEWAY_504 = (b"cut off", b"gh: Gateway Timeout \xff (HTTP 504)\n", 1)
-failures = []
+results = []
 
 
 def check(name, condition, detail=""):
     print(f"{'PASS' if condition else 'FAIL'}  {name}" + ("" if condition else f": {detail}"))
-    if not condition:
-        failures.append(name)
+    results.append(condition)
 
 
 def run_program(answers):
@@ -69,4 +74,4 @@ for name, answers, calls_expected in (
     check(name, given == answers[calls_expected - 1] and calls == [CALL] * calls_expected,
           f"gave {given!r} after {len(calls)} call(s)")
 
-sys.exit(1 if failures else 0)
+verdict_line.test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))
