@@ -3096,7 +3096,7 @@ def first_run_cut_off_cases(scratch):
         states = [state_file_of_checkout(world), *(directory / "cache").rglob("*-state.json")]
         check(f"after a first run cut off {name}, the run that finishes leaves no unfinished "
               "versions in either state file",
-              len(states) == 2 and all(hook.FIRST_RUN_UNFINISHED_VERSIONS_KEY
+              len(states) == 2 and all(hook.GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY
                                        not in json.loads(path.read_text()) for path in states),
               states)
 

@@ -109,7 +109,7 @@ FIRST_RUN_VERSIONS_KEY = "first_run_versions"
 # A state's key for {path: key} of every version its first run found, saved before that run's store
 # work and gone once a run's store work has finished. A run cut off there leaves the state with no
 # file, so the next run approves these versions as the first run's, and no other.
-FIRST_RUN_UNFINISHED_VERSIONS_KEY = "first_run_unfinished_versions"
+GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY = "first_run_found_versions_until_store_work_finishes"
 # The key under which a state written before FIRST_RUN_VERSIONS_KEY held the first run's commit.
 BASE_COMMIT_KEY = "base_commit"
 APPROVED_FILE_NAME = "approved"
@@ -1424,9 +1424,9 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
         files_before = {path: list(value) for path, value in state["files"].items()}
         changed, unsettled = scan(files, state["files"], hash_function)
         if stocking:
-            state[FIRST_RUN_UNFINISHED_VERSIONS_KEY] = {path: value[2]
+            state[GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY] = {path: value[2]
                                                         for path, value in changed.items()}
-        unfinished = state.get(FIRST_RUN_UNFINISHED_VERSIONS_KEY)
+        unfinished = state.get(GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY)
         approvals, quiet, new_position, held = [], False, None, set()
         at_base, base_versions = set(), {}
         if repository is not None:
@@ -1608,7 +1608,7 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
             state["reflog"] = plan[8]
         if "stopped" in state:
             state["stopped"] = plan[7]
-        state.pop(FIRST_RUN_UNFINISHED_VERSIONS_KEY, None)
+        state.pop(GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY, None)
         write_state(plan[1], state)
         unapproved += [path for path, value in state["files"].items() if not value[6]]
         asks += plan_asks
