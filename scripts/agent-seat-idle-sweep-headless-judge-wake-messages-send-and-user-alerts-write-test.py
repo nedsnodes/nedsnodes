@@ -4982,6 +4982,61 @@ check("an events task's wake sent twice, the first text naming the task and the 
       (machine.events("message_sent"), machine.events("wait_step"), machine.events("wait_ended"),
        machine.events("reminder_sent")))
 
+machine = Machine()
+machine.seat(EVENTS_SEAT, DONE_TURN)
+events_task(machine)
+machine.script({"sends": [send_to(EVENTS_SEAT, "Task 1 on\nyour task list holds new pull-request "
+                                  "events. Read the event-file lines it names, act on them, and "
+                                  "mark the task completed.")],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(0)
+machine.append(EVENTS_SEAT, cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+machine.script()
+machine.run(16)
+check("an events task's wake reflowed so that its task naming spans a line break, answered in text "
+      "alone: no escalation, and the task is recorded as reminded",
+      [event["step"] for event in machine.events("wait_step")] == ["nudge"]
+      and any("open task: 1" in event["subjects"] for event in machine.events("reminder_sent")),
+      (machine.events("message_sent"), machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.script(judged(True, 'Your task "task 1" is open.', raised=["1"]), sent_ok())
+machine.run(0)
+machine.append("alpha", typed_by_the_user("Any news?", at(2)), assistant("Not yet.", when=at(2)),
+               turn_end(at(2)), cross_session(machine.events("message_sent")[-1]["text"], at(4)),
+               assistant("Done.", when=at(4.5)), turn_end(at(4.5)))
+machine.script()
+machine.run(6)
+machine.run(16)
+check("rule 5: the user typing after the nudge's send started but before it arrived: the escalation "
+      "still waits for the user to type",
+      [event["step"] for event in machine.events("wait_step")] == ["nudge"]
+      and [event["why"] for event in machine.events("wait_ended")]
+      == ["its escalation waits for the user to type"],
+      (machine.events("delivery_checked"), machine.events("wait_step"), machine.events("wait_ended")))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.script(judged(True, 'Your task "task 1" is open.', raised=["1"]), sent_ok())
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant("Done.", when=at(1)), turn_end(at(1)))
+machine.script()
+machine.run(2)
+machine.append("alpha", typed_by_the_user("Any news?", at(16)), assistant("Not yet.", when=at(16)),
+               turn_end(at(16)))
+machine.run(22)
+check("rule 5: the escalation's sweep running late, the user first typing after it was due: no "
+      "escalation, the wait ends",
+      [event["step"] for event in machine.events("wait_step")] == ["nudge"]
+      and [event["why"] for event in machine.events("wait_ended")]
+      == ["its escalation waits for the user to type"],
+      (machine.events("wait_step"), machine.events("wait_ended")))
+
 machine = one_reminder_of_task_1()
 machine.append("alpha", assistant("I'll report when PR 927 merges.", when=at(11)), turn_end(at(11)))
 machine.script(sent_ok())
