@@ -115,13 +115,20 @@ call; the login draws on the user's subscription. agy's login lives under
 ~/.gemini/, which the sandbox leaves readable. This program removes
 GEMINI_API_KEY from agy's environment, so that a key the caller holds cannot
 move agy's calls onto per-call billing. It also removes GH_TOKEN and
-GITHUB_TOKEN, so agy gets no GitHub token from its caller; an agent-seat's
-supervisor sets GH_TOKEN to the agent-seat's own GitHub token. How gh behaves
-inside the Mac sandbox is said once, beside CREDENTIAL_DIRECTORIES in
-nn-systems/cold-read/cold-read-cell-common.py. When agy finds no login, it prints
+GITHUB_TOKEN, which an agent-seat's supervisor sets to the agent-seat's own
+GitHub token; it leaves GH_ENTERPRISE_TOKEN and GITHUB_ENTERPRISE_TOKEN, which
+gh also reads, in place. How gh behaves inside the Mac sandbox is said once,
+beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+When agy finds no login, it prints
 a line starting with AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX, waits a
 minute for a login that cannot come headless, and exits 1; the cell's cause
 line is then logged-out, saying how to log agy in.
+
+AT MOST 12 AGY RUNS GO ON AT ONCE ON NED-BOX, across every program that starts
+agy: nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+says how. Each model run takes a slot first, and waits while all are taken. The
+wait does not count toward --per-model-run-timeout-seconds; it does count
+toward the stamp's duration_s and toward any limit the caller sets.
 
 WHY THIS LEG'S STAMP CARRIES NO `tokens=` FIELD. The Antigravity CLI prints
 no "tokens used" line the way the Codex CLI does, so the field is omitted
@@ -142,6 +149,13 @@ _common_spec = importlib.util.spec_from_file_location(
 )
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+
+_agy_run_slot_spec = importlib.util.spec_from_file_location(
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    pathlib.Path(__file__).resolve().parents[1] / "general-tools"
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
+_agy_run_slot_spec.loader.exec_module(agy_run_slot)
 
 PROGRAM = "cold-read-agy-cell"
 
@@ -334,6 +348,7 @@ def main() -> int:
         cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         parse_agent_binary_final_result_from_stdout_line=agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
         report_wait_after_result_line_seconds=COLD_READ_AGY_CELL_WAIT_FOR_REPORT_FILE_AFTER_AGY_STDOUT_RESULT_LINE_BEFORE_PROCESS_GROUP_KILL_SECONDS,
+        model_run_slot=agy_run_slot.AgyRunSlotOnNedBox(PROGRAM),
     )
 
 

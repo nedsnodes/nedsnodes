@@ -94,6 +94,9 @@ pull request, which must be waiting, merges first; the merge batch goes on only 
 merged and its after-merge test run passed, and otherwise stops again, with the stop file
 and a stopped notice naming its outcome.
 
+A gh read that fails with HTTP 502 or 504 is run once more, at once; this program itself
+runs no gh command that writes.
+
 merge-batch-list-waiting prints, without merging, each waiting pull request with its state
 on GitHub and its base branch.
 
@@ -134,6 +137,12 @@ _review_plan_spec = importlib.util.spec_from_file_location(
     "pull_request_review_plan", SCRIPTS / "pull-request-review-plan.py")
 review_plan = importlib.util.module_from_spec(_review_plan_spec)
 _review_plan_spec.loader.exec_module(review_plan)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    SCRIPTS.parent / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 
 REPOSITORY = "nedsnodes/nedsnodes"
 MERGE_ACCOUNT = "ned-review-merge"
@@ -288,8 +297,9 @@ class MergeQueuePullRequestMergeBatchRunner:
     # GitHub
 
     def gh(self, *arguments):
-        completed = subprocess.run([self.arguments.gh, *arguments], capture_output=True,
-                                   text=True, stdin=subprocess.DEVNULL)
+        # Every gh command this program runs is a read.
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            [self.arguments.gh, *arguments], text=True)
         if completed.returncode != 0:
             raise ReadOrWriteFailed(f"gh {' '.join(arguments[:3])} exited {completed.returncode}: "
                                     f"{completed.stderr.strip() or 'no error printed'}")

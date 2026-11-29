@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -20,7 +21,6 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HOOK = REPO_ROOT / "nn-systems" / "general-tools" / "agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py"
-CATCH_UP = REPO_ROOT / "scripts" / "checkout-freshness-catch-up.py"
 SEAT = "test-seat"
 
 _specification = importlib.util.spec_from_file_location(
@@ -92,7 +92,8 @@ class StopHookTest(unittest.TestCase):
         environment.update({
             "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
             "FAKE_GH_CALLS": str(self.calls),
-            "FAKE_GH_LIST_STDOUT": "[]", "CLAUDE_PROJECT_DIR": str(self.clone), **GIT_ENVIRONMENT})
+            "FAKE_GH_LIST_STDOUT": "[]", "CLAUDE_PROJECT_DIR": str(self.clone),
+            "NEDSNODES_EMERGENCY_STOP_FOLDER": str(self.root / "emergency-stop"), **GIT_ENVIRONMENT})
 
     def worktree(self, branch, owner_seat=SEAT, commit=True):
         path = self.root / branch
@@ -103,7 +104,7 @@ class StopHookTest(unittest.TestCase):
             worktree_owner_file.worktree_owner_file_write(path, "agent-seat", owner_seat)
         return path
 
-    def run_hook(self, payload=None, stdin_text=None, **environment_changes):
+    def run_hook(self, payload=None, stdin_text=None, hook_file=HOOK, **environment_changes):
         environment = dict(self.environment)
         for key, value in environment_changes.items():
             if value is None:
@@ -112,7 +113,7 @@ class StopHookTest(unittest.TestCase):
                 environment[key] = value
         if stdin_text is None:
             stdin_text = json.dumps({"cwd": str(self.root), "stop_hook_active": False, **(payload or {})})
-        return subprocess.run([sys.executable, str(HOOK)], input=stdin_text, capture_output=True,
+        return subprocess.run([sys.executable, str(hook_file)], input=stdin_text, capture_output=True,
                               text=True, env=environment, cwd=self.clone)
 
     def on_origin(self, branch):
@@ -241,10 +242,9 @@ class StopHookTest(unittest.TestCase):
         self.worktree("topic-a")
         self.worktree("topic-b")
         self.worktree("topic-c")
-        stdout, _, status = self.run_hook_in_process_with_seconds_left(
+        stdout = self.run_hook_in_process_with_seconds_left(
             6, FAKE_GH_CREATE_STATUS="1", FAKE_GH_CREATE_STDERR="rate limited",
             FAKE_GH_SLOW_FOR_HEAD="topic-b", FAKE_GH_SLOW_SECONDS="30")
-        self.assertEqual(status, 0)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("branch topic-a: pushed, but its draft pull request could not be opened", context)
         self.assertIn("rate limited", context)
@@ -256,9 +256,8 @@ class StopHookTest(unittest.TestCase):
     def test_draft_command_that_runs_out_of_time_says_to_check_and_names_the_command(self):
         self.worktree("topic-a")
         self.worktree("topic-b")
-        stdout, _, status = self.run_hook_in_process_with_seconds_left(
+        stdout = self.run_hook_in_process_with_seconds_left(
             6, FAKE_GH_SLOW_FOR_HEAD="--draft", FAKE_GH_SLOW_SECONDS="30")
-        self.assertEqual(status, 0)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("pushed, but `gh pr create` did not finish before the hook's time ran out", context)
         self.assertIn("gh pr create --draft --base main --head topic-a", context)
@@ -275,6 +274,7 @@ class StopHookTest(unittest.TestCase):
                 stderr=subprocess.PIPE, text=True, env=self.environment, cwd=self.clone)
             running.stdin.write(json.dumps({"cwd": str(self.root), "stop_hook_active": False}))
             running.stdin.close()
+            running.stdin = None
             deadline = time.monotonic() + 30
             while not [call for call in self.gh_calls() if call[:2] == ["pr", "list"]]:
                 self.assertLess(time.monotonic(), deadline, "the hook never asked GitHub")
@@ -286,33 +286,274 @@ class StopHookTest(unittest.TestCase):
         self.assertEqual(running.returncode, 0, stderr_text)
         self.assertEqual(git(self.origin, "rev-parse", "topic-a"), git(path, "rev-parse", "HEAD"))
 
-    def test_catch_up_and_this_hook_run_together_leave_the_branch_one_head_on_origin_and_here(self):
-        for attempt in range(3):
-            with self.subTest(attempt=attempt):
-                git(self.clone, "commit", "--quiet", "--allow-empty", "-m", f"main moves {attempt}")
-                git(self.clone, "push", "--quiet", "origin", "HEAD:main")
-                branch = f"never-pushed-{attempt}"
-                path = self.root / branch
-                git(self.clone, "worktree", "add", "--quiet", "-b", branch, str(path), "HEAD~1")
-                git(path, "commit", "--quiet", "--allow-empty", "-m", f"work on {branch}")
-                worktree_owner_file.worktree_owner_file_write(path, "agent-seat", SEAT)
-                git(path, "fetch", "--quiet", "origin")
-                payload = json.dumps({"cwd": str(path), "stop_hook_active": False})
-                both = [subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, text=True, cwd=path,
-                                         env={**self.environment, "CLAUDE_PROJECT_DIR": str(path)})
-                        for command in ([sys.executable, str(CATCH_UP), "--interval-seconds", "0",
-                                         "--cwd", str(path)],
-                                        [sys.executable, str(HOOK)])]
-                for running in both:
-                    running.communicate(payload, timeout=120)
-                self.assertEqual(git(self.origin, "rev-parse", branch), git(path, "rev-parse", "HEAD"))
+    def test_push_whose_lock_wait_runs_out_is_reported_and_later_branches_are_not_tried(self):
+        path = self.worktree("topic-a")
+        self.worktree("topic-b")
+        git_directory = git(path, "rev-parse", "--absolute-git-dir")
+        with hook.branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(git_directory, 0) as held:
+            self.assertTrue(held)
+            stdout = self.run_hook_in_process_with_seconds_left(2)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: `waiting for scripts/checkout-freshness-catch-up.py to finish with", context)
+        self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
+        self.assertFalse(self.on_origin("topic-a"))
+        self.assertFalse(self.on_origin("topic-b"))
+
+    def test_time_running_out_on_the_draft_title_leaves_the_branch_unpushed_for_the_next_turn_end(self):
+        self.worktree("topic-a")
+        real_run_command = hook.run_command
+
+        def title_runs_out(arguments, directory, deadline):
+            if arguments[:2] == ["git", "log"]:
+                raise hook.OutOfTime(" ".join(arguments))
+            return real_run_command(arguments, directory, deadline)
+
+        with mock.patch.object(hook, "run_command", title_runs_out):
+            stdout = self.run_hook_in_process_with_seconds_left(60)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("The next turn end tries again each branch that still has commits origin lacks", context)
+        self.assertFalse(self.on_origin("topic-a"))
+
+    def test_listing_that_runs_out_of_time_still_reports_the_failures_found_before_it(self):
+        path = self.worktree("topic-a", owner_seat=None)
+        worktree_owner_file.worktree_owner_file_path_find(path).write_text("not json")
+        self.worktree("topic-b")
+        real_run_command = hook.run_command
+
+        def rev_list_runs_out(arguments, directory, deadline):
+            if arguments[:2] == ["git", "rev-list"]:
+                raise hook.OutOfTime(" ".join(arguments))
+            return real_run_command(arguments, directory, deadline)
+
+        with mock.patch.object(hook, "run_command", rev_list_runs_out):
+            stdout = self.run_hook_in_process_with_seconds_left(60)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: the file that says which agent-seat owns worktree", context)
+        self.assertIn("`git rev-list", context)
+        self.assertIn("so no branch was pushed; the next turn end tries again", context)
+        self.assertFalse(self.on_origin("topic-b"))
+
+    def test_inherited_git_directory_variable_does_not_redirect_the_hook_from_each_worktree(self):
+        self.worktree("topic-a")
+        result = self.run_hook(GIT_DIR=str(self.clone / ".git"))
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        self.assertTrue(self.on_origin("topic-a"))
+
+    def test_push_the_pre_push_hook_could_not_check_is_reported_with_its_words(self):
+        self.worktree("topic-a")
+        self.worktree("topic-b")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text(
+            "#!/bin/sh\nif grep -q topic-a; then\n"
+            "  echo 'pre-push: branch topic-a was not checked for conflicts with origin/main.' >&2\n"
+            "  echo 'Check it by hand.' >&2\nfi\nexit 0\n")
+        (hooks / "pre-push").chmod(0o755)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        context = self.context(self.run_hook())
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn("pre-push hook did not fully check it; the push printed: pre-push: branch topic-a was "
+                      "not checked for conflicts with origin/main. Check it by hand.", context)
+        self.assertNotIn("To ", context)
+        self.assertNotIn("branch topic-b", context)
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertTrue(self.on_origin("topic-b"))
+
+    def test_push_made_during_an_emergency_stop_another_agent_seat_coordinates_is_reported(self):
+        self.worktree("topic-a")
+        folder = self.root / "emergency-stop"
+        folder.mkdir()
+        stop_file = folder / "2026-11-26T12-00-00Z.md"
+        for coordinator, reported in (("other-seat", True), (SEAT, False)):
+            with self.subTest(coordinator=coordinator):
+                git(self.root / "topic-a", "commit", "--quiet", "--allow-empty", "-m", f"more for {coordinator}")
+                stop_file.write_text(f"stop\ncoordinating agent-seat: {coordinator}\n")
+                result = self.run_hook()
+                line = f"; just before that push, the emergency stop in {stop_file} was in force"
+                if reported:
+                    self.assertIn(line, self.context(result))
+                else:
+                    self.assertEqual(result.stdout, "")
+                self.assertEqual(git(self.origin, "rev-parse", "topic-a"),
+                                 git(self.root / "topic-a", "rev-parse", "HEAD"))
+
+    def test_hung_emergency_stop_read_leaves_time_to_push_and_the_line_says_the_state_is_unknown(self):
+        self.worktree("topic-a")
+        released = threading.Event()
+        self.addCleanup(released.set)
+
+        def hung_read(folder):
+            released.wait(60)
+            return hook.emergency_stop.NoStop(folder)
+
+        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 0.3):
+            stdout = self.run_hook_in_process_with_seconds_left(20)
+        self.assertTrue(self.on_origin("topic-a"))
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn("; just before that push, the emergency-stop state was unknown, because reading", context)
+
+    def test_hung_emergency_stop_read_that_uses_up_the_time_is_named_and_the_branch_not_pushed(self):
+        self.worktree("topic-a")
+        self.worktree("topic-b")
+        released = threading.Event()
+        self.addCleanup(released.set)
+
+        def hung_read(folder):
+            released.wait(60)
+            return hook.emergency_stop.NoStop(folder)
+
+        # Longer than all the time the hook has left, so the read always uses it up.
+        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
+            stdout = self.run_hook_in_process_with_seconds_left(5)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state used up", context)
+        self.assertNotIn("git push", context)
+        self.assertNotIn("so the hook stopped there", context)
+        self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
+        self.assertFalse(self.on_origin("topic-a"))
+
+    def test_emergency_stop_read_deadline_fits_between_the_hooks_budget_and_claude_codes_timeout(self):
+        settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())
+        [timeout] = [entry["timeout"] for group in settings["hooks"]["Stop"] for entry in group["hooks"]
+                     if HOOK.name in entry["command"]]
+        self.assertGreater(hook.emergency_stop.READ_DEADLINE_SECONDS, 0)
+        self.assertLess(hook.PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS
+                        + hook.emergency_stop.READ_DEADLINE_SECONDS, timeout)
+
+    def test_push_made_while_the_emergency_stop_file_cannot_be_read_is_made_and_reported(self):
+        self.worktree("topic-a")
+        folder = self.root / "emergency-stop"
+        folder.mkdir()
+        stop_file = folder / "2026-11-26T12-00-00Z.md"
+        stop_file.write_bytes(b"coordinating agent-seat: " + SEAT.encode() + b"\n\xff\xfe")
+        context = self.context(self.run_hook())
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn(f"; just before that push, the emergency stop in {stop_file} was in force", context)
+        self.assertTrue(self.on_origin("topic-a"))
+
+    def test_emergency_stop_that_starts_during_a_lock_wait_is_reported_for_that_push_and_not_an_earlier_one(self):
+        for branch in ("topic-a", "topic-b"):
+            self.worktree(branch)
+        real_lock = hook.branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock
+        folder = self.root / "emergency-stop"
+        waits = []
+
+        def stop_starts_during_the_second_wait(*arguments):
+            waits.append(arguments)
+            if len(waits) == 2:
+                folder.mkdir()
+                (folder / "2026-11-26T12-00-00Z.md").write_text("stop\n")
+            return real_lock(*arguments)
+
+        with mock.patch.object(hook.branch_lock, "branch_rebase_and_push_per_checkout_mutual_exclusion_lock",
+                               stop_starts_during_the_second_wait):
+            stdout = self.run_hook_in_process_with_seconds_left(60)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("branch topic-a", context)
+        self.assertIn("branch topic-b: pushed from", context)
+        self.assertIn("; just before that push, the emergency stop in", context)
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertTrue(self.on_origin("topic-b"))
+
+    def test_draft_is_titled_from_the_head_catch_up_rebases_to_during_the_lock_wait(self):
+        path = self.worktree("topic-a")
+        real_lock = hook.branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock
+
+        def rebase_during_the_wait(*arguments):
+            git(path, "commit", "--quiet", "--amend", "--allow-empty", "-m", "rebased work on topic-a")
+            return real_lock(*arguments)
+
+        with mock.patch.object(hook.branch_lock, "branch_rebase_and_push_per_checkout_mutual_exclusion_lock",
+                               rebase_during_the_wait):
+            self.run_hook_in_process_with_seconds_left(60)
+        [create] = self.created()
+        self.assertEqual(create[create.index("--title") + 1], "rebased work on topic-a")
+
+    def test_push_git_ignored_the_pre_push_hook_of_is_reported(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push").chmod(0o644)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        context = self.context(self.run_hook())
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertIn(f"pre-push hook did not fully check it; the push printed: hint: The '{hooks}/pre-push' "
+                      "hook was ignored because it's not set as executable.", context)
+
+    def test_push_git_ignored_the_pre_push_hook_of_is_reported_when_git_colors_its_hints(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push").chmod(0o644)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        git(self.clone, "config", "color.advice", "always")
+        context = self.context(self.run_hook())
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertIn(f"the push printed: hint: The '{hooks}/pre-push' hook was ignored", context)
+
+    def test_push_is_made_in_the_c_locale_so_that_git_prints_the_hint_in_english(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\necho \"pre-push: LC_ALL=$LC_ALL\" >&2\nexit 0\n")
+        (hooks / "pre-push").chmod(0o755)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        context = self.context(self.run_hook(LC_ALL="C.UTF-8", LANGUAGE="de"))
+        self.assertIn("the push printed: pre-push: LC_ALL=C\n", context)
+
+    def test_git_words_of_a_push_are_not_taken_for_the_pre_push_hooks(self):
+        for push_stderr in ("Everything up-to-date\n",
+                            "warning: not sending a push certificate since the receiving end does not support "
+                            "--signed push\nTo /origin.git\n * [new branch] topic-a -> topic-a\n"):
+            with self.subTest(push_stderr=push_stderr):
+                self.assertEqual(hook.pre_push_hook_words(push_stderr), "")
+
+    def test_error_printed_before_the_pre_push_hooks_message_is_quoted_with_it(self):
+        self.assertEqual(
+            hook.pre_push_hook_words("Traceback: boom\npre-push: the check exited with status 1.\nTo /origin.git\n"),
+            "Traceback: boom pre-push: the check exited with status 1.")
+
+    def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
+        scripts = REPO_ROOT / "scripts"
+        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py",
+                     "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
+            with self.subTest(name=name):
+                self.assertIn(f'"{hook.MESSAGE_PREFIX}', (scripts / name).read_text())
+
+    def test_branch_is_pushed_when_the_pre_push_hooks_programs_are_missing(self):
+        self.worktree("topic-a")
+        tree = self.root / "tree-with-no-pre-push-program"
+        general_tools = tree / "nn-systems" / "general-tools"
+        general_tools.mkdir(parents=True)
+        for module in HOOK.parent.glob("*-common.py"):
+            (general_tools / module.name).symlink_to(module)
+        (tree / "nn-systems" / "skills").symlink_to(REPO_ROOT / "nn-systems" / "skills")
+        (tree / "scripts").mkdir()
+        owner_file_program = "worktree-owner-file-read-and-write.py"
+        (tree / "scripts" / owner_file_program).symlink_to(REPO_ROOT / "scripts" / owner_file_program)
+        shutil.copy2(HOOK, general_tools)
+        result = self.run_hook(hook_file=general_tools / HOOK.name)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertTrue(self.on_origin("topic-a"))
+
+    def test_push_made_while_the_emergency_stop_state_is_unknown_is_made_and_reported(self):
+        self.worktree("topic-a")
+        unreachable = self.root / "no-log-store" / "emergency-stop"
+        context = self.context(self.run_hook(NEDSNODES_EMERGENCY_STOP_FOLDER=str(unreachable)))
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn("; just before that push, the emergency-stop state was unknown, because", context)
+        self.assertTrue(self.on_origin("topic-a"))
 
     def test_unreadable_owner_file_is_reported_and_its_branch_not_pushed(self):
         path = self.worktree("topic-a", owner_seat=None)
         worktree_owner_file.worktree_owner_file_path_find(path).write_text("not json")
         context = self.context(self.run_hook())
-        self.assertIn("branch topic-a: the owner file of worktree", context)
+        self.assertIn("branch topic-a: the file that says which agent-seat owns worktree", context)
         self.assertFalse(self.on_origin("topic-a"))
 
     def test_failed_rev_list_is_reported(self):
