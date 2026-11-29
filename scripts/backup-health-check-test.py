@@ -176,6 +176,18 @@ with tempfile.TemporaryDirectory() as temporary_directory:
                       result.returncode == (2 if newer else 0)
                       and (entry.name in result.stdout) == newer, result.stdout)
 
+    _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+    for status_line in (True, False):
+        snapshots.chmod(0)
+        try:
+            result = run_check(root, mounted=True, status_line=status_line)
+        finally:
+            # The next build_layout cannot clear a directory left unlistable.
+            snapshots.chmod(0o755)
+        check(f"an unlistable snapshot directory is UNCHECKED, status_line={status_line}",
+              result.returncode == 2 and f"BACKUP UNCHECKED {snapshots.name}" in result.stdout,
+              f"exit {result.returncode}: {result.stdout}{result.stderr}")
+
     # Timeshift writes info.json last, so a newest entry without one is still being written.
     _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
     (snapshots / "2026-08-15_12-00-01" / "localhost").mkdir(parents=True)
