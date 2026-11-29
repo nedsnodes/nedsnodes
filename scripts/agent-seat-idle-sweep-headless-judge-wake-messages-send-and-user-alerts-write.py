@@ -939,14 +939,17 @@ def entry_seat(to, refs):
     return next((seat for seat, ref in refs.items() if match and ref.startswith(match["ref"])), None)
 
 
+def send_to_seat_succeeded(outcome, refs, seat):
+    return any(send["succeeded"] and entry_seat(send["to"], refs) == seat for send in outcome.sends)
+
+
 def send_problems(outcome, refs):
     """What is wrong with where a sender sent: each send must go to one of the agent-seats in
     refs, and a send to each must succeed."""
     problems = [f"sent to {send['to']!r}, which is not {', '.join(refs)}"
                 for send in outcome.sends if entry_seat(send["to"], refs) is None]
     for seat in refs:
-        if not any(send["succeeded"] and entry_seat(send["to"], refs) == seat
-                   for send in outcome.sends):
+        if not send_to_seat_succeeded(outcome, refs, seat):
             problems.append(f"no SendMessage to {seat} succeeded")
     return problems
 
@@ -1263,8 +1266,10 @@ class Sweep:
             self.message_sent(seat, verdicts[seat], texts_sent_to(outcome, refs, seat, text),
                               ACCOUNT_NOTICE, started_at, uuid.uuid4().hex)
             limit = verdicts[seat].get(fields.USAGE_LIMIT)
-            # A notice that may not have arrived is no wake: the limit wake itself follows.
-            if verdicts[seat].get(fields.RULE) == 1 and limit and not outcome.error:
+            # A notice with no successful send to the agent-seat is no wake: the limit wake itself
+            # follows.
+            if (verdicts[seat].get(fields.RULE) == 1 and limit
+                    and send_to_seat_succeeded(outcome, refs, seat)):
                 self.record({"event": "limit_wake", "agent_seat": seat,
                              "record_uuid": limit["record_uuid"],
                              "why": "the account-change notice is its wake"})
@@ -1892,12 +1897,13 @@ class Sweep:
                             open_task_ids_raised=[task["id"] for task in raised])
             sent = self.send(seat, verdict, message, NUDGE, mark_irrelevant_offered=True)
             self.open_tasks_reminder_sent(seat, verdict, sent, [task["id"] for task in raised])
-        # Work counts as asked about only by a message sent: one no send was made for
-        # leaves it for a later sweep to hand to the judge again.
+        # Work counts as asked about only by the text the delivery check looks for, which a sender
+        # can have reworded: work it leaves out, and work no send was made for, is handed to the
+        # judge again at a later sweep.
         self.record({"event": "judge_answer", "agent_seat": seat, "rule": 5,
                      "session_id": verdict[fields.SESSION_ID], "last_activity": stretch,
                      "send": send, "reason": answer.get("reason"), "failed": bool(problem),
-                     RUNNING_WORK_ASKED_ABOUT: running_work_named_in(facts, answer["message"])
+                     RUNNING_WORK_ASKED_ABOUT: running_work_named_in(facts, sent["text"])
                      if sent else [], **({"message_id": sent["message_id"]} if sent else {}),
                      # An offered task left out comes back to the judge at the next sweep, which can
                      # wake the agent-seat again with no typing: this shows which.
