@@ -169,9 +169,14 @@ before anything is posted. merge-lane-2's review there ends with the review
 file's SHA-256 in an HTML comment. When the latest ned-review-merge verdict
 review on the commit carries the review file's SHA-256, the run is a rerun: it
 posts no second copy, and posts as mac-claude only when no approval or request
-for changes by mac-claude there names that review. When posting as mac-claude
-fails, the message says that ned-review-merge's review stands, and the program
-exits 2.
+for changes by mac-claude there, whichever gives the same verdict, names that
+review. When posting as mac-claude fails, the message says that
+ned-review-merge's review stands, and the program exits 2. A case not handled:
+activity posted between ned-review-merge's review and a mac-claude approval that
+a rerun posts later. merge-gate.sh's activity count starts at the later approval
+and misses it, so a review with no verdict that answers it is refused, while
+the merge counts it and is refused too. The remedy is a fresh verdict review:
+change the review file, then run this program again, so that both are posted anew.
 
 The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
 even when the review is posted as a comment.
@@ -479,13 +484,13 @@ def merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_l
     return None
 
 
-def mac_claude_verdict_review_of_merge_lane_review_id_or_none(reviews, head, merge_lane_review_id):
-    """The id of the review an earlier run posted as mac-claude for this ned-review-merge review; a dismissed
-    one no longer counts on GitHub, so it is missing."""
+def mac_claude_verdict_review_of_merge_lane_review_id_or_none(reviews, head, merge_lane_review_id, verdict):
+    """The id of the review an earlier run posted as mac-claude for this ned-review-merge review, giving the
+    same verdict; a dismissed one no longer counts on GitHub, so it is missing."""
     names_review = MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT.format(review_id=merge_lane_review_id)
     return next((review["id"] for review in reviews
                  if review["commit_id"] == head and (review["user"] or {}).get("login") == MAC_CLAUDE_ACCOUNT
-                 and review["state"] in ("APPROVED", "CHANGES_REQUESTED") and names_review in (review["body"] or "")), None)
+                 and review["state"] == EVENT_STATES[verdict] and names_review in (review["body"] or "")), None)
 
 
 def codex_grades_of_earlier_reviews_read(account, number, head):
@@ -500,20 +505,22 @@ def codex_grades_of_earlier_reviews_read(account, number, head):
 
 
 def read_review_file(path, account):
-    """Return (verdict, body, comments, Codex answers) from the account's review file, verdict None for
-    merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
+    """Return (verdict, body, comments, Codex answers, the SHA-256 of the bytes read) from the account's review
+    file, verdict None for merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
     grades of Codex findings and its answers on earlier must-fix-now ones, as a dict holding
     CODEX_FINDING_GRADES_KEY and EARLIER_MUST_FIX_NOW_ANSWERS_KEY when the file has them."""
     try:
-        review = json.loads(path.read_text(encoding="utf-8"))
+        content = path.read_bytes()
+        review = json.loads(content.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise ReviewFileUnusable(f"could not be read: {error}")
     except ValueError as error:
         raise ReviewFileUnusable(f"is not JSON: {error}")
+    sha256 = hashlib.sha256(content).hexdigest()
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict) and set(review) == {"body"}:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         if not isinstance(review["body"], str) or not review["body"].strip():
             raise ReviewFileUnusable("has no \"body\" text")
-        return None, review["body"], [], {}
+        return None, review["body"], [], {}, sha256
     codex_answers = {}
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         review = dict(review)
@@ -544,7 +551,7 @@ def read_review_file(path, account):
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
             + " with no other keys" + (" but an optional \"nit\": true" if categorized else ""))
     if not categorized:
-        return verdict, body, comments, codex_answers
+        return verdict, body, comments, codex_answers, sha256
     for comment in comments:
         where = f"{comment['path']}:{comment['line']}"
         if comment["finding_category"] not in FINDING_CATEGORIES:
@@ -582,7 +589,7 @@ def read_review_file(path, account):
             f"comment, so it refuses the file rather than post it as an approval. Give the "
             f"category {BLOCKING_CATEGORY} to each comment that blocks the merge; if no comment "
             f"blocks it, make the verdict APPROVE")
-    return verdict, body, comments, codex_answers
+    return verdict, body, comments, codex_answers, sha256
 
 
 def one_line_text(value):
@@ -1263,7 +1270,7 @@ def main(argv=None):
     arguments = parse_arguments(argv)
     number, head, account = arguments.pull_request, arguments.head_commit, arguments.github_account
     try:
-        verdict, body, comments, codex_answers = read_review_file(arguments.review_file, account)
+        verdict, body, comments, codex_answers, review_file_sha256 = read_review_file(arguments.review_file, account)
     except ReviewFileUnusable as error:
         # merge-lane-2 writes its own file, so no reviewer's run is to blame and it can fix the file.
         print(NOT_POSTED.format(reason=f"the review file {arguments.review_file} {error}")
@@ -1362,8 +1369,7 @@ def main(argv=None):
                 return EXIT_NOT_POSTED
             post_failed = POST_FAILED_AND_RERUN_POSTS_ONLY_WHAT_IS_MISSING
             read_back_failed = READ_BACK_FAILED_AND_MAC_CLAUDE_REVIEW_MISSING
-            sha256_line = REVIEW_FILE_SHA256_BODY_LINE_FORMAT.format(
-                sha256=hashlib.sha256(arguments.review_file.read_bytes()).hexdigest())
+            sha256_line = REVIEW_FILE_SHA256_BODY_LINE_FORMAT.format(sha256=review_file_sha256)
             body += f"\n\n{sha256_line}"
             try:
                 mac_claude_token = read_token(MAC_CLAUDE_ACCOUNT)
@@ -1375,7 +1381,7 @@ def main(argv=None):
                 review_id = merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_line)
                 if review_id is not None:
                     mac_claude_review_id = mac_claude_verdict_review_of_merge_lane_review_id_or_none(
-                        reviews, head, review_id)
+                        reviews, head, review_id, verdict)
             except (GhFailed, fix_round.StepFailed, KeyError, TypeError, AttributeError) as error:
                 print(NOT_POSTED.format(reason=f"reading the reviews already posted failed: {reason_of(error)}"),
                       file=sys.stderr)

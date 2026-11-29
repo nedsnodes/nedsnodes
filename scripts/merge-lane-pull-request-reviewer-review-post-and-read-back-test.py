@@ -141,13 +141,14 @@ def running(pid):
 
 def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", "7", "--head-commit", HEAD),
                 interrupt=None, merge_token=MERGE_TOKEN, codex_runs=None, review_plan=None, findings_record_match=None,
-                **fake_gh_environment):
+                review_text_written_by_review_plan=None, **fake_gh_environment):
     """Run the program; with interrupt, a signal, send it once the stand-in gh is hanging. For merge-lane-2's
     review, codex_runs lists the (head, exit code, report text or None) Codex run records it finds, by
     default one clean run on HEAD, and review_plan is the (exit code, stdout, stderr) of a stand-in review
     plan program, which by default fails, so that a case that should not read the plan shows it;
     findings_record_match maps the subcommands match and add of a stand-in findings record program to the
-    (exit code, stdout, stderr) each gives, and each one not given fails; run.match_calls lists the
+    (exit code, stdout, stderr) each gives, and each one not given fails; review_text_written_by_review_plan
+    replaces the review file's text while the stand-in review plan program runs; run.match_calls lists the
     (arguments, standard input as JSON) of each of its runs."""
     case = Path(tempfile.mkdtemp(dir=scratch))
     home, state, fake_gh_directory = case / "home", case / "state", case / "fake-gh"
@@ -167,7 +168,10 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     if "ned-review-merge" in arguments:
         plan_program = case / "stand-in-review-plan.py"
         plan_exit, plan_stdout, plan_stderr = review_plan or (9, "", "the stand-in plan was not expected to run")
-        plan_program.write_text(f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
+        plan_program.write_text(("" if review_text_written_by_review_plan is None else
+                                 f"from pathlib import Path\n"
+                                 f"Path({str(review_file)!r}).write_text({review_text_written_by_review_plan!r})\n")
+                                + f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
                                 f"sys.exit({plan_exit})\n")
         match_program = case / "stand-in-findings-record-match.py"
         replies = {"match": (9, "", "the stand-in findings record program's match was not expected to run"),
@@ -1121,6 +1125,11 @@ def mac_claude_verdict_review_cases(scratch):
     check("a review with no verdict is not posted as mac-claude",
           result.code == 0 and [posted["body"] for _, posted in result.posts] == ["Read it."], result.detail)
 
+    result = post(approve, review_text_written_by_review_plan=request)
+    check("a review file edited while the checks run is posted, by its SHA-256 too, as it was first read",
+          result.code == 0 and [posted["body"].split("\n")[0] for _, posted in result.posts] == ["APPROVE"] * 2
+          and result.posts[0][1]["body"].endswith(sha256_line(approve)), result.detail)
+
     result = post(approve, codex_runs=((HEAD, 0, "- [P1] A finding — scripts/thing.py:2\n"),))
     check("when a Codex finding has no grade, nothing is posted as either account",
           result.code == 2 and not result.posts and "have no grade" in result.stderr, result.detail)
@@ -1181,6 +1190,8 @@ def mac_claude_verdict_review_cases(scratch):
             ("a later review with no verdict, and a Claude reviewer's", [first, no_verdict, {
                 **mac_claude, "body": "APPROVE\n\nLooks right."}]),
             ("a mac-claude review with no body", [first, {**mac_claude, "body": None}]),
+            ("a mac-claude review that names it and gives the other verdict",
+             [first, {**mac_claude, "state": "CHANGES_REQUESTED"}]),
             ("a dismissed mac-claude review", [first, {**mac_claude, "state": "DISMISSED"}]),
             ("a mac-claude review of a ned-review-merge review whose id begins with the same digits",
              [first, {**mac_claude, "body": f"APPROVE\n\n{line(review_id=421)}"}]),
