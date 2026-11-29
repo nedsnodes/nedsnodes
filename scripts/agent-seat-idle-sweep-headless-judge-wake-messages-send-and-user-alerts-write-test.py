@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import traceback
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -275,20 +276,18 @@ def ends_with_do_not_reply_once(text):
 
 
 def load_program_with_scratch_home(path, module_name):
-    """Modules the program imports fix paths under HOME as they load: never the real one."""
-    real_home, scratch_home = os.environ.get("HOME"), SUITE_ROOT / "home-at-load"
+    """What a program or a module it imports keeps from HOME or of `claude` as it loads is never the real one."""
+    scratch_home, claude = SUITE_ROOT / "home-at-load", SUITE_ROOT / "bin-at-load" / "claude"
     scratch_home.mkdir(exist_ok=True)
-    os.environ["HOME"] = str(scratch_home)
-    try:
+    claude.parent.mkdir(exist_ok=True)
+    claude.write_text("#!/bin/sh\nexit 1\n")
+    claude.chmod(0o755)
+    path_at_load = os.pathsep.join([str(claude.parent), os.environ.get("PATH", os.defpath)])
+    with unittest.mock.patch.dict(os.environ, {"HOME": str(scratch_home), "PATH": path_at_load}):
         specification = importlib.util.spec_from_file_location(module_name, path)
         program = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(program)
         return program
-    finally:
-        if real_home is None:
-            del os.environ["HOME"]
-        else:
-            os.environ["HOME"] = real_home
 
 
 idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program")
@@ -296,7 +295,7 @@ idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program
 
 def main_run_in_forked_child(main, argv, environment):
     """(exit code, output) of main() in a forked child, ended as the interpreter would end it, but for atexit
-    handlers and threads, and read to the pipe's end as subprocess.run reads: starting an interpreter and
+    handlers, threads and a KeyboardInterrupt's status (1, not SIGINT's), and read to the pipe's end as subprocess.run reads: starting an interpreter and
     running the program's imports is most of what a launch costs."""
     output_read, output_write = os.pipe()
     sys.stdout.flush()
@@ -344,8 +343,12 @@ def main_run_in_forked_child(main, argv, environment):
             output = stream.read()
         _, status = os.waitpid(child, 0)
     except BaseException:
-        os.kill(child, signal.SIGKILL)
-        os.waitpid(child, 0)
+        try:
+            if os.waitpid(child, os.WNOHANG) == (0, 0):
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+        except ChildProcessError:
+            pass  # The interrupt came as waitpid had reaped the child.
         raise
     return os.waitstatus_to_exitcode(status), output.decode("utf-8")
 
@@ -5309,19 +5312,43 @@ except ChildProcessError:
 check("an interrupt while the child still runs: it reaches the suite at once, and the child is stopped",
       raised and took < 15 and child_left is None, (raised, took, child_left))
 
+real_waitpid, raised = os.waitpid, None
+
+
+def interrupted_after_reaping(*arguments):
+    os.waitpid = real_waitpid
+    real_waitpid(*arguments)
+    raise Interrupted
+
+
+os.waitpid = interrupted_after_reaping
+try:
+    forked(lambda: 0)
+except BaseException as error:
+    raised = error
+finally:
+    os.waitpid = real_waitpid
+check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite",
+      type(raised) is Interrupted, repr(raised))
+
 broken_program = SUITE_ROOT / "broken-program.py"
 broken_program.write_text("raise ImportError('missing module')\n")
-home_before, raised = os.environ.get("HOME"), None
+environment_before, raised = dict(os.environ), None
 try:
     load_program_with_scratch_home(broken_program, "broken_program")
 except ImportError as error:
     raised = str(error)
-check("a program that cannot be imported: the error reaches the suite, with HOME put back",
-      raised == "missing module" and os.environ.get("HOME") == home_before, (raised, os.environ.get("HOME")))
+check("a program that cannot be imported: the error reaches the suite, with the environment put back",
+      raised == "missing module" and dict(os.environ) == environment_before, (raised, dict(os.environ)))
 seen_home = SUITE_ROOT / "seen-home.py"
 seen_home.write_text("import os\nSEEN = os.environ['HOME']\n")
 check("a program is loaded with a HOME of the suite's",
       load_program_with_scratch_home(seen_home, "seen_home").SEEN == str(SUITE_ROOT / "home-at-load"))
+seen_claude = SUITE_ROOT / "seen-claude.py"
+seen_claude.write_text("import shutil\nSEEN = shutil.which('claude')\n")
+claude_seen = load_program_with_scratch_home(seen_claude, "seen_claude").SEEN
+check("a program that looks claude up as it loads finds the suite's, never the real one",
+      claude_seen == str(SUITE_ROOT / "bin-at-load" / "claude"), claude_seen)
 
 if failures:
     print(f"{len(failures)} case(s) failed")
