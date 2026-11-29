@@ -3,75 +3,185 @@ issue: "[Agents put each question for the user on a page that pops up on his Mac
 kind: design
 ---
 
-# Agents put each question for the user on a page that pops up on his Mac, and hold the dialog with him there
+# Agent-seats put every page for the user on a password-protected web host of the project's own, and the user answers approval-walk items on their pages
 
-This design is deferred, with no date. The user ruled on 2026-10-19, as item 1 of the approval-walk reboot-test-questions-owed-to-the-user-2026-10-19 in the reboot-test agent-seat, that "we can defer the pop-up thing, perhaps indefinitely", because he now works from an iPad through Remote Control rather than at the Mac: "I've started using remote control a lot, and so I'm not using my Mac because I'm on an iPad." In the same ruling, the daily maintenance jobs of GHI [Daily maintenance in one daily step, starting with a daily check of every wiki page](https://github.com/nedsnodes/nedsnodes/issues/1058) run in interactive agent-sessions of their own, which he reaches through Remote Control, not on the page this design describes. The walk-minutes are at `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/reboot-test-questions-owed-to-the-user-2026-10-19-minutes.md`. Nothing below is to be built unless he takes it up again; until then, every question for him stays in the agent-seat's window.
+This is a design. It replaces the claude.ai pages that agent-seats publish for the user with pages on a web host the project runs on Cloudflare's free plan, behind a login, opening on the user's Mac, iPad and phone, at home or away. Each approval-walk item page takes his answer, A, D or any other answer the approval-walk takes, and the answer reaches the agent-seat whose approval-walk it is, as if he had typed it in that agent-seat's window. Every other page an agent-seat now publishes to claude.ai moves to the same host. The section "What is decided" cites his decisions. Nothing is built. The next action: an agent-seat puts this design to the user in an approval-walk, starting with the questions under "Open questions"; once he approves it, the steps under "What GHI 2175 and task #886 become" are done, and build-slice 0 starts.
 
-This is a design. An agent-seat that needs the user's decision puts the question, with its context, on a private Claude artifact page. A monitor on the Mac opens the page in his browser at once. He answers there with Y, N, D or NVM, or writes to the agent-seat, which replies on the same page until the question is decided. A watcher on ned-box tells the asking agent-seat within seconds when he writes. At first only a few questions go to a page: those that keep a pull request from merging, or that hold up work the agent-seat cannot do another way, such as a pull request it cannot open until he chooses between two designs. Every other question stays in the agent-seat's window, unless he asks the agent-seat to put it on a page, which he can do for any question at any time. Nothing is built yet except a trial page; the next action, if he takes the design up again, is build-slice 1.
+## Why
 
-## The problem
+An approval-walk shows the user one item at a time in the agent-seat's window, and the item's closing line links to its item page, which the /walk-me-through skill has the agent publish to claude.ai with Claude Code's Artifact tool. He reads the page, then types his answer in the window.
 
-An agent-seat that needs the user's answer asks in its own terminal window and waits, and nothing tells him the question is there:
+- **claude.ai's daily limits stop the pages.** claude.ai refuses a new page after 100 in a day and any publish, new or update, after 200 in a day, both reset at 00:00Z. On 2026-11-28 it refused item pages from 21:10Z on with "publish 429: daily publish limit for your plan reached (200) — resets at UTC midnight", and every item page after that went unpublished (walk-minutes `nedlern@ned-box:/home/nedlern/agents/fleet-restart-at-login/docs/walk/fleet-restart-at-login-cold-read-step-9-renumbering-limited-to-prose-approval-walk-2026-11-28-minutes.md`, lines 49 to 81). It had refused new pages 4 times before with "daily new-artifact limit for your plan reached (100)" (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/archive-review-ghi-3836-archived-task-list-dispositions-and-mutation-hold-approval-walk-2026-11-20-minutes.md`). The user, 2026-11-28 at 21:04Z: "I think Claude limits each us to 100 artifacts, I think, a day, and 200 artifact changes a day, and we've been running to that limit pretty consistently."
+- **Account changes break the pages.** A claude.ai page belongs to the Claude account Claude Code is logged in to. When he switched accounts on 2026-10-29 and on 2026-11-04, the item pages stopped opening. The user, 2026-10-28: "I love the item pages. The problem was that when I changed accounts they all became inaccessible, and that we ran into a limit of 100 new artifacts".
+- **He wants to answer on the page.** The user, 2026-11-28 at 22:03Z: "find a web hosting service and to have a web server, and then we can have a full interactive web page for these, which would include things like be able to type A or D as I'm watching the web page." His decision, at 22:24Z, is quoted under "What is decided".
 
-- **Questions asked in one window get missed.** The pull request [The walk and seat shippers judge a shipment by what the store holds](https://github.com/nedsnodes/nedsnodes/pull/918) waited 20 hours because its author asked him to approve one paragraph in one agent-seat's window alone; GHI [Wake idle agent-seats that have unfinished work, after a usage limit resets and after a change request goes unanswered](https://github.com/nedsnodes/nedsnodes/issues/1152) records the stall.
-- **Push notifications do not reach him.** Claude Code's PushNotification tool sends nothing while the agent-session's terminal counts as active; two test notifications on 2026-10-09 were both held back. His phone's notifications are off.
-- **He reads the last message first.** A question further up a window is missed, and a question repeated into every window while he is away clutters them.
+## Constraints
 
-## The design
+- **The pages open on all his devices, at home and away:** the Mac, the iPad and the phone, in a browser, with one login per device.
+- **Only he can read or answer.** Every page and every request needs his login, or the token ned-box holds.
+- **No pop-ups.** Nothing opens a page on his screen by itself; he opens an item page from its link.
+- **The window stays complete.** Each item is still shown in full in the agent-seat's message, and an answer typed in the window always works, so a host that is down stops no approval-walk.
+- **Code records the answer.** An answer given on a page reaches the walk-minutes through the program that records typed answers today, `nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py`, called by code, never by an agent restating the answer, and it is recorded as a page answer, never as words he typed.
 
-### The page
+## The host: Cloudflare Workers on the free plan, with Cloudflare Access for the login
 
-- **One page per context.** Questions that share a context share a page, shown with that context once; a question with a context of its own gets a page of its own. Each page is a private Claude artifact that the asking agent-seat publishes with Claude Code's Artifact tool and that only the user can open.
-- **The page carries everything he needs to decide**, because it pops up with nothing else around it: which agent-seat asks, on which machine, and what it is working on; the question; what each answer does; the recommendation and the strongest case against it; and links to whatever he may want to open. When the questions are proposed changes to a Markdown file, the page shows the whole file rendered, with each change marked up where it falls, deleted text struck through and added text highlighted, built with the open-source libraries `marked` and `jsdiff`.
-- **The dialog happens on the page.** A message box sends with Enter and starts a new line with Shift+Enter. He can ask, object or add a point, and the agent-seat replies in the same thread.
-- **Every question ends in a decision:** Y, which approves; N, which declines; D, not now, after which the agent-seat keeps the question as a task and asks again when it next needs the answer; or NVM, never mind, which drops the question. When the agent-seat asks a deferred question again, it reopens the same page by putting its link back on the list. Words that plainly approve, such as "yes" or "do it", count as Y. Words that ask something, doubt the proposal or answer several questions without saying which answer goes with which do not decide anything; the agent-seat replies on the page.
-- **Spun-off work.** When the dialog starts new work, the agent-seat adds it to its task list; when the new work needs his decision, it gets a page of its own.
+The user asked for a host whose free tier runs a small backend. The hosts' own pages, read on 2026-11-28, give:
 
-### Asking a question
+| Host, free tier | Runs a backend | Login on the free tier | What rules it out |
+|---|---|---|---|
+| Cloudflare Workers, with D1 and Access | yes | Cloudflare Access, free for up to 50 users | nothing found |
+| Netlify Free | yes, functions | no: "Password protection isn't available on Credit-based Free and Personal plans" ([docs](https://docs.netlify.com/manage/security/secure-access-to-sites/password-protection/)) | 300 credits a month, 15 per deploy, 2 per 10,000 requests ([credits](https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/credit-based-pricing-plans/)); ned-box's fetching alone would spend about 173 a month |
+| Vercel Hobby | yes, functions | only a Vercel-account login: Password Protection is "Not available on Hobby" ([docs](https://vercel.com/docs/deployment-protection)) | 1,000,000 function calls a month ([Hobby](https://vercel.com/docs/plans/hobby)), so fetching must slow to one call every 5 seconds |
+| Deno Deploy | yes | none built in | "Deno Deploy will be sunset in April 2027" ([pricing](https://deno.com/deploy/pricing)) |
+| Render Free | yes | none built in | sleeps after "15 minutes without receiving any inbound traffic", and "Free Render Postgres databases expire 30 days after creation" ([docs](https://render.com/docs/free)) |
+| Firebase Spark | no: every Cloud Functions row says "Not applicable" ([pricing](https://firebase.google.com/pricing)) | — | no backend |
+| Supabase Free | yes, edge functions | its own auth, written into the pages | "Free projects are paused after 1 week of inactivity" ([pricing](https://supabase.com/pricing)) |
+| Fly.io | yes | none built in | "All organizations … require a credit card on file" ([pricing](https://docs.fly.io/about/pricing)) |
+| Oracle Cloud Always Free | a whole VM | none: the project would run the server and the login | "Idle Always Free compute instances may be reclaimed" ([free tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)) |
 
-- The agent-seat publishes the page, then adds the page's link to the list of pages waiting on him, `/home/nedlern/nedsnodes-logs/questions-for-the-user/pages-waiting.txt`, one link per line. Agent-seats add and remove links only through the asking script, which locks the list and replaces it whole, so two agent-seats never overwrite each other and the Mac never reads half a file.
-- The agent-seat starts the watcher for that page as a background command, so the agent-seat can work on while the watcher waits; the watcher exits when he writes or decides, and Claude Code tells the agent-session when its background command ends. The agent-seat writes its replies into the page's dialog with Claude Code's ArtifactData tool, and after each reply, and after each decision while other questions on the page are still open, starts the watcher again.
-- While the page waits, every message the agent-seat ends a turn with in its own window ends with one line naming the question and its link, so the window agrees with the page.
-- When he decides a question, the agent-seat records the decision, his words and the time wherever it records his answers today, such as an approval-walk's minutes or a task, and carries it out. When every question on the page is decided, the agent-seat removes the link from the list, and the Mac monitor then closes the page.
-- A page that is withdrawn because the agent-seat no longer needs the answer is removed from the list the same way, with a last message on the page saying why.
+The design uses Cloudflare. Its limits, against what the project needs:
 
-### The watcher on ned-box
+- **Requests:** Workers Free allows a "daily request limit of 100,000 requests, resetting at midnight UTC" ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), updated 2026-11-25). ned-box asking for new answers every 3 seconds makes 28,800 a day; the user's page views and presses add a few hundred.
+- **Storage:** D1, Cloudflare's SQLite database, allows on the free plan 100,000 rows written and 5 million read a day, and 5 GB in all ([D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), updated 2026-10-30), with at most 500 MB per database and 2,000,000 bytes per row ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/), updated 2026-11-20). An item page today is about 5 KB (item 4.3 of the walk above, built on 2026-11-28, is 4,843 bytes), and the walk-minutes in the agent-homes and the log-store record 4,822 `#item_page` lines with a claude.ai link, so every item page ever published would take about 25 MB. Pages are rows in D1, not files of a deploy, because a deploy per page would meet the deploy limits of every host; Cloudflare Pages allows 500 builds a month ([Pages limits](https://developers.cloudflare.com/pages/platform/limits/), updated 2026-11-28). KV is not used: it allows "1,000 writes per day" ([KV limits](https://developers.cloudflare.com/kv/platform/limits/), updated 2026-10-30).
+- **Login:** Cloudflare Zero Trust is "$0" "forever" for "50 users" ([plans](https://www.cloudflare.com/plans/sase-zero-trust.md)). Its Access can protect "one Worker's production workers.dev URL" ([workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/), updated 2026-11-06), so the host needs no domain of its own; a hostname of his own would need "An active domain on Cloudflare" ([self-hosted app](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/), updated 2026-04-17). He logs in with a one-time code that Access emails him, an "alternative to integrating an identity provider" ([one-time PIN](https://developers.cloudflare.com/cloudflare-one/identity/one-time-pin/), updated 2026-08-31), once per device until the login expires. ned-box gets in with an Access service token, sent as the headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` ([service tokens](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/), updated 2026-11-17).
+- **Paid fallback:** if the free limits are outgrown, Workers Paid has "a minimum charge of $5 USD per month" and includes 10 million requests a month ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), updated 2026-11-18).
+- **Not verified:** whether Cloudflare asks for a card to open Zero Trust's free plan (unverified), and whether its terms of service allow this use (unverified).
 
-- A small Python script reads the page's database every 5 to 10 seconds through the HTTP route Claude Code's own artifact tools use, `POST https://api.anthropic.com/api/frame/db/agent`, with the login token Claude Code keeps in `~/.claude/.credentials.json`. It only reads the token, never refreshes it; the agent-sessions running on ned-box keep it fresh.
-- When it finds a new message or a decision from him, it prints it and exits. When the route refuses a check for too many requests, it waits longer before the next one.
-- **It shows its own health on the page.** After every check it writes the time and the result into the page's database; the page shows a warning when the last good check is more than 30 seconds old or the last check failed, naming what failed, for example an expired login after he switches accounts. The watcher keeps checking, and the warning clears at its next good check.
-- **The route is internal and undocumented**, so it may change with any Claude Code release. After a minute of failed checks, the watcher also exits with the error, so the asking agent-seat knows; the agent-seat then checks the page with Claude Code's own artifact tools, and a Haiku subagent is enough for that, until the watcher works again.
-- The watcher copies every decision and the whole dialog into files under `/home/nedlern/nedsnodes-logs/questions-for-the-user/`, so programs and checks on ned-box read his answers from plain files.
+### Setup
 
-### The monitor on the Mac
+The user does the steps that need his login, in a browser on the Mac; an agent-seat on ned-box does the rest.
 
-- A small program on the Mac, started at login, reads the list of waiting pages through the Mac's mount of ned-box's home every 5 seconds, giving each read at most 2 seconds.
-- It opens each new link in his default browser at once. While a page is open, it does nothing more; when he closes a page that is still on the list, it opens it again. When a link leaves the list, it closes that page. It finds the open pages by asking the browser for its tabs, which Safari and Chrome answer to a short AppleScript; build-slice 2 starts by checking that his default browser does.
-- It opens only links that start with `https://claude.ai/artifact/`.
-- After every successful read it writes the time to a heartbeat file beside the list. An agent-seat that finds the heartbeat more than 30 seconds old asks in its window instead, and says that the Mac monitor looks down.
-- The monitor is a Mac file, so the Mac's own agent-seats build and install it.
+1. **The user:** opens a Cloudflare account at `https://dash.cloudflare.com/sign-up`, then a Zero Trust organization on its free plan from the dashboard's Zero Trust page.
+2. **The user:** in the dashboard, makes an API token from the template "Edit Cloudflare Workers", with D1 edit added, and saves it on ned-box from a Terminal on his Mac: `ssh nedlern@ned-box 'umask 077; mkdir -p ~/.config/nedsnodes; cat > ~/.config/nedsnodes/page-host-cloudflare-api-token'`, pasting the token and pressing Ctrl-D. A token is used rather than `wrangler login`, whose browser sign-in expects a browser on the machine it runs on.
+3. **The agent-seat:** runs, on ned-box, `npx wrangler@<pinned version> d1 create nn-pages`, then deploys the Worker of build-slice 1 with `npx wrangler@<pinned version> deploy`, which gives it the address `https://nn-pages.<his account's subdomain>.workers.dev`.
+4. **The user:** in the dashboard, under the Worker's settings, turns on Cloudflare Access for its workers.dev address (the menu path is to be checked in build-slice 0), adds an Access policy that allows only his email address, with the one-time code as its login method, and makes a service token named `ned-box`, which he saves on ned-box as in step 2, in `~/.config/nedsnodes/page-host-access-service-token`.
+5. **The agent-seat:** runs build-slice 0's trial.
 
-### Answers and approvals
+## How a page reaches the host
 
-- Every rule and program that takes his answer today assumes he typed it into an agent-session's terminal; the survey `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/agent-instructions-editor/user-answer-rules-survey-2026-10-10.md` lists 67 of them. A page answer is a record of its own, kept in the page's database and in the watcher's files, and cited as `page <link>, decided <Y, N, D or NVM> with "<his words>" at <time>`; it is never passed off as typed words.
-- Until build-slice 4, a question asking him to approve a change to a file the instruction-file guard protects, and every other approval that a program or a verifying agent checks against a transcript, stays in the agent-seat's window. An agent never writes its own summary of a page answer into an approval marker.
+1. **The push program.** A new program on ned-box, `nn-systems/page-host/page-host-page-push.py <HTML file> <page path>`, sends the file to the Worker with the service token, and prints the page's address, `https://nn-pages.<subdomain>.workers.dev/<page path>`. Pushing to a path that has a page replaces it, so a revised page keeps its address. An agent-seat on the Mac runs the same program on ned-box over ssh, giving the file on standard input, so that the tokens stay on ned-box.
+2. **Item pages.** The item page builder pushes the page itself and records its `#item_page` line in the walk-minutes, so no agent publishes an item page or writes the line. An item's page path is fixed by its approval-walk and number, as in `walk/<agent-seat>/<walk name>/item-4.3`. So the builder writes the Previous and Next links of a page from the numbers alone, and no longer prints the commands that republish the page before or after it. Alongside the page, the push records on ned-box which agent-seat, machine and walk-minutes file the page belongs to; that record, not anything the host sends back, decides where an answer goes.
+3. **Every other page.** An agent that would publish a page with the Artifact tool writes the HTML file and runs the push program with a page path `<agent-seat>/<subject>-<date>`, and gives the user the address it prints.
+
+## How an answer travels
+
+1. **The page.** Below the item's text, the page shows a button for each answer the item takes: A approve, AO approve as obvious, Aa approve after an advisor check, D disapprove, Z defer and E explain; O2 and O3 for an item with options; for an item with parts, the buttons once per part and one Send that sends every part's answer, such as `1 a 2 d`; for an item that asks no decision, one button, Next. A text field with a Send button sends a short reply in his words. The builder reads which of these the item has from the walk-document, through `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`, never from the agent.
+2. **A press.** Pressing D on item 4.3 of 6 sends the Worker the page's path, `4.3 of 6` and `D`. The Worker stores it as a new row with its own id and the time, and the page shows "Sent; waiting for the agent-seat" and disables its buttons and text field, so a double press sends once. The page then asks the Worker every 3 seconds, for up to 10 minutes, what became of the answer, and shows it: delivered, refused with the reason, or not delivered.
+3. **ned-box fetches.** A new program on ned-box, `nn-systems/page-host/page-host-answers-fetch-and-deliver-to-agent-seat.py`, runs as a systemd user service. Every 3 seconds it asks the Worker, with the service token, for the answers after the last id it has handled. ned-box only makes outgoing HTTPS requests, so no port on it is opened to the internet.
+4. **Code checks.** For each answer, the program finds the page's agent-seat and walk-minutes in the record step 2 of "How a page reaches the host" made, and refuses the answer, telling the Worker why, when the item is not the one the walk-minutes' last `#next_to_present` line names, or when it is an item that approves a guarded-file, as the section "Approvals of guarded-files" says. Otherwise it appends to the walk-minutes the line `#item_page_answer item 4.3 of 6: D (answer <id>, <time>)`, so the answer is on record before anything wakes the agent-seat.
+5. **The answer reaches the agent-seat.** The program then gives the agent-session of that agent-seat the same text, `#item_page_answer item 4.3 of 6: D`, as a new turn, through the channel build-slice 0 picks, and tells the Worker it was delivered. The UserPromptSubmit hook that expands a short answer today, `nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py`, learns this one form: it matches it to the walk-minutes line of step 4 and hands the agent the same instructions as for D typed in the window, with `check` given a new flag that records the answer as a page answer, citing the line's answer id. From there the approval-walk goes on as for a typed answer: the agent runs what `check` prints, `close` included, and shows the next item, whose page the builder pushes.
+6. **Words that are not an answer.** Words sent from the text field that the hook's parser does not read as one answer, such as a question, reach the agent as a turn from the page; the agent answers in the window, and the item stays waiting.
+
+### The channel into the agent-session, which build-slice 0 picks
+
+No channel is chosen yet, because none has been tried. The candidates:
+
+- **Typing into the agent-seat's tmux window:** `tmux -L <agent-seat> paste-buffer` into the window, then Enter. It is what "as if typed in its window" says. Against it: `.claude/guard-hooks/synthetic-keystroke-guard-hook.py` refuses an agent's keystrokes into an attached tmux session, because they race and interleave with the user's own typing, and he often has the agent-seats' windows attached on his Mac.
+- **A cross-session message:** a headless `claude -p` agent-session sends the text with Claude Code's SendMessage tool, as the idle sweep, `scripts/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py`, wakes agent-seats today. Against it: a model call for every answer, and a delivery the idle sweep checks only a minute later.
+
+Build-slice 0 tries each and records, for each: whether the turn runs the UserPromptSubmit hooks; whether `typed_by_user` in `scripts/search-user-messages-in-transcripts.py` accepts the turn as typed by the user, which it must not; how long it takes from press to turn; what it costs per answer; what happens when the agent-session is in the middle of a turn, or the user has typed half a line in the window; and whether Claude Code's Remote Control on the iPad shows the turn. The channel that passes the first two and is fastest is used.
+
+## Approvals of guarded-files
+
+An item that approves a new version of a guarded-file, such as a hook, `CLAUDE.md` or a skill, puts the user's words into `.walk-approved`, and checks such as `scripts/search-user-messages-in-transcripts.py` compare them with his typed words in the transcript. A page answer is not typed in the window, so those checks must not find it, and they would not accept it. Such an item's page therefore disables its buttons and text field and asks for the answer in the window, and the fetch program refuses a page answer for it. Typing A, AO or Aa in the window stays on every item. The builder decides which items these are, by testing the paths the item's change touches, read from the item in the walk-document, with the instruction-file guard's own test for a guarded-file, and records its verdict with the page, which the fetch program reads instead of judging again.
+
+## Failures
+
+- **Answered twice.** Whichever answer reaches the walk-minutes first is recorded and moves the `#next_to_present` line on. A page answer arriving second names an item no longer waiting, so the fetch program refuses it, and the page says so. A typed answer arriving second answers the next item, as a typed answer does today.
+- **The host or the fetch program is down.** The page shows "not delivered" once its 10 minutes pass, and he answers in the window, which always works. The fetch program logs each failed request to the shared-log; when it has failed for 10 minutes in a row, it writes a user-alert naming what failed.
+- **The channel fails.** The answer is already in the walk-minutes from step 4. The fetch program tells the Worker the delivery failed, with the error, and the page says to answer in the window.
+- **A page answer for an approval-walk on the Mac.** The fetch program runs on ned-box, and how it reaches an agent-session on the Mac is open question 3; until that is settled, a page whose approval-walk runs on the Mac shows the item without buttons.
+
+## What changes to stop using claude.ai pages
+
+Found with `git grep -l item_page` and `git grep -l -i 'claude\.ai/artifact\|Artifact tool'` on main on 2026-11-28, outside `docs/walk/` and `docs/issues/`.
+
+- **The /walk-me-through skill,** `.claude/skills/walk-me-through/SKILL.md`, line 32: "build its page … publish that file with the Artifact tool as a private page, record its link in the minutes" becomes "run the builder, which pushes the page and records its `#item_page` line"; the republish with `--version` stays, without the Artifact tool. The skill also learns the `#item_page_answer` turn. This is an instruction change, which goes to the user before it is made.
+- **The item page builder,** `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-item-page-html-build-from-walk-document.py`: the answer buttons and text field; the push and the `#item_page` line; Previous and Next links from the numbers, which removes its printed republish commands; and its docstring's first paragraph, which says the agent publishes the page with the Artifact tool.
+- **The hooks and programs that read the `#item_page` line**, each of whose messages to the agent say to publish with the Artifact tool:
+  - `nn-systems/skills/walk-me-through/walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py`, whose refusal says "Publish each such item with the Artifact tool as a private page";
+  - `nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py`, whose refusal says "publish its page first";
+  - `nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py`, which also learns the `#item_page_answer` form;
+  - `nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py`, whose `check` gains the page-answer flag;
+  - `nn-systems/handoff/handoff-supervisor.py`, whose instruction to a successor, near line 594, says to check the waiting item's page link with the Artifact tool's read action and to republish it, and its design, `nn-systems/handoff/handoff.system.design.md`, line 138; a host page keeps working across a session-handoff, so the check becomes a request to the host made by code.
+  - Each has its test under `nn-systems/skills/walk-me-through/tests/` or `nn-systems/handoff/tests/`, which changes with it.
+- **Unchanged:** the walk finder module, `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`, whose `ITEM_PAGE_LINE_PATTERN` takes any link without a space, so a host address reads as a claude.ai one does; and the `#item_page#` entry of `docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md`, which names no host. The new `#item_page_answer` line is added to that glossary.
+- **Every other page.** No instruction file in the repository tells agents to publish a page to claude.ai other than the /walk-me-through skill; the Artifact tool's own description, which ships with Claude Code, does. So moving every other page needs a new rule: a hook, `.claude/guard-hooks/claude-code-artifact-tool-publish-refusal-hook.py`, refuses every Artifact tool publish and names the push program to run instead, as `.claude/guard-hooks/claude-code-artifact-tool-claude-ai-page-delete-refusal-hook.py` refuses every delete today; the two become one hook. The Artifact tool's read action stays allowed, so old claude.ai pages can still be read. A hook is a guarded-file, so this goes to the user before it is made.
+
+## The steps that need judgment
+
+Everything in this design is done by code, except:
+
+- what an agent writes on a page that is not an item page, as it writes such pages today;
+- how the agent answers words from the page's text field that are not an answer, as for such words typed in the window;
+- what the agent does with what `check` prints, as for a typed answer today.
+
+Which channel and which host are used are decided once, by build-slice 0 and by the user, not at each answer.
 
 ## The build-slices
 
-Each build-slice is one pull request that leaves main working.
+Each build-slice is one pull request that leaves main working, except build-slice 0, which merges no code.
 
-1. **The watcher, the page template and the asking script, on ned-box,** with tests that run against a test page, never a live one. The test: an agent-seat on ned-box asks the user one real question; he opens the link by hand, writes once and decides; the agent-seat replies on the page and records his decision.
-2. **The Mac monitor,** built and installed by the Mac's agent-seats.
-3. **The rules for agent-seats.** `CLAUDE.md` says which questions go to a page on the agent-seat's own initiative, that any question goes to a page when he asks for one, and how to ask; the walk-me-through skill says that a decision on a page counts as his reply; and the other rules the survey marks for a decision go to him one by one, among them merge-lane-2's "no external channels" in its seat-brief, `/home/nedlern/agents/merge-lane-2/CLAUDE.local.md`. Each is an instruction change, which goes to him before it is made.
-4. **Approvals on the page.** `scripts/search-user-messages-in-transcripts.py` also searches the watcher's files, the instruction-file guard accepts in `.walk-approved` a citation of a page decision only when it finds that decision in those files, and the rules that check a quoted approval accept the citation form. Each change goes to him before it is made.
+0. **The trial.** After the setup above: a hand-written Worker with one test page and one button, on the real host; a press is fetched on ned-box and given to a test agent-session of a test agent-seat through each candidate channel, and the results listed under "The channel into the agent-session" are written into this GHI-MD, with the channel picked. It also checks the Access menu path of setup step 4, and that a login on the iPad and on the phone opens the page.
+1. **The host and the push.** The Worker, `nn-systems/page-host/page-host-cloudflare-worker.js`, with its `wrangler.toml`, its D1 schema and its tests, run locally with `wrangler dev`; `page-host-page-push.py`, with tests against a stub of the Worker. Nothing calls the push yet.
+2. **Item pages on the host, read only.** The builder pushes and records the `#item_page` line; the skill's sentence, the three hooks' messages and the handoff-supervisor's instruction change, with their tests. Pages have no buttons yet. The skill change goes to the user before it is made.
+3. **Answers on the page.** The buttons and text field; `page-host-answers-fetch-and-deliver-to-agent-seat.py` and its systemd unit; the hook's new form; `check`'s new flag; and `search-user-messages-in-transcripts.py` told to count an `#item_page_answer` turn as a page answer, not as typed; with tests that feed the hook the turn build-slice 0 captured.
+4. **Every other page.** The hook that refuses Artifact tool publishes, merged with the delete refusal. It goes to the user before it is made.
+
+## What is decided
+
+- **A public web host behind a password takes every page, and he answers on it** (2026-11-28). The user, at 22:24Z, while item 4.2 of 6 of fleet-restart-at-login's approval-walk `fleet-restart-at-login-cold-read-step-9-renumbering-limited-to-prose-approval-walk-2026-11-28` waited: "I think I've decided that we need just to have a public web server that's password protected, that we can push all the artifacts to, and we can, if we do that, we can make these web pages interactive, so I can type A or D right on the web page and maybe do some other stuff too. So we'll need to find a web host and figure out the basic setup, set it up, and then do whatever we need to stop using artifacts and instead to use this web system that we set up for ourselves." Earlier, at 22:03Z: "So if there's a free hosting service which will let us do a little bit of backend, that would be great. … publicly facing, but with a password. And we'll just password protect it. And then I can get it to all my devices." He approved item 4.3 of 6, which has this design written into GHI 1186, with "a" (recorded 2026-11-29 01:00Z). Walk-minutes: `nedlern@ned-box:/home/nedlern/agents/fleet-restart-at-login/docs/walk/fleet-restart-at-login-cold-read-step-9-renumbering-limited-to-prose-approval-walk-2026-11-28-minutes.md`, lines 62, 75 and 83. This changes his 2026-11-05 ruling to keep the pages on claude.ai, below.
+
+The user decided the open questions of the earlier, claude.ai version of this design on 2026-11-05 and 2026-11-06 in fleet-restart-at-login's approval-walk `answerable-approval-walk-item-pages-design-open-questions-approval-walk-2026-11-05`, approving each recommendation; its walk-minutes are `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/answerable-approval-walk-item-pages-design-open-questions-approval-walk-2026-11-05-minutes.md`, and the line numbers below are that file's.
+
+- **Hosting** (item 2 of 6, approved 2026-11-05, line 18): item pages stay on claude.ai. His words: "I think the strong case against is to continue using the Claude AI artifact system for now." Changed by his 2026-11-28 decision above.
+- **GHI 1186** (item 3 of 9, approved 2026-11-05, line 26): this design replaces GHI 1186's title and text, rather than being filed as a new GHI, and nothing pops up. His words: "I'm no longer I don't want pop-ups anymore. We're just moving everything into walks, and the walks show up on remote controls." Stands.
+- **Approvals of guarded-files** (item 4 of 10, approved 2026-11-05, line 37): for an item that approves a guarded-file, the page disables its buttons and text field and asks for the answer in the window, and a page answer for that item is refused. His words: "Okay, A approved. Just make sure there's a [walk] item or a task or GHI to [do] the rest later."; that later work is under "Deferred-decisions". Stands.
+- **The text field** (item 5 of 10, approved 2026-11-05, line 43): the page has a text field as well as the buttons. His words: "A, approve." Stands.
+- **Deleting pages** (item 6 of 10, approved 2026-11-05): no change; the hook keeps refusing Artifact tool deletes of claude.ai pages. His words: "my goal is generally to make things smooth and fast and minimal interruptions, minimal user requests." Stands, and the hook is merged into build-slice 4's.
+- **After an account switch** (item 7 of 10, approved 2026-11-05) and **after a new agent-session** (item 11 of 11, approved 2026-11-06): a hook had the agent republish the waiting item's page after a switch of Claude account or a new agent-session. No longer needed: a page on the host belongs to no Claude account, and the fetch program delivers to whichever agent-session runs in the agent-seat.
+
+## What GHI 2175 and task #886 become
+
+Once the user's approval-walk on this design approves it:
+
+- GHI [A read-only web server on ned-box renders Markdown files as web pages on the LAN, for approval-walk item pages and other pages agents publish to claude.ai that only show text](https://github.com/nedsnodes/nedsnodes/issues/2175) is closed as replaced by GHI 1186, through the /ghi-write skill's close-GHI, with its outcome written into its GHI-MD.
+- Task #886 on fleet-restart-at-login's task list, "GHI 2175 follow-on: open the ned-box page server's pages away from the house (Tailscale or similar), its own GHI or task", is deleted.
+
+The user's 2026-11-28 decision, above, is what replaces them; neither is changed before that approval-walk approves this design.
+
+## Open questions
+
+These go to the user in the approval-walk on this design.
+
+1. **An emailed code, or a password.** Access logs him in with a one-time code emailed to him, once per device until the login expires; he asked for a password. A password of the project's own needs a login page and a session cookie written into the Worker. Which does he want, and how long should a login last before he must log in again?
+2. **What the host may hold.** Walk text names files, rulings and plans, and every page any agent-seat now publishes would sit on Cloudflare behind the login. Is any kind of page to stay off the host?
+3. **Approval-walks on the Mac.** The Mac's agent-seats also run approval-walks. Should the fetch program reach an agent-session on the Mac, over ssh from ned-box, or should a second fetch program run on the Mac, or should Mac item pages stay without buttons?
+4. **A domain of his own.** The host works at a `workers.dev` address. A domain of his own on Cloudflare costs a yearly fee and gives a shorter address. Does he want one?
+5. **ned-box as the server, Cloudflare as the door.** Cloudflare Tunnel, behind the same Access login, could serve pages from ned-box itself, so no page is pushed and no answer is fetched, at the cost of a domain of his own on Cloudflare and of the pages going down whenever ned-box does. Should this replace the hosted Worker?
+6. **The old claude.ai pages.** Pages already on claude.ai stay there, as the ruling on deleting pages says. Should open approval-walks move to the host when build-slice 2 merges, or finish on claude.ai?
+
+## Deferred-decisions
+
+- Whether the approval checks accept a page answer for an item that approves a guarded-file, which needs the transcript checks to read page answers: proposed after build-slice 3, as fleet-restart-at-login's task #482.
+- Where the push program keeps its record of each page's agent-seat, machine and walk-minutes, to be settled in build-slice 1.
+- Whether a page answer can carry his words with a button's answer, such as D and a reason, and whether an item with parts gets a text field per part, to be settled in build-slice 3.
+- What the fetch program does with an answer whose M differs from the walk-minutes' count, to be settled in build-slice 3.
+- How `check` is given his words for a page answer, and what it records for a button press, to be settled in build-slice 3.
+- How the walk-document marks the paths an item's change touches, so that the builder reads them rather than guessing from the item's prose, to be settled in build-slice 3.
+- How pages are deleted from the host, if ever, to be settled once the host has held pages for a month.
+- Which `wrangler` version is pinned, to be settled in build-slice 1.
 
 ## Relations
 
-- Trial page: [Question Page Trial](https://claude.ai/artifact/6dLHXaM8yPxEe1Uc2HH3PY), where the page, the dialog, the database copy and the watcher's read were each shown to work on 2026-10-12; the read recipe is `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/agent-instructions-editor/artifact-db-read-trial-2026-10-12/artifact_db_read.py`.
-- GHI [A small service on ned-box keeps one record of every agent-seat on both machines](https://github.com/nedsnodes/nedsnodes/issues/972): a web server on ned-box, which this design no longer needs.
-- GHI [Wake idle agent-seats that have unfinished work, after a usage limit resets and after a change request goes unanswered](https://github.com/nedsnodes/nedsnodes/issues/1152): wakes agent-seats; this design reaches the user.
-- GHI [Seat mailboxes across machines and runtimes](https://github.com/nedsnodes/nedsnodes/issues/749): messages between agent-seats.
-- Search receipt: ghi-guide-agent on 2026-10-10, asked twice, open and closed GHIs: no GHI covers a single place for the user's questions.
+- GHI [A read-only web server on ned-box renders Markdown files as web pages on the LAN, for approval-walk item pages and other pages agents publish to claude.ai that only show text](https://github.com/nedsnodes/nedsnodes/issues/2175): replaced by this design once it is approved, as "What GHI 2175 and task #886 become" says.
+- GHI [Approval-walk item page publisher copying linked files into the page as timestamped copies, so short repository and log-store paths open on the iPad](https://github.com/nedsnodes/nedsnodes/issues/2168): the page publisher whose copies of linked files would be pushed beside the page.
+- GHI [Switch the agent-seats to another Claude account when the current account reaches its weekly usage limit](https://github.com/nedsnodes/nedsnodes/issues/1201): the account switches that no longer break item pages.
+- GHI [Approve obvious approval-walk items automatically, by criteria drawn from the user's tracked obvious approvals, after the advisor checks each one](https://github.com/nedsnodes/nedsnodes/issues/1809): decides a walk item by criteria, not by a page answer.
+- GHI [A small service on ned-box keeps one record of every agent-seat on both machines](https://github.com/nedsnodes/nedsnodes/issues/972): a service on ned-box whose store could hold the push program's records.
+- GHI [Warn an agent when its reply names a document for the user without a link he can open on his Mac](https://github.com/nedsnodes/nedsnodes/issues/1213): a host address is such a link.
+- GHI 1186's trial page of 2026-10-12, [Question Page Trial](https://claude.ai/artifact/6dLHXaM8yPxEe1Uc2HH3PY).
+- Search receipt: ghi-guide-agent on 2026-11-28, open and closed GHIs, asked about answerable item pages and a password-protected public host: GHIs 2175, 2168, 1186, 2390, 1213, 972 and 1809 are related, "No open issue covers hosting pages on a password-protected public web host", and no closed GHI matches.
 
 ## Provisional additions (not yet vetted by the user)
 
