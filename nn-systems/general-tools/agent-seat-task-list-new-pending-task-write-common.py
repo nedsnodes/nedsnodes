@@ -35,6 +35,10 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
     name exists, so a task Claude Code creates at the same moment is not overwritten. A list
     directory that does not exist raises FileNotFoundError: a caller whose agent-seat may have
     made no task yet creates the directory first.
+
+    Not handled: a program that replaces the task file between the link and a failure after it,
+    as an update of the task can. The writer then raises the plain OSError, though the task is
+    on the list.
     """
     list_directory = Path(list_directory)
     if not list_directory.is_dir():

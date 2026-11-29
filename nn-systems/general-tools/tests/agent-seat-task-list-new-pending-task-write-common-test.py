@@ -185,6 +185,55 @@ with tempfile.TemporaryDirectory() as scratch:
           and not list(linked_then_failed.glob("*.partial")),
           (raised, sorted(path.name for path in linked_then_failed.iterdir())))
 
+    unlink_failed = root / "unlink-failed"
+    unlink_failed.mkdir()
+    real_unlink = Path.unlink
+
+    def unlink_refused(path, missing_ok=False):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    Path.unlink = unlink_refused
+    try:
+        write(unlink_failed, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        Path.unlink = real_unlink
+    check("a writer that links the task, then cannot remove its partial file, raises the "
+          "linked-then-failed error, carrying the id of the task on the list",
+          getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
+          and json.loads((unlink_failed / "1.json").read_text())["subject"] == "subject",
+          (raised, sorted(path.name for path in unlink_failed.iterdir())))
+
+    # The writer's docstring names this case as not handled.
+    updated = root / "updated"
+    updated.mkdir()
+
+    def task_updated_then_mark_write_failed(list_directory, value):
+        task_path = Path(list_directory) / f"{value}.json"
+        task = json.loads(task_path.read_text())
+        task["status"] = "in_progress"
+        new_path = Path(list_directory) / "update.partial"
+        new_path.write_text(json.dumps(task))
+        new_path.replace(task_path)
+        raise OSError("disk full")
+
+    real_mark_write = task_list.agent_seat_task_list_high_water_mark_write
+    task_list.agent_seat_task_list_high_water_mark_write = task_updated_then_mark_write_failed
+    try:
+        write(updated, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose task is updated by a replaced file after the link, then fails, raises "
+          "the plain OSError, and the updated task stays on the list",
+          type(raised) is OSError and str(raised) == "disk full"
+          and json.loads((updated / "1.json").read_text())["status"] == "in_progress",
+          (raised, sorted(path.name for path in updated.iterdir())))
+
     # The list is replaced by an empty one between the link and the high-water mark write.
     replaced = root / "replaced"
     replaced.mkdir()
