@@ -340,7 +340,7 @@ SEND_ANSWER_SCHEMA = {"type": "object", "required": ["sent", "reason"],
                       "properties": {"sent": {"type": "boolean"}, "reason": {"type": "string"}}}
 OPEN_TASK_IDS_RAISED = "open_task_ids_raised"
 # On a rule 5 nudge's wait_step event and its open wait: the listing sentence code added.
-OPEN_TASKS_LISTING = "open_tasks_listing"
+NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE = "nudge_open_tasks_raised_listing_sentence"
 OPEN_TASK_IDS_OFFERED_NOT_RAISED = "open_task_ids_offered_not_raised"
 IDLE_JUDGE_ANSWER_SCHEMA = {
     "type": "object", "required": ["send", "message", "reason", OPEN_TASK_IDS_RAISED],
@@ -604,7 +604,7 @@ class SweepLog:
                             # A wait opened before nudges logged their raised ids escalates
                             # recording no task as reminded: at most one extra reminder each.
                             OPEN_TASK_IDS_RAISED: event.get(OPEN_TASK_IDS_RAISED, []),
-                            OPEN_TASKS_LISTING: event.get(OPEN_TASKS_LISTING),
+                            NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE: event.get(NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE),
                             PULL_REQUEST_EVENTS_TASK_ID: event.get(PULL_REQUEST_EVENTS_TASK_ID),
                             PROMISE_MESSAGES: [],
                             SENTENCES_WITH_NO_MESSAGE_EVENT: [], MESSAGE_IDS: []}
@@ -1521,7 +1521,7 @@ class Sweep:
         self.record({"event": "wait_step", "agent_seat": seat, "step": NUDGE, "rule": rule,
                      "session_id": verdict[fields.SESSION_ID], "first_idle_at": stretch,
                      "text": step_text, OPEN_TASK_IDS_RAISED: list(open_task_ids_raised),
-                     **({OPEN_TASKS_LISTING: open_tasks_listing} if open_tasks_listing else {}),
+                     **({NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE: open_tasks_listing} if open_tasks_listing else {}),
                      **({PULL_REQUEST_EVENTS_TASK_ID: events_task_id} if events_task_id else {}),
                      **({PROMISE_MESSAGE: promise_message} if promise_message else {})})
 
@@ -1661,7 +1661,7 @@ class Sweep:
             # The escalation quotes the nudge's listing, so it reminds of every listed task when the
             # nudge did not arrive or its sender dropped the listing. A wait opened before nudges
             # logged their listing compares the escalation's whole text instead.
-            self.open_tasks_reminder_sent(seat, verdict, sent, wait[OPEN_TASKS_LISTING] or text,
+            self.open_tasks_reminder_sent(seat, verdict, sent, wait[NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE] or text,
                                           wait[OPEN_TASK_IDS_RAISED])
         return None
 
