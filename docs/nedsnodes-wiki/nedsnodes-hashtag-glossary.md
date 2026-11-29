@@ -4,7 +4,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 
 `scripts/nedsnodes-hashtag-glossary-lists-every-hashtag-in-use-and-no-other-test.py` fails when a hashtag is used but not listed here, when one is listed here but used nowhere else, or when a one-word hashtag not listed today is added; a pull request that adds a hashtag adds its bullet in the same commit.
 
-- `#approval_walk_item_first_entered#` — the walk-document line under an approval-walk item that gives the date the item was first written, which the walk check program uses to order items not yet shown.
+- `#approval_walk_item_first_entered#` — the walk-document line under an approval-walk item that gives the date the item first entered an approval-walk, which the walk check program uses to order items not yet shown.
 - `#approval_walk_item_in_category_file_an_improvement_feature_or_change#` — the walk-document line that puts an approval-walk item in the category of an improvement, feature or change to file for later.
 - `#approval_walk_item_in_category_fix_during_maintenance#` — the walk-document line that puts an approval-walk item in the category of a fix to make during maintenance.
 - `#approval_walk_item_in_category_fix_next#` — the walk-document line that puts an approval-walk item in the category of a fix to make next.
@@ -29,7 +29,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#declined_because#` — the cold-read approval-walk item line that gives the reason a finding was declined, opening with `cost` when cost is the only reason.
 - `#defect_already_on_main#` — a fact line ending each code finding of a pull request review: whether main's code at the merge base has the same defect, `yes`, `no` or `not checked`.
 - `#defect_evidence#` — a fact line ending each code finding of a pull request review: what shows the defect, `record`, `reproduction` or `judged from the code only`, with the record or the command and its output.
-- `#edit#` — a cold-read-fast-read finding tag: the finding is about sentences the edit added or changed, or a gap the removed text leaves.
+- `#edit#` — a cold-read-fast-read finding tag: the finding is about a sentence the edit added or changed, a conflict between such a sentence and the rest of the document, or a gap the removed text leaves.
 - `#emergency_stop_lift_handed_over#` — the emergency-stop file line that names the agent-seat that may lift the stop on the user's word; it does not lift the stop.
 - `#emergency_stop_lifted#` — the last line of an emergency-stop file once the stop is lifted, with the user's words.
 - `#false_report_of_success_on_failure#` — a fact line ending each code finding of a pull request review: whether a step whose result someone relies on can fail while the code reports success, reports nothing, or reports a failure without saying what the step changed, `yes` or `no`.
@@ -40,7 +40,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#hint_not_relevant#` — the line `#hint_not_relevant# <rule ID>: <short reason>`, opening a line of an agent's reply after a hook asked it to rate a hook rule's message, that rates the message as of no use to what the agent was doing; the reason says whether the message was wrong or told the agent what it already knew. An agent rates each rule once per agent-session, and a subagent, whose transcript is its own file, rates apart from the agent-session that started it. `nn-systems/general-tools/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py` counts, for each rule other than `hook-rule-firing-relevance-rating-request-to-agent`, whose message asks for the ratings, the first rating in each transcript that comes after a hook asked for it there, ignores any other, and reports the share of the ratings it counts that are `#hint_not_relevant#`.
 - `#hint_relevant#` — the line `#hint_relevant# <rule ID>: <short reason>`, opening a line of an agent's reply after a hook asked it to rate a hook rule's message, that rates the message as of use to what the agent was doing. It is written and counted as `#hint_not_relevant#` is.
 - `#item_page#` — the walk-minutes line `#item_page item N of M <link>`, or `#item_page item N of M publish failed: <reason>`, that records the published page of an approval-walk item or that its publish failed.
-- `#kept_text#` — a cold-read-fast-read finding tag: the finding is about sentences the edit did not change and did not cause.
+- `#kept_text#` — a cold-read-fast-read finding tag: the finding is about sentences the edit did not change, and the edit did not cause it.
 - `#nc_test_suite_could_not_run#` — the verdict line a test suite prints last, with exit 2, when it could not run.
 - `#nc_test_suite_fail#` — the verdict line a test suite prints last, with exit 1, when a test case failed.
 - `#nc_test_suite_pass#` — the verdict line a test suite prints last, with exit 0, when every test case passed.
@@ -58,7 +58,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#not_asked_unused#` — the approval-walk item evidence line that names a thing a change removes because nothing uses it.
 - `#not_in_this_run#` — a design's Deferred-decisions line for a decision left out of this run of design-to-main, with its `#reason#`.
 - `#open_question#` — the line that opens an open question in a document.
-- `#pre_approved_change#` — the first line of `.walk-approved` when a change to a guarded-file needs no approval, with the exception it falls under on the second line.
+- `#pre_approved_change#` — the first line of `.walk-approved` when a change to a guarded-file needs no approval, with the exception it falls under, or `on neither list` when it falls under none, on the second line.
 - `#prose#` — a project glossary label: the term of the entry it ends covers prose.
 - `#pull_request_triggers_the_defect#` — a fact line ending each code finding of a pull request review: whether running the code as the pull request leaves it hits the defect where running main does not, `yes`, `no` or `not checked`.
 - `#reason#` — on a design's Deferred-decisions line, marks the reason the decision was deferred or rejected.
@@ -68,6 +68,6 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#revisit_before#` — on a design's Deferred-decisions line, names the event after which the deferred decision becomes expensive to change.
 - `#root_cause#` — the pull request description line that names the root cause of a defect that the change removes.
 - `#root_cause_not_fixed#` — the pull request description line that names the root cause that stays, or says none was found, and why, with a `#follow_up#` link.
-- `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved or disapproved>` the walk check program posts on a pull request held on that ruling once the user rules.
+- `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved, disapproved, deferred, moved_on or part_answers>` the walk check program posts on a pull request held on that ruling once it has written the item's outcome in the walk-minutes.
 - `#user_alert#` — the walk-minutes line `#user_alert <id>` that records a user-alert inserted into the approval-walk as an item.
-- `#walk_minutes_hand_written_lines_converted#` — the walk-minutes line that `nn-systems/skills/walk-me-through/walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py` writes after rewriting the hand-written decision lines, so it does not run twice on that file.
+- `#walk_minutes_hand_written_lines_converted#` — the walk-minutes line that `nn-systems/skills/walk-me-through/walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py` writes after appending program lines for the hand-written decision, deferral and held-answer lines, so it does not run twice on that file.
