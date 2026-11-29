@@ -1681,7 +1681,7 @@ ITEM_READ_SUB_STEP_NAMED = (
     "`#next_to_present {sub_step}` to {minutes}, naming the first sub-step of {item} the walk-minutes record no answer "
     "to, and reads {sub_step} instead of {item}.")
 WITHDRAWN_VERSION_HEADING = "#### Withdrawn version {version} of item {number}"
-WITHDRAWN_VERSION_HEADING_PATTERN = re.compile(r"Withdrawn version \d+ of item ")
+WITHDRAWN_VERSION_HEADING_MARKUP = WITHDRAWN_VERSION_HEADING.split()[0]
 NUMBER_PREDICTED = "number_predicted"
 # In a read's outcome: the heading its text was kept under, so the text is kept once, whatever is later written
 # near that heading.
@@ -1851,9 +1851,6 @@ APPROVAL_WALK_ITEM_OVER_WORD_LIMIT = (
     "Split that text into `###` sub-steps, each within {limit} words, headed and ended as the walk-me-through skill's "
     "paragraph opening \"Limit each item to {limit} words\" says; do not cut the text down to fit, since the user wants "
     "long material broken into steps, not compressed.\n"
-    "If the item already has numbered sub-steps, such as `### Item 3.1 of 9: <point>`, number each new heading the "
-    "same way, in walk-document order, and renumber the later sub-steps that are not yet answered, since the read step "
-    "numbers only an item that has no numbered sub-steps yet.\n"
     "Then run `{command}` again.\n"
     "From now on, write each item and each sub-step within {limit} words when you write it into the walk-document.")
 
@@ -3323,6 +3320,31 @@ def earlier_read_texts_kept_as_withdrawn_versions(walk_finder, minutes, value, n
     return [line for _, _, _, line in kept if line is not None]
 
 
+def top_level_headings(walk_finder, tokens):
+    """(first line, line after the heading, level, text, markup) of each top-level heading; a setext heading's
+    underline is inside it."""
+    return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
+            for index, token in enumerate(tokens)
+            if token.type == "heading_open" and token.map is not None and token.level == 0]
+
+
+def versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number, line_count):
+    """Return (the versions kept below the live version of the unit whose heading is line first, the line they end
+    at), each version as its entry in headings: (first line, line after the heading, level, text, markup) of each
+    top-level heading. spans are item_unit_spans' units. The versions are the sections under the Withdrawn headings
+    that name item number or no item, such as `#### Withdrawn version 1 of this item`, from the live version's end to
+    the next unit of any kind or the next heading as high as the unit's own heading or higher, such as a `## Part 2`
+    below a `### Item` heading."""
+    start = next(other[4] for other in spans if other[3] == first)
+    level = next((found[2] for found in headings if found[0] == first), 0)
+    end = min([other[3] for other in spans if other[3] > first] + [line_count]
+              + [found[0] for found in headings if found[0] >= start and found[2] <= level
+                 and not walk_finder.WITHDRAWN_HEADING.match(found[3])])
+    return [found for found in headings if start <= found[0] < end
+            and walk_finder.WITHDRAWN_HEADING.match(found[3])
+            and number in (walk_finder.withdrawn_heading_items(found[3]) or {number})], end
+
+
 def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, first, number, earlier, item,
                                                    live_text, document, kept_line, inserted_heading_lines=None):
     """Insert into lines, a walk-document's, each of earlier, as (key, outcome, text), whose outcome records no
@@ -3332,10 +3354,8 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
     given. For one whose body is already kept there, return (key, outcome, that version's heading line, None), so
     that its keeping is recorded too, such as after a run whose outcome write failed.
 
-    The versions kept below are the sections under the top-level Withdrawn headings that name item number or no item,
-    such as `#### Withdrawn version 1 of this item`, from the live version's end to the next item or the next
-    heading as high as the unit's own heading or higher, such as a `## Part 2` below a `### Item` heading, which also
-    bounds where a version is inserted."""
+    The versions kept below are those versions_kept_below_live_version_and_their_end returns, whose end is also where
+    a version is inserted."""
     kept = []
     for key, outcome, copied in earlier:
         if (outcome.get(WALK_ITEM_READ_OUTCOME_WITHDRAWN_VERSION_HEADING_TEXT_KEPT_UNDER_KEY)
@@ -3344,20 +3364,9 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
         body = heading_body(walk_finder, copied)
         text = "\n".join(lines)
         spans = walk_finder.item_unit_spans(text, parser)
-        start = next(other[4] for other in spans if other[3] == first)
-        tokens = parser.parse(text)
-        # (first line, line after the heading, level, text) of each top-level heading; a setext heading's underline
-        # is inside it.
-        headings = [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content)
-                    for index, token in enumerate(tokens)
-                    if token.type == "heading_open" and token.map is not None and token.level == 0]
-        level = next((found[2] for found in headings if found[0] == first), 0)
-        below = min([other[3] for other in spans if other[3] > first] + [len(lines)]
-                    + [found[0] for found in headings if found[0] >= start and found[2] <= level
-                       and not walk_finder.WITHDRAWN_HEADING.match(found[3])])
-        withdrawn = [found for found in headings if start <= found[0] < below
-                     and walk_finder.WITHDRAWN_HEADING.match(found[3])
-                     and number in (walk_finder.withdrawn_heading_items(found[3]) or {number})]
+        headings = top_level_headings(walk_finder, parser.parse(text))
+        withdrawn, below = versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number,
+                                                                          len(lines))
         kept_bodies = {as_written_key("\n".join(lines[found[1]:end])):
                        lines[found[0]].strip()
                        for found, end in zip(withdrawn, [*(later[0] for later in withdrawn[1:]), below])}
@@ -3650,15 +3659,15 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
     written; with write False, only refuse or return False. The headings counted are the live `###` headings the
     item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
-    no Withdrawn section and in no other item's unit. A `#### Withdrawn version` section ends where
-    withdrawn_versions_inserted_below_live_version ends the versions it keeps: at the next unit of any kind or the
-    next heading as high as the item's own or higher, so the `###` headings of a version kept below it stay inside
-    it. Any other Withdrawn section, such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next
-    heading as high as its own. A `###` sub-step heading the walk finder could not number, such as
-    `### Items 1.4 to 1.3 of 1`, counts as an owned unnumbered one; a malformed heading at another level ends the
-    unit above it. Not handled: a malformed sub-step heading before the item's first numbered sub-step, when that
-    sub-step's total differs from the item's, as in `### Items 2.4 to 2.3 of 4` then `### Item 2.2 of 3`; the walk
-    finder ends the item's span at the malformed heading and skips the numbered one, so neither is counted. An item
+    no Withdrawn section and in no other item's unit. A version kept below a unit under a `####` Withdrawn heading
+    ends where versions_kept_below_live_version_and_their_end says, so the `###` headings of a version kept below
+    item 2 stay inside it, while a `###` after one kept below sub-step 2.1 does not. Any other Withdrawn section,
+    such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own. A `###`
+    sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`, counts as an owned
+    unnumbered one unless the unit above it is another item's; a malformed heading at another level ends the unit
+    above it. Not handled: a malformed sub-step heading followed by a numbered sub-step whose total differs from the
+    item's, as in `### Items 2.4 to 2.3 of 4` then `### Item 2.2 of 3`; the walk finder ends the item's span at the
+    malformed heading and skips the numbered one, so neither is counted. An item
     that names several items is left as it is. Refuses, writing nothing, when an owned heading has no title, when
     the item has numbered sub-steps and also an unnumbered one, and when a count it would write is already another
     heading's."""
@@ -3676,31 +3685,35 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     lines = text.split("\n")
     numbered = walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit)
     end = max([unit[4]] + [each[4] for each in numbered])
-    headings = [(token.map[0], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
-                for index, token in enumerate(tokens)
-                if token.type == "heading_open" and token.level == 0 and token.map is not None]
-    item_level = walk_finder.heading_level(heading)
-    markups = {line: markup for line, _, _, markup in headings}
+    headings = top_level_headings(walk_finder, tokens)
+    markups = {line: markup for line, _, _, _, markup in headings}
     readable = [each for each in all_units if each[2] is None]
     # A unit whose count the walk finder could not read is a malformed sub-step heading when it is a `###` one, an
     # owned candidate; at any other level it is still another unit's start.
     others = [each for each in all_units if each != unit and each not in numbered
               and (each[2] is None or markups.get(each[3]) != APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP)]
 
-    def withdrawn_end(line, level, content):
-        if WITHDRAWN_VERSION_HEADING_PATTERN.match(content):
-            return min([later for later, later_level, _, _ in headings if later > line and later_level <= item_level]
-                       + [each[3] for each in all_units if each[3] > line] + [len(lines)])
-        return min([later for later, later_level, _, _ in headings if later > line and later_level <= level]
-                   + [len(lines)])
+    def stands_under_another_item(line):
+        above = max((each for each in all_units if each[3] < line and (each in others or each in readable)),
+                    key=lambda each: each[3])
+        return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
 
-    withdrawn = [(line, withdrawn_end(line, level, content))
-                 for line, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
-    owned = [(line, content) for line, _, content, markup in headings
+    withdrawn = []
+    for each in readable:
+        for number in each[0]:
+            kept, kept_end = versions_kept_below_live_version_and_their_end(
+                walk_finder, headings, all_units, each[3], number, len(lines))
+            withdrawn += [(line, kept_end) for line, _, _, _, markup in kept
+                          if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
+    withdrawn += [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
+                             + [len(lines)]))
+                  for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    owned = [(line, content) for line, _, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
              and not any(each[3] == line for each in readable)
              and not any(first <= line < last for first, last in withdrawn)
-             and not any(each[3] <= line < each[4] for each in others)]
+             and not any(each[3] <= line < each[4] for each in others)
+             and not (any(each[3] == line for each in all_units) and stands_under_another_item(line))]
     for line, content in owned:
         # The parsed content, not the line: `### ###` is a heading whose title is empty.
         if not content.strip():

@@ -1588,7 +1588,7 @@ def test_a_sub_step_heading_of_only_closing_marks_is_refused_as_one_with_no_titl
                     f"## Item 2 of 2: two\n\n{heading}\n\n#case_against none.\n\nRecommendation: approve.\n")
         case = Case(next_to_present="item 2 of 2", document=document)
         case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-        result = case.run(WAITING_ITEM_READ_STEP_NAME)
+        result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
         check(f"the read step refuses `{heading}`, a heading whose parsed title is empty, as one with no title, and "
               "writes nothing",
               result.returncode == 1
@@ -1603,7 +1603,7 @@ def test_a_sub_step_heading_the_walk_finder_cannot_number_is_refused_as_unnumber
                 "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
     case = Case(next_to_present="item 2 of 2", document=document)
     case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
     check("the read step refuses a sub-step heading whose count the walk finder cannot read, between numbered "
           "sub-steps, as an unnumbered one, naming it, and writes nothing",
           result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
@@ -1636,7 +1636,7 @@ def test_a_live_unnumbered_heading_after_a_hand_written_withdrawn_sub_step_is_re
                 "Recommendation: approve.\n")
     case = Case(next_to_present="item 2 of 2", document=document)
     case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
     check("a hand-written `### Withdrawn: Item 2.1` section ends at the next `###`, so the live unnumbered heading "
           "after it is refused beside the numbered sub-steps, and nothing is written",
           result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
@@ -1652,13 +1652,73 @@ def test_a_malformed_sub_step_heading_after_a_kept_version_of_a_sub_step_is_refu
     document = withdrawn_versions_inserted(live, "### Item 2.1 of 2: first", ["An older first."], number="2.1")
     case = Case(next_to_present="item 2 of 2", document=document)
     case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
     check("a version kept below sub-step 2.1 ends at the next unit of any kind, so a malformed sub-step heading after "
           "it is refused beside the numbered sub-steps, and nothing is written",
           "#### Withdrawn version 1 of item 2.1" in document
           and result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
           and "### Items 2.4 to 2.3 of 2: middle" in result.stderr and walk_document(case) == document,
           described(result) + document)
+
+
+def unnumbered_heading_refusal_result(document, headings):
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    return (result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
+            and all(f"{heading}\n" in result.stderr for heading in headings)
+            and walk_document(case) == document), described(result) + document
+
+
+def test_a_live_unnumbered_heading_after_a_version_kept_below_a_sub_step_is_refused_beside_numbered_ones():
+    live = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+            "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nLive.\n\n#case_against none.\n\n"
+            "Recommendation: approve.\n\n### live middle\n\nLost.\n\n"
+            "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    without_middle = live.replace("### live middle\n\nLost.\n\n", "")
+    document = withdrawn_versions_inserted(without_middle, "### Item 2.1 of 2: first", ["An older first."],
+                                           number="2.1")
+    document = document.replace("### Item 2.2 of 2", "### live middle\n\nLost.\n\n### Item 2.2 of 2")
+    refused, shown = unnumbered_heading_refusal_result(document, ["### live middle"])
+    check("a version kept below sub-step 2.1 ends at the next `###`, so a live unnumbered heading after it is refused",
+          "#### Withdrawn version 1 of item 2.1" in document and refused, shown)
+
+
+def test_a_live_unnumbered_heading_after_a_hand_written_three_mark_withdrawn_version_is_refused():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### Withdrawn version 1 of item 2\n\nOld.\n\n### live middle\n\nLost.\n\n"
+                "### Item 2.1 of 2: first\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "### Withdrawn version 1 of item 2.1\n\nOld.\n\n### live middle two\n\nLost.\n\n"
+                "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    refused, shown = unnumbered_heading_refusal_result(document, ["### live middle", "### live middle two"])
+    check("a `### Withdrawn version` heading, at a level the program does not write, ends at the next `###`, below "
+          "the item and below a sub-step", refused, shown)
+
+
+def test_old_sub_steps_under_a_hand_written_withdrawn_version_of_this_item_are_not_read_as_live():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\nLive.\n\n#### Withdrawn version 1 of this item\n\n### Old split\n\nOld.\n\n"
+                "### Item 2.1 of 2: first\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a `#### Withdrawn version 1 of this item` section holds its `###` heading, as the writer reads it",
+          marker(case) == "#next_to_present item 2.1 of 2", described(result))
+
+
+def test_a_malformed_sub_step_heading_under_another_item_is_not_read_as_the_waiting_items():
+    document = ("# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 4: three\n\n### Items 3.4 to 3.3 of 4: x\n\nTheirs.\n\n"
+                "### Item 2.2 of 4: second\n\n#case_against none.\n\nRecommendation: approve.\n")
+    program = load_program()
+    walk_finder = program.load_walk_finder()
+    case = Case(next_to_present="item 2 of 4", document=document)
+    check("a malformed sub-step heading under item 3 is not counted as item 2's",
+          program.approval_walk_item_unnumbered_sub_step_headings_numbered(
+              walk_finder, case.minutes, "item 2 of 4", ["2"], "4", walk_finder.markdown_parser(),
+              write=False) is False)
 
 
 def test_a_detail_under_a_malformed_item_heading_is_not_read_as_the_waiting_items_sub_step():
@@ -1672,18 +1732,6 @@ def test_a_detail_under_a_malformed_item_heading_is_not_read_as_the_waiting_item
     check("a `###` detail under a malformed `##` item heading is that unit's, not an unnumbered sub-step of item 2",
           "### Their detail" not in result.stderr and walk_document(case) == document,
           described(result) + walk_document(case))
-
-
-def test_an_over_limit_numbered_sub_step_is_refused_with_how_to_number_the_headings_that_split_it():
-    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
-                "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\n" + "word " * 510 + "\n\n"
-                "### Item 2.2 of 2: second\n\n#case_against none.\n\nRecommendation: approve.\n")
-    case = Case(next_to_present="item 2 of 2", document=document)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("the read step's over-limit refusal of a numbered sub-step says to number each heading that splits it",
-          result.returncode == 1 and "over the limit of 500 words" in result.stderr
-          and "number each new heading the same way" in result.stderr, described(result))
 
 
 def test_a_sub_step_count_another_heading_already_holds_is_refused_with_nothing_written():
