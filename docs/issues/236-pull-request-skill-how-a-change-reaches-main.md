@@ -37,13 +37,19 @@ Getting a change to main. Five duties:
 2. **The pull request description** — invoking `draft-md`. Assigned by GHI [Build draft-md: the drafting-stage skill run before md-review (user-ruled 2026-08-22)](https://github.com/nedsnodes/nedsnodes/issues/142).
 3. **Creating the nn-topic-branch**:
 
-   > Create every nn-topic-branch together with its topic-worktree, cut from
-   > `origin/main`. The exception is work that depends on an unmerged
+   > Create every nn-topic-branch together with its topic-worktree, at the base
+   > commit `origin/main`. The exception is work that depends on an unmerged
    > nn-topic-branch and that `CLAUDE.md` does not put in that branch's own
-   > pull request: cut it from that branch and say so in its pull request.
+   > pull request: create it at that branch's head commit and say so in its pull request.
+
+   The user ruled the worktree and its base commit on 2026-10-09, in item 1 of approval-walk
+   git-checkouts-worktrees-and-branch-rules-design-draft-2026-10-09-2, "y - and we'll have to sweep the repo for cascading changes"
+   (walk-minutes line 5, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/git-checkouts-worktrees-and-branch-rules-design-draft-2026-10-09-2-minutes.md`):
+   every topic gets its own worktree, made with `git worktree add -b <topic> <path> origin/main`.
+   The exception comes from his third correction of 2026-09-02 (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/topic-branch-parent-problem-and-the-lane-rule-fix-minutes.md`, lines 74-79).
 
    The program `scripts/agent-seat-worktree-create-with-owner-file.py <branch>`
-   cuts the branch from `origin/main` and makes its worktree when no branch of that
+   creates the branch at `origin/main` and makes its worktree when no branch of that
    name exists, and otherwise checks out the existing branch as it stands; Claude Code's own worktree
    creation runs it, without `--base`, through the WorktreeCreate hook
    `nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py`.
@@ -75,7 +81,7 @@ Getting a change to main. Five duties:
    `.claude/skills/ghi-write/SKILL.md` already requires this completion edit — "Completion is an edit too: record the outcome in the GHI-MD,
    then close the issue with its reason". This duty gives the edit the moment
    that triggers it, and another route: that skill's own route is a pull request
-   of its own that edit-GHI or close-GHI opens.
+   of its own that edit-GHI opens.
    Ruled by the user on 2026-09-29, in approval-walk
    open-items-this-seat-holds-2026-09-24, item 14
    (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/open-items-this-seat-holds-2026-09-24.md`;
@@ -117,7 +123,7 @@ defines it. The steps that need judgment are choosing between revising a documen
 writing a new one, writing the description, and writing what the outcome edit says was
 done. Creating the branch is a program. The skill's output is enforced at the
 main-gatekeeper (below, the gate), which is code; where a branch starts is enforced by
-the checks in "Next action".
+the script and the `gh pr create` check in "Next action".
 
 **The gate checks for the skill's OUTPUT, never for its execution.** A skill
 leaves no artifact proving it ran, and any marker an agent writes to say it ran
@@ -173,7 +179,7 @@ and afterward for the two cases in which an agent still opens a pull request fro
 
 ## Name (added 2026-09-05)
 
-The user asked for an entry point called **/push**: "a missing skill used to initiate the design to main workflow" (his words of 2026-09-05, quoted in GHI 256's GHI-MD, `docs/issues/256-four-small-skills-the-user-named-on-the.md`). Whether it starts this skill or design-to-main is question 4 of that GHI-MD, which the user has not answered. GHI [Four small skills the user named on the vocabulary page: /save, /push, /save-MD, /save-MD-as-draft (name open)](https://github.com/nedsnodes/nedsnodes/issues/256) records that name with three other small skills he asked for; this issue stays the design home.
+The user asked for an entry point called **/push**: "a missing skill used to initiate the design to main workflow" (his words of 2026-09-05, quoted in GHI 256's GHI-MD, `docs/issues/256-four-small-skills-the-user-named-on-the.md`). Later words of his, recorded in item 8 of approval-walk project-vocabulary-page-drain, closed on 2026-09-06, say that "land" may stand for it: "I'm ok with a push landing on main. Push will a skill. I'm OK if I say, or they say land this and it evokes the push skill. So that is a Y." (walk-minutes line 35, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/project-vocabulary-page-drain-minutes.md`, which call /push what puts a change on main). Whether /push starts this skill or design-to-main is question 4 of that GHI-MD, which says the user has not decided it and does not cite the words about "land this". GHI [Four small skills the user named on the vocabulary page: /save, /push, /save-MD, /save-MD-as-draft (name open)](https://github.com/nedsnodes/nedsnodes/issues/256) records that name with three other small skills he asked for; this issue stays the design home.
 
 
 ## Scope, and the attribution block (user-ruled 2026-09-13)
@@ -208,14 +214,14 @@ build-slice 7 has the gate opening pull requests, not before.
 
 - What the outcome edit records when a pull request finishes only part of an issue, and what the duty asks of an issue that has no GHI-MD, a GHI-MD that has no `## Next action` or already has an `## Outcome`, a pull request that finishes several issues or has no "Closes" line, or one whose base is another branch, where "Closes" closes nothing at its merge, to be settled when the skill is built.
 - How the outcome duty fits /ghi-write's edit-GHI and close-GHI, and GHI 357's rule for activation shape 2 that the gate refuses a pull request that touches a file paired with an issue, such as a GHI-MD, from anyone but the ghi-write-tool, to be settled when the skill is built.
-- What work cut from an unmerged nn-topic-branch does when that branch is not pushed or has no pull request yet, gains commits, is closed unmerged or merges first, or when the work depends on two such branches, to be settled when the skill is built.
+- What work based on an unmerged nn-topic-branch does when that branch is not pushed or has no pull request yet, gains commits, is closed unmerged or merges first, or when the work depends on two such branches, to be settled when the skill is built.
 - What the skill does when a change deletes, renames, splits or merges durable files, what makes an existing document cover the subject, and whether /ghi-write or this skill makes the choice for a design that is a GHI-MD, to be settled when the skill is built.
 - What the skill does about the description while `draft-md` is not built, or when it fails or returns questions, to be settled when the skill is built.
 - What event ends the hold in "Next action", since the evidence in this document already shows real tasks exposing the skill's duties.
 - Whether the outcome duty is checked in code, at `gh pr create` or at merge, by reading each `Closes #N` and refusing unless the diff adds an `## Outcome` to GHI N's GHI-MD and sets `## Next action` to none; whether code makes that edit apart from the sentences saying what was done; and how the edit names a pull request whose number does not exist until it is opened, to be settled when the skill is built.
 - Whether code records the parent branch when the worktree is made, resolves its pushed head, passes it to `gh pr create` and writes which pull request must merge first; and whether the program refuses an existing branch name when a new branch is meant, to be settled when the skill is built.
 - Which steps around the skill's judgment are code, such as choosing which duties apply, listing the documents a change might revise, checking a fixed answer such as REVISE or NEW against the diff, and preparing the description file, to be settled when the skill is built.
-- Which lines make up the attribution block, how the skill quotes it into a writing agent's brief, and whose model and agent-session it names when that agent runs another model, to be settled when the skill is built.
+- Which lines make up the attribution block, and whose model and agent-session it names when that agent runs another model, to be settled when the skill is built.
 - Which outputs of the skill's duties the gate checks, whether it detects a checkout that mixes two topics, and what makes a durable file declared, to be settled when the gate's build-slice 7 is built.
-- Whether a change that touches `nn-systems/main-gatekeeper/main-gatekeeper.py` and other files is split or goes wholly through a branch, to be settled at the gate's activation.
+- Whether files related to a change of `nn-systems/main-gatekeeper/main-gatekeeper.py` go through its branch or in a check-in of their own, to be settled at the gate's activation.
 - How the attribution block reaches a commit and a pull request description in full when the agent-binary sends a reduced block, the commit's part possibly stamped by `scripts/git-client-side-hooks/prepare-commit-msg`, to be settled when the skill is built.
