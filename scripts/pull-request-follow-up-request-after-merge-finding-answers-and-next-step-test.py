@@ -51,6 +51,19 @@ DESCRIPTION = "Keep code span padding\n\nKeeps the padding.\n\n#no_defect_fixed\
 FAKE_GH = """#!/bin/sh
 printf '%s\\036' "$*" >> "$FAKE_GH_LOG"
 [ -n "$FAKE_GH_KILLED" ] && kill -"$FAKE_GH_KILLED" $$
+if [ "$1 $2 $4 $5" = "pr view --json isDraft" ]; then
+    [ -n "$FAKE_GH_IS_DRAFT_FAILS" ] && { echo "HTTP 502: is draft" >&2; exit 1; }
+    printf '%s\\n' "${FAKE_GH_IS_DRAFT-false}"
+    exit 0
+fi
+if [ "$1 $2" = "pr edit" ]; then
+    [ -n "$FAKE_GH_EDIT_FAILS" ] && { echo "HTTP 502: edit" >&2; exit 1; }
+    exit 0
+fi
+if [ "$1 $2" = "pr ready" ]; then
+    [ -n "$FAKE_GH_READY_FAILS" ] && { echo "HTTP 502: ready" >&2; exit 1; }
+    exit 0
+fi
 if [ "$1 $2" = "pr view" ]; then
     [ -n "$FAKE_GH_VIEW_FAILS" ] && { echo "HTTP 502: view" >&2; exit 1; }
     printf '%s\\n' "${FAKE_GH_TITLE-Render code spans}"
@@ -898,6 +911,71 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
               and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}, out + err)
     finally:
         case.close()
+
+
+def test_open_finds_pull_request_already_open():
+    body = "Keeps the padding.\n\n#no_defect_fixed\n\n#follow_up_request pull request 1964\n"
+    edit = f"pr edit {OPEN_LINK} --title Keep code span padding --body {body}"
+    is_draft = f"pr view {OPEN_LINK} --json isDraft --jq .isDraft"
+    ready = f"pr ready {OPEN_LINK}"
+    recorded = {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
+
+    def run_after_create(case, worktree, **environment):
+        before = len(case.gh_calls())
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN, **environment)
+        # Left out: gh pr create, and the title lookup a failure's sentence for the user makes.
+        calls = [call for call in case.gh_calls()[before:]
+                 if not call.startswith(("pr create ", f"pr view {NUMBER} "))]
+        return code, out, err, calls
+
+    for label, is_draft_text, expected_calls in (("a draft, as the turn-end hook opens one", "true",
+                                                  [edit, is_draft, ready]),
+                                                 ("ready for review", "false", [edit, is_draft])):
+        case = Case()
+        try:
+            worktree = started(case)
+            case.commit_change()
+            description = case.write_description()
+            code, out, err, calls = run_after_create(case, worktree, FAKE_GH_IS_DRAFT=is_draft_text)
+            check(f"a pull request found already open {label} gets the built title and description"
+                  + (" and is marked ready" if is_draft_text == "true" else ", and gh pr ready is not run")
+                  + ", then is recorded and the file removed",
+                  code == 0 and calls == expected_calls
+                  and out.startswith(f"Found already open {OPEN_LINK} for finding 1")
+                  and case.answers()["answers"] == recorded and not description.exists(), f"{calls}\n{out}{err}")
+        finally:
+            case.close()
+
+    for label, environment, failed, expected_calls in (
+            ("gh pr edit fails", {"FAKE_GH_EDIT_FAILS": "1"}, "gh pr edit exited 1: HTTP 502: edit", [edit]),
+            ("reading whether it is a draft fails", {"FAKE_GH_IS_DRAFT_FAILS": "1"},
+             "gh pr view exited 1: HTTP 502: is draft", [edit, is_draft]),
+            ("gh pr view prints neither true nor false", {"FAKE_GH_IS_DRAFT": "null"},
+             "gh pr view --json isDraft printed 'null', not true or false", [edit, is_draft]),
+            ("gh pr ready fails", {"FAKE_GH_IS_DRAFT": "true", "FAKE_GH_READY_FAILS": "1"},
+             "gh pr ready exited 1: HTTP 502: ready", [edit, is_draft, ready])):
+        case = Case()
+        try:
+            worktree = started(case)
+            case.commit_change()
+            description = case.write_description()
+            code, out, err, calls = run_after_create(case, worktree, **environment)
+            check(f"a pull request found already open where {label} is FAILED with exit 2, naming the failure, "
+                  "keeping the title and description file and recording no link",
+                  code == 2 and calls == expected_calls
+                  and err.startswith(f"FAILED: gh pr create found pull request {OPEN_LINK} already open, and making "
+                                     f"its title and description the ones in {description} and marking it ready for "
+                                     f"review failed: {failed}; the file is kept and no link was recorded, so the "
+                                     "same open-pull-request command run again tries both again\n")
+                  and fails_line("open-pull-request") in err and err.endswith(SUBAGENT_END)
+                  and description.exists() and "answers" not in case.answers(), f"{calls}\n{out}{err}")
+            code, out, err, calls = run_after_create(case, worktree, FAKE_GH_IS_DRAFT="true")
+            check(f"after {label}, the same open-pull-request command run again sets the title and description, "
+                  "marks it ready and records it",
+                  code == 0 and calls == [edit, is_draft, ready] and case.answers()["answers"] == recorded
+                  and not description.exists(), f"{calls}\n{out}{err}")
+        finally:
+            case.close()
 
 
 def test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds():
@@ -1896,7 +1974,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_new_shared_names_wait_for_the_dispatching_agent,
              test_open_pushes_the_checked_out_recorded_branch_not_the_last,
              test_open_failures, test_open_passes_on_what_a_push_that_succeeds_prints,
-             test_open_gh_pr_create_second_try_and_gh_pr_list,
+             test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
              test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds,
              test_open_title_and_description_file_removal_failure,
              test_leave_out_and_finish, test_three_findings, test_waiting_for_user_ruling,

@@ -9,7 +9,11 @@ Usage:
 
 The file holds a JSON list. Each entry has tag, number, title, author, head,
 main, tests and hazards, and may have overlaps. A fix-round entry also has
-reviewed_before, previous_reviews, new_commits and answer.
+reviewed_before, previous_reviews, new_commits and answer. A fix-round's
+files-touched fact lists the files changed since reviewed_before; but when the
+first-parent commits since it hold a merge commit, as when the author merged
+main, or the head does not descend from it, the fact lists the whole pull
+request's files from the merge base, so it names none of main's changes.
 
 Each brief is three parts: the standing text, composed by --review-tools-worktree-at-main's
 scripts/compose-pull-request-reviewer-brief.py with the reviewing
@@ -257,6 +261,17 @@ def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
     return texts
 
 
+def reviewed_before_commit(review_tools_worktree, reviewed_before):
+    """Refuse a reviewed_before that names no commit: as a range end, an empty one means HEAD."""
+    if not reviewed_before.strip():
+        raise StepFailed("the entry's reviewed_before is empty; give the nn-head-commit reviewed before")
+    try:
+        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
+    except StepFailed:
+        raise StepFailed(f"the entry's reviewed_before, `{reviewed_before}`, names no commit "
+                         f"in {review_tools_worktree}") from None
+
+
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
     tag, number = spec["tag"], spec["number"]
     head, main = spec["head"], spec["main"]
@@ -278,12 +293,20 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
              f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
+        reviewed_before_commit(review_tools_worktree, spec["reviewed_before"])
         facts.append(f"- This nn-head-commit is a fix-round. nn-head-commit reviewed before: "
                      f"`{spec['reviewed_before']}` ({spec['previous_reviews']}). "
                      f"{spec['new_commits']}")
-        facts.append("- Files the new commit touches: "
-                     + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
-                     + ".")
+        reviewed_whole_because = common.fix_round_reviewed_whole_because(
+            git, review_tools_worktree, spec["reviewed_before"], head)
+        if reviewed_whole_because:
+            facts.append(f"- Files the whole pull request touches, from the merge base, because "
+                         f"{reviewed_whole_because}: "
+                         + files_touched_text(review_tools_worktree, merge_base, head) + ".")
+        else:
+            facts.append("- Files the new commit touches: "
+                         + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
+                         + ".")
         facts.append(f"- The author's answer to each finding: {spec['answer']}")
         facts.append("- Test files the whole pull request touches: "
                      + ", ".join(f"`{t}`" for t in spec["tests"]) + ".")

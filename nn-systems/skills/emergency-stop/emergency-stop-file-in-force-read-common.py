@@ -29,6 +29,7 @@ for a programming error."""
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +40,9 @@ FOLDER_OVERRIDE_VARIABLE = "NEDSNODES_EMERGENCY_STOP_FOLDER"
 STOP_FILE_NAME_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.md")
 LIFT_LINE_PREFIX = "#emergency_stop_lifted "
 COORDINATING_LINE_PREFIX = "coordinating agent-seat: "
+# Must fit in what Claude Code allows each hook that reads the state: 30 seconds for the
+# emergency-stop hook, and the 10 seconds between the turn-end push hook's budget and its timeout.
+READ_DEADLINE_SECONDS = 5
 
 
 @dataclass
@@ -115,3 +119,27 @@ def read_state(folder):
     if final.startswith((LIFT_LINE_PREFIX, LIFT_LINE_PREFIX.rstrip() + "# ")):
         return Lifted(newest, final)
     return InForce(newest, text)
+
+
+def read_state_within_deadline(folder, reader=None):
+    """read_state(folder), or FolderUnreachable when it has not returned within READ_DEADLINE_SECONDS.
+
+    An error the read raises is raised here, so the caller reports it as its own failure."""
+    reader = reader or read_state
+    outcome = {}
+
+    def read():
+        try:
+            outcome["state"] = reader(folder)
+        except BaseException as error:
+            outcome["error"] = error
+
+    # A daemon thread, because a read blocked on a hung mount cannot be interrupted, and must not hold the exit.
+    worker = threading.Thread(target=read, daemon=True)
+    worker.start()
+    worker.join(READ_DEADLINE_SECONDS)
+    if "error" in outcome:
+        raise outcome["error"]
+    if "state" in outcome:
+        return outcome["state"]
+    return FolderUnreachable(folder, f"reading {folder} took longer than {READ_DEADLINE_SECONDS:g} seconds")

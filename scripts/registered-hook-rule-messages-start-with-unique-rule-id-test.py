@@ -59,6 +59,7 @@ USER_ONLY_NOTICE = "a systemMessage Claude Code shows the user and not the agent
 CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     # fork A
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
+    (".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "CLOSE_LINES"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "LABELS_ONLY_LINE"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
@@ -221,6 +222,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py", "UNCHECKED_INSTRUCTION"): LATER_PART,
     ("scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py", "UNCHECKED_STDERR_LINE"): HOOK_FAILED,
     ("scripts/file-name-collision-warning-hook.py", "GIT_FAILURE_TEMPLATE"): HOOK_FAILED,
+    ("scripts/handoff-context-threshold-hook.py", "HANDOFF_GET_READY_NOTICE_NOT_RECORDED_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "MARKER_NOT_WRITTEN_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "MODEL_ID_NOT_IN_CONTEXT_WINDOW_TABLE_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION"): LATER_PART,
