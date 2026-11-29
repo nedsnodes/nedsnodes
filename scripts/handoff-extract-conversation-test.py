@@ -511,6 +511,11 @@ with tempfile.TemporaryDirectory() as workspace:
     tail_text = tail_output.read_text(encoding="utf-8")
     check("extract points at the companion", str(companion_output) in tail_text)
     check("extract names thinking in the transcript pointer", "thinking" in tail_text)
+    tail_header, tail_body = tail_text.split("\n---\n", 1)
+    check("extract points at the companion and the full transcript in its header, so that a reader sees the last "
+          "dialog turn at the end of the file",
+          str(companion_output) in tail_header and str(path) in tail_header
+          and tail_body.rstrip("\n").endswith("chapter9 chapter9"), tail_text[-600:])
     check("extract header counts only real turns", " of 20 (" in tail_text, tail_text[:300])
 
     whole_session = ordinary_records()[:-1] + [assistant_record(" ".join(["closing"] * 80))]
@@ -784,6 +789,21 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a short final question stays in the tail when an unread reply answers it",
           "Approve the short change?" in tail and tail.index("Approve the short change?") < tail.index(INTRODUCTION), tail)
 
+    path = write_transcript(workspace, "short-question-after-notification.jsonl", [
+        *ordinary_records(),
+        user_record("<task-notification>completed an earlier task</task-notification>"),
+        assistant_record("Got it."),
+        user_record("<task-notification>tests are finished</task-notification>"),
+        assistant_record("Tests passed. Approve the change?"),
+        enqueue_record("A"),
+    ])
+    output = Path(workspace) / "short-question-after-notification.md"
+    extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    question = "Tests passed. Approve the change?"
+    check("the unread reply keeps the short question it followed, while earlier acknowledgements stay out",
+          question in tail and tail.index(question) < tail.index(INTRODUCTION) and "Got it." not in tail, tail)
+
     path = write_transcript(workspace, "reply-queued-before-short-question.jsonl", [
         *ordinary_records(), assistant_record("Long item 1 question: approve the first change?"), enqueue_record("A"),
         assistant_record("Approve item 2?"),
@@ -841,6 +861,20 @@ with tempfile.TemporaryDirectory() as workspace:
           never_read(path) == [longer_tag_reply, "<task-notification-id> too", "<cross-session-message-id> too",
                                "<task-notification/x> too"],
           never_read(path))
+
+    self_closing_example_reply = "<task-notification/> is the empty form"
+    path = write_transcript(workspace, "reply-opens-with-self-closing-tag-then-prose.jsonl", [
+        *ordinary_records(), enqueue_record(self_closing_example_reply), enqueue_record("<agent-message/>"),
+    ])
+    check("a self-closing sender tag is left out only when nothing follows it, so a reply opening with one is kept",
+          never_read(path) == [self_closing_example_reply], never_read(path))
+
+    path = write_transcript(workspace, "dequeue-before-peer-wrapped-quote-of-reply-opening-with-longer-tag-name.jsonl", [
+        *ordinary_records(), enqueue_record("A"), enqueue_record(longer_tag_reply), dequeue_record(),
+        user_record(f"Another Claude session sent a message:\n{longer_tag_reply}\n\nThis came from another Claude session."),
+    ])
+    check("a dequeue delivered in a peer wrapper is read as a peer's, so it takes neither of the user's replies",
+          never_read(path) == ["A", longer_tag_reply], never_read(path))
 
     path = write_transcript(workspace, "reply-opening-with-longer-tag-name-quoted-in-a-delivered-peer-wrapper.jsonl", [
         *ordinary_records(), enqueue_record(longer_tag_reply),

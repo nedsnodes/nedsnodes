@@ -78,8 +78,10 @@ through the user's approval-walk, and this cold-read-cell refuses to run
 until a file holds it: nothing should judge anything until the user has read
 what the judge is told to do. The file's home once he has approved it is
 .claude/skills/cold-read/prompts/restater-judge.md, beside every other
-cold-read-cell's prompt; .claude/guard-hooks/instruction-file-guard.py lets
-files under .claude/ change only with his approval. This is not the cold-read-fast-read's ruling
+cold-read-cell's prompt; .claude/guard-hooks/instruction-file-guard.py refuses
+a write to a file under .claude/ until the agent writes its `.walk-approved`
+marker file, and docs/nedsnodes-wiki/nedsnodes-which-changes-need-the-users-approval.md
+says when that marker must carry the user's approval. This is not the cold-read-fast-read's ruling
 (nn-systems/cold-read/cold-read-fast-read.py holds its prompt in the file because the user
 ruled that for the fast cold-read-cell).
 

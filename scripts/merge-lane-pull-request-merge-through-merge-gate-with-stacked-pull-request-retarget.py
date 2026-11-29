@@ -31,7 +31,9 @@ Then main is tested where the merge changed it: the program fetches the merge
 commit alone from origin into --review-tools-worktree-at-main, which updates no
 remote-tracking branch, makes a detached worktree pr<n>-merge-commit-on-main-worktree
 at the merge commit GitHub reports, and runs that worktree's own
-scripts/run-all-test-suites.py with --only-suites-whose-recorded-inputs-changed-since
+scripts/run-all-test-suites.py with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, which
+gives its suites CPU priority over other test runs' suites, when that runner
+takes it, and with --only-suites-whose-recorded-inputs-changed-since
 once for each commit it compares with, so only the suites whose recorded inputs
 changed since a tested tree run: a suite runs only when the comparison with every
 such commit selects it, except that the runner judges a suite the head test run
@@ -122,6 +124,9 @@ Every gh call runs with GH_TOKEN read from the merge account's token file,
 the file merge-gate.sh reads, so the gate, the retargets and the merge use one
 token.
 
+A gh read that fails with HTTP 502 or 504 is run once more, at once; a retarget,
+the merge command and the deletion of the branch are not, because they write.
+
 Before the gate runs, this program fetches origin in
 --review-tools-worktree-at-main and checks that worktree out, detached, at
 origin/main, so a stale worktree never lets an older gate decide a merge. It
@@ -185,7 +190,6 @@ import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree
 from pathlib import Path
 
 _common_spec = importlib.util.spec_from_file_location(
@@ -193,6 +197,12 @@ _common_spec = importlib.util.spec_from_file_location(
         "merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 _head_test_run_spec = importlib.util.spec_from_file_location(
     "pull_request_head_test_run", Path(__file__).resolve().with_name(
         "pull-request-head-test-run.py"))
@@ -267,6 +277,11 @@ def parse_arguments(argv):
 def run(command, environment):
     return subprocess.run(command, capture_output=True, text=True, env=environment,
                           stdin=subprocess.DEVNULL)
+
+
+def gh_read(command, environment):
+    return gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+        command, text=True, env=environment)
 
 
 git_error = common.run_all_test_suites.git_failure_stderr_first_line_or_printed_no_error_text
@@ -408,8 +423,8 @@ def stacked_pull_requests_retarget(pull_request, environment):
 
     Return (exit code, the pull request's branch, None when it could not be read).
     """
-    view = run(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
-                "--json", "headRefName,baseRefName"], environment)
+    view = gh_read(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
+                    "--json", "headRefName,baseRefName"], environment)
     if view.returncode != 0:
         print(f"STOP: not merged: could not read pull request {pull_request}'s branch, so the "
               f"pull requests based on it could not be found: {gh_error(view)}\n"
@@ -419,9 +434,9 @@ def stacked_pull_requests_retarget(pull_request, environment):
     branches = json.loads(view.stdout)
     branch, base = branches["headRefName"], branches["baseRefName"]
 
-    listing = run(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
-                   "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
-                   "--json", "number,baseRefName"], environment)
+    listing = gh_read(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
+                       "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
+                       "--json", "number,baseRefName"], environment)
     if listing.returncode != 0:
         print(f"STOP: not merged: could not list the open pull requests, so those based on "
               f"{branch} could not be found: {gh_error(listing)}\n"
@@ -455,7 +470,7 @@ def merged_branch_deleted(branch, environment):
     """Delete the merged pull request's branch from GitHub when it is still there; return
     an exit code."""
     path = f"repos/{REPOSITORY}/branches/{branch}"
-    read = run(["gh", "api", path], environment)
+    read = gh_read(["gh", "api", path], environment)
     if read.returncode != 0 and "HTTP 404" in read.stderr:
         print(f"the branch {branch} is gone from GitHub")
         return EXIT_MERGED
@@ -473,7 +488,7 @@ def merged_branch_deleted(branch, environment):
         # GitHub's own deletion for the merge can remove the branch between the read and the
         # delete; a second read tells that apart from a delete that failed, whatever error
         # text the delete got.
-        reread = run(["gh", "api", path], environment)
+        reread = gh_read(["gh", "api", path], environment)
         if reread.returncode != 0 and "HTTP 404" in reread.stderr:
             print(f"the branch {branch} is gone from GitHub")
             return EXIT_MERGED
@@ -574,18 +589,6 @@ def recordings_matching_the_merge_commit_adopted(worktree, source, which_source,
     return True
 
 
-def suites_on_runner_lines(lines, prefix):
-    """Each suite on a line opening with prefix, with its log when a line names one."""
-    suites = {}
-    for line in lines:
-        if line.startswith(prefix):
-            words = line[len(prefix):].split()
-            if words:
-                log = line.partition(" — log ")[2].strip() or None
-                suites[words[0]] = log or suites.get(words[0])
-    return suites
-
-
 def merged_branch_last_commit_author_name_read(worktree, merge_commit, environment):
     """The author name of the merged branch's last commit, or None when git cannot read it."""
     author = subprocess.run(
@@ -621,33 +624,15 @@ def repair_task_opened(arguments, merge_commit, seat, failed_tests):
         f"after-merge test run then takes each passing test off the record that "
         f"scripts/merge-gate.sh shows.")
     subject = f"Main fails after pull request {arguments.pull_request}: fix {count} failed test(s)"
-    there_before = set(repair_task_written_ids(task_list, subject, description))
     try:
         task_id = task_write.agent_seat_task_list_new_pending_task_write(
             task_list, subject, description)
+    except task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as error:
+        # The task stands on the list, so the record names it.
+        return seat, error.task_id, None, (task_list, error)
     except OSError as error:
-        # The writer can raise after it has linked the task file, as when its .highwatermark
-        # write fails; a task it linked stands on the list, so the record names it.
-        written = [found for found in repair_task_written_ids(task_list, subject, description)
-                   if found not in there_before]
-        if written:
-            return seat, written[-1], None, (task_list, error)
         return None, None, f"the repair task could not be written to {task_list}: {error}", None
     return seat, task_id, None, None
-
-
-def repair_task_written_ids(task_list, subject, description):
-    """The ids, lowest first, of the tasks on task_list holding this subject and description."""
-    ids = []
-    for path in task_list.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("description") == description and path.stem.isdigit()):
-            ids.append(int(path.stem))
-    return sorted(ids)
 
 
 def repair_task_no_longer_open(seat, task_id):
@@ -658,43 +643,6 @@ def repair_task_no_longer_open(seat, task_id):
         return json.loads(task_file.read_text(encoding="utf-8")).get("status") == "completed"
     except (OSError, ValueError, AttributeError):
         return True
-
-
-def run_verdicts_by_suite(lines, junit_file):
-    """{suite: verdict} for each suite the run judged, and what went wrong reading junit_file, or
-    None.
-
-    A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
-    text of each SKIP line; and "ran_to_the_end", whether the suite ended on its own after every
-    case it would run. The runner names each test in junit.xml, a suite that printed no case
-    line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
-    verdict."""
-    logs = suites_on_runner_lines(lines, common.run_all_test_suites.FAILED_SUITE_LINE_PREFIX)
-    try:
-        root = xml.etree.ElementTree.parse(junit_file).getroot()
-    except FileNotFoundError:
-        return {}, f"{junit_file} does not exist"
-    except (OSError, xml.etree.ElementTree.ParseError) as caught:
-        return {}, f"{junit_file} could not be read: {caught}"
-    verdicts = {}
-    for element in root.iter("testsuite"):
-        if element.get("judged") == "false":
-            continue
-        suite = element.get("name")
-        verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
-                                              "ran_to_the_end": True})
-        verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
-                                     and element.get("ran_to_the_end") == "true")
-        for case in element.iter("testcase"):
-            if case.find("skipped") is not None:
-                verdict["skipped"].append(case.get("name"))
-            elif case.find("failure") is not None:
-                verdict["failed"][case.get("name")] = logs.get(suite)
-            else:
-                verdict["passed"].add(case.get("name"))
-    for verdict in verdicts.values():
-        verdict["passed"] -= set(verdict["failed"])
-    return verdicts, None
 
 
 def test_skipped(test, verdict):
@@ -739,7 +687,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                                 for line in lines):
         return kept
 
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged, but this test run's failed tests could not be named: {junit_error}\n"
               f"{tell_the_user}")
@@ -776,7 +724,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                 rerun.returncode, rerun.stdout)
             or (rerun.returncode == 0
                 and any(line.startswith(runner.SUMMARY_LINE_PREFIX) for line in rerun_lines)))
-        rerun_verdicts, rerun_junit_error = run_verdicts_by_suite(
+        rerun_verdicts, rerun_junit_error = runner.run_verdicts_by_suite(
             rerun_lines, rerun_log_dir / runner.JUNIT_XML_FILE_NAME)
         if not rerun_gave_every_verdict:
             print(f"STOP: merged, but the recorded failed suites could not all be run again: the "
@@ -1091,7 +1039,7 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
           f"failed test needs action.")
     if not any(line.startswith(runner.FAILED_SUITE_LINE_PREFIX) for line in lines):
         return kept
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged into {base_branch!r}, but this test run's failed tests could not "
               f"be named: {junit_error}\n{TELL_AUTHOR_AND_USER_THE_STOP_MESSAGE}")
@@ -1392,6 +1340,19 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
             f"{with_it}; else {without_it}; fi")
 
 
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+    """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
+    runner predates it.
+
+    A merge into a base branch other than main can carry a runner older than the flag, which
+    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
+    try:
+        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
+    except OSError:
+        return ()
+
+
 def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
     """Run the selective test run in a fresh worktree at merge_commit, the merge into base_branch;
     return an exit code. steps_before_the_test_run_done says whether the steps after the merge
@@ -1529,10 +1490,12 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
+    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(worktree / "scripts" / "run-all-test-suites.py"),
+        [sys.executable, str(runner_at_the_merge_commit),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env=environment, stdin=subprocess.DEVNULL)
@@ -1736,9 +1699,9 @@ def merged_and_main_tested(arguments, wait):
     print(f"merge exit {merge.returncode}", flush=True)
     merge_error = f"the merge command exited {merge.returncode}" + (
         f": {merge.stderr.strip()}" if merge.stderr.strip() else "")
-    state = run(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
-                 "--json", "state,mergedAt,mergeCommit,baseRefName",
-                 "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
+    state = gh_read(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
+                     "--json", "state,mergedAt,mergeCommit,baseRefName",
+                     "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
     try:
         read = json.loads(state.stdout) if state.returncode == 0 else None
     except ValueError:

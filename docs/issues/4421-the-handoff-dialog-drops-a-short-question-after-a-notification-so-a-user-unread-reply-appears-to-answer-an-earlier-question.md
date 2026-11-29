@@ -27,3 +27,9 @@ No real case is known. A read-only search on 2026-11-23 of the 9 ned-box transcr
 ## What to do
 
 Build on PR 4415 once it merges, because it changes how the tail keeps a short final question. Keep the last agent message before an unread user reply, even when it is short and comes right after a notification, so that the reply stays next to the message it answers. Add a test with the record sequence above that expects `Tests passed. Approve the change?` in the dialog.
+
+## Outcome
+
+Fixed by commit 95d879227 in [PR 5567, Codex batch three: 10 reproduced fixes](https://github.com/nedsnodes/nedsnodes/pull/5567), merged on 2026-11-29 as 247627052e57. The handoff now reads the queue before the dialog and passes the lines of the unread replies to `read_dialog_turns`, which keeps the short agent message that an unread reply follows.
+
+The record sequence above was run on ned-box on 2026-11-29. On main at 603d9effe, just before that merge, the dialog ended at `Approve item 1?`. On main at a77532633, after it, the dialog holds `Tests passed. Approve the change?` after `Approve item 1?`, and the handoff the whole program writes shows `A` after it, under the heading for a message queued before the handoff and never read. The script is `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/ghi-4421-short-question-kept-repro/repro.py`; run it as `python3 repro.py <checkout>`. The test `the unread reply keeps the short question it followed, while earlier acknowledgements stay out` in `scripts/handoff-extract-conversation-test.py` covers the case, and passes on main at a77532633.
