@@ -35,7 +35,9 @@ The two 0.5-second limits are the likeliest to fail.
 
 ## Rows rewritten
 
-- `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack-test.py`, judging a 1.6 MB Markdown file: rewritten by PR [Hard-wrapped paragraph detector test compares CPU time on the full and a quarter-size text](https://github.com/nedsnodes/nedsnodes/pull/4608), merged 2026-11-26T21:25:16Z as c39734c38dd7. The test now measures the detector's CPU time, best of three, on the full text and on one a quarter its size, and requires the full text to take less than 8 times as long; a limit of 5 seconds of CPU time stays as a backstop.
+The hung-update row, also rewritten, is in the next section.
+
+- `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack-test.py`, judging a 1.6 MB Markdown file: rewritten by PR [Hard-wrapped paragraph detector test compares CPU time on the full and a quarter-size text](https://github.com/nedsnodes/nedsnodes/pull/4608), merged 2026-11-26T21:25:16Z as c39734c38dd7. The test now measures the detector's CPU time, best of three, on the full text and on one a quarter its size, and requires the full text to take less than 8 times as long; a limit of 5 seconds of CPU time stays as a backstop. The PR's description shows the new check failing on a mutant that the old limit passed.
 
 ## Load test of the hung-update row
 
