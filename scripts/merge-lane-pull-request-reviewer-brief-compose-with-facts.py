@@ -76,6 +76,12 @@ _repository_names_spec = importlib.util.spec_from_file_location(
     / "github-repository-name-and-name-before-project-rename-common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 run_all_test_suites = common.run_all_test_suites
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
@@ -100,9 +106,6 @@ class StepFailed(Exception):
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)")
-# GitHub's gateway errors, which pass after a moment.
-# `gh pr view` prints "HTTP 502: 502 Bad Gateway (...)", and `gh api` prints "gh: Bad Gateway (HTTP 502)".
-GH_GATEWAY_ERROR_PATTERN = re.compile(r"\bHTTP 50[24]\b")
 FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME = "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
 FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER = re.compile(r"#follow_up_request#? pull request ([0-9]+)\b")
 _follow_up_request_program_spec = importlib.util.spec_from_file_location(
@@ -145,11 +148,11 @@ def run(command, gh_token=None, refusal_allowed=False):
     environment = run_all_test_suites.environment_without_git_redirecting_variables()
     if gh_token is not None:
         environment["GH_TOKEN"] = gh_token
-    completed = subprocess.run(
-        command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
-    # Every gh command this program runs is a read, so running it again is safe.
-    if (command[0] == "gh" and completed.returncode != 0
-            and GH_GATEWAY_ERROR_PATTERN.search(completed.stderr)):
+    # Every gh command this program runs is a read.
+    if command[0] == "gh":
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            command, text=True, env=environment)
+    else:
         completed = subprocess.run(
             command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
     if refusal_allowed and completed.returncode == 1 and completed.stderr.startswith("REFUSED: "):
