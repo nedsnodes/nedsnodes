@@ -3564,4 +3564,4 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))
+verdict_line.nn_test_suite_verdict_line_print_and_exit(len(passes), len(failures))
