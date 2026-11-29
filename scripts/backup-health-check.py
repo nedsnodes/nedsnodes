@@ -28,8 +28,8 @@ Usage:
   python3 scripts/backup-health-check.py                 full diagnosis, always prints
   python3 scripts/backup-health-check.py --status-line   one terse line, SILENT when healthy
 
-Exit 0 when healthy, 1 when a backup check finds a problem, or 2 when a
-snapshot cannot be checked.
+Exit code is 0 when healthy, 1 when a backup problem is found, and 2 when
+the check cannot determine backup health.
 """
 
 # The status line imports this module under the Mac's system Python 3.9.
@@ -79,15 +79,13 @@ def is_mounted(path: Path) -> bool:
 
 
 def newest_run_log_age(log_directory: Path):
-    """Return seconds since the newest run log, or None if unavailable."""
+    """Return seconds since the newest run log, or None when there is no log."""
     try:
-        stamps = [entry.stat().st_mtime for entry in log_directory.iterdir()
-                  if entry.is_file()]
-    except OSError:
+        entries = list(log_directory.iterdir())
+    except FileNotFoundError:
         return None
-    if not stamps:
-        return None
-    return time.time() - max(stamps)
+    stamps = [entry.stat().st_mtime for entry in entries if entry.is_file()]
+    return time.time() - max(stamps) if stamps else None
 
 
 def newest_scheduled_snapshot_age(snapshot_directory: Path):
@@ -139,7 +137,11 @@ def diagnose():
         detail.append("Check the drive's connection, then remount it.")
         return f"BACKUP DRIVE GONE {age_text}", detail
 
-    log_age = newest_run_log_age(TIMESHIFT_LOG_DIRECTORY)
+    try:
+        log_age = newest_run_log_age(TIMESHIFT_LOG_DIRECTORY)
+    except OSError as error:
+        return (f"BACKUP UNCHECKED {TIMESHIFT_LOG_DIRECTORY.name}",
+                [f"Could not read Timeshift run logs at {TIMESHIFT_LOG_DIRECTORY} ({error})."])
     if log_age is None or log_age > MAXIMUM_LOG_AGE_SECONDS:
         age_text = format_age(log_age) if log_age is not None else "never"
         detail.append(f"Timeshift last ran {age_text} ago; /etc/cron.d/timeshift-hourly "

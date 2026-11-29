@@ -554,7 +554,7 @@ with tempfile.TemporaryDirectory() as scratch:
     lock_file = root / "waited.lock"
     flock_program = shutil.which("flock")
     if flock_program is None:
-        print("SKIP the case of a flock -w waiter beside a waiting run: flock is not installed")
+        print("SKIP  [this machine cannot run it] the case of a flock -w waiter beside a waiting run: flock is not installed")
     else:
         order_file = root / "order.txt"
         with open(lock_file, "a+") as held:
@@ -5134,6 +5134,7 @@ junit_directory = ran_to_the_end_directory / "junit"
 junit_directory.mkdir()
 module.write_case_times_suite_resources_and_junit_xml_of_run(junit_directory, [
     {"suite": "scripts/a-test.py", "exit": 1, "seconds": 1.0, "log": clean_log,
+     "output_complete": True,
      "skips": ["SKIP  case s: no Mac"],
      "cases": [dict(case_line("FAIL", "case a: x"), seconds=0.5, ended=0.5, unix_time=0.0)]},
     {"suite": "scripts/b-test.py", "exit": 2, "seconds": 0.0, "log": clean_log, "skips": [],
@@ -5157,6 +5158,10 @@ check("the JUnit XML names each skipped case, and says whether each suite ran to
       and junit_suites["scripts/a-test.py"].get("judged") == "true"
       and junit_suites["scripts/b-test.py"].get("ran_to_the_end") == "false"
       and junit_suites["scripts/b-test.py"].get("judged") == "false",
+      xml.etree.ElementTree.tostring(junit_root))
+check("the JUnit XML gives each suite's exit status and whether its output was complete",
+      [(junit_suites[name].get("exit"), junit_suites[name].get("output_complete"))
+       for name in ("scripts/a-test.py", "scripts/b-test.py")] == [("1", "true"), ("2", "false")],
       xml.etree.ElementTree.tostring(junit_root))
 check("the JUnit XML counts each skipped case among a suite's tests",
       junit_suites["scripts/a-test.py"].get("tests") == "2"

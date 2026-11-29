@@ -534,6 +534,18 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     check("a fence that new_string opens is code", silent(result),
           result.stdout + result.stderr)
 
+    result = run_hook(edit_payload(checkout, committed_file, "x",
+                                   "Prose.\n\n    ~~~\n\nThe seat is free.\n"))
+    check("unindented prose after a blank leaves a fragment's deeply indented fence",
+          [form for form, _ in edit_hits(result, "docs/committed.md")] == ["seat"],
+          result.stdout + result.stderr)
+
+    result = run_hook(edit_payload(checkout, committed_file, "x",
+                                   "    ~~~\n    the seat in code\n    ~~~\n\nThe walk continues.\n"))
+    check("a closing line within the indented fragment still keeps the fenced lines out",
+          [form for form, _ in edit_hits(result, "docs/committed.md")] == ["walk"],
+          result.stdout + result.stderr)
+
     # The accepted cost of not reading the file: text added inside a fence
     # the file already holds is read as prose, and the writer leaves it.
     result = run_hook(edit_payload(checkout, committed_file, "code block\n",

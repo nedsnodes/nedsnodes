@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Score one restater: two judge runs over its restatements, and one result.
 
-One invocation = one restater class judged; restater, restater class, perfect
-version and the scrub are defined in the judge cold-read-cell's docstring. It
+One invocation = one restater class judged. A restater is a model that read a
+rough draft and said, in its own words, what each sentence of it means; a
+restater class is one model at one effort, named like gemini-3.8-flash-low; a
+perfect version is the draft with every defect corrected; and the scrub is the
+review that built the defect lists. It
 takes that restater's restatements beside the rough drafts they came from, the
 perfect versions and the defect lists, launches the two ruled judge runs in parallel
 through nn-systems/cold-read/cold-read-restater-judge-cell.py, and writes their two reports
@@ -80,7 +83,7 @@ the combined result, named and quoted, never into a case's count. A `## CASE
 item before the first heading -- each ends this program's certainty about
 which case the items below belong to, and each sends them to that section with
 the heading they sat under. Nothing is dropped and nothing is guessed at. A
-case heading reads `CASE <n>`, numbering the cases in the order --case gave
+case heading reads `## CASE <n>`, at any Markdown heading level, numbering the cases in the order --case gave
 them, and a defect number cited twice in one case counts once.
 
 NO RETRY, deliberately. The cold-read-fast-read retries its cold-read-cell

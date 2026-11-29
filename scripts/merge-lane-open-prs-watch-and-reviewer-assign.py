@@ -1238,7 +1238,10 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     a waiting line and what the batch decides that line by has changed since the last batch
     started, or a merge batch left its in-progress file, and return the exit status. Nothing
     waiting, nothing changed, a merge batch already running and a stop file all print nothing
-    and write no task, so merge-lane-2 hears only of a failure."""
+    and write no task, so merge-lane-2 hears only of a failure. Not handled: a line held and
+    released between two polls, which no poll sees held; and a merge batches directory whose
+    permissions deny the lookup of its in-progress file, which Python 3.14 then takes as
+    absent, while Python 3.13 raises PermissionError."""
     try:
         queue = merge_queue_program_module()
     except Exception as error:
@@ -1258,12 +1261,18 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
                                 f"until it can be read; repair it, and the next run starts one.")
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
                    / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
+    started_for_these_inputs = state.get("merge_batch_started_for") == inputs
+    # Inputs that come back after a poll saw others, as when a hold clears, must start a batch again.
+    if not started_for_these_inputs and state.pop("merge_batch_started_for", None) is not None:
+        try:
+            poll_state_write(state_path, state)
+        except OSError as error:
+            return failure_reported(task_list_directory, "it could not forget the last merge batch start",
+                                    f"{state_path}: {error}. No merge batch starts until it can.")
     # A batch that died after its last waiting line merged leaves only its in-progress file;
     # merge-batch-start is what reports DIED MID-MERGE for it.
-    if not waiting and not in_progress:
-        return 0
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
-    if state.get("merge_batch_started_for") == inputs and not in_progress:
+    if not in_progress and (not waiting or started_for_these_inputs):
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),
@@ -1467,9 +1476,11 @@ def parse_arguments(argv):
                         help="the merge queue program --poll-once runs merge-batch-start --quiet of "
                              "(default: %(default)s)")
     parser.add_argument("--merge-batches-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-program-outputs-directory too")
     parser.add_argument("--merge-program-outputs-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-batches-directory too")
     # Each of these exits instead of watching, so it shares the group of the ways to watch.
     when_to_exit.add_argument(
         "--merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit",
@@ -1502,6 +1513,14 @@ def main(argv=None):
     if not (owner and slash and name) or "/" in name:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: --repo must be OWNER/NAME, "
              f"not {arguments.repo!r}")
+        return 2
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        warn("merge-lane-open-prs-watch-and-reviewer-assign: --merge-batches-directory and "
+             "--merge-program-outputs-directory must be given together, because merge-batch-start "
+             "removes the first one's in-progress file once it has written the stop file in the "
+             "second, so the two must belong to the same merge batches.\n"
+             "  To use the default directories, give neither.\n"
+             "  To use other directories, give both.")
         return 2
     assignments_file = arguments.merge_lane_pr_review_assignments_file
     # GitHub reads an owner and name in any case.

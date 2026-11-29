@@ -90,6 +90,7 @@ Run: python3 scripts/system-glossaries-listed-on-the-project-glossary-test.py
 """
 
 import importlib.util
+import os
 import posixpath
 import re
 import subprocess
@@ -142,8 +143,11 @@ def check(case_name, condition, detail=""):
 
 
 def git(checkout, *arguments):
+    """Run git in checkout, untranslated, and finding no repository above checkout when checkout itself is not one."""
     return subprocess.run(["git", "-C", str(checkout), *arguments],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, check=False,
+                          env=dict(os.environ, LC_ALL="C",
+                                   GIT_CEILING_DIRECTORIES=str(Path(checkout).resolve().parent)))
 
 
 def git_or_raise(checkout, *arguments):
