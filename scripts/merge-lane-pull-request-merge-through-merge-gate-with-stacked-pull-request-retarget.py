@@ -31,7 +31,9 @@ Then main is tested where the merge changed it: the program fetches the merge
 commit alone from origin into --review-tools-worktree-at-main, which updates no
 remote-tracking branch, makes a detached worktree pr<n>-merge-commit-on-main-worktree
 at the merge commit GitHub reports, and runs that worktree's own
-scripts/run-all-test-suites.py with --only-suites-whose-recorded-inputs-changed-since
+scripts/run-all-test-suites.py with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, which
+gives its suites CPU priority over other test runs' suites, when that runner
+takes it, and with --only-suites-whose-recorded-inputs-changed-since
 once for each commit it compares with, so only the suites whose recorded inputs
 changed since a tested tree run: a suite runs only when the comparison with every
 such commit selects it, except that the runner judges a suite the head test run
@@ -621,33 +623,15 @@ def repair_task_opened(arguments, merge_commit, seat, failed_tests):
         f"after-merge test run then takes each passing test off the record that "
         f"scripts/merge-gate.sh shows.")
     subject = f"Main fails after pull request {arguments.pull_request}: fix {count} failed test(s)"
-    there_before = set(repair_task_written_ids(task_list, subject, description))
     try:
         task_id = task_write.agent_seat_task_list_new_pending_task_write(
             task_list, subject, description)
+    except task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as error:
+        # The task stands on the list, so the record names it.
+        return seat, error.task_id, None, (task_list, error)
     except OSError as error:
-        # The writer can raise after it has linked the task file, as when its .highwatermark
-        # write fails; a task it linked stands on the list, so the record names it.
-        written = [found for found in repair_task_written_ids(task_list, subject, description)
-                   if found not in there_before]
-        if written:
-            return seat, written[-1], None, (task_list, error)
         return None, None, f"the repair task could not be written to {task_list}: {error}", None
     return seat, task_id, None, None
-
-
-def repair_task_written_ids(task_list, subject, description):
-    """The ids, lowest first, of the tasks on task_list holding this subject and description."""
-    ids = []
-    for path in task_list.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("description") == description and path.stem.isdigit()):
-            ids.append(int(path.stem))
-    return sorted(ids)
 
 
 def repair_task_no_longer_open(seat, task_id):
@@ -1392,6 +1376,19 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
             f"{with_it}; else {without_it}; fi")
 
 
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+    """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
+    runner predates it.
+
+    A merge into a base branch other than main can carry a runner older than the flag, which
+    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
+    try:
+        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
+    except OSError:
+        return ()
+
+
 def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
     """Run the selective test run in a fresh worktree at merge_commit, the merge into base_branch;
     return an exit code. steps_before_the_test_run_done says whether the steps after the merge
@@ -1529,10 +1526,12 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
+    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(worktree / "scripts" / "run-all-test-suites.py"),
+        [sys.executable, str(runner_at_the_merge_commit),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env=environment, stdin=subprocess.DEVNULL)

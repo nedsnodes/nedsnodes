@@ -190,12 +190,15 @@ CHECK finds the texts the answer adds: the item's lines whose first word,
 after any list or quotation marker and a part's opening `Part N.`, outside
 fenced code, is a mark the answer adds;
 the text is the rest of the line, without one pair of surrounding quotation
-marks, or, for a mark with nothing after it, the fenced block after the blank
-lines below it, fences and line breaks kept. Before it reads them, CHECK
+marks. A text of several lines is every line between `#new_start_N` and
+`#new_end_N`, or `#new_if_d_start_N` and `#new_if_d_end_N`, as written, each
+mark alone on its line outside code. Before it reads them, CHECK
 refuses, writing nothing, for every answer but --deferred,
---moved-on-no-decision and --moved-on, which add no text, when any `#new` or
-`#new_if_d` line of the item has no text after its mark and no fenced block
-below it, is inside fenced or indented code, has text cut from its own line as
+--moved-on-no-decision and --moved-on, which add no text, when the item has a
+start mark with no end mark of its number after it, an end mark with no start
+mark before it, a pair inside another pair, or a pair whose number another
+pair of the walk-document uses, or when any `#new` or
+`#new_if_d` line of the item has no text after its mark, is inside fenced or indented code, has text cut from its own line as
 an HTML comment, even one inside a code span, or opens a paragraph that runs onto the
 lines right below it, since those texts would miss their fast read; the
 refusal lists each such mark by its line number, gives the text joined into
@@ -285,7 +288,8 @@ count, or its whole title when it has no number, opens with "summary". When
 the next item is unnumbered, a `## <title>` heading as the walk finder reads
 one, CLOSE first writes its running count into that heading, `## Item K of M:
 <title>`, K one more than the highest whole number any item heading holds and
-M the walk finder's count of the items shown and waiting, and names it with
+M as the walk finder's approval_walk_item_total_shown_and_waiting_counted_from_walk_document
+gives it, and names it with
 the same K and M. The line naming the next item gives that counted M,
 whatever M the walk-document's headings give.
 
@@ -408,7 +412,14 @@ as CHECK does and before it starts any read, an item with a `#new` or
 before any read, an item whose text up to its first `###` sub-step, or one of
 whose `###` sub-steps, holds more than 500 words, counting every run of
 characters between spaces that holds a letter or a digit, on every line but
-those opening `#approval_walk_item_`. Then, for an item that is to be shown, it
+those opening `#approval_walk_item_`. When the line names one `##` item
+whose `###` sub-step headings hold no running count, and none of its
+sub-steps has one, the step first writes `Item K.1 of M: `, `Item K.2 of M: `
+and so on into them, K the item's number and M its heading's, leaving the
+headings of its Withdrawn versions as they are, and starts again; unnumbered,
+the sub-steps would be read as the item's own lines, so one answer would
+decide every one of them. A sub-step that the count's four words take over
+the limit is refused with its heading numbered. Then, for an item that is to be shown, it
 refuses, before any read, an item whose text states the
 current status of something outside the walk, such as an agent-seat offline,
 `claude` logged out, a machine down or work on hold, as
@@ -1233,6 +1244,7 @@ CLOSE_DEFERRED_HEADING_NOT_NOTED = ("Its heading in {document} names other items
 SUMMARY_HEADING = re.compile(r"\bof\s+\d+\b[*_\s:.\-\u2013\u2014]*summary\b|^\s*##\s+[*_\s]*summary\b", re.I)
 NEWLINE = "\n"
 UNNUMBERED_HEADING_PARTS = re.compile(r"^(\s*##[ \t]+)(.*?)(?:[ \t]+#+)?[ \t]*$")
+SUB_STEP_HEADING_PARTS = re.compile(r"^(\s*###[ \t]+)(.*?)(?:[ \t]+#+)?[ \t]*$")
 # The four categories of section 2 of
 # docs/nedsnodes-wiki/queue/nedsnodes-goals-and-philosophy-founding-statement-and-agent-working-principles.md,
 # in the order their items are shown.
@@ -1249,7 +1261,11 @@ WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
 # A marked text ends above the first of these lines, because this program reads each on its own; a line opening
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
-MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN, CASE_AGAINST_LINE,
+# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
+NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
+                                  NEW_TEXT_PAIR_MARK_LINE, CASE_AGAINST_LINE,
                                   EVIDENCE_LINE, WALK_CATEGORY_LINE, WALK_WAITS_ON_LINE, WALK_FIRST_ENTERED_LINE)
 WALK_ORDER_REFUSED = (
     "nothing written: {problem}\n"
@@ -1368,8 +1384,9 @@ MOVED_ON_NO_DECISION_PART_EXAMPLE = ("--part-answer", "1=A", "--part-answer", "2
 UNREADABLE_NEW_MARKS = (
     "nothing written: {item} in the walk-document {document} has `#new` or `#new_if_d` marks whose text this "
     "program would not read whole, so an answer that adds such a text would be recorded without that text's "
-    "cold-read-fast-read. This program reads a mark's text only from the rest of the mark's own line, outside "
-    "fenced or indented code. The marks:\n{problems}\n"
+    "cold-read-fast-read. This program reads a `#new` or `#new_if_d` mark's text only from the rest of the mark's "
+    "own line, outside fenced or indented code, and a text of several lines only from between a numbered start "
+    "mark and its end mark, `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and `#new_if_d_end_N`. The marks:\n{problems}\n"
     "Fix the marks from the last listed to the first, so that the line numbers above stay right.\n"
     "For a mark inside fenced or indented code that marks a text an answer adds: delete it, and any lines of its "
     "text, from the code, and write on a line of its own just after the code the line its entry gives after "
@@ -1382,17 +1399,30 @@ UNREADABLE_NEW_MARKS = (
     "For a mark whose line holds `<!--`: move any HTML comment on that line to a line of its own, and if the "
     "mark's text holds `<!--`, write it there in words, as in `an HTML comment opening`.\n"
     "For a mark with no text after it: if a text was meant, write it after the mark, on the mark's line, and "
-    "delete any lines below that held it, or, for a text whose line breaks matter, such as pseudocode, put it in "
-    "a fenced block right below the mark; if none was meant, delete the mark.\n"
+    "delete any lines below that held it; for a text of several lines, such as pseudocode, put it between "
+    "`#new_start_N` and `#new_end_N` lines instead, or `#new_if_d_start_N` and `#new_if_d_end_N` lines for a "
+    "`#new_if_d` text, N a whole number that no other pair in the walk-document uses; if none was meant, delete "
+    "the mark.\n"
+    "For a start mark with no end mark, or an end mark with no start mark: add the missing mark, with the same "
+    "number, where the text ends or starts, or delete the stray mark.\n"
+    "For a number used by two pairs: change the number in both marks of one of them to a number no other pair in "
+    "the walk-document uses.\n"
+    "For a pair inside another pair: end the outer pair before the inner one starts, or remove the inner pair's "
+    "marks.\n"
     "Then run `{command}` again.\n"
     "From now on, write every `#new` or `#new_if_d` text on one line, after its mark, outside fenced or indented "
-    "code, or as one fenced block right below a mark that has nothing after it.")
+    "code, and a text of several lines between a numbered start mark and its end mark, each alone on its line.")
 UNREADABLE_BARE = "- line {line}: `{mark}` has no text after it on its line."
 UNREADABLE_FENCED = "- line {line}: `{mark}` is inside fenced or indented code, where no mark's text is read."
 UNREADABLE_RUN_ON = "- line {line}: the text of `{mark}` runs onto {below} right below it, where it is not read."
 UNREADABLE_COMMENT_CUT = ("- line {line}: the line of `{mark}` holds `<!--`, so this program cuts text from it as an "
                           "HTML comment, even inside a code span, and would not read the line as written.")
 UNREADABLE_JOINED = " The mark's line with its text joined onto it: {mark} {text}"
+UNREADABLE_PAIR_START_UNENDED = "- line {line}: `{mark}` has no `{end}` after it in the item."
+UNREADABLE_PAIR_END_UNSTARTED = "- line {line}: `{mark}` has no `{start}` before it in the item."
+UNREADABLE_PAIR_NUMBER_REUSED = ("- line {line}: `{mark}` uses number {number}, which another pair in the "
+                                 "walk-document also uses, on line {other}.")
+UNREADABLE_PAIR_NESTED = "- line {line}: `{mark}` starts inside the pair that `{outer}` on line {outer_line} starts."
 NOT_ASKED_REFUSED = (
     "nothing written: {item} cannot be settled without asking the user as {label}, because:\n{problems}\n"
     "If the item does not fit {label}, or the case against names anything besides {grounds}, present {item} to the "
@@ -2155,13 +2185,13 @@ def approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value,
 def proposed_texts(marks_found, marks):
     """Return (mark, text) for each mark of new_marks' list that is one of marks, outside code and with a text,
     in the document's order. The text is every line new_marks gives the mark, so it is the text that
-    unreadable_new_marks judged; a fenced block keeps its lines, since its line breaks and indents are its
-    meaning."""
+    unreadable_new_marks judged; a paired text keeps its lines as written, since its line breaks and indents can be
+    its meaning."""
     texts = []
     for mark in marks_found:
         if mark.mark not in marks or mark.in_code:
             continue
-        text = "\n".join(mark.text_lines) if mark.fenced else unquoted(lines_joined(mark.text_lines))
+        text = "\n".join(mark.text_lines).strip("\n") if mark.paired else unquoted(lines_joined(mark.text_lines))
         if text:
             texts.append((mark.mark, text))
     return texts
@@ -2211,22 +2241,66 @@ def block_right_below(lines, first, end):
     return []
 
 
-NewMark = collections.namedtuple("NewMark", "mark number in_code comment_cut text_lines below fenced",
-                                 defaults=(False,))
+NewMark = collections.namedtuple("NewMark", "mark number in_code comment_cut text_lines below paired pair_problem",
+                                 defaults=(False, None))
 NewMark.__doc__ = """One `#new` or `#new_if_d` mark: mark, its 0-based line number, whether it is inside fenced or
 indented code, whether text was cut from its line as an HTML comment, text_lines, the mark's own text as written followed by every line its text runs onto, and below,
 for a mark in code or with no text, the lines it may have meant; lines below the mark's own line lose their
-quotation markers. fenced is true for a mark with no text on its line whose text is the fenced block after the
-blank lines below it; its text_lines are then that block's lines, fences included, as written."""
+quotation markers. paired is true for a numbered start mark whose end mark closes its pair; its text_lines are then
+every line between the two, as written. pair_problem is the refusal line of a pair mark that does not pair."""
 
 
-def fenced_block_below(lines, first, end, fences):
-    """Return the lines, fences included, of the fenced block that starts after the blank lines from first and
-    ends by end, else None; fences maps each fenced block's first line to the line after its last."""
-    while first < end and not lines[first].strip():
-        first += 1
-    stop = fences.get(first)
-    return None if stop is None or stop > end else lines[first:stop]
+def new_text_pairs(lines, code, ranges):
+    """Return (the NewMark of each numbered pair or unpaired pair mark in the ranges, in order, the 0-based numbers
+    of the lines inside the ranges' pairs, which hold text and no marks). A number used by two start marks
+    anywhere in the walk-document is refused at each one in the ranges."""
+    starts_by_number = collections.defaultdict(list)
+    for number, line in enumerate(lines):
+        match = None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(line)
+        if match and match[2] == "start":
+            starts_by_number[match[3]].append(number)
+    found, inside = [], set()
+    for first, end in ranges:
+        open_pair, nested = None, set()
+        for number in range(first, end):
+            match = None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(lines[number])
+            if not match:
+                continue
+            mark, kind, pair = match[1], match[2], match[3]
+            written = f"{mark}_{kind}_{pair}"
+            if kind == "start":
+                others = [other for other in starts_by_number[pair] if other != number]
+                if open_pair is not None:
+                    outer_mark, outer_line, _ = open_pair
+                    found.append(NewMark(mark, number, False, False, [], [], False, UNREADABLE_PAIR_NESTED.format(
+                        line=number + 1, mark=written, outer=outer_mark, outer_line=outer_line + 1)))
+                    nested.add((mark, pair))
+                elif others:
+                    found.append(NewMark(mark, number, False, False, [], [], False,
+                                         UNREADABLE_PAIR_NUMBER_REUSED.format(line=number + 1, mark=written,
+                                                                              number=pair, other=others[0] + 1)))
+                    open_pair = (written, number, (mark, pair))
+                else:
+                    open_pair = (written, number, (mark, pair))
+                continue
+            if (mark, pair) in nested:
+                nested.discard((mark, pair))
+                continue
+            if open_pair is None or open_pair[2] != (mark, pair):
+                found.append(NewMark(mark, number, False, False, [], [], False, UNREADABLE_PAIR_END_UNSTARTED.format(
+                    line=number + 1, mark=written, start=f"{mark}_start_{pair}")))
+                continue
+            _, start, _ = open_pair
+            open_pair = None
+            inside.update(range(start + 1, number))
+            if not any(problem.number == start for problem in found):
+                found.append(NewMark(mark, start, False, False, lines[start + 1:number], [], True))
+        if open_pair is not None:
+            written, start, (mark, pair) = open_pair
+            if not any(problem.number == start for problem in found):
+                found.append(NewMark(mark, start, False, False, [], [], False, UNREADABLE_PAIR_START_UNENDED.format(
+                    line=start + 1, mark=written, end=f"{mark}_end_{pair}")))
+    return sorted(found, key=lambda pair_mark: pair_mark.number), inside
 
 
 def new_marks(text, tokens, ranges, shown):
@@ -2239,23 +2313,23 @@ def new_marks(text, tokens, ranges, shown):
     short-answer hook reads it, so a mark with only the label has no text on its line."""
     new_text_label = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE).NEW_TEXT_LABEL
     lines = text.split("\n")
-    code, paragraphs, fences = {}, [], {}
+    code, paragraphs = {}, []
     for token in tokens:
         if token.map is None:
             continue
         if token.type in ("fence", "code_block"):
             code.update((number, token.map[1]) for number in range(*token.map))
-            if token.type == "fence":
-                fences[token.map[0]] = token.map[1]
         elif token.type == "paragraph_open":
             paragraphs.append(token.map)
         elif token.type == "heading_open" and token.markup in ("=", "-"):
             # A setext heading's lines above its underline read as one paragraph, which the item copy shows them as.
             paragraphs.append([token.map[0], token.map[1] - 1])
-    marks = []
+    marks, inside_pairs = new_text_pairs(lines, code, ranges)
     new_text_mark_line = load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN
     for first, end in ranges:
         for number in range(first, end):
+            if number in inside_pairs:
+                continue
             match = new_text_mark_line.match(lines[number] if number in code else shown[number])
             if not match:
                 continue
@@ -2266,10 +2340,6 @@ def new_marks(text, tokens, ranges, shown):
             comment_cut = shown[number] != lines[number]
             own_text = new_text_label.sub("", match[2])
             if not unquoted(own_text):
-                fenced = None if comment_cut else fenced_block_below(lines, number + 1, end, fences)
-                if fenced:
-                    marks.append(NewMark(match[1], number, False, False, fenced, [], True))
-                    continue
                 marks.append(NewMark(match[1], number, False, comment_cut, [own_text],
                                      block_right_below(lines, number + 1, end)))
                 continue
@@ -2280,17 +2350,20 @@ def new_marks(text, tokens, ranges, shown):
                             paragraph_end)
             marks.append(NewMark(match[1], number, False, comment_cut,
                                  [own_text] + unquoted_lines(lines[number + 1:min(text_end, end)]), []))
-    return marks
+    return sorted(marks, key=lambda found: found.number)
 
 
 def unreadable_new_marks(marks):
-    """Return one problem line for each of new_marks' marks whose text check would not read whole: one with no
-    text on its line, one inside fenced or indented code, one with text cut from its line as an HTML comment, and
+    """Return one problem line for each of new_marks' marks whose text check would not read whole: a numbered
+    pair mark that does not pair, one with no text on its line, one inside fenced or indented code, one with text cut from its line as an HTML comment, and
     one whose text runs onto the lines right below it."""
     problems = []
     for found in marks:
         mark, line = found.mark, found.number + 1
-        if found.fenced:
+        if found.paired:
+            continue
+        if found.pair_problem:
+            problems.append(found.pair_problem)
             continue
         if found.comment_cut:
             problems.append(UNREADABLE_COMMENT_CUT.format(line=line, mark=mark))
@@ -3082,9 +3155,8 @@ def start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, t
         number_predicted = isinstance(after[0], int)  # pragma: no mutate, next_item is given the same numbers as answered and waiting, so it names at most one item and after[-1] is after[0]
         if number_predicted:
             number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-            once_numbered = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
-            after_named = items_named([number], once_numbered)
-            text = unnumbered_item_text_once_numbered(walk_finder, minutes, after[0], units, number, once_numbered)
+            after_named = items_named([number], count)
+            text = unnumbered_item_text_once_numbered(walk_finder, minutes, after[0], units, number, count)
         else:
             after_named = items_named(after, total)
             _, text = item_text(walk_finder, minutes, after_named, after, total, parser,
@@ -3393,7 +3465,7 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
 
 
 def approval_walk_item_new_texts(walk_finder, parser, text):
-    """Return the `#new` texts of text, an item's lines, outside code and with a text, whitespace runs squeezed."""
+    """Return the `#new` texts of text, an item's lines, outside code and with a text, as proposed_texts gives them."""
     tokens = parser.parse(text)
     marks = new_marks(text, tokens, [(0, len(text.split("\n")))], walk_finder.prose_lines(text, parser, tokens))
     return [found for _, found in proposed_texts(marks, (NEW_MARK,))]
@@ -3654,6 +3726,94 @@ def approval_walk_item_first_numbered_sub_step_without_answer(walk_finder, minut
     parts = named[0][len(numbers[0]) + 1:].split(".")
     return next(level for level in (numbers[0] + "." + ".".join(parts[:depth]) for depth in range(1, len(parts) + 1))
                 if level in sub_steps)
+
+
+def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser,
+                                                            write=True):
+    """Write `Item K.n of M: ` into each unnumbered `###` sub-step heading of the one `##` item numbers names, K
+    the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
+    written; with write False, only refuse or return False. The headings counted are the live `###` headings the
+    item owns: those from its heading to the end of its last numbered sub-step that start no unit, stand in no
+    Withdrawn section and in no other item's unit. An item that names several items is left as it is. Refuses,
+    writing nothing, when an owned heading has no title, when the item has numbered sub-steps and also an
+    unnumbered one, and when a count it would write is already another heading's."""
+    if len(numbers) != 1:
+        return False
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    text = document.read_text(encoding="utf-8")
+    all_units = walk_finder.item_unit_spans(text, parser)
+    unit = walk_finder.waiting_item_units(document, value, numbers, total, parser, all_units)[1][0]
+    tokens = parser.parse(text)
+    heading = next((token for token in tokens if token.map is not None and token.map[0] == unit[3]
+                    and token.type == "heading_open"), None)
+    if heading is None or heading.markup != walk_finder.UNNUMBERED_ITEM_HEADING_MARKUP or len(unit[0]) != 1:
+        return False
+    lines = text.split("\n")
+    numbered = walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit)
+    end = max([unit[4]] + [each[4] for each in numbered])
+    headings = [(token.map[0], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
+                for index, token in enumerate(tokens)
+                if token.type == "heading_open" and token.level == 0 and token.map is not None]
+    withdrawn = [(line, min([later for later, later_level, _, _ in headings if later > line and later_level <= level]
+                            + [len(lines)]))
+                 for line, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    others = [each for each in all_units if each != unit and each not in numbered]
+    owned = [line for line, _, _, markup in headings
+             if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
+             and not any(each[3] == line for each in all_units)
+             and not any(first <= line < last for first, last in withdrawn)
+             and not any(each[3] <= line < each[4] for each in others)]
+    for line in owned:
+        if not SUB_STEP_HEADING_PARTS.match(lines[line]):
+            raise Failure(SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED.format(line=line + 1, item=unit[0][0]))
+    if numbered and owned:
+        # An unnumbered heading among numbered sub-steps would be read, and decided, as part of the one above it.
+        raise Failure(UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED.format(
+            item=unit[0][0], headings="\n".join(
+                f"- line {line + 1}: {lines[line].strip()}"
+                for line in sorted(set(owned) | {each[3] for each in numbered}))))
+    if numbered or not owned:
+        return False
+    written = []
+    for position, line in enumerate(owned, start=1):
+        marks, title = SUB_STEP_HEADING_PARTS.match(lines[line]).groups()
+        number = f"{unit[0][0]}.{position}"
+        held = [each[3] for each in all_units if number in each[0]]
+        if held:
+            raise Failure(SUB_STEP_COUNT_ALREADY_HELD_REFUSED.format(
+                number=number, heading=lines[line].strip(), line=line + 1,
+                other=lines[held[0]].strip(), other_line=held[0] + 1))
+        written.append((line, NUMBERED_HEADING.format(marks=marks, number=number, total=unit[1] or total,
+                                                      title=title)))
+    if not write:
+        return False
+    for line, numbered_heading in written:
+        lines[line] = numbered_heading
+    document.write_text("\n".join(lines), encoding="utf-8")
+    return True
+
+
+SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED = (
+    "REFUSED: nothing written: line {line} of the walk-document is a `###` heading with no title inside waiting item "
+    "{item}, so the read step cannot number it as a sub-step.\n"
+    "Give it the sub-step's point as its title, as in `### <the sub-step's point>`, or delete it, then run the read "
+    "step again.")
+SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
+    "REFUSED: nothing written: the read step would number the waiting item's sub-step at line {line}, \"{heading}\", "
+    "as Item {number}, but the walk-document already has a heading with that count at line {other_line}, "
+    "\"{other}\", outside the waiting item, so the walk-document would hold two headings for Item {number}.\n"
+    "If that heading belongs to an earlier version of the item, put `Withdrawn: ` just before `Item` in it, as in "
+    "`### Withdrawn: Item {number} of <M>: <the point>`, so that no program counts it, then run the read step again.\n"
+    "If it belongs to another item, tell the user which two headings clash and ask which one keeps the count.")
+UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED = (
+    "REFUSED: nothing written: the waiting item {item} has numbered `###` sub-steps and also an unnumbered one, so "
+    "the unnumbered one's lines would be read, and decided, as part of the numbered sub-step above it. Its "
+    "sub-step headings, numbered and not:\n{headings}\n"
+    "Number each unnumbered heading as `### Item {item}.<n> of <M>: <point>`, <n> following the order of the "
+    "headings above and <M> the walk's item count, renumbering the later sub-steps that are not yet answered, then "
+    "run the read step again.\n"
+    "If a numbered heading listed belongs to an earlier version of the item, put `Withdrawn: ` just before `Item` in "
+    "it instead, as in `### Withdrawn: Item {item}.1 of <M>: <the point>`, so that no program counts it.")
 
 
 def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, total, parser, named):
@@ -3958,7 +4118,9 @@ def waiting_item_read(arguments, sub_step_of=None):
     earlier_read_texts_kept_as_withdrawn_versions for that item and each item above it) when the line names an
     item split into numbered sub-steps: the sub-step is read in its place, and its line is added to the walk-minutes,
     and each such item's earlier read texts are kept as withdrawn versions, only once every refusal has passed, so a
-    refused read leaves the walk-minutes and the walk-document as they were."""
+    refused read leaves the walk-minutes and the walk-document as they were, except for the running counts
+    approval_walk_item_unnumbered_sub_step_headings_numbered writes into the item's sub-step headings, which
+    a sub-step those four words take over the word limit is refused with, and which a rerun keeps."""
     walk_finder = load_walk_finder()
     top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
     if sub_step_of:
@@ -3974,6 +4136,13 @@ def waiting_item_read(arguments, sub_step_of=None):
         top, *([AFTER_FIXES_FLAG] if arguments.after_fixes_reread_only_when_facts_change else []), *rechecked_words)
     # Before walk_document_items, which can write: a missing copy refuses with nothing written.
     earlier = earlier_read_texts_of_item(walk_finder, minutes, value, numbers, total, parser, reads, rerun)
+    # Its refusals come before walk_document_items writes, so their "nothing written" is true. A walk-document that is
+    # gone, or names no such item, is left to walk_document_items, which refuses it with its own message.
+    try:
+        approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser,
+                                                                write=False)
+    except (OSError, walk_finder.UnusableRange):
+        pass
     count, _, _, _, _ = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
                                                 WAITING_ITEM_READ_STEP, top)
     total = total or count
@@ -3989,6 +4158,9 @@ def waiting_item_read(arguments, sub_step_of=None):
     if rewrite_file is None:
         approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value, numbers, total, parser, item,
                                                         command)
+    # Unnumbered, the sub-steps are read as the item's own lines, so one answer would decide them all.
+    if approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser):
+        return waiting_item_read(arguments, sub_step_of)
     sub_step = approval_walk_item_first_numbered_sub_step_without_answer(walk_finder, minutes, value, numbers, total,
                                                                          parser)
     keep = (walk_finder, minutes, value, numbers, total, parser, earlier, item, text, command_reading_again)
@@ -4257,8 +4429,10 @@ def heading_title(walk_finder, line):
     heading = walk_finder.approval_walk_item_heading_with_deferred_note_removed(line).replace("`", "")
     parts = UNNUMBERED_HEADING_PARTS.match(heading)
     title = parts[2] if parts else heading.lstrip("#")
+    # At most one separator, and a dash only when a space or emphasis follows it, so a title such as `--help` keeps
+    # its own leading hyphens, as the waits-on line naming it does.
     title = re.sub(r"^[*_\s]*items?\s+[\d.]+(?:\s*(?:,|&|\band\b|\bto\b|-|–)\s*[\d.]+)*\s+of\s+\d+\b"
-                   r"[*_\s:.\-–—]*", "", title, flags=re.I)
+                   r"[*_\s]*(?:[:.]|[-–—](?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
     return squeezed(title.strip(" *_")).lower()
 
 
@@ -4418,13 +4592,14 @@ def numbered_heading(heading, number, total):
 def unnumbered_item_numbered(walk_finder, minutes, first, units):
     """Write the running count `Item K of M: ` into the unnumbered item heading on line first of the walk-document,
     K and M as the walk finder's approval_walk_next_unnumbered_item_number and approval_walk_item_total_shown_and_waiting_counted_from_walk_document give them for
-    units, the walk-document's units; return K."""
+    units, the walk-document's units; return (K, M)."""
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     lines = document.read_text(encoding="utf-8").split("\n")
     number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-    lines[first] = numbered_heading(lines[first], number, walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units))
+    total = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
+    lines[first] = numbered_heading(lines[first], number, total)
     document.write_text("\n".join(lines), encoding="utf-8")
-    return number
+    return number, total
 
 
 def unnumbered_item_text_once_numbered(walk_finder, minutes, first, units, number, total):
@@ -4469,8 +4644,8 @@ def new_item_for_held_answer_numbered(walk_finder, minutes, value, answered_numb
             document=document, item=" and ".join(answered_numbers), new_item=f"`{lines[units[after][3]].strip()}`",
             waited_on=", ".join(f"`{lines[other].strip()}`" if isinstance(other, int) else f"item {other}"
                                 for other in to_come)))
-    number = unnumbered_item_numbered(walk_finder, minutes, units[after][3], units)
-    return f"item {number} of {walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)}"
+    number, total = unnumbered_item_numbered(walk_finder, minutes, units[after][3], units)
+    return f"item {number} of {total}"
 
 
 def deferred_item_heading_noted(walk_finder, minutes, numbers, total, parser, noted=True):
@@ -4889,8 +5064,8 @@ def bump(arguments):
                                                     close_command=step_command_with_cwd(top, "close"),
                                                     bump_command=bump_command))
     waiting, numbers, total = waiting_items(walk_finder, value, minutes)
-    _, _, _, units, placing = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
-                                                  "check --bump", top, stamp=False)
+    count, _, _, units, placing = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
+                                                      "check --bump", top, stamp=False)
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     lines = document.read_text(encoding="utf-8").split("\n")
     title = heading_title(walk_finder, "## " + arguments.bump.strip().lstrip("# "))
@@ -4910,7 +5085,6 @@ def bump(arguments):
     _, waiting_units = walk_finder.waiting_item_units(document, value, numbers, total, parser, units)
     before = waiting_units[0][3]
     number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-    count = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
     # Numbered before it moves: an unnumbered heading above the walk-document's first numbered item is no item.
     block = [numbered_heading(lines[first], number, count)] + lines[first + 1:end]
     while block and not block[-1].strip():
@@ -5046,8 +5220,8 @@ def close(arguments):
         if first in placing:  # Not the summary item, which stays where it is.
             first, units = unshown_items_gathered_behind_chosen(walk_finder, minutes, first, units, placing, parser,
                                                                 answered_numbers, total)
-        count = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
-        numbers = [unnumbered_item_numbered(walk_finder, minutes, first, units)]
+        number, count = unnumbered_item_numbered(walk_finder, minutes, first, units)
+        numbers = [number]
     # A number several headings name, such as 3 in `3 of 9` and `3 of 12`, takes its heading's M, so the read step
     # can tell which heading the line names.
     shown_total = count

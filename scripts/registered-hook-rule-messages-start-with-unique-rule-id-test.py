@@ -59,6 +59,7 @@ USER_ONLY_NOTICE = "a systemMessage Claude Code shows the user and not the agent
 CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     # fork A
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
+    (".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "CLOSE_LINES"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "LABELS_ONLY_LINE"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
