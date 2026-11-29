@@ -104,7 +104,7 @@ class StopHookTest(unittest.TestCase):
             worktree_owner_file.worktree_owner_file_write(path, "agent-seat", owner_seat)
         return path
 
-    def run_hook(self, payload=None, stdin_text=None, **environment_changes):
+    def run_hook(self, payload=None, stdin_text=None, hook_file=HOOK, **environment_changes):
         environment = dict(self.environment)
         for key, value in environment_changes.items():
             if value is None:
@@ -113,7 +113,7 @@ class StopHookTest(unittest.TestCase):
                 environment[key] = value
         if stdin_text is None:
             stdin_text = json.dumps({"cwd": str(self.root), "stop_hook_active": False, **(payload or {})})
-        return subprocess.run([sys.executable, str(HOOK)], input=stdin_text, capture_output=True,
+        return subprocess.run([sys.executable, str(hook_file)], input=stdin_text, capture_output=True,
                               text=True, env=environment, cwd=self.clone)
 
     def on_origin(self, branch):
@@ -394,6 +394,27 @@ class StopHookTest(unittest.TestCase):
         self.assertIn("branch topic-a: pushed from", context)
         self.assertIn("; just before that push, the emergency-stop state was unknown, because reading", context)
 
+    def test_hung_emergency_stop_read_that_uses_up_the_time_is_named_and_the_branch_not_pushed(self):
+        self.worktree("topic-a")
+        self.worktree("topic-b")
+        released = threading.Event()
+        self.addCleanup(released.set)
+
+        def hung_read(folder):
+            released.wait(60)
+            return hook.emergency_stop.NoStop(folder)
+
+        # Longer than all the time the hook has left, so the read always uses it up.
+        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
+            stdout = self.run_hook_in_process_with_seconds_left(5)
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state used up", context)
+        self.assertNotIn("git push", context)
+        self.assertNotIn("so the hook stopped there", context)
+        self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
+        self.assertFalse(self.on_origin("topic-a"))
+
     def test_emergency_stop_read_deadline_fits_between_the_hooks_budget_and_claude_codes_timeout(self):
         settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())
         [timeout] = [entry["timeout"] for group in settings["hooks"]["Stop"] for entry in group["hooks"]
@@ -463,6 +484,28 @@ class StopHookTest(unittest.TestCase):
         self.assertIn(f"pre-push hook did not fully check it; the push printed: hint: The '{hooks}/pre-push' "
                       "hook was ignored because it's not set as executable.", context)
 
+    def test_push_git_ignored_the_pre_push_hook_of_is_reported_when_git_colors_its_hints(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push").chmod(0o644)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        git(self.clone, "config", "color.advice", "always")
+        context = self.context(self.run_hook())
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertIn(f"the push printed: hint: The '{hooks}/pre-push' hook was ignored", context)
+
+    def test_push_is_made_in_the_c_locale_so_that_git_prints_the_hint_in_english(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\necho \"pre-push: LC_ALL=$LC_ALL\" >&2\nexit 0\n")
+        (hooks / "pre-push").chmod(0o755)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        context = self.context(self.run_hook(LC_ALL="C.UTF-8", LANGUAGE="de"))
+        self.assertIn("the push printed: pre-push: LC_ALL=C\n", context)
+
     def test_git_words_of_a_push_are_not_taken_for_the_pre_push_hooks(self):
         for push_stderr in ("Everything up-to-date\n",
                             "warning: not sending a push certificate since the receiving end does not support "
@@ -475,11 +518,28 @@ class StopHookTest(unittest.TestCase):
             hook.pre_push_hook_words("Traceback: boom\npre-push: the check exited with status 1.\nTo /origin.git\n"),
             "Traceback: boom pre-push: the check exited with status 1.")
 
-    def test_pre_push_hook_and_its_other_program_print_the_prefix_the_hook_looks_for(self):
+    def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
         scripts = REPO_ROOT / "scripts"
-        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py"):
+        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py",
+                     "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
             with self.subTest(name=name):
-                self.assertIn(f'"{hook.pre_push_hook_program.MESSAGE_PREFIX}', (scripts / name).read_text())
+                self.assertIn(f'"{hook.MESSAGE_PREFIX}', (scripts / name).read_text())
+
+    def test_branch_is_pushed_when_the_pre_push_hooks_programs_are_missing(self):
+        self.worktree("topic-a")
+        tree = self.root / "tree-with-no-pre-push-program"
+        general_tools = tree / "nn-systems" / "general-tools"
+        general_tools.mkdir(parents=True)
+        for module in HOOK.parent.glob("*-common.py"):
+            (general_tools / module.name).symlink_to(module)
+        (tree / "nn-systems" / "skills").symlink_to(REPO_ROOT / "nn-systems" / "skills")
+        (tree / "scripts").mkdir()
+        owner_file_program = "worktree-owner-file-read-and-write.py"
+        (tree / "scripts" / owner_file_program).symlink_to(REPO_ROOT / "scripts" / owner_file_program)
+        shutil.copy2(HOOK, general_tools)
+        result = self.run_hook(hook_file=general_tools / HOOK.name)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertTrue(self.on_origin("topic-a"))
 
     def test_push_made_while_the_emergency_stop_state_is_unknown_is_made_and_reported(self):
         self.worktree("topic-a")
