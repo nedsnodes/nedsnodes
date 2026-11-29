@@ -94,11 +94,28 @@ def build_repository(root: Path):
     return git(root, "rev-parse", "HEAD").stdout.strip()
 
 
-def run_check(root: Path, base: str, *arguments):
+def run_check(root: Path, base: str, *arguments, environment=None):
     completed = subprocess.run(
         [sys.executable, str(root / "scripts" / CHECK_SCRIPT.name), "--base", base, *arguments],
-        cwd=root, capture_output=True, text=True, check=False)
+        cwd=root, env=environment, capture_output=True, text=True, check=False)
     return completed.returncode, completed.stdout, completed.stderr
+
+
+# Before Python 3.14, Path.exists raises for a name too long for the file system.
+PATH_EXISTS_AS_BEFORE_PYTHON_3_14 = """\
+import errno, os, pathlib
+
+def exists(self, **_):
+    try:
+        os.stat(self)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP):
+            return False
+        raise
+    return True
+
+pathlib.Path.exists = exists
+"""
 
 
 INJECTED_GIT_ERROR = "fatal: injected git failure"
@@ -185,6 +202,26 @@ with tempfile.TemporaryDirectory() as workspace:
     code, out, err = run_check(root, base)
     check("a changed Markdown file that cannot be decoded is still reported as unchecked",
           code == 2 and "docs/undecodable.md" in err and "scripts/undecodable.py" not in err, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace) / "repo"
+    root.mkdir()
+    base = build_repository(root)
+    startup_directory = Path(workspace) / "python-startup"
+    startup_directory.mkdir()
+    (startup_directory / "sitecustomize.py").write_text(PATH_EXISTS_AS_BEFORE_PYTHON_3_14, encoding="utf-8")
+    environment = dict(os.environ, PYTHONPATH=str(startup_directory))
+    too_long = "a" * 300 + ".py"
+    commit_change(root, "scripts/launcher", f"#!/bin/sh\n# see scripts/{too_long}\n")
+    commit_change(root, "docs/citing.md",
+                  f"Run `{too_long} --flag`.\nSee `scripts/{too_long}` and [x]({too_long}).\n"
+                  f"See `/{too_long}`.\nSee `scripts/absent.py`.\n")
+    code, out, err = run_check(root, base, environment=environment)
+    check("a name too long for the file system is reported as any absent path is, or passed over as a bare "
+          "name is, and the check goes on",
+          code == 1 and "docs/citing.md:1:" not in out and out.count("docs/citing.md:2:") == 2
+          and "docs/citing.md:4:" in out and "scripts/launcher:2:" in out, (code, out, err))
 
 
 with tempfile.TemporaryDirectory() as workspace:
