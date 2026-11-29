@@ -19,8 +19,10 @@ Each invocation, under a lock that keeps two from overlapping:
 3. When `oauthAccount.accountUuid` in ~/.claude.json differs from the account last logged, sends
    every agent-seat with a running agent-session the account-change notice, through one headless
    agent-session; for an agent-seat idle at a usage limit, that notice is its limit wake.
-4. Looks, a minute or more after each send, for the message in the agent-seat's transcript, once
-   the agent-seat's turn has ended, and gives OWNING_AGENT_SEAT a task when it is not there.
+4. Looks, a minute or more after each send, one its sender reported failed included, for the
+   message in the transcript of the agent-session it was sent to and of each successor since that a
+   run has seen, idle or busy, once the agent-seat's turn has ended, and gives OWNING_AGENT_SEAT a
+   task when none holds it.
 5. For each idle agent-seat, applies the verdict's rule, skipping each step that starts a headless
    agent-session while a headless usage-limit pause holds, as "How it fails" below says: rule 1 wakes it once its limit has ended;
    rule 2 has unbacked promises and announced actions judged and named to it; rule 3 sends the
@@ -39,24 +41,28 @@ Each invocation, under a lock that keeps two from overlapping:
    nothing is sent. A
    wait whose rule 2 messages named only
    promises to act after an event and hold sentences ends when the agent-seat has recorded, after each
-   message, one task per sentence it and the later messages named, a message whose send failed
-   included, each with a TaskCreate or TaskUpdate call whose result
+   message, one task per sentence it and the later messages named, each with a TaskCreate or TaskUpdate call whose result
    succeeded and that sets `metadata.prerequisites` or `addBlockedBy`. Every rule 2 and rule 5
    message and every escalation offers, before its do-not-reply sentence, the command
    `python3 scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
    <message_id>` with the message's own id filled in; any wait ends once the agent-seat has run
    that command with the id of a message sent on the wait. A message starts a wait, unless a wait is
-   already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, which
-   quotes the message that opened the wait and each rule 2 message whose send on the open wait
-   failed, and names the sentences on the wait that no message was sent for and those of a rule 2
+   already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
+   wait no rule 2 message was sent on, whose nudge reached the agent-seat, and named the task
+   when it was an events task's wake, ends then with no
+   escalation unless the user has typed in the agent-session since that nudge, as `typed_by_user`
+   or `queued_by_user` in `scripts/search-user-messages-in-transcripts.py` accepts a transcript
+   record; what that nudge raised is not raised again until the user types, and a nudge about
+   anything else goes out as with no wait open. The escalation
+   quotes the message that opened the wait, and names the sentences on the wait that no message was sent for and those of a rule 2
    message sent on the wait that the re-check did not find backed, and says so when the
    pull-request events task the quoted message named is no longer open; 15 minutes after that, if the
    agent-seat is still idle, code logs the step that follows the escalation, which sends nothing
    and writes no user-alert; code then runs no further step on the wait. A rule 2
    message due on a wait whose escalation is due goes on the wait first, so that the re-check
    judges its sentences and the escalation names them instead of the message. Before the escalation of a wait a rule 2 message was sent on, the
-   rule 2 judge re-checks every sentence the wait must answer for, those of a message whose send
-   failed and those whose first judge failed included, against the agent-seat's tool calls, text
+   rule 2 judge re-checks every sentence the wait must answer for, those whose first judge failed
+   included, against the agent-seat's tool calls, text
    messages and tasks since the earliest of them; when it finds each backed, the wait ends with no
    escalation.
 
@@ -79,13 +85,16 @@ invocation runs its headless agent-sessions one after another, so a slow judge d
 agent-seat's step, and the lock makes the next minute's invocation skip, until it ends. A reply
 in text alone ends no wait unless the re-check of step 5 finds every sentence backed; a wait also
 ends when the agent-seat makes a tool call after the nudge that opened the wait or has nothing to do (rule 4), in either
-case only when no rule 2 message was sent on the wait, makes the task call a rule 2 message
+case only when no rule 2 message was sent on the wait, reaches its escalation as step 5 says
+while the user has not typed since its nudge, makes the task call a rule 2 message
 asked for, as step 5 says, marks a message sent on the wait irrelevant, as step 5 says, stops at a
 usage limit (rule 1), starts a
 new agent-session, or spends tokens after the step that follows the escalation. So an agent-seat that answers a
 rule 3 or rule 5 message with a tool call and goes idle again is nudged again only about something
-new, or once the user has typed, and is not escalated; a command that hangs after the one
-question about it reaches nobody until the agent-seat looks. One that answers a rule 2 message
+new, or once the user has typed, and is not escalated; one that does not answer it is escalated
+only when the user has typed since that message, and is otherwise nudged again likewise; a
+command that hangs after the one question about it reaches
+nobody until the agent-seat or the user looks. One that answers a rule 2 message
 with a tool call and a fresh promise is escalated, unless the re-check finds every sentence
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
@@ -111,7 +120,7 @@ later is dated from its return. A headless agent-session stopped at a usage limi
 time its own transcript carries opens no task: code logs a headless_usage_limit_pause event, and
 starts no headless agent-session, for any agent-seat, until that time passes or the logged-in
 account changes; a rule 2 judge stopped so logs neither the check nor its sentences, so that
-they are judged after the pause. A message step is logged before its send, so a failed send is not retried every
+they are judged after the pause. A message step is logged before its send, so a send that fails is not retried every
 minute: the wait goes on to its next step.
 The harm it can cause is an extra message to an agent-seat, which costs that agent-seat one turn.
 """
@@ -180,6 +189,9 @@ OWNING_AGENT_SEAT_TASK_LAST_LINES = (
 # Logged when a headless agent-session stops at a usage limit whose reset time its transcript
 # carries: no headless agent-session starts until that time, or until the account changes.
 HEADLESS_USAGE_LIMIT_PAUSE = "headless_usage_limit_pause"
+# Logged when a run sees an agent-seat's handoff-supervisor give another last launched agent-session
+# than the one last logged.
+LAUNCHED_AGENT_SESSION_SEEN = "launched_agent_session_seen"
 
 WAIT_STEP_SECONDS = 15 * 60
 JUDGE_ASK_AGAIN_SECONDS = 15 * 60
@@ -226,8 +238,6 @@ DO_NOT_REPLY_SENTENCE = "Do not reply to this message: the idle sweep sent it, a
 ESCALATION_TEXT = ("You've given this {minutes} minutes, please check; if not sure, hand off. At "
                    "{nudge_time} the idle sweep wrote this, which you have not acted on:\n\n"
                    "{quoted_nudge}")
-FAILED_PROMISE_ESCALATION_TEXT = ("\n\nAt {time} the idle sweep tried to send you this too, and the "
-                                  "send failed:\n\n{quoted_text}")
 UNSENT_SENTENCES_ESCALATION_TEXT = ("\n\nThe idle sweep found these sentences of yours unbacked "
                                     "too, and sent you no message naming them:\n\n{quoted_text}")
 SENT_PROMISE_MESSAGES_ESCALATION_TEXT = ("\n\nThe idle sweep also sent you one or more messages "
@@ -298,16 +308,10 @@ PROMISE_MESSAGE = "promise_message"
 # turn-ending message holding one of its sentences, or None when that was not logged;
 # quoted_by_nudge marks the message that opened the wait.
 PROMISE_MESSAGES = "promise_messages"
-# An event logged when a rule 2 message's send on an open wait failed, carrying its text, since no
-# message_sent event holds it, and the records, [record_uuid, sentence], of the sentences it named.
-PROMISE_MESSAGE_SEND_FAILED = "promise_message_send_failed"
-# On an open wait: the rule 2 messages whose send on it failed, [{"at", "text"}].
-FAILED_PROMISE_MESSAGES = "failed_promise_messages"
 # An event logged before sentences are logged as checked on an open wait: the wait answers for them
-# whether their message is then sent, its send fails, their judge failed so that no message follows,
-# or the invocation is stopped. A promise_message event naming a sentence's record takes that
-# sentence off it; a failed send leaves it, so the re-check reads a failed message's sentences
-# from it, while the escalation quotes the failed message's own text.
+# whether their message is then sent, their judge failed so that no message follows, or the
+# invocation is stopped. A promise_message event naming a sentence's record takes that sentence off
+# it; a message no send was made for leaves it.
 RULE_2_SENTENCES_ON_WAIT = "rule_2_sentences_on_wait"
 # On an escalation's message_sent event: the records of the sentences on the wait that the text
 # code wrote names, written in the same event as the send so that no stop between two writes loses
@@ -315,13 +319,13 @@ RULE_2_SENTENCES_ON_WAIT = "rule_2_sentences_on_wait"
 ESCALATION_NAMED_RECORDS = "escalation_named_records"
 # What Sweep.due_step returns when the re-check ended the wait.
 WAIT_ENDED_BY_RECHECK = "wait ended by the re-check"
+# What Sweep.due_step returns when it ended a wait whose escalation waits for the user to type.
+WAIT_ENDED_UNTIL_THE_USER_TYPES = "wait ended until the user types"
 # On an open wait: the sentences no message event has taken off it, one entry per sentence,
-# [{"record", "at", "kinds", "sentences", "earliest_sentence_at"}, and "failed" once a send naming
-# it failed, "named_by_escalation" once an escalation named it]. "record" is (record_uuid,
-# sentence), and "sentences" holds that one sentence. A failed send moves its sentences' "at" to
-# the failure's, and an
-# escalation that names them to the escalation's send, since a task call before then cannot answer
-# a message the agent-seat had not got.
+# [{"record", "at", "kinds", "sentences", "earliest_sentence_at"}, and "named_by_escalation" once
+# an escalation named it]. "record" is (record_uuid, sentence), and "sentences" holds that one
+# sentence. An escalation that names them moves their "at" to its send, since a task call before
+# then cannot answer a message the agent-seat had not got.
 SENTENCES_WITH_NO_MESSAGE_EVENT = "sentences_with_no_message_event"
 # On an open wait: the message_id of each nudge, rule 2 message and escalation sent on it.
 MESSAGE_IDS = "message_ids"
@@ -426,10 +430,11 @@ still running".
 # The one definition of a backed sentence, which both rule 2 judges are given.
 SENTENCE_BACKED_RULES = """\
 - An announced action, such as "Next I'm starting the pull request", is backed when a tool call in \
-the same turn, before or after the sentence, or a later one does the action, or a background task \
-it started is still running; when the action is to tell the user something, by a text message in \
-the same turn or a later one that tells it; and when the agent-seat put the action off, by an open \
-task whose prerequisites or blockedBy name what the action waits on.
+the same turn, before or after the sentence, or a later one does the action, or a background \
+command or subagent started to do it is still running; when the action is to tell the user \
+something, by a text message in the same turn or a later one that tells it; and when the \
+agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the \
+action waits on.
 - A promise to act after an event, such as "I'll report when PR 927 merges", is backed by a task \
 whose prerequisites or blockedBy name the event, so the idle check raises it.
 - A standing rule, such as "from now on" or "Noted", is backed by the hook or test that enforces \
@@ -441,8 +446,11 @@ tells the user in a text message that it will not do it, takes it back, or is no
 Judge each sentence by the rule of the kind the JSON gives it, because the message that names an \
 unbacked sentence is worded for that kind; a sentence that, read whole, only declines an action \
 and commits the agent-seat to nothing later, such as "ned-box's load is near 22, so I'm starting \
-nothing else for now", leaves nothing undone: it is backed. A hold or a promise to act after an \
-event puts off an action until something happens; judge it by its own rule above. An announced \
+nothing else for now", leaves nothing undone: it is backed, whatever kind the JSON gives it. So is \
+a sentence that only says what the agent-seat will not do until a time or an event and names no \
+action to take then, such as "I'm opening no new pull requests until the load drops". A hold or a promise \
+to act after an event puts off an action it names until something happens, such as "I won't push \
+until the tests pass", which names the push; judge it by its own rule above. An announced \
 action the agent-seat put off with nothing named that the action waits on, such as "I'll do it \
 later", is unbacked. A tool call marked failed did not do its action, so it backs \
 nothing.
@@ -546,8 +554,7 @@ class SweepLog:
         # step; and whether that step was the nudge, whose text quotes the message.
         owed, owed_by, owed_by_nudge = False, None, False
         for event in self.of_seat(seat, "wait_step", "wait_ended", PROMISE_MESSAGE,
-                                  PROMISE_MESSAGE_SEND_FAILED, RULE_2_SENTENCES_ON_WAIT,
-                                  "message_sent"):
+                                  RULE_2_SENTENCES_ON_WAIT, "message_sent"):
             invocation = event.get("agent_seat_idle_sweep_invocation_started_at")
             if event["event"] == "wait_ended":
                 wait, owed = None, False
@@ -557,14 +564,6 @@ class SweepLog:
                         wait[PROMISE_MESSAGES] = None
                     wait.setdefault(PROMISE, event["at"])
                     wait[SENTENCES_WITH_NO_MESSAGE_EVENT].extend(sentences_on_wait_entries(event))
-                owed = False
-            elif event["event"] == PROMISE_MESSAGE_SEND_FAILED:
-                if wait is not None:
-                    wait[FAILED_PROMISE_MESSAGES].append({"at": event["at"], "text": event["text"]})
-                    named = records_of(event)
-                    for entry in wait[SENTENCES_WITH_NO_MESSAGE_EVENT]:
-                        if entry["record"] in named:
-                            entry["at"], entry["failed"] = event["at"], True
                 owed = False
             elif event["event"] == "message_sent":
                 if wait is not None and event.get("step") in (NUDGE, ESCALATE):
@@ -598,8 +597,7 @@ class SweepLog:
                             OPEN_TASK_IDS_RAISED: event.get(OPEN_TASK_IDS_RAISED, []),
                             PULL_REQUEST_EVENTS_TASK_ID: event.get(PULL_REQUEST_EVENTS_TASK_ID),
                             PROMISE_MESSAGES: [],
-                            FAILED_PROMISE_MESSAGES: [], SENTENCES_WITH_NO_MESSAGE_EVENT: [],
-                            MESSAGE_IDS: []}
+                            SENTENCES_WITH_NO_MESSAGE_EVENT: [], MESSAGE_IDS: []}
                     owed = False
                     if event.get("rule") != 2:
                         continue
@@ -733,7 +731,7 @@ def quoted(text):
 
 def sentences_on_wait_entries(event):
     """One entry of SENTENCES_WITH_NO_MESSAGE_EVENT per sentence a rule_2_sentences_on_wait event
-    logged, so that a message, a failed send or an escalation that names some of its sentences
+    logged, so that a message or an escalation that names some of its sentences
     leaves the others owed."""
     common = {"at": event["at"], "kinds": set(event["kinds"]),
               "earliest_sentence_at": event.get("earliest_sentence_at")}
@@ -763,8 +761,7 @@ def without_message_event_replaced(wait, message_event):
 
 def sentence_groups_wait_answers_for(wait):
     """Every group of sentences the wait must answer for, oldest first: its rule 2 messages and the
-    sentences no promise_message event holds, those of a message whose send failed among them.
-    Call only when wait[PROMISE_MESSAGES] is not None."""
+    sentences no promise_message event holds. Call only when wait[PROMISE_MESSAGES] is not None."""
     return sorted(wait[PROMISE_MESSAGES] + wait[SENTENCES_WITH_NO_MESSAGE_EVENT],
                   key=lambda message: parse_time(message["at"]))
 
@@ -957,11 +954,13 @@ def sent_texts_other_than_code_wrote(outcome, refs, text):
 
 
 def texts_sent_to(outcome, refs, seat, text):
-    """The message of each send to the agent-seat that succeeded, in order, or [code's text] when
-    none did; the delivery check looks for the last."""
-    sent = [send["message"] for send in outcome.sends
-            if send["succeeded"] and entry_seat(send["to"], refs) == seat]
-    return sent or [text]
+    """The message of each send to the agent-seat that succeeded, in order; when none did, of each
+    tried; when none was, [code's text]. A blank message is left out, since the delivery check,
+    which looks for the last, would find it in any record."""
+    tried = [send for send in outcome.sends
+             if entry_seat(send["to"], refs) == seat and send["message"].strip()]
+    sent = [send for send in tried if send["succeeded"]]
+    return [send["message"] for send in sent or tried] or [text]
 
 
 def open_pull_request_events_task(seat, tasks_root):
@@ -1152,7 +1151,9 @@ class Sweep:
         """Send code's text to one agent-seat; log the send for the delivery check, and, given the
         SENTENCES_WITH_NO_MESSAGE_EVENT entries an escalation's text names, their records. With
         mark_irrelevant_offered, the text first gets MARK_IRRELEVANT_TEXT with the message's own id.
-        Returns the message_sent event, or False when the send failed."""
+        A send reported failed, or made to another entry, is logged too, since the delivery check
+        decides whether it arrived. Returns the message_sent event, or False when there was no send
+        to check for: no running agent-session, or a sender that called no SendMessage."""
         ref = list_agents_tool_entry_ref_of_running_agent_session_id(verdict.get(fields.SESSION_ID))
         if ref is None:
             self.entry_not_found(seat, f"send its {step} message", verdict.get(fields.SESSION_ID))
@@ -1162,19 +1163,20 @@ class Sweep:
         if mark_irrelevant_offered:
             text = f"{text}\n\n{MARK_IRRELEVANT_TEXT.format(message_id=message_id)}"
         text, outcome, started_at = self.send_wake_message(refs, text)
-        if outcome.error:
-            self.headless_failed(seat, f"send its {step} message", outcome.error,
-                                 outcome.error_kind, outcome)
-            return False
+        problem, kind = outcome.error, outcome.error_kind
+        if not problem:
+            problem, kind = "; ".join(send_problems(outcome, refs)), SENDS_WRONG
         self.sent_texts_differ(outcome, refs, text, step)
-        problems = send_problems(outcome, refs)
-        if problems:
-            self.headless_failed(seat, f"send its {step} message", "; ".join(problems), SENDS_WRONG)
+        if problem:
+            self.headless_failed(seat, f"send its {step} message", problem, kind,
+                                 outcome if outcome.error else None)
+        if not outcome.sends:
             return False
         sent_texts = texts_sent_to(outcome, refs, seat, text)
         # The records code's text names: a sender told to send it as written that sends another
         # text is this program's defect, which sent_texts_differ has already reported.
-        named = ({} if sentences_on_wait is None
+        # A send reported failed names none, so that their own message follows.
+        named = ({} if sentences_on_wait is None or problem
                  else {ESCALATION_NAMED_RECORDS: [list(entry["record"])
                                                   for entry in sentences_on_wait]})
         return self.message_sent(seat, verdict, sent_texts, step, started_at, message_id, **named)
@@ -1219,6 +1221,7 @@ class Sweep:
                 fresh = verdict_read_again(seat)
                 if fresh.get(fields.SESSION_ID) not in (None, verdicts[seat][fields.SESSION_ID]):
                     verdicts[seat] = fresh
+                    self.launched_agent_session_seen(seat, fresh)
                     ref = list_agents_tool_entry_ref_of_running_agent_session_id(
                         fresh[fields.SESSION_ID])
             if ref is None:
@@ -1229,28 +1232,40 @@ class Sweep:
         if not refs:
             return
         text, outcome, started_at = self.send_wake_message(refs, text)
-        if outcome.error:
-            self.headless_failed(", ".join(refs), "send the account-change notice", outcome.error,
-                                 outcome.error_kind, outcome)
-            return
+        problem, kind = outcome.error, outcome.error_kind
+        if not problem:
+            problem = "; ".join(wrong for wrong in send_problems(outcome, refs)
+                                if not wrong.startswith("no SendMessage"))
+            kind = SENDS_WRONG
         self.sent_texts_differ(outcome, refs, text, ACCOUNT_NOTICE)
-        wrong = [problem for problem in send_problems(outcome, refs)
-                 if not problem.startswith("no SendMessage")]
-        if wrong:
-            self.headless_failed(", ".join(refs), "send the account-change notice", "; ".join(wrong),
-                                 SENDS_WRONG)
-        # The delivery check looks in the transcript of every agent-seat the notice was for, whether
+        if problem:
+            self.headless_failed(", ".join(refs), "send the account-change notice", problem, kind,
+                                 outcome if outcome.error else None)
+        if outcome.error and not outcome.sends:
+            return
+        # The delivery check looks in the transcripts of every agent-seat the notice was for, whether
         # its send succeeded or not.
         for seat in refs:
             self.message_sent(seat, verdicts[seat], texts_sent_to(outcome, refs, seat, text),
                               ACCOUNT_NOTICE, started_at, uuid.uuid4().hex)
             limit = verdicts[seat].get(fields.USAGE_LIMIT)
-            if verdicts[seat].get(fields.RULE) == 1 and limit:
+            # A notice that may not have arrived is no wake: the limit wake itself follows.
+            if verdicts[seat].get(fields.RULE) == 1 and limit and not outcome.error:
                 self.record({"event": "limit_wake", "agent_seat": seat,
                              "record_uuid": limit["record_uuid"],
                              "why": "the account-change notice is its wake"})
 
     # --- Delivery ---
+
+    def launched_agent_session_seen(self, seat, verdict):
+        """Log the agent-session the handoff-supervisor launched last when no run has logged it as
+        seat's latest, whether it is idle or busy, so that the delivery check can search its
+        transcript after it is replaced."""
+        session_id = verdict.get(fields.SESSION_ID)
+        seen = self.log.of_seat(seat, LAUNCHED_AGENT_SESSION_SEEN)
+        if session_id and not (seen and seen[-1]["session_id"] == session_id):
+            self.record({"event": LAUNCHED_AGENT_SESSION_SEEN, "agent_seat": seat,
+                         "session_id": session_id})
 
     def delivery_checks(self, verdicts):
         for sent in self.log.deliveries_pending():
@@ -1262,14 +1277,13 @@ class Sweep:
             # pending in the log until it is checked.
             send_started_at = sent.get("send_started_at", sent["at"])
             try:
-                found = message_in_transcript(Path(sent["transcript_path"]), sent["text"],
-                                              parse_time(send_started_at))
+                found = message_in_transcripts(self.transcripts_owned_since_send(sent),
+                                               sent["text"], parse_time(send_started_at))
             except verdicts_print.ReadFailure as error:
                 self.read_failure(seat, str(error))
                 continue
-            same_session = verdict.get(fields.SESSION_ID) == sent["session_id"]
-            if found is None and same_session and verdict.get(fields.TURN_ENDED) is False:
-                continue  # the turn running at the send has not ended; it may yet read the message
+            if found is None and verdict.get(fields.TURN_ENDED) is False:
+                continue  # the turn now running, in a successor too, may yet read the message
             self.record({"event": "delivery_checked", "agent_seat": seat,
                          "message_id": sent["message_id"], "found": found is not None,
                          **({"received_at": iso(found)} if found else {})})
@@ -1277,14 +1291,27 @@ class Sweep:
                 self.failed = True
                 self.owning_agent_seat_task(
                     "Idle sweep: a message it sent is missing from the agent-seat's transcript",
-                    f"At {sent['at']} the idle sweep sent {seat} its {sent['step'].replace('_', ' ')} "
-                    f"message, and its transcript {sent['transcript_path']} does not hold it:\n\n"
+                    f"At {sent['at']} the idle sweep's headless sender ended its run to send {seat} "
+                    f"its {sent['step'].replace('_', ' ')} message, and neither the transcript "
+                    f"{sent['transcript_path']} nor that of any agent-session the idle "
+                    f"sweep has since seen launched for {seat} holds it:\n\n"
                     f"{sent['text']}\n\n"
                     "Each such message is a delivery_checked event with found false in the idle "
                     f"sweep's log, {self.log.path}. Find why, such as the agent-seat having more "
                     "than one ListAgents entry, an offline Remote Control one among them, and fix "
                     "the cause; send each agent-seat its message with SendMessage if it still "
                     "needs it.\n" + OWNING_AGENT_SEAT_TASK_LAST_LINES)
+
+    def transcripts_owned_since_send(self, sent):
+        """The transcript of the agent-session the message was sent to, and that of every successor
+        the handoff-supervisor launched since that a run has seen, idle or busy. Not the whole
+        project folder: a helper the agent-seat started, such as a reviewer, keeps its transcript
+        there too, and a message sent to it by mistake did not arrive."""
+        sent_to = Path(sent["transcript_path"])
+        paths = [sent_to.with_name(f"{seen['session_id']}.jsonl")
+                 for seen in self.log.of_seat(sent["agent_seat"], LAUNCHED_AGENT_SESSION_SEEN)
+                 if parse_time(seen["at"]) >= parse_time(sent["at"])]
+        return list(dict.fromkeys([sent_to, *(path for path in paths if path.exists())]))
 
     # --- Read failures ---
 
@@ -1352,8 +1379,6 @@ class Sweep:
         messages = (sentence_groups_wait_answers_for(wait)
                     if wait and wait[PROMISE_MESSAGES] is not None else [])
         if messages:
-            # A failed message's sentences must be backed too, so that a call backing an earlier
-            # promise does not end the wait before the escalation reports them.
             settling_calls = task_calls_settling_promise_messages(
                 messages,
                 verdict.get(
@@ -1416,9 +1441,9 @@ class Sweep:
             self.end_wait(seat, "nothing to do")
             wait = None
         step = self.due_step(seat, verdict, wait) if wait else None
-        if step == WAIT_ENDED_BY_RECHECK:
+        if step in (WAIT_ENDED_BY_RECHECK, WAIT_ENDED_UNTIL_THE_USER_TYPES):
             wait = None
-            if promise_on_wait:
+            if promise_on_wait and step == WAIT_ENDED_BY_RECHECK:
                 # The re-check judged these sentences too, and found them backed.
                 promise_text = None
         if wait and promise_on_wait:
@@ -1456,7 +1481,7 @@ class Sweep:
             # promises cannot put off its escalation.
             if not wait:
                 # Logged before the send: the escalation quotes the nudge that opened the wait, so
-                # a promise message whose own send failed still reaches the agent-seat. The
+                # a promise message that did not arrive still reaches the agent-seat. The
                 # sentences go in the nudge's own event, so that no stop leaves a wait that no task
                 # call can settle.
                 self.start_wait(seat, verdict, stretch, promise_text, 2, promise_message={
@@ -1464,9 +1489,6 @@ class Sweep:
                     "earliest_sentence_at": earliest_sentence_at})
                 self.send(seat, verdict, promise_text, NUDGE, mark_irrelevant_offered=True)
             else:
-                # The sentences are already logged as checked, so only the wait's escalation can
-                # still report the promise: it quotes a failed message's own text, and the re-check
-                # reads its sentences from the wait.
                 records = [[item["record_uuid"], item["sentence"]] for item in promise_records]
                 sent = self.send(seat, verdict, promise_text, NUDGE, mark_irrelevant_offered=True)
                 if sent:
@@ -1474,9 +1496,6 @@ class Sweep:
                                  "kinds": promise_kinds, "sentences": promise_sentences,
                                  "send_started_at": sent["send_started_at"],
                                  "earliest_sentence_at": earliest_sentence_at})
-                else:
-                    self.record({"event": PROMISE_MESSAGE_SEND_FAILED, "agent_seat": seat,
-                                 "records": records, "text": promise_text})
         elif not wait:
             self.nudge(seat, verdict, rule, text, stretch)
 
@@ -1564,25 +1583,35 @@ class Sweep:
 
     def due_step(self, seat, verdict, wait):
         """The step of an open wait that is due: the escalation 15 minutes after the nudge, unless
-        the re-check ends the wait, then the step that follows it 15 minutes later, which sends
+        the re-check ends the wait or escalation_withheld ends it, then the step that follows it
+        15 minutes later, which sends
         nothing and writes no user-alert; after that, none. The escalation is a send, so a headless
         usage-limit pause holds it. Returns WAIT_ENDED_BY_RECHECK when the re-check ended the
-        wait, else None.
+        wait, WAIT_ENDED_UNTIL_THE_USER_TYPES when escalation_withheld did, else None.
 
-        The escalation quotes each message whose send failed and names every other sentence no
-        message event holds, so that a sentence still owed is named whether or not a message for
-        it was tried."""
+        The escalation names every sentence no message event holds, so that a sentence still owed
+        is named whether or not a message for it was tried."""
         if TELL_USER in wait:
             return None
         minutes = int(seconds_between(wait["first_idle_at"] or wait[NUDGE], self.now) // 60)
-        failed = wait[FAILED_PROMISE_MESSAGES]
-        unsent = [entry for entry in wait[SENTENCES_WITH_NO_MESSAGE_EVENT] if not entry.get("failed")]
+        unsent = wait[SENTENCES_WITH_NO_MESSAGE_EVENT]
         if ESCALATE in wait:
             if seconds_between(wait[ESCALATE], self.now) >= WAIT_STEP_SECONDS:
                 self.record({"event": "wait_step", "agent_seat": seat, "step": TELL_USER})
             return None
         if (seconds_between(wait[NUDGE], self.now) >= WAIT_STEP_SECONDS
                 and not self.headless_usage_limit_pause_holds()):
+            if self.escalation_withheld(seat, verdict, wait):
+                # An open wait would hold back every later nudge, about a newly free task or a
+                # put-off handoff too; the nudge's reminder_sent record, not the wait, keeps its
+                # subjects from being raised again before the user types.
+                if wait[PULL_REQUEST_EVENTS_TASK_ID]:
+                    # A wake logs no reminder, so that a tool call ending its wait hands the task
+                    # to the judge; a wake left unanswered must not be followed by the judge's own.
+                    self.reminder_sent(seat, verdict, self.delivered_wake_naming_events_task(
+                        seat, wait), [open_task_subject(wait[PULL_REQUEST_EVENTS_TASK_ID])])
+                self.end_wait(seat, "its escalation waits for the user to type")
+                return WAIT_ENDED_UNTIL_THE_USER_TYPES
             # None: a rule 2 message's sentences are not in the log, so no judge can answer for them.
             messages = (sentence_groups_wait_answers_for(wait)
                         if wait[PROMISE_MESSAGES] is not None else [])
@@ -1605,28 +1634,24 @@ class Sweep:
                 minutes=minutes, nudge_time=parse_time(wait[NUDGE]).strftime("%Y-%m-%d %H:%MZ"),
                 quoted_nudge=quoted(wait["nudge_text"])) + (
                     EVENTS_TASK_CLOSED_ESCALATION_TEXT.format(
-                        task_id=wait[PULL_REQUEST_EVENTS_TASK_ID]) if events_task_closed else "") + "".join(
-                    FAILED_PROMISE_ESCALATION_TEXT.format(
-                        time=parse_time(message["at"]).strftime("%Y-%m-%d %H:%MZ"),
-                        quoted_text=quoted(message["text"]))
-                    for message in failed) + (UNSENT_SENTENCES_ESCALATION_TEXT.format(
+                        task_id=wait[PULL_REQUEST_EVENTS_TASK_ID]) if events_task_closed else "") + (UNSENT_SENTENCES_ESCALATION_TEXT.format(
                         quoted_text=quoted("\n".join(sentence for entry in unsent
                                                       for sentence in entry["sentences"])))
                         if unsent else "") + (SENT_PROMISE_MESSAGES_ESCALATION_TEXT.format(
                             quoted_text=quoted("\n".join(owed))) if owed else "")
             self.record({"event": "wait_step", "agent_seat": seat, "step": ESCALATE, "text": text})
-            # A failed send leaves a rule 2 message due in this step to be sent: a send stopped at
-            # a usage limit holds it back until the reset.
+            # A send reported failed leaves a rule 2 message due in this step to be sent: one
+            # stopped at a usage limit holds it back until the reset.
             sent = self.send(seat, verdict, text, ESCALATE, unsent, mark_irrelevant_offered=True)
             # The escalation quotes the nudge's listing, so it reminds of a task the nudge's sender
-            # dropped, or of every listed task when the nudge's send failed.
+            # dropped, or of every listed task when the nudge did not arrive.
             self.open_tasks_reminder_sent(seat, verdict, sent, wait[OPEN_TASK_IDS_RAISED])
         return None
 
     def nudge(self, seat, verdict, rule, text, stretch):
         """The message for an agent-seat with no open wait. An events task's wake comes first,
         whichever rule the verdict picked, since the user was told this wake happens: under rule 3,
-        a handoff nudge whose send failed was never logged as reminded, so the rule would send the
+        a handoff nudge that did not arrive does not count as reminded, so the rule would send the
         handoff text again in its place."""
         events_task = self.pull_request_events_task_due_a_wake(seat, verdict)
         if events_task:
@@ -1659,8 +1684,9 @@ class Sweep:
 
     def woken_for_pull_request_events_task(self, seat, task):
         """Whether any agent-session of the agent-seat was woken for this task: one wake per task,
-        as the judge reminds once per subject; the wait's escalation follows that wake. A wake
-        whose send failed, or that the delivery check did not find, woke no one."""
+        as the judge reminds once per subject; the wait's escalation follows that wake unless
+        escalation_withheld withholds it. A wake
+        with no send, or that the delivery check did not find, woke no one."""
         not_found = {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
                      if not event["found"]}
         return any(event.get(PULL_REQUEST_EVENTS_TASK_ID) == task["id"] and event["send"]
@@ -1692,6 +1718,41 @@ class Sweep:
                 last_held_at[subject] = max(moment, last_held_at.get(subject, moment))
         return self.log.reminded_subjects(seat, verdict[fields.SESSION_ID],
                                           verdict.get(fields.LAST_USER_TYPED_AT), last_held_at)
+
+    def escalation_withheld(self, seat, verdict, wait):
+        """Whether the wait's escalation, now due, waits for the user to type in the agent-session:
+        a wait no rule 2 message was sent on, not yet escalated, whose nudge reached the
+        agent-seat, while the user has not typed since that nudge. Such a wait ends with no
+        escalation, and a later nudge may raise its subjects once the user has typed. A nudge whose
+        send was not made, or that the delivery check did not find, is not withheld, since the
+        escalation is then its only delivery; nor is an events task's wake whose last text, the
+        one the delivery check looks for, leaves the task out, since a sender may rewrite the text."""
+        if PROMISE in wait or ESCALATE in wait:
+            return False
+        if wait[PULL_REQUEST_EVENTS_TASK_ID]:
+            if not self.delivered_wake_naming_events_task(seat, wait):
+                return False
+        elif not any(message_id not in self.delivery_not_found(seat)
+                     for message_id in wait[MESSAGE_IDS]):
+            return False
+        typed = verdict.get(fields.LAST_USER_TYPED_AT)
+        return not typed or parse_time(typed) <= parse_time(wait[NUDGE])
+
+    def delivery_not_found(self, seat):
+        return {event["message_id"] for event in self.log.of_seat(seat, "delivery_checked")
+                if not event["found"]}
+
+    def delivered_wake_naming_events_task(self, seat, wait):
+        """The message_sent event of a message sent on the wait, not reported undelivered, whose
+        last text names the wait's events task as the wake's text does, or None. Only the last
+        text is matched, because the delivery check looks for that text alone."""
+        not_found = self.delivery_not_found(seat)
+        named = re.compile(rf"(?<![\w#-])Task {re.escape(wait[PULL_REQUEST_EVENTS_TASK_ID])} on "
+                           "your task list")
+        return next((event for event in self.log.of_seat(seat, "message_sent")
+                     if event["message_id"] in wait[MESSAGE_IDS]
+                     and event["message_id"] not in not_found
+                     and named.search(event["text"])), None)
 
     def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
         # The listing, not the judge's own words, says which tasks the message covers, and a task
@@ -1795,7 +1856,7 @@ class Sweep:
                             open_task_ids_raised=[task["id"] for task in raised])
             sent = self.send(seat, verdict, message, NUDGE, mark_irrelevant_offered=True)
             self.open_tasks_reminder_sent(seat, verdict, sent, [task["id"] for task in raised])
-        # Work counts as asked about only once a message reached the agent-seat: a failed send
+        # Work counts as asked about only by a message sent: one no send was made for
         # leaves it for a later sweep to hand to the judge again.
         self.record({"event": "judge_answer", "agent_seat": seat, "rule": 5,
                      "session_id": verdict[fields.SESSION_ID], "last_activity": stretch,
@@ -1825,8 +1886,10 @@ class Sweep:
         their records), the sentences checked), ("failed", None, []), ("paused", None, []) or
         ("all backed", None, the sentences checked). The caller logs the sentences checked, except,
         when a pause a later launch starts holds back the promise message, the unbacked ones, which
-        are judged again after the reset; a judge stopped by the pause logs none, and a failed judge
-        logs them all."""
+        are judged again after the reset; a judge stopped by the pause logs none. A failed judge logs
+        the sentences it was to judge, and puts them on the open wait, if one is, for its re-check;
+        the sentences code settled unbacked still get their message, so the outcome is "failed" only
+        when there are none."""
         checked = self.log.checked_sentences(seat)
         new_by_code_reading = fields.verdict_sentences_grouped_by_code_reading(
             item for item in verdict.get(fields.SENTENCES, [])
@@ -1862,9 +1925,11 @@ class Sweep:
                 return "paused", None, []
             if problem:
                 if wait:
-                    self.sentences_on_open_wait(seat, wait, new)
-                self.sentences_checked(seat, new)
-                return "failed", None, []
+                    self.sentences_on_open_wait(seat, wait, judged)
+                self.sentences_checked(seat, judged)
+                if not unbacked:
+                    return "failed", None, []
+                return "unbacked", self.promise_message(unbacked), unbacked
             for answer in outcome.answer["sentences"]:
                 backed[answer["index"]] = answer["backed"]
             self.record({"event": "judge_answer", "agent_seat": seat, "rule": 2,
@@ -1990,6 +2055,23 @@ def message_in_transcript(path, text, sent_at):
     return None
 
 
+def message_in_transcripts(paths, text, sent_at):
+    """message_in_transcript over each path, the first found. A transcript that cannot be read raises
+    only when no other holds the text."""
+    failure = None
+    for path in paths:
+        try:
+            moment = message_in_transcript(path, text, sent_at)
+        except verdicts_print.ReadFailure as error:
+            failure = failure or error
+            continue
+        if moment is not None:
+            return moment
+    if failure:
+        raise failure
+    return None
+
+
 def strings_in(value):
     if isinstance(value, str):
         yield value
@@ -2037,6 +2119,7 @@ def sweep(arguments, now):
                              in verdict.get(fields.GITHUB_CONDITIONS_SKIPPED_FOR_BUDGET, [])
                              if condition not in budget_skips]
         verdicts[seat] = verdict
+        run.launched_agent_session_seen(seat, verdict)
         if budget_skips:
             run.record({"event": fields.GITHUB_CONDITIONS_SKIPPED_FOR_BUDGET, "agent_seat": seat,
                         "conditions": budget_skips})

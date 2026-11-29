@@ -70,7 +70,8 @@ def write_transcript(directory, records, name="session.jsonl"):
 
 
 def user_texts(path):
-    return [turn[2] for turn in search_module.read_turns(str(path)) if turn[1] == "user"]
+    turns, _ = search_module.read_turns(str(path))
+    return [turn[2] for turn in turns if turn[1] == "user"]
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -335,6 +336,80 @@ def search(directory, *arguments):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    path = write_transcript(directory, [typed("needle")])
+    valid = path.read_text(encoding="utf-8")
+    for tail, expected_code in (("bad\n" + valid, 2), ("{broken}", 2), ('{"message":', 0)):
+        path.write_text(valid + tail, encoding="utf-8")
+        run = search(directory, "^needle$")
+        check(f"a malformed line is reported unless it is a partial final record: {tail[:12]!r}",
+              run.returncode == expected_code and "USER: needle" in run.stdout
+              and (str(path) in run.stderr) == (expected_code == 2), (run.returncode, run.stderr))
+    later = write_transcript(directory, [typed("needle")], name="z-readable.jsonl")
+    path.chmod(0)
+    try:
+        run = search(directory, "^needle$")
+        check("an unreadable transcript is named and later transcripts are still searched",
+              run.returncode == 2 and str(path) in run.stderr
+              and later.name in run.stdout and "USER: needle" in run.stdout,
+              (run.returncode, run.stderr, run.stdout))
+    finally:
+        path.chmod(0o600)
+    path.unlink()
+    later.unlink()
+    missing = str(Path(directory) / "absent-projects")
+    for argument in ("needle", "--list-seats"):
+        run = search(missing, argument)
+        check(f"{argument} reports a missing projects directory",
+              run.returncode == 2 and missing in run.stderr, (run.returncode, run.stderr))
+        run = search(directory, argument)
+        check(f"{argument} accepts an empty projects directory",
+              run.returncode == (0 if argument == "--list-seats" else 1), run.returncode)
+    unreadable = Path(directory) / "unreadable"
+    unreadable.mkdir()
+    unreadable.chmod(0)
+    try:
+        run = search(str(unreadable), "--list-seats")
+        check("an unreadable projects directory reports its path",
+              run.returncode == 2 and str(unreadable) in run.stderr, run.stderr)
+    finally:
+        unreadable.chmod(0o700)
+    unreadable.chmod(0)
+    readable = write_transcript(directory, [typed("needle")], name="kept.jsonl")
+    try:
+        listed = search(directory, "--list-seats")
+        found = search(directory, "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+    check("--list-seats names a project directory it could not list and still lists the readable ones",
+          listed.returncode == 2 and str(unreadable) in listed.stderr and readable.parent.name in listed.stdout,
+          (listed.returncode, listed.stdout, listed.stderr))
+    check("a search names a project directory it could not list and still searches the readable ones",
+          found.returncode == 2 and str(unreadable) in found.stderr and "USER: needle" in found.stdout,
+          (found.returncode, found.stdout, found.stderr))
+    unreadable.chmod(0)
+    (unreadable.parent / "looping").symlink_to("looping")
+    try:
+        looped = search(directory, "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable.parent / "looping").unlink()
+    check("a search names a project entry that is a symlink loop and still searches the readable ones",
+          looped.returncode == 2 and "looping" in looped.stderr and "USER: needle" in looped.stdout,
+          (looped.returncode, looped.stdout, looped.stderr))
+    (unreadable / "unexaminable.jsonl").write_text("")
+    unreadable.chmod(0o400)
+    vanished = readable.parent / "a-vanished.jsonl"
+    vanished.symlink_to("gone")
+    try:
+        recent = search(directory, "--since-hours", "1", "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable / "unexaminable.jsonl").unlink()
+        vanished.unlink()
+    check("--since-hours names a directory listed but not searchable and a transcript gone since the listing, and still searches the rest",
+          recent.returncode == 2 and str(unreadable) in recent.stderr and "a-vanished.jsonl" in recent.stderr
+          and "USER: needle" in recent.stdout, (recent.returncode, recent.stdout, recent.stderr))
+    readable.unlink()
     write_transcript(directory, [typed("the alpha plan"), agent("ok")], name="one.jsonl")
     write_transcript(directory, [typed("alpha then beta"), agent("ok")], name="two.jsonl")
     write_transcript(directory, [typed("nothing here"), agent("ok")], name="three.jsonl")
