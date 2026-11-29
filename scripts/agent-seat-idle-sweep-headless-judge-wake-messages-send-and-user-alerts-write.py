@@ -651,9 +651,7 @@ class SweepLog:
                 for event in self.of_seat(seat, "sentence_checked")}
 
     def limit_account(self, seat, record_uuid):
-        """The account recorded for the limit record, the first one known: the one logged in when
-        code first saw it, or the old account when the run that sees an account change had none
-        recorded for it."""
+        """The account logged in when code first saw the limit record, the first one known."""
         accounts = [event.get("account") for event in self.of_seat(seat, "limit_seen")
                     if event["record_uuid"] == record_uuid]
         return next((account for account in accounts if account), None), bool(accounts)
@@ -1234,13 +1232,6 @@ class Sweep:
                                      verdicts[seat][fields.SESSION_ID])
             else:
                 refs[seat] = ref
-            limit = verdicts[seat].get(fields.USAGE_LIMIT)
-            # Such a limit can be from before the change. Recorded with the new account, it would
-            # wait for its reset time when the notice is not sent.
-            if (verdicts[seat].get(fields.RULE) == 1 and limit
-                    and self.log.limit_account(seat, limit["record_uuid"])[0] is None):
-                self.record({"event": "limit_seen", "agent_seat": seat,
-                             "record_uuid": limit["record_uuid"], "account": last})
         if not refs:
             return
         text, outcome, started_at = self.send_wake_message(refs, text)
