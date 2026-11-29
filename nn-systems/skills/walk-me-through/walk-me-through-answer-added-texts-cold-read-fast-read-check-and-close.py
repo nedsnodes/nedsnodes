@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Carry out the user's A, AO, Aa, D, Z, O2 or O3 answer to the waiting item of an
-open approval-walk, or his A, AO or D answer to each part of it, or his moving on
+"""Carry out the user's A, O, C, H, N, S, B or Z answer to the waiting item of an
+open approval-walk, or his A, O or N answer to each part of it, or his moving on
 from an item that asks no decision: give each text
 the answer adds a cold-read-fast-read, then record the answer in the
 walk-minutes and set their `#next_to_present` line to the next item; or record
@@ -8,7 +8,8 @@ the waiting item as settled without showing it to him.
 
 Usage, from the agent-session's checkout:
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check
-      [--obvious | --after-advisor | --disapproved | --deferred | --option N
+      [--obvious | --after-advisor | --approved-high-priority | --user-answer-do-nothing | --disapproved | --user-answer-simpler-alternative
+       | --user-answer-bold-alternative-to-recommendation | --deferred
        | --part-answer N=ANSWER ... | --moved-on-no-decision
        | --not-asked KIND|adds-nothing|none|weak-cost-only|weak-alters-earlier-approved-text-only
        | --already-decided USER_RULING [A|D] | --now-over-later-already-decided
@@ -24,13 +25,15 @@ Usage, from the agent-session's checkout:
       [--possibly-stale-system-status-claims-rechecked WHAT_YOU_RAN_AND_WHEN]
       [--approval-walk-item-fresh-agent-rewrite-file FILE]
 
-The answer is an approval, A, unless a flag says otherwise: --obvious for AO,
---after-advisor for Aa, --disapproved for D, --deferred for Z, --option 2 or 3
-for O2 or O3, which approve the item's "Option N" paragraph instead of its
-recommendation. R, E and O decide nothing, so the program takes no flag for
-them. --part-answer, given once for each part of an item that holds parts, as
-in `--part-answer 1=A --part-answer 2=D`, gives that part its own answer, A, AO
-or D. Z is not taken for a part, and a part number given twice is refused,
+The answer is an approval, A, unless a flag says otherwise: --obvious for O,
+--after-advisor for C, --approved-high-priority for H, --user-answer-do-nothing for N, or --disapproved for D on an older
+walk whose items still offer it, --user-answer-simpler-alternative for S and
+--user-answer-bold-alternative-to-recommendation for B, which approve the item's simpler-alternative or
+bold-alternative line instead of its recommendation, and --deferred for Z. R, E
+and M decide nothing, so the program takes no flag for them.
+--part-answer, given once for each part of an item that holds parts, as
+in `--part-answer 1=A --part-answer 2=N`, gives that part its own answer, A, O
+or N. Z is not taken for a part, and a part number given twice is refused,
 writing nothing. Three flags record an item the user does not answer, so that no
 agent writes a deciding line by hand: --already-decided for an item an earlier
 user-ruling decides, USER_RULING citing that ruling, followed by the answer the
@@ -93,15 +96,16 @@ walk-me-through skill lets it advance only an item with no recommendation
 outstanding.
 
 The texts an answer adds are the item's lines that begin with the answer's
-mark, `#new` or `#new_if_d`, as CHECK below describes them. A, AO, Aa, O2 and
-O3 add the `#new` texts; D adds only the `#new_if_d` texts, the texts of the
-alternative that D does instead of the item's recommendation. A line's mark
-belongs to the whole item, not to a part, so answers to parts add the `#new`
-texts when any part is A or AO, and the `#new_if_d` texts when any part is D.
+mark, `#new`, `#new_if_d`, `#new_text_if_simpler_alternative_approved` or `#new_text_if_bold_alternative_approved`, as CHECK below describes
+them. A, O, C and H add the `#new` texts; N adds only the `#new_if_d` texts, the
+texts of the `#approval_walk_item_do_nothing_alternative_to_recommendation#` line that N does instead of the item's recommendation;
+S and B add only the `#new_text_if_simpler_alternative_approved` or `#new_text_if_bold_alternative_approved` texts. A line's mark belongs to
+the whole item, not to a part, so answers to parts add the `#new` texts when any
+part is A or O, and the `#new_if_d` texts when any part is N.
 An answer that adds no marked text gets no fast read, and its status line is
 "no proposed text marked".
 
-Every answer but O2, O3, --moved-on-no-decision, --already-decided and
+Every answer but --moved-on-no-decision, --already-decided and
 --moved-on needs the item's
 `#case_against` line, the first line of the item, outside fenced code, whose
 first word after any list, quotation or emphasis marker is `#case_against`,
@@ -172,8 +176,8 @@ only choice is whether to build something now or later and which recommends
 now, and APPROVAL-WALK-WAITING-ITEM-COLD-READ-FAST-READ, below, says so in the
 line that tells the agent to present the item. Before it writes anything, it
 refuses an item that holds a `Part N.` paragraph, as the walk-me-through
-UserPromptSubmit hook's part_starts finds one, a line opening `Option N`, or
-a `#new_if_d` mark, since each of those is a choice the user makes, and
+UserPromptSubmit hook's part_starts finds one, a simpler-alternative or
+bold-alternative line, or a `#new_if_d` mark, since each of those is a choice the user makes, and
 lists each such line by its line number in the walk-document.
 
 The open approval-walk and its waiting items are found with
@@ -645,14 +649,14 @@ def load_walk_finder():
                        WALK_FINDER_FILE)
 
 
-NEW_MARK, NEW_IF_D_MARK = "#new", "#new_if_d"
+NEW_MARK, NEW_IF_D_MARK, NEW_IF_S_MARK, NEW_IF_B_MARK = "#new", "#new_if_d", "#new_text_if_simpler_alternative_approved", "#new_text_if_bold_alternative_approved"
 QUOTE_PAIRS = (('"', '"'), ("“", "”"), ("'", "'"))
 FENCE_DELIMITER = re.compile(r"^\s*(?:>\s?)*\s*(?:`{3,}|~{3,})")
 QUOTATION_LINE = re.compile(r"^\s*>")
 QUOTATION_MARKERS = re.compile(r"^\s*(?:>\s?)*")
 ANSWER_LINE = re.compile(r"^(?P<item>items? .+?): (?P<settled>the user answered|settled without asking the user,|"
                          r"shown to the user,) "
-                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor)#?)?(?: #case_against_[a-z_]+#?)? "
+                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor|high_priority)#?)?(?: #case_against_[a-z_]+#?)? "
                          r"\([^)]*\)(?: in his words \".*\")?, which makes (?:its change\. Fast reads:|no change\.)$",
                          re.I)
 # A marker is read with or without the closing `#` a hashtag takes.
@@ -674,7 +678,6 @@ NOT_ASKED_EARLIER_APPROVAL_GROUND = "the user's earlier word-for-word approval o
 NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or {NOT_ASKED_EARLIER_APPROVAL_GROUND}"
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
-OPTION_NUMBERS = (2, 3)
 EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|test|source|unused|rename|glossary_term|hashtag_marker|search))"
                            rf"{MARKER_END}[*_`]*[:\s]*(.*)$")
 TOUCHES, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH = (
@@ -978,15 +981,20 @@ GLOSSARY_FILES = "*-glossary.md"
 STATUS_LINE_PREFIX = "- "
 OBVIOUS_HASHTAG = " #approved_obvious"
 AFTER_ADVISOR_HASHTAG = " #approved_after_advisor"
+HIGH_PRIORITY_HASHTAG = " #approved_high_priority"
 APPROVED, DISAPPROVED, DEFERRED, MOVED_ON = "approved", "disapproved", "deferred", "moved on, no decision"
+# S and B approve the item's simpler-alternative or bold-alternative line; the walk-minutes write each with the
+# outcome of an approval.
+APPROVED_SIMPLER_ALTERNATIVE = f"{APPROVED} simpler alternative"
+APPROVED_BOLD_ALTERNATIVE = f"{APPROVED} bold alternative"
 ALREADY_DECIDED_PREFIX, MOVED_ON_PREFIX = "already decided by ", "moved on, no decision: "
-NAVIGATION_WORD_ALONE = re.compile(r"^(?:next|n|continue|go)[.!]*$", re.I)
+NAVIGATION_WORD_ALONE = re.compile(r"^(?:next|g|go on|continue|go)[.!]*$", re.I)
 OUTCOMES = {APPROVED: "<accepted>", DISAPPROVED: "<rejected>"}
-PART_WORDS = {"A": APPROVED, "AO": APPROVED + OBVIOUS_HASHTAG, "D": DISAPPROVED}
-PART_ARGUMENT = re.compile(r"^(\d+)=(ao|a|d)$", re.I)
+PART_WORDS = {"A": APPROVED, "O": APPROVED + OBVIOUS_HASHTAG, "N": DISAPPROVED}
+PART_ARGUMENT = re.compile(r"^(\d+)=(o|a|n|d)$", re.I)
 # ANSWER_LINE's `answered` loses a last part's hashtag, so close reads each part's word on its own.
 PART_IN_ANSWER = re.compile(r"\bpart (\d+) ((?:dis)?approved)\b")
-PART_ARGUMENT_PROBLEM = ("`{value}` is not a part's answer: give the part's number, `=`, then A, AO or D, as in "
+PART_ARGUMENT_PROBLEM = ("`{value}` is not a part's answer: give the part's number, `=`, then A, O or N, as in "
                          "`1=A`; a part takes no Z, so a deferral is given to the whole item with --deferred")
 PART_REPEATED = ("nothing written: --part-answer gives {parts} more than one answer.\n"
                  "Run check again giving each part's number once, with the letter the user gave that part.")
@@ -1204,7 +1212,9 @@ def _one_of(values):
 _PART_VALUE = r"part \d+ " + _one_of(f"{word} {outcome}" for word, outcome in OUTCOMES.items())
 # The values close fills each placeholder with; {ruling} and {reason} carry the agent's own words, so any text.
 PLACEHOLDER_VALUES = {
-    "answered": _one_of([APPROVED, DISAPPROVED] + [f"{APPROVED} option {number}" for number in OPTION_NUMBERS]
+    # Older walk-minutes record an O2 or O3 approval, answers no longer offered, as `approved option 2` or `3`.
+    "answered": _one_of([APPROVED, DISAPPROVED, APPROVED_SIMPLER_ALTERNATIVE, APPROVED_BOLD_ALTERNATIVE]
+                        + [f"{APPROVED} option {number}" for number in (2, 3)]
                         + [f"not asked, {case.label}" for case in NO_ANSWER_CASES if case.flag == NOT_ASKED_FLAG]),
     "outcome": _one_of(OUTCOMES.values()),
     "parts": rf"{_PART_VALUE}(?:, {_PART_VALUE})*",
@@ -1342,7 +1352,7 @@ USER_WORDS_NOT_ASKED = (
 NAVIGATION_WORD_REFUSED = (
     "nothing written: the user's reply \"{words}\" is a navigation word alone, which does not approve, disapprove "
     "or defer {item}, so check does not record it as {answered}.\n"
-    "If {item} ends with a recommendation, ask the user to answer it with A, AO, Aa, D or Z, because the "
+    "If {item} ends with a recommendation, ask the user to answer it with A, O, C, H, N, S, B or Z, because the "
     "walk-me-through skill lets a navigation word alone advance only when no recommendation is outstanding.\n"
     "If {item} asks for no decision, such as a summary item, run `{command}`, then close.")
 MOVED_ON_NO_DECISION_REFUSED = (
@@ -1364,14 +1374,14 @@ MOVED_ON_NO_DECISION_HIDDEN_RECOMMENDATION = (
     "If the recommendation is a hidden note: put it inside a comment that opens with `<!--` outside any tag and "
     "closes with `-->`, then run `{command}` again.")
 MOVED_ON_NO_DECISION_ANSWER_COMMANDS = (
-    ("A", ()), ("AO", ("--obvious",)), ("Aa", ("--after-advisor",)), ("D", ("--disapproved",)),
-    ("Z", ("--deferred",)))
+    ("A", ()), ("O", ("--obvious",)), ("C", ("--after-advisor",)), ("H", ("--approved-high-priority",)),
+    ("N", ("--user-answer-do-nothing",)),
+    ("S, for an item with a simpler-alternative line", ("--user-answer-simpler-alternative",)),
+    ("B, for an item with a bold-alternative line", ("--user-answer-bold-alternative-to-recommendation",)), ("Z", ("--deferred",)))
 MOVED_ON_NO_DECISION_ANSWER_LINE = "{answer}: {command} --user-reply-as-typed REPLY"
-MOVED_ON_NO_DECISION_OPTION_LINE = ("O{number}, for an item with an \"Option {number}\" paragraph: {command} "
-                                    "--user-reply-as-typed REPLY")
 MOVED_ON_NO_DECISION_PART_LINE = ("An answer to each part of an item with parts, one flag per part: {command} "
                                   "--user-reply-as-typed REPLY")
-MOVED_ON_NO_DECISION_PART_EXAMPLE = ("--part-answer", "1=A", "--part-answer", "2=D")
+MOVED_ON_NO_DECISION_PART_EXAMPLE = ("--part-answer", "1=A", "--part-answer", "2=N")
 UNREADABLE_NEW_MARKS = (
     "nothing written: {item} in the walk-document {document} has `#new` or `#new_if_d` marks whose text this "
     "program would not read whole, so an answer that adds such a text would be recorded without that text's "
@@ -1565,7 +1575,9 @@ AFTER_FIXES_FLAG = "--after-fixes-reread-only-when-facts-change"
 ITEM_READS_DIRECTORY_SUFFIX = "-item-cold-read-fast-read-review-status-per-text-hash"
 READ_DONE, READ_FAILED = "done", "failed"
 READ_POLL_SECONDS = 2
-FACT_LABELS = ("Recommendation:", "The alternative:")
+FACT_LABELS = ("Recommendation:", "The alternative:", "#approval_walk_item_recommendation#",
+               "#approval_walk_item_do_nothing_alternative_to_recommendation#", "#approval_walk_item_simpler_alternative_to_recommendation#",
+               "#approval_walk_item_bold_alternative_to_recommendation#")
 # Spelled as the short-answer hook's RECOMMENDATION, so the two programs agree on which items hold a recommendation.
 AUTOLINK = r"<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>"
 # A backquoted span, a Markdown link, an autolink, or any other run of non-space characters.
@@ -1620,7 +1632,6 @@ NOW_OVER_LATER_USER_RULING_CITATION = (
     "the user-ruling at line 361 of nedlern@ned-box:/home/nedlern/agents/cold-read-improvement/docs/walk/"
     "walk-me-through-skill-refactor-approval-walk-2026-11-02-minutes.md, given with his answer to item 42 on "
     "2026-11-09: \"If the agents recommend now versus later, I'm always for now.\"")
-OPTION_LINE = re.compile(LINE_OPENING_MARKERS + r"Option\s+\d")
 NOW_OVER_LATER_REFUSED = (
     "nothing written: {item} in {document} was not recorded as already decided by the user-ruling that he is "
     "always for building now when the agents recommend now over later, because that user-ruling settles only an "
@@ -1636,7 +1647,8 @@ SECOND_SETTLING_REFUSED = (
     "answer with one of these, as `--help` lists them:\n{commands}\n"
     "Otherwise run `{close}` and do what it prints.")
 NOW_OVER_LATER_PARTS = "- a `Part N.` paragraph, each part answered on its own, on line {lines}"
-NOW_OVER_LATER_OPTIONS = "- a line opening `Option N`, another option he can pick, on line {lines}"
+NOW_OVER_LATER_ALTERNATIVES = ("- a simpler-alternative or bold-alternative line, another option he can pick, on "
+                               "line {lines}")
 NOW_OVER_LATER_NEW_IF_D = "- a `#new_if_d` text, what his disapproval would do instead, on line {lines}"
 SHORT_ANSWER_HOOK_FILE = HERE / ("walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-"
                                  "user-prompt-submit-hook.py")
@@ -2421,11 +2433,13 @@ def append_to_minutes(minutes, lines):
 
 
 def part_answer(value):
-    """Return (part number, A, AO or D) from a --part-answer value such as `2=ao`."""
+    """Return (part number, A, O or N) from a --part-answer value such as `2=o`; D, the do-nothing letter before
+    N, reads as N."""
     match = PART_ARGUMENT.match(value)
     if not match:
         raise argparse.ArgumentTypeError(PART_ARGUMENT_PROBLEM.format(value=value))
-    return int(match[1]), match[2].upper()
+    letter = match[2].upper()
+    return int(match[1]), "N" if letter == "D" else letter
 
 
 def not_asked_kind(value):
@@ -2453,7 +2467,7 @@ def guarded_paths(top, paths):
 
 
 def answered_word(arguments, walk_finder):
-    """The answer as the walk-minutes write it: approved, disapproved, approved option N, or each part's word,
+    """The answer as the walk-minutes write it: approved, disapproved, approved bold alternative, or each part's word,
     as in `part 1 approved #approved_obvious, part 2 disapproved`; for --already-decided, the answer its ruling gives
     before the citation, as in `disapproved, already decided by ...`, an approval left out."""
     if arguments.already_decided is not None:
@@ -2468,8 +2482,10 @@ def answered_word(arguments, walk_finder):
         return DEFERRED
     if arguments.moved_on_no_decision:
         return MOVED_ON
-    if arguments.option is not None:
-        return f"{APPROVED} option {arguments.option}"
+    if arguments.simpler_alternative:
+        return APPROVED_SIMPLER_ALTERNATIVE
+    if arguments.bold_alternative:
+        return APPROVED_BOLD_ALTERNATIVE
     if arguments.not_asked is not None:
         return f"not asked, {not_asked_label(arguments.not_asked)}"
     if arguments.moved_on is not None:
@@ -2478,20 +2494,27 @@ def answered_word(arguments, walk_finder):
 
 
 def marks_the_answer_adds(arguments):
-    """The marks of the texts the answer adds: `#new_if_d` for D, `#new` for any other answer, and for
-    answers to parts, the marks of the parts' answers."""
+    """The marks of the texts the answer adds: `#new_if_d` for N, `#new_text_if_simpler_alternative_approved` for S, `#new_text_if_bold_alternative_approved` for B, `#new` for
+    any other answer,
+    and for answers to parts, the marks of the parts' answers."""
     if arguments.part_answer:
         letters = {letter for _, letter in arguments.part_answer}
-        return {mark for mark, adds in ((NEW_MARK, letters != {"D"}), (NEW_IF_D_MARK, "D" in letters)) if adds}
+        return {mark for mark, adds in ((NEW_MARK, letters != {"N"}), (NEW_IF_D_MARK, "N" in letters)) if adds}
+    if arguments.simpler_alternative:
+        return {NEW_IF_S_MARK}
+    if arguments.bold_alternative:
+        return {NEW_IF_B_MARK}
     return {NEW_IF_D_MARK} if arguments.disapproved else {NEW_MARK}
 
 
 def answer_hashtag(arguments):
-    """The hashtag the walk-minutes write right after an AO or Aa approval, or nothing."""
+    """The hashtag the walk-minutes write right after an O, C or H approval, or nothing."""
     if arguments.obvious:
         return OBVIOUS_HASHTAG
     if arguments.after_advisor:
         return AFTER_ADVISOR_HASHTAG
+    if arguments.high_priority:
+        return HIGH_PRIORITY_HASHTAG
     return ""
 
 
@@ -2499,9 +2522,6 @@ def answer_check_commands(top):
     """The check command for each answer an item can take, to print where the agent chose the wrong flag."""
     commands = [MOVED_ON_NO_DECISION_ANSWER_LINE.format(answer=answer, command=check_command_with_cwd(top, *flags))
                 for answer, flags in MOVED_ON_NO_DECISION_ANSWER_COMMANDS]
-    commands += [MOVED_ON_NO_DECISION_OPTION_LINE.format(number=number,
-                                                         command=check_command_with_cwd(top, "--option", str(number)))
-                 for number in OPTION_NUMBERS]
     commands.append(MOVED_ON_NO_DECISION_PART_LINE.format(
         command=check_command_with_cwd(top, *MOVED_ON_NO_DECISION_PART_EXAMPLE)))
     return "\n".join(commands)
@@ -2554,18 +2574,22 @@ def check_words(arguments):
         words.append("--obvious")
     if arguments.after_advisor:
         words.append("--after-advisor")
+    if arguments.high_priority:
+        words.append("--approved-high-priority")
     # --already-decided carries its own D, which it set on these arguments.
     ruled = arguments.already_decided is not None
     if arguments.disapproved and not ruled:
-        words.append("--disapproved")
+        words.append(f"--{arguments.disapproved}")
+    if arguments.simpler_alternative:
+        words.append("--user-answer-simpler-alternative")
+    if arguments.bold_alternative:
+        words.append("--user-answer-bold-alternative-to-recommendation")
     if arguments.deferred:
         words.append("--deferred")
     if arguments.moved_on_no_decision:
         words.append("--moved-on-no-decision")
     if arguments.moved_on is not None:
         words += flag_and_value_words("--moved-on", arguments.moved_on)
-    if arguments.option is not None:
-        words += ["--option", str(arguments.option)]
     if arguments.not_asked is not None:
         words += ["--not-asked", str(arguments.not_asked)]
     if arguments.now_over_later_already_decided:
@@ -2582,7 +2606,7 @@ def check_words(arguments):
 
 def case_against_rating(lines, item, document, arguments, top):
     """Return the rating on the item's first `#case_against` line, as in `very strong`, or None when the item
-    has none and the answer, O2, O3 or --moved-on-no-decision, does not need one; raise Failure when an answer that needs one finds
+    has none and the answer, such as --moved-on-no-decision, does not need one; raise Failure when an answer that needs one finds
     none, or a line that opens with no rating."""
     for line in lines:
         match = CASE_AGAINST_LINE.match(line)
@@ -2593,7 +2617,7 @@ def case_against_rating(lines, item, document, arguments, top):
             raise Failure(CASE_AGAINST_UNRATED.format(item=item, document=document, line=line.strip(),
                                                       command=check_command_with_cwd(top, *check_words(arguments))))
         return rating[1].lower()
-    if (arguments.option is not None or arguments.moved_on_no_decision or arguments.already_decided is not None
+    if (arguments.moved_on_no_decision or arguments.already_decided is not None
             or arguments.moved_on is not None):
         return None
     raise Failure(CASE_AGAINST_MISSING.format(item=item, document=document,
@@ -2745,15 +2769,18 @@ def glossary_term_or_marker_problems(found, touched, top, item):
 
 def now_over_later_problems(walk_finder, minutes, value, numbers, total, parser):
     """Return (walk-document path, one line for each kind of choice besides now or later that the item holds:
-    `Part N.` paragraphs, `Option N` lines and `#new_if_d` marks, each with its 1-based line numbers)."""
+    `Part N.` paragraphs, simpler-alternative and bold-alternative lines and `#new_if_d` marks, each with its
+    1-based line numbers)."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     lines = walk_finder.prose_lines(text, parser, tokens)
     hook = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE)
     found = {
         NOW_OVER_LATER_PARTS: [line for line, _ in hook.part_starts(tokens)
                                if any(first <= line < end for first, end in ranges)],
-        NOW_OVER_LATER_OPTIONS: [number for first, end in ranges for number in range(first, end)
-                                 if OPTION_LINE.match(lines[number])],
+        NOW_OVER_LATER_ALTERNATIVES: [number for first, end in ranges for number in range(first, end)
+                                      if lines[number].lstrip().startswith(
+                                          (walk_finder.APPROVAL_WALK_ITEM_SIMPLER_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG,
+                                           walk_finder.APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG))],
         NOW_OVER_LATER_NEW_IF_D: [mark.number for mark in new_marks(text, tokens, ranges, lines)
                                   if mark.mark == NEW_IF_D_MARK],
     }
@@ -2787,6 +2814,36 @@ def refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(c
     if days > RULING_DAYS_APPLIED:
         raise Failure(RULING_TOO_OLD.format(item=item, citation=spanned, date=earliest.isoformat(), days=days,
                                             limit=RULING_DAYS_APPLIED))
+
+
+OPTION_LINES_NOT_WRITTEN_BY_WRITER = (
+    "nothing written: {item} in the walk-document {document} has option lines `walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py` did not write: "
+    "{problem}.\n"
+    "An item's `#approval_walk_item_...#` lines are written only by {writer}, so that no agent types or changes them "
+    "by hand.\n"
+    "Run it on the item, giving every option's text again:\n"
+    "python3 {writer} {document} --item-title '<the heading of the item, without ## and any Item N of M:>' "
+    "--do-nothing-alternative-to-recommendation '<what N does>' --recommendation '<what A does>' "
+    "[--simpler-alternative-to-recommendation '<what S does, only when there is one>'] "
+    "[--bold-alternative-to-recommendation '<what B does, only when there is one>']\n"
+    "Then run this command again: {command}")
+ALTERNATIVE_MISSING = (
+    "nothing written: --{flag} records the user's {letter}, but {item} in the walk-document {document} has no "
+    "`{hashtag}` line for {letter} to approve.\n"
+    "If the user typed {letter}, ask him which option he meant, since the item offers no {name}.\n"
+    "If he meant another answer, run check with that answer's flag instead: {commands}")
+OPTION_LINES_WRITER_FILE = Path(__file__).resolve().parent / "walk-me-through-approval-walk-item-answer-option-lines-write-into-walk-document.py"
+
+
+def approval_walk_item_option_lines_not_written_by_writer_refused(walk_finder, minutes, value, numbers, total, parser,
+                                                                  item, command):
+    """Raise Failure when the item's option lines were typed or changed by hand, as the finder judges them."""
+    document, text = item_text(walk_finder, minutes, value, numbers, total, parser)
+    problem = walk_finder.approval_walk_item_option_lines_typed_by_hand_or_edited_after_writer_problem(text.split("\n"))
+    if problem:
+        raise Failure(OPTION_LINES_NOT_WRITTEN_BY_WRITER.format(
+            item=item, document=document, problem=problem, writer=OPTION_LINES_WRITER_FILE, command=command))
+    return document, text
 
 
 def check(arguments):
@@ -2837,6 +2894,17 @@ def check(arguments):
     in_his_words = USER_WORDS.format(words=walk_finder.text_wrapped_as_markdown_code_span(words)) if words else ""
     document, lines, marks, unreadable, tag_comments_kept = item_lines(walk_finder, minutes, value, numbers, total,
                                                                        parser)
+    _, raw_text = approval_walk_item_option_lines_not_written_by_writer_refused(
+        walk_finder, minutes, value, numbers, total, parser, item, check_command_with_cwd(top, *check_words(arguments)))
+    for chosen, flag, letter, name, hashtag in (
+            (arguments.simpler_alternative, "user-answer-simpler-alternative", "S", "simpler alternative",
+             walk_finder.APPROVAL_WALK_ITEM_SIMPLER_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG),
+            (arguments.bold_alternative, "user-answer-bold-alternative-to-recommendation", "B", "bold alternative",
+             walk_finder.APPROVAL_WALK_ITEM_BOLD_ALTERNATIVE_TO_RECOMMENDATION_HASHTAG)):
+        if chosen and not any(line.lstrip().startswith(hashtag) for line in raw_text.split("\n")):
+            raise Failure(ALTERNATIVE_MISSING.format(flag=flag, letter=letter, hashtag=hashtag, item=item,
+                                                     document=document, name=name,
+                                                     commands=answer_check_commands(top)))
     rating = case_against_rating(lines, item, document, arguments, top)
     rated = CASE_AGAINST_HASHTAG.format(rating=rating.replace(" ", "_")) if rating else ""
     recommendation = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(lines)
@@ -4063,6 +4131,8 @@ def waiting_item_read(arguments, sub_step_of=None):
     command_reading_again = read_step_command_with_cwd(top, *rechecked_words)
     document, text = item_text(walk_finder, minutes, value, numbers, total, parser,
                                refused_unless_marks_read=(item, command))
+    approval_walk_item_option_lines_not_written_by_writer_refused(walk_finder, minutes, value, numbers, total, parser,
+                                                                  item, command)
     rewrite_file = arguments.approval_walk_item_fresh_agent_rewrite_file
     # Before the kept versions are written, so a refused item's document is left as it was. With a rewrite, the
     # rewrite's own text is checked once it is in place: a rerun after an over-limit rewrite whose count reset failed
@@ -5164,16 +5234,26 @@ def main(argv=None):
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("step", choices=("check", "close", WAITING_ITEM_READ_STEP, READ_AHEAD_WORKER_STEP))
     answer = parser.add_mutually_exclusive_group()
-    answer.add_argument("--obvious", action="store_true", help="check: the answer was AO, approve as obvious")
+    answer.add_argument("--obvious", action="store_true", help="check: the answer was O, approve as obvious")
     answer.add_argument("--after-advisor", action="store_true",
-                        help="check: the answer was Aa, approve after an advisor check")
-    answer.add_argument("--disapproved", action="store_true", help="check: the answer was D, disapprove; reads only the `#new_if_d` texts")
+                        help="check: the answer was C, approve after an advisor check")
+    answer.add_argument("--approved-high-priority", dest="high_priority", action="store_true",
+                        help="check: the answer was H, approve and mark the work high priority")
+    # Both flags set `disapproved` to the flag's own name, so a rerun command repeats the flag the agent gave.
+    answer.add_argument("--user-answer-do-nothing", dest="disapproved", action="store_const", const="user-answer-do-nothing",
+                        help="check: the answer was N, do nothing; reads only the `#new_if_d` texts")
+    answer.add_argument("--disapproved", dest="disapproved", action="store_const", const="disapproved",
+                        help="check: the answer was D, on a walk whose items still offer it; the same as --user-answer-do-nothing")
+    answer.add_argument("--user-answer-simpler-alternative", dest="simpler_alternative", action="store_true",
+                        help="check: the answer was S, approving the item's simpler-alternative line; reads only "
+                             "the `#new_text_if_simpler_alternative_approved` texts")
+    answer.add_argument("--user-answer-bold-alternative-to-recommendation", dest="bold_alternative", action="store_true",
+                        help="check: the answer was B, approving the item's bold-alternative line; reads only "
+                             "the `#new_text_if_bold_alternative_approved` texts")
     answer.add_argument("--deferred", action="store_true", help="check: the answer was Z, defer")
     answer.add_argument("--moved-on-no-decision", action="store_true",
                         help="check: the user's reply moved on from an item that asks no decision, such as a "
                              "summary item; records no decision")
-    answer.add_argument("--option", type=int, choices=OPTION_NUMBERS,
-                        help="check: the answer was O2 or O3, approving the item's \"Option N\" paragraph")
     answer.add_argument("--already-decided", nargs="+", action="append", metavar=("USER_RULING", "ANSWER"),
                         help="check: not shown, since an earlier user-ruling decides the item; USER_RULING cites "
                              "it, and ANSWER is the answer the ruling gives: none or A as the item recommends, or D "
@@ -5190,7 +5270,7 @@ def main(argv=None):
                         help="check: the walk moves on from the item with no decision, for REASON; recorded as "
                              "shown to the user when the minutes hold an `#item_page` line for it, else as not shown")
     answer.add_argument("--part-answer", type=part_answer, action="append", metavar="N=ANSWER",
-                        help="check: part N of the item was answered ANSWER, A, AO or D; give it once for each part")
+                        help="check: part N of the item was answered ANSWER, A, O or N; give it once for each part")
     answer.add_argument("--bump", metavar="ITEM",
                         help="check: the user said bump and named ITEM, an item not yet shown, by its heading's title; "
                              "show it next, before the waiting item")
