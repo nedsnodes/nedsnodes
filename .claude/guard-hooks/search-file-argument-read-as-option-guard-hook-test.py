@@ -629,9 +629,9 @@ finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
 # ---------------------------------------------------------------------------
-# The wiring. A hook that overruns its registered timeout fails open silently,
-# so the timeout in .claude/settings.json must stay above the guard's own
-# expansion budget: the guard then always answers first.
+# The wiring. The dispatcher stops a guard at its timeout and, though it says so,
+# lets the call go ahead, so the timeout in bash-guard-hooks-dispatcher-guard-list.json
+# must stay above the guard's own expansion budget: the guard then always answers first.
 # ---------------------------------------------------------------------------
 SETTINGS_PATH = HOOK_SCRIPT.resolve().parents[2] / ".claude" / "settings.json"
 settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
