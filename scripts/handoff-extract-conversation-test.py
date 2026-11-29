@@ -15,6 +15,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_PATH = Path(__file__).with_name("handoff-extract-conversation.py")
 
@@ -1047,6 +1048,32 @@ with tempfile.TemporaryDirectory() as workspace:
     extractor.main(["--transcript-path", str(path), "--output", str(output)])
     check("with nothing unread, a short final agent turn is still left out",
           "Approve the short change?" not in output.read_text(encoding="utf-8"))
+
+    path = write_transcript(workspace, "delivered-after-the-first-read.jsonl", [
+        *ordinary_records(), enqueue_record("a reply delivered while extracting"),
+    ])
+    unpatched_open = Path.open
+    extraction_reads = []
+
+    def open_then_deliver_reply_after_first_read(self, mode="r", *arguments, **keywords):
+        if self != path or mode != "rb":
+            return unpatched_open(self, mode, *arguments, **keywords)
+        with unpatched_open(self, "rb") as handle:
+            content = handle.read()
+        if not extraction_reads:
+            with unpatched_open(self, "a", encoding="utf-8") as handle:
+                for record in (dequeue_record(), user_record("a reply delivered while extracting")):
+                    handle.write(json.dumps(record) + "\n")
+        extraction_reads.append(len(content))
+        return io.BytesIO(content)
+
+    output = Path(workspace) / "seat-dialog-0006.md"
+    with mock.patch.object(Path, "open", open_then_deliver_reply_after_first_read):
+        exit_code = extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    check("a reply delivered after the transcript is first read is shown once",
+          exit_code == 0 and extraction_reads and tail.count("a reply delivered while extracting") == 1,
+          (exit_code, extraction_reads, tail))
 
     path = write_transcript(workspace, "all-read.jsonl", [
         *ordinary_records(), enqueue_record("read"), remove_record("read", "absorbed_mid_turn"),
