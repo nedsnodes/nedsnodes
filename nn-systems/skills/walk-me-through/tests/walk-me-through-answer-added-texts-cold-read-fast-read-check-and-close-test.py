@@ -526,14 +526,15 @@ WORK_WAITS_LINE = ("item 3 of 9's answer is recorded in the minutes, but its cha
 
 def work_may_start(result, item="item 3 of 9"):
     """Whether result's stdout says item's work may start."""
-    return f"Every text {item}'s answer adds has had its fast read, so {item}'s work may start" in result.stdout
+    return (f"Every text {item}'s answer adds has had its fast read, and every finding of those reads has a recorded "
+            f"outcome: {item}'s work may start." in result.stdout)
 
 
-def work_waits(result, running, failed, item="item 3 of 9"):
+def work_waits(result, running, failed, item="item 3 of 9", unsettled=0):
     """Whether result's stdout says item's work waits, for this many reads running and failed, and not that it may
     start."""
     return (f"{item}'s work waits for the background fast reads of the texts its answer adds: {running} still "
-            f"running, {failed} failed." in result.stdout and not work_may_start(result, item)
+            f"running, {failed} failed, {unsettled} with findings that have no recorded outcome." in result.stdout and not work_may_start(result, item)
             and "start it as the walk-me-through skill's sentence on ready work says" not in result.stdout)
 
 
@@ -4608,7 +4609,11 @@ def test_a_walk_that_ends_while_a_failed_read_holds_back_work_says_that_the_work
           stopped.returncode == 1 and closed.returncode == 0 and marker(case) == "#next_to_present none, closed"
           and work_waits(closed, 0, 1, "item 5 of 5")
           and "The walk is closed, so no later run of this program says that item 5 of 5's work may start"
-          in closed.stdout, described(stopped) + described(closed))
+          in closed.stdout
+          and "The walk is closed, so no later run of this program posts the ruling on item 5, approved: once the work "
+              "of item 5 of 5 may start, run `cd " in closed.stdout
+          and f"pr comment <number> --body '#ruling_given {WALK_NAME} item 5 approved'" in closed.stdout
+          and case.gh_calls.read_text() == "", described(stopped) + described(closed))
 
 
 def test_work_waits_until_the_last_of_an_answers_reads_is_done():
@@ -4689,6 +4694,37 @@ def test_a_read_check_was_stopped_before_starting_holds_back_the_work():
           and "-item-3-of-9-new-1-read-again.md" in closed.stdout and work_waits(closed, 0, 2), described(closed))
 
 
+def test_work_waits_until_every_finding_of_its_reads_has_an_outcome():
+    case, _, closed = answered_and_handed_over("with-findings")
+    reports = [Path(re.search(r"its report is (.+cold-read-fast-read\.md)", handed_over_line(closed, number=number))[1])
+               for number in (1, 2)]
+    check("close hands over reads with findings with each finding and the command that records its outcomes, and the "
+          "work waits",
+          work_waits(closed, 0, 0, unsettled=2) and "  Q2.1: `three`: unclear." in closed.stdout
+          and "--record-finding-outcomes-in-cold-read-record" in closed.stdout
+          and "Record no outcomes for that finding's report until the user has answered the new item" in closed.stdout,
+          described(closed))
+    finding_outcomes_recorded(reports[0])
+    one = case.run(WAITING_ITEM_READ)
+    check("with the findings of one of two reports settled, the work still waits",
+          work_waits(one, 0, 0, unsettled=1) and str(reports[1].parent) in one.stdout
+          and f"The findings of {reports[0]}" not in one.stdout, described(one))
+    outcomes = finding_outcomes.finding_outcomes_file_path(reports[1].parent)
+    outcomes.write_text("not json")
+    unreadable = case.run(WAITING_ITEM_READ)
+    check("an outcomes file that cannot be read is reported and leaves the work waiting",
+          work_waits(unreadable, 0, 0, unsettled=1)
+          and f"whether each finding of {reports[1]} has a recorded outcome could not be read (" in unreadable.stdout,
+          described(unreadable))
+    finding_outcomes_recorded(reports[1])
+    both = case.run(WAITING_ITEM_READ)
+    check("once every finding has its outcome, the work may start", work_may_start(both), described(both))
+    reports[0].unlink()
+    later = case.run(WAITING_ITEM_READ)
+    check("a later step no longer looks at the reports of an answer whose work may start",
+          str(reports[0]) not in later.stdout and "work waits" not in later.stdout, described(later))
+
+
 def test_an_answer_whose_work_waits_is_closed_as_any_other():
     case = Case()
     case.run("check")
@@ -4728,7 +4764,7 @@ def test_a_held_answers_work_waits_for_its_reads_until_the_new_item_decides_it()
     check("once the new item decides it, the held answer's work waits for its failed reads",
           closed.returncode == 0 and "whose answer was held for" in closed.stdout and not work_may_start(closed)
           and "item 3 of 9's work waits for the background fast reads of the texts its answer adds: 0 still running, 2 "
-              "failed." in closed.stdout,
+              "failed, 0 with" in closed.stdout,
           described(closed) + case.minutes.read_text())
 
 
@@ -7645,13 +7681,13 @@ def test_the_page_ahead_step_builds_nothing_when_no_item_comes_after_and_reports
           described(result))
     case, _ = item_three_shown_case()
     program = load_program()
-    builder = program.load_module("builder", program.PAGE_BUILDER_FILE)
+    builder = program.load_module("builder", program.PAGE_BUILDER)
 
     def refusing(*_):
         raise builder.Refused("REFUSED: no page written: a stand-in refusal.")
     builder.approval_walk_item_page_html_and_title_build_from_walk_document = refusing
     real_load_module = program.load_module
-    program.load_module = lambda name, path: builder if path == program.PAGE_BUILDER_FILE else real_load_module(name,
+    program.load_module = lambda name, path: builder if path == program.PAGE_BUILDER else real_load_module(name,
                                                                                                                 path)
     errors = io.StringIO()
     with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
@@ -8495,6 +8531,69 @@ def test_a_held_answer_posts_no_ruling_until_the_new_item_decides_it():
           and comments == [("302", f"#ruling_given {WALK_NAME} item 5 disapproved"),
                            ("301", f"#ruling_given {WALK_NAME} item 3 disapproved")],
           described(closed) + repr(comments))
+
+
+def test_the_ruling_of_an_answer_whose_work_waits_is_posted_only_once_the_work_may_start():
+    environment = gh_environment(held_pull_requests((301, [f"#held_on_ruling {WALK_NAME} item 3"])))
+    body = f"#ruling_given {WALK_NAME} item 3 approved"
+    case = Case()
+    case.run("check", mode="failed")
+    closed = case.run("close", environment=environment)
+    check("close of an answer whose reads failed asks gh nothing, posts no ruling, and says what it waits for",
+          closed.returncode == 0 and case.gh_calls.read_text() == ""
+          and "The ruling on item 3, approved, is posted on the pull requests held on it only once the work of item 3 "
+              "of 9 may start" in closed.stdout
+          and "\nRuling on item 3, approved: posted only once the work of item 3 of 9 may start.\n"
+          in case.minutes.read_text(), described(closed) + case.gh_calls.read_text())
+    later = case.run(WAITING_ITEM_READ, environment=environment)
+    check("a later step posts no ruling while a read has failed", case.gh_calls.read_text() == "", described(later))
+    for number, text in enumerate(NEW_TEXTS.splitlines(), 1):
+        name = f"{WALK_NAME}-item-3-of-9-new-{number}-read-again-2026-10-17"
+        case.record_holding(text, name=name)
+    released = case.run(WAITING_ITEM_READ, environment=environment)
+    check("the step at which the work may start posts the ruling",
+          work_may_start(released) and case.gh_comments() == [("301", body)]
+          and f"The ruling on item 3 is posted as `{body}` on pull request 301" in released.stdout
+          and "\nRuling on item 3, approved: no longer waits.\n" in case.minutes.read_text(), described(released))
+    case.run(WAITING_ITEM_READ, environment=environment)
+    check("the ruling is posted once", case.gh_comments() == [("301", body)], repr(case.gh_comments()))
+
+
+def test_a_waiting_ruling_that_check_or_the_read_step_cannot_post_is_reported_with_exit_2():
+    for step in ("check", WAITING_ITEM_READ_STEP_NAME):
+        case = Case()
+        case.run("check", mode="slow", wait_for_reads_ahead=False)
+        case.run("close", wait_for_reads_ahead=False)
+        case.wait_for_reads_ahead()
+        result = case.run(step, environment=gh_environment(mode="list-fails"),
+                          expected_exit=2 if step == WAITING_ITEM_READ_STEP_NAME else 0)
+        check(f"a {step} that releases a ruling gh cannot post prints the commands to post it by hand and exits 2",
+              result.returncode == 2 and work_may_start(result)
+              and "could not be looked up, so none of them carries the ruling: `gh pr list` exited 1" in result.stdout,
+              described(result))
+    case = Case()
+    case.run("check", mode="slow", wait_for_reads_ahead=False)
+    case.run("close", wait_for_reads_ahead=False)
+    case.wait_for_reads_ahead()
+    checked = case.run("check", environment=gh_environment(held_pull_requests(
+        (301, [f"#held_on_ruling {WALK_NAME} item 3"]))))
+    check("the next item's check posts a ruling whose work may start, with exit 0",
+          checked.returncode == 0 and case.gh_comments() == [("301", f"#ruling_given {WALK_NAME} item 3 approved")],
+          described(checked))
+
+
+def test_a_later_ruling_on_an_item_takes_the_place_of_the_waiting_one():
+    case = Case()
+    case.run("check", mode="failed")
+    case.run("close")
+    with open(case.minutes, "a") as minutes:
+        minutes.write("#next_to_present item 3 of 9\n")
+    case.run("check", "--moved-on", "it went to walk y")
+    closed = case.run("close", environment=gh_environment(held_pull_requests(
+        (301, [f"#held_on_ruling {WALK_NAME} item 3"]))))
+    check("a later ruling on the item is posted, and the waiting one no longer waits",
+          case.gh_comments() == [("301", f"#ruling_given {WALK_NAME} item 3 moved_on")]
+          and "\nRuling on item 3, approved: no longer waits.\n" in case.minutes.read_text(), described(closed))
 
 
 def test_a_lookup_that_fails_leaves_the_answer_recorded_and_prints_the_commands_to_post_it_by_hand():

@@ -264,11 +264,14 @@ line for a worker that ended without an outcome giving the sentence that
 says so in place of a FAILED line, and marks the read handed over, so that
 each is handed over once. The work of an answer with such reads waits for
 them: CLOSE records the answer as it would, names the next item at once, and
-says the work waits; the step that hands over the last of the answer's reads,
-all of them done, says the work may start and writes `Background
+says the work waits; the step that finds all the answer's reads done and
+handed over, and an outcome recorded for each finding of their reports, says
+the work may start and writes `Background
 cold-read-fast-reads of <item>'s added texts: all done; its work may start.`
-into the walk-minutes; every step before that says the work waits, and for how
-many reads. What waits is read from the walk-minutes alone, so a step run by a
+into the walk-minutes; every step before that says the work waits, for how
+many reads, and for which findings, with the command that records their
+outcomes. A finding that becomes a new item gets no outcome until the user
+answers that item, so the work waits for his answer too. What waits is read from the walk-minutes alone, so a step run by a
 later agent-session finds it. A read that fails, or that check was stopped
 before starting, is not run again by the program and does not let the work
 start: its hand-over tells the agent to take it to the user as an item, with
@@ -363,7 +366,13 @@ answers to parts. merge-lane-2's pull request intake reads the comment. Each gh
 call is stopped after GH_TIMEOUT_SECONDS. When the list cannot be had, or a
 comment cannot be posted, the minutes stay as written: CLOSE prints, after the
 rest, what failed and the gh command to run by hand, and exits 2. A held answer
-gets no comment, since it records no ruling yet.
+gets no comment, since it records no ruling yet. merge-lane-2 acts on the
+comment, so while the work of the answer that gives a ruling waits for its
+background reads, or that of one of the item's sub-steps, CLOSE posts nothing:
+it writes `Ruling on item <number>, <word>: posted only once the work of
+<answers> may start.` into the minutes. The check, close or read step at which
+that work may start posts the comment and writes that the ruling no longer
+waits; a close that ends the walk first prints the commands that post it.
 
 WALK ORDER. The unnumbered items, the summary item left out, are the items
 not yet shown, and only they are sorted; a numbered item keeps its number and
@@ -1797,7 +1806,7 @@ ITEM_NUMBER_PREDICTED_FLAG = "--item-number-predicted"
 PAGE_AHEAD_STEP = "approval-walk-item-after-waiting-item-page-build-ahead"
 PAGE_AHEAD_LINK_FLAG = "--approval-walk-item-page-built-ahead-artifact-link"
 PAGE_AHEAD_FAILED_FLAG = "--approval-walk-item-page-built-ahead-publish-failure-message-to-record"
-PAGE_BUILDER_FILE = HERE / "walk-me-through-approval-walk-item-page-html-build-from-walk-document.py"
+PAGE_BUILDER = HERE / "walk-me-through-approval-walk-item-page-html-build-from-walk-document.py"
 PAGE_AHEAD_FILE_SUFFIX = "-approval-walk-item-page-built-ahead.html"
 PAGE_AHEAD_STATUS_SUFFIX = "-approval-walk-item-page-built-ahead-artifact-publish-status.json"
 PAGE_AHEAD_BUILT, PAGE_AHEAD_PUBLISHED, PAGE_AHEAD_PUBLISH_FAILED = "built", "published", "publish failed"
@@ -1868,27 +1877,50 @@ ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER = (
     "If a finding would change what the user approved, do not start that work; do what the walk-me-through skill says "
     "for an item revised after the close step recorded its answer: add the changed recommendation as a new item, "
     "shown next, naming the item, the answer it replaces, and each item answered since whose answer builds on the "
-    "approved text.")
+    "approved text. Record no outcomes for that finding's report until the user has answered the new item, and none "
+    "at all if his answer undoes the answer it replaces, because the work starts once they are recorded.")
 ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER = (
     "If a finding would change what {item} decides, write that change as a new item right after {item} in the "
     "walk-document, headed `## <the point>` with no number, and give the close step of {item}'s answer the flag `"
     + HOLD_ANSWER_FLAG + "`: it numbers the new item, holds {item}'s answer until the user answers it, and says when "
     "to present it.")
-# These two open with no item, so no parser of the walk-minutes takes them for an answer.
+ANSWER_READ_FINDING_OUTCOMES_LINES = (
+    "The findings of {report}, which hold back {item}'s work until each has a recorded outcome:",
+    "{findings}",
+    "Once you have handled them as their hand-over said, run the command below, with `{applied}` or `{declined}: <your reason>` "
+    "in place of each `{placeholder}`, keeping the single quotes:",
+    "{outcomes_command}",
+)
+ANSWER_READ_FINDING_OUTCOMES_UNREADABLE = (
+    "{item}'s work waits: whether each finding of {report} has a recorded outcome could not be read ({error}). Fix "
+    "what that error names; until then {item}'s work does not start.")
+# These open with no item, so no parser of the walk-minutes takes them for an answer.
 ANSWER_WORK_WAITS_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: running; its work waits for them."
 ANSWER_WORK_MAY_START_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: all done; its work may start."
+RULING_WAITS_MINUTES = "Ruling on item {number}, {word}: posted only once the work of {answers} may start."
+RULING_WAITS_MINUTES_LINE = re.compile(r"^Ruling on item (?P<number>\S+), (?P<word>\w+): posted only once the work of "
+                                       r"(?P<answers>.+) may start\.$")
+RULING_NO_LONGER_WAITS_MINUTES = "Ruling on item {number}, {word}: no longer waits."
+RULING_NO_LONGER_WAITS_MINUTES_LINE = re.compile(r"^Ruling on item (?P<number>\S+), \w+: no longer waits\.$")
+RULING_WAITS = ("The ruling on item {number}, {word}, is posted on the pull requests held on it only once the work of "
+                "{answers} may start, because merge-lane-2 acts on it.")
+RULING_WAITS_AT_WALK_END = (
+    "The walk is closed, so no later run of this program posts the ruling on item {number}, {word}: once the work of "
+    "{answers} may start, run `{list_command}`, and for each pull request number it prints run `{comment_command}` "
+    "with that number in place of <number>.")
 ANSWER_WORK_MAY_START_LINES = (
-    "Every text {item}'s answer adds has had its fast read, so {item}'s work may start once you have handled each "
-    "finding of those reads as its hand-over said, unless a finding became a new item the user has not answered yet.",
+    "Every text {item}'s answer adds has had its fast read, and every finding of those reads has a recorded outcome: "
+    "{item}'s work may start.",
 )
 ANSWER_WORK_WAITS = ("{item}'s work waits for the background fast reads of the texts its answer adds: {running} still "
-                     "running, {failed} failed.")
+                     "running, {failed} failed, {unsettled} with findings that have no recorded outcome.")
 ANSWER_WORK_WAITS_FAILED_READ = (
     "The fast read of {item}'s `{mark}` text {number} failed: once the user has approved the item on that failure, "
     "run `{command}`, if it has not been run since.")
 ANSWER_WORK_WAITS_AT_WALK_END = (
     "The walk is closed, so no later run of this program says that {item}'s work may start: start it only when the "
-    "commands above have named a report for each text whose read failed and you have handled their findings.")
+    "commands above have named a report for each text whose read failed and you have handled every finding of every "
+    "report.")
 CLOSE_BEFORE_WALK_ENDS = (
     "Nothing is recorded for {item} yet: this close would end the walk, and what the lines above hand over may need "
     "a new item, which a closed walk cannot show.\n"
@@ -3141,6 +3173,11 @@ def check(arguments):
                                                                                  arguments)
     output += handed_over
     problems += not_shipped
+    posted, post_failed = rulings_released_posted(walk_finder, top, minutes, parser, arguments)
+    if post_failed:
+        problems += posted
+    else:
+        output += posted
     output.append(CHECK_CLOSE_LINE.format(command=step_command_with_cwd(top, "close")))
     log = arguments.counts_log or (log_store_records.parent / COUNTS_LOG_FILE_NAME if log_store_records else None)
     try:
@@ -3422,6 +3459,8 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
     document = minutes.with_name(f"{walk_name}.md")
     waiting = answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)
     unclosed = unclosed_last_answer(walk_finder, minutes, parser)
+    finding_outcomes = load_module("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
+                                   FINDING_OUTCOMES_COMMON_FILE)
     named = {}
     for path in sorted(reads.glob("*-started.json"), key=lambda path: path.stat().st_mtime) if reads.is_dir() else []:
         read = json.loads(path.read_text(encoding="utf-8"))
@@ -3429,11 +3468,13 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
     for item, texts in waiting:
         for key, (mark, number) in texts.items():
             named.setdefault(key, (item, mark, number))
-    lines, not_shipped, recorded, handed_over, states, read_items = [], [], [], {}, {}, set()
+    lines, not_shipped, recorded, handed_over, states, reports, read_items = [], [], [], {}, {}, {}, set()
     for key, (item, mark, number) in named.items():
         marker = reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}"
-        states[key] = json.loads(marker.read_text(encoding="utf-8"))["status"] if marker.is_file() else None
+        before = json.loads(marker.read_text(encoding="utf-8")) if marker.is_file() else {}
+        states[key] = before.get("status")
         if states[key] == READ_DONE:
+            reports[key] = before["report"]
             continue
         text = (reads / f"{key}.md").read_text(encoding="utf-8").rstrip("\n")
         words = dict(item=item, mark=mark, number=number, excerpt=excerpt(walk_finder, text))
@@ -3465,7 +3506,8 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
                     ["python3", str(RECORD_SHIPPER_FILE), str(record)]))
                     for note in outcome["notes"] if note.startswith(FAST_READ_RECORD_NOT_SHIPPED_MARKERS)
                     for line in RECORDS_NOT_SHIPPED]
-                status, said = READ_DONE, ANSWER_READ_MINUTES_DONE.format(report=outcome["report"])
+                status, report = READ_DONE, outcome["report"]
+                said = ANSWER_READ_MINUTES_DONE.format(report=report)
             else:
                 failed = (ANSWER_READ_FAILED.format(**words, failed=outcome["failed"]) if outcome
                           else ANSWER_READ_ENDED.format(**words, log=reads / f"{key}.log")
@@ -3474,11 +3516,13 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
                 lines += [failed] + [line.format(item=item, command=answer_read_again_command(
                     reads, walk_name, item, mark, number, arguments.fast_read_program))
                     for line in ANSWER_READ_FAILED_LINES]
-                status, said = READ_FAILED, ANSWER_READ_MINUTES_FAILED.format(
+                status, report, said = READ_FAILED, None, ANSWER_READ_MINUTES_FAILED.format(
                     failed=walk_finder.text_wrapped_as_markdown_code_span(outcome["failed"] if outcome else failed))
         if status == READ_DONE:
             read_items.add(item)
-        states[key] = handed_over[key] = status
+            reports[key] = str(report)
+        states[key] = status
+        handed_over[key] = {"status": status, **({"report": str(report)} if report else {})}
         recorded.append(ANSWER_READ_MINUTES.format(item=item, mark=mark, number=number, outcome=said))
     if read_items:
         lines += [line.format(document=document) for line in ANSWER_READ_FINDINGS_LINES]
@@ -3486,14 +3530,36 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
             lines.append(ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER.format(item=unclosed["item"]))
         if read_items - ({unclosed["item"]} if unclosed else set()):
             lines.append(ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER)
+    unsettled, held_back = set(), {key for _, texts in waiting for key in texts} | handed_over.keys()
+    for key, report in reports.items():
+        if key not in held_back:
+            continue
+        item, record = named[key][0], Path(report).parent
+        try:
+            missing = finding_outcomes.cold_read_fast_read_findings_without_outcomes(record)
+        except (OSError, ValueError) as error:
+            unsettled.add(key)
+            lines.append(ANSWER_READ_FINDING_OUTCOMES_UNREADABLE.format(item=item, report=report, error=error))
+            continue
+        if missing:
+            unsettled.add(key)
+            lines += [line.format(
+                item=item, report=report, findings="\n".join(finding_outcomes.finding_list_lines(missing)),
+                applied=finding_outcomes.APPLIED, declined=finding_outcomes.DECLINED,
+                placeholder=finding_outcomes.FINDING_OUTCOME_PLACEHOLDER,
+                outcomes_command=finding_outcomes.cold_read_fast_read_finding_outcomes_record_command(
+                    Path(arguments.fast_read_program).resolve(), record,
+                    finding_outcomes.cold_read_fast_read_record_findings(record)))
+                for line in ANSWER_READ_FINDING_OUTCOMES_LINES]
     for item, texts in waiting:
         failed = [key for key in texts if states[key] == READ_FAILED]
         running = [key for key in texts if states[key] is None]
-        if not failed and not running:
+        if not failed and not running and not unsettled & texts.keys():
             recorded.append(ANSWER_WORK_MAY_START_MINUTES.format(item=item))
             lines += [line.format(item=item) for line in ANSWER_WORK_MAY_START_LINES + CLOSE_TOOK_EFFECT_NEXT]
             continue
-        lines.append(ANSWER_WORK_WAITS.format(item=item, running=len(running), failed=len(failed)))
+        lines.append(ANSWER_WORK_WAITS.format(item=item, running=len(running), failed=len(failed),
+                                              unsettled=len(unsettled & texts.keys())))
         lines += [ANSWER_WORK_WAITS_FAILED_READ.format(
             item=item, mark=texts[key][0], number=texts[key][1],
             command=answer_read_again_command(reads, walk_name, *named[key], arguments.fast_read_program))
@@ -3501,9 +3567,43 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
     # The minutes first: a step stopped between the two hands the reads over again, rather than never.
     if recorded:
         append_to_minutes(minutes, recorded)
-    for key, status in handed_over.items():
-        write_json(reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}", {"status": status})
+    for key, read in handed_over.items():
+        write_json(reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}", read)
     return lines, not_shipped, bool(handed_over)
+
+
+def rulings_waiting_for_work(walk_finder, minutes, parser):
+    """Return {item number: (the `#ruling_given` word, [the answers whose work it waits for])} of each ruling close
+    recorded as waiting that no later line releases."""
+    waiting = {}
+    for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser):
+        held, released = RULING_WAITS_MINUTES_LINE.match(line), RULING_NO_LONGER_WAITS_MINUTES_LINE.match(line)
+        if held:
+            waiting[held["number"]] = held["word"], held["answers"].split("; ")
+        elif released:
+            waiting.pop(released["number"], None)
+    return waiting
+
+
+def rulings_released_by_work_that_may_start(walk_finder, minutes, parser):
+    """Return [(item number, word)] of each waiting ruling whose answers' work may all start now, recording in the
+    walk-minutes that it no longer waits."""
+    held_back = {item for item, _ in answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)}
+    released = [(number, word) for number, (word, answers)
+                in rulings_waiting_for_work(walk_finder, minutes, parser).items() if not held_back & set(answers)]
+    if released:
+        append_to_minutes(minutes, [RULING_NO_LONGER_WAITS_MINUTES.format(number=number, word=word)
+                                    for number, word in released])
+    return released
+
+
+def rulings_released_posted(walk_finder, top, minutes, parser, arguments):
+    """Post each ruling rulings_released_by_work_that_may_start gives, as ruling_given_comments_posted does."""
+    released = rulings_released_by_work_that_may_start(walk_finder, minutes, parser)
+    if not released:
+        return [], False
+    return ruling_given_comments_posted(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)], released, top,
+                                        arguments.gh_program, arguments.gh_timeout)
 
 
 def tracked_names(top):
@@ -4494,10 +4594,11 @@ def waiting_item_read_after_background_reads_handed_over(arguments):
     walk_finder = load_walk_finder()
     top, minutes, _, parser = the_open_walk(walk_finder, arguments.cwd)
     lines, not_shipped, _ = answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser, arguments)
-    if lines or not_shipped:
-        print("\n".join(lines + not_shipped))
+    posted, post_failed = rulings_released_posted(walk_finder, top, minutes, parser, arguments)
+    if lines or not_shipped or posted:
+        print("\n".join(lines + not_shipped + posted))
     exit_code = waiting_item_read(arguments)
-    return exit_code or (2 if not_shipped else 0)
+    return exit_code or (2 if not_shipped or post_failed else 0)
 
 
 def waiting_item_read(arguments, sub_step_of=None):
@@ -5415,6 +5516,18 @@ def pull_requests_held_on(lines, top, gh_program, timeout):
     return held, None
 
 
+def ruling_given_by_hand_commands(walk_name, number, word, top):
+    """Return (the command that lists the pull requests held on the item's ruling, the command that posts it on one,
+    with <number> for that one's number)."""
+    line = HELD_ON_RULING_LINE.format(walk=walk_name, number=number)
+    closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag(line)
+    jq = HELD_PULL_REQUESTS_BY_HAND_JQ.format(line=json.dumps(line), closed_form_line=json.dumps(closed_form))
+    in_top = f"cd {shlex.quote(str(top))} && gh "
+    body = RULING_GIVEN_LINE.format(walk=walk_name, number=number, word=word)
+    return (in_top + shlex.join(HELD_PULL_REQUESTS_LIST) + " --jq " + shlex.quote(jq),
+            in_top + "pr comment <number> --body " + shlex.quote(body))
+
+
 def ruling_given_comments_posted(walk_name, rulings, top, gh_program, timeout):
     """Post a `#ruling_given` comment on every open pull request held on the ruling of each item of rulings,
     [(item number, the word)]; return the lines to print, and whether any comment
@@ -5422,17 +5535,13 @@ def ruling_given_comments_posted(walk_name, rulings, top, gh_program, timeout):
     lines = {HELD_ON_RULING_LINE.format(walk=walk_name, number=number): (number, word) for number, word in rulings}
     held, error = pull_requests_held_on(list(lines), top, gh_program, timeout)
     in_top = f"cd {shlex.quote(str(top))} && gh "
-    closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag
     output, failed = [], bool(error)
     for line, (number, word) in lines.items():
         body = RULING_GIVEN_LINE.format(walk=walk_name, number=number, word=word)
         values = {"number": number, "walk": walk_name, "word": word}
         if error:
-            jq = HELD_PULL_REQUESTS_BY_HAND_JQ.format(line=json.dumps(line),
-                                                      closed_form_line=json.dumps(closed_form(line)))
-            list_command = in_top + shlex.join(HELD_PULL_REQUESTS_LIST) + " --jq " + shlex.quote(jq)
-            output += [text.format(error=error, list_command=list_command, **values,
-                                   comment_command=in_top + "pr comment <number> --body " + shlex.quote(body))
+            list_command, comment_command = ruling_given_by_hand_commands(walk_name, number, word, top)
+            output += [text.format(error=error, list_command=list_command, **values, comment_command=comment_command)
                        for text in RULING_GIVEN_LOOKUP_FAILED]
             continue
         for pull_request in held[line]:
@@ -5537,7 +5646,7 @@ def approval_walk_item_after_waiting_item_page_build_ahead(arguments):
             PAGE_AHEAD_RECORDED_LINK.format(link=recorded_link, after=after_named) if recorded_link is not None
             else PAGE_AHEAD_RECORDED_FAILED.format(failed=failed, after=after_named))))
         return 0
-    builder = load_module("walk_me_through_approval_walk_item_page_html_build_from_walk_document", PAGE_BUILDER_FILE)
+    builder = load_module("walk_me_through_approval_walk_item_page_html_build_from_walk_document", PAGE_BUILDER)
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     links = builder.walk_item_page_previous_next_chain_links_in_number_order(
         walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
@@ -5579,14 +5688,14 @@ def item_page_published_ahead_lines(walk_finder, top, minutes, parser, reads, nu
         if status:
             append_to_minutes(minutes, [ITEM_PAGE_RECORD_LINE.format(item=item, link=status["link"])])
             builder = load_module("walk_me_through_approval_walk_item_page_html_build_from_walk_document",
-                                  PAGE_BUILDER_FILE)
+                                  PAGE_BUILDER)
             page_lines = walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
                 minutes.read_text(encoding="utf-8"), parser)
             document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
 
             def rebuild_command(number):
                 version = builder.next_version(page_lines, walk_finder, number)
-                return shlex.join(["python3", str(PAGE_BUILDER_FILE), str(document), str(number),
+                return shlex.join(["python3", str(PAGE_BUILDER), str(document), str(number),
                                    str(reads / f"item-{number}-version-{version}.html"), "--version", str(version)])
             lines.append(PAGE_AHEAD_STALE.format(item=item, link=status["link"], command=rebuild_command(numbers[0]))
                          if stale else PAGE_AHEAD_USED.format(item=item, link=status["link"]))
@@ -5631,6 +5740,7 @@ def close(arguments):
         return 0
     count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers, total,
                                                                 parser, "close", top)
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
     in_background = any(STATUS_STARTED_IN_BACKGROUND_WORDS in status for status in statuses)
     # Before the answer is recorded, so that the walk is still open for an item the reads call for.
     if not next_item(walk_finder, minutes, parser, order, summary, answered_numbers, waiting_numbers, placing,
@@ -5756,9 +5866,30 @@ def close(arguments):
     # it also decides an item held for this one is the one that still has reads to wait for here.
     handed_over, not_shipped, _ = answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser,
                                                                                  arguments, wait=not numbers)
+    held_back = [each for each, _ in answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)]
+    ruled_earlier = rulings_waiting_for_work(walk_finder, minutes, parser)
+    rulings_now = []
+    for number, word in rulings:
+        # A ruling waits for its own answer, for those of its sub-steps, and for the answer that decided it.
+        answers = [each for each in held_back if each == item or any(
+            part == number or part.startswith(f"{number}.") for part in walk_finder.parse_items(each)[0])]
+        if answers:
+            append_to_minutes(minutes, [RULING_WAITS_MINUTES.format(number=number, word=word,
+                                                                    answers="; ".join(answers))])
+            output.append(RULING_WAITS.format(number=number, word=word, answers=" and ".join(answers)))
+        else:
+            if number in ruled_earlier:
+                append_to_minutes(minutes, [RULING_NO_LONGER_WAITS_MINUTES.format(
+                    number=number, word=ruled_earlier[number][0])])
+            rulings_now.append((number, word))
+    rulings_now = rulings_released_by_work_that_may_start(walk_finder, minutes, parser) + rulings_now
     if not numbers:
-        handed_over += [ANSWER_WORK_WAITS_AT_WALK_END.format(item=each) for each, _ in
-                        answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)]
+        handed_over += [ANSWER_WORK_WAITS_AT_WALK_END.format(item=each) for each in held_back]
+        for number, (word, answers) in rulings_waiting_for_work(walk_finder, minutes, parser).items():
+            list_command, comment_command = ruling_given_by_hand_commands(walk_name, number, word, top)
+            handed_over.append(RULING_WAITS_AT_WALK_END.format(number=number, word=word, answers=" and ".join(answers),
+                                                               list_command=list_command,
+                                                               comment_command=comment_command))
     append_to_minutes(minutes, [NEXT_MARKER_LINE.format(value=named if numbers else CLOSED_MARKER_VALUE)])
     if numbers:
         not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, shown_total,
@@ -5772,7 +5903,7 @@ def close(arguments):
     output += waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, count, parser) if numbers else []
     # Last, so a gh that fails or hangs cannot keep the answer or the next item out of the minutes.
     ruling_lines, ruling_failed = ruling_given_comments_posted(
-        minutes.name[:-len(walk_finder.MINUTES_SUFFIX)], rulings, top, arguments.gh_program, arguments.gh_timeout)
+        walk_name, rulings_now, top, arguments.gh_program, arguments.gh_timeout) if rulings_now else ([], False)
     print("\n".join(output + ruling_lines + not_shipped))
     return 2 if ruling_failed or not_shipped else 0
 
