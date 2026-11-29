@@ -4,6 +4,10 @@ issue: "[Review posting lets a later round approve past an earlier round's must-
 
 # Review posting lets a later round approve past an earlier round's must-fix-now Codex finding that the findings record already holds
 
+## Outcome
+
+Fixed. PR [Review posting: a Codex finding an earlier review on the same head graded needs no new grade](https://github.com/nedsnodes/nedsnodes/pull/5369), merged on 2026-11-28, added the read of earlier reviews' grades, and PR [Review posting: earlier Codex grades are read and kept whole, and the entry saying main has it is sent](https://github.com/nedsnodes/nedsnodes/pull/5507), merged on 2026-11-29 UTC as merge commit 3e5fceacb, reads an earlier review's must-fix-now grade before the findings-record exemption, as What to do asks. Two cases in `scripts/merge-lane-pull-request-reviewer-review-post-and-read-back-test.py` cover it and passed on main `62d6cf4f4c94` on 2026-11-29: a round 2 approval with no answer for such a finding is refused, and one that answers settled posts as APPROVE. The reproduction script still prints REPRODUCED on that commit, but only because its stand-in `gh` does not serve round 1's posted review, which the program now reads; the test cases serve it. The sections below describe the program as it was before those pull requests, and nothing in them remains to be done.
+
 Owner: fleet-restart-at-login, which wrote the findings-record exemption in `scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py`, in commits `ceb8d152d` ("Findings record in the nn-shared-database, matched with FTS5 and one SAME or NEW judgment") and `8be406743` ("Findings record fix-round: grade a held finding this PR makes happen, …").
 
 ## What is wrong
