@@ -118,6 +118,7 @@ A transition has no general guard; a loop limit is the only condition on it, and
     },
     "ask-user": {
       "kind": "user",
+      "agent": "writer",
       "conversation": "user-facing-agent-inside-state-machine-node",
       "next": {"answered": "write", "stop": "end:stopped", "interrupted": "end:stopped"}
     }
@@ -183,7 +184,7 @@ A state-machine-user-answer-node names who holds the conversation, in its `conve
 
 **How the user reaches that agent.** The user works through Remote Control, which `claude --remote-control` enables, and expects that a `claude -p` agent-session will not appear there. The proposed mechanism starts the agent as `claude -p` with a known agent-session id. When the state-machine-run reaches a state-machine-user-answer-node, the state-runner opens the same conversation with `claude --resume <id>` in a tmux window, as the agent-seats run, so that it shows in Remote Control. When the user is done, the agent calls the state-runner's `answer` with the output state, and the state-runner closes the window. A window closed without an `answer` is the state-node's `interrupted` output state.
 
-This mechanism is untested. The first build step for state-machine-user-answer-nodes is a test on ned-box of three things: the resumed agent keeps the whole conversation, it appears in Remote Control, and the state-runner receives its output state when the agent calls `answer`. If the first build step's test finds that a resumed `claude -p` agent does not appear in Remote Control, or does not keep its whole conversation, the state-runner starts an interactive `claude` in a tmux window when the state-machine reaches the `user` state-node, and closes it after that agent calls `answer` (user-ruling of 2026-11-24 for Remote Control).
+This mechanism is untested. The first build step for state-machine-user-answer-nodes is a test on ned-box of three things: the resumed agent keeps the whole conversation, it appears in Remote Control, and the state-runner receives its output state when the agent calls `answer`. If the first build step's test finds that a resumed `claude -p` agent does not appear in Remote Control, or does not keep its whole conversation, the state-runner starts an interactive `claude` in a tmux window when the state-machine reaches the `user` state-node, and closes it after that agent calls `answer` (user-ruling of 2026-11-24 for Remote Control). When its `conversation` is `user-facing-agent-inside-state-machine-node`, a state-machine-user-answer-node names in its `agent` field, as a `cpc-node` does, the agent whose conversation the state-runner reopens; when it names none, or that agent has not run, the state-runner starts an interactive `claude` in a tmux window instead. The reopened or new agent opens by asking the user the question in the state-node's input.
 
 ## 7. Who does each step
 
@@ -308,7 +309,7 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - Which code the state-runner takes from the two step programs, and whether those programs move onto the state-runner at step 4 or later.
 - The state registry file's path and row format, how the state lint recognizes a state literal, and what it compares against before the file is on `origin/main`.
 - The program ledger's path and row format, and which files count as programs.
-- Which agent-session a `user` state-node resumes when the state-node before it is not a `cpc-node`, and what the fallback's interactive `claude` is told to ask.
+- What the state-runner does when a `user` state-node's `agent` field names an agent that no `cpc-node` of the state-machine file uses.
 - What `idempotent: true` means for a `cpc-node`, `user`, `machine` or `parallel` state-node, and how it is tested.
 - When the JSON Schema library replaces `answer_problems()` in `scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py`.
 - What `start` does with a state-machine that is missing, unreadable or fails the state-machine lint, and how the state-machine lint reports a state-machine file that is not valid JSON or lacks `start`, `nodes` or `next`.
