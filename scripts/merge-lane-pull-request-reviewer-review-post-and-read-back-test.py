@@ -681,10 +681,31 @@ def earlier_review_grade_cases(scratch):
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same_match)
     body = (result.posted or {}).get("body", "")
     check("a settled answer for an earlier must-fix-now finding the findings record already holds is accepted, "
-          "and the body lists it once, with its earlier grade, not again as a findings record row",
+          "and the body keeps its row's number and state, with the earlier grade and not the row's",
           result.code == 0 and (result.posted or {}).get("event") == "APPROVE"
-          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, settled in this round" in body
-          and "findings record row 17" not in body, result.detail)
+          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, settled in this round: {text}\n" in body
+          and body.endswith(f"- {finding_id}: the same defect as findings record row 17, state open"), result.detail)
+    fixed_row = {**record_row, "state": "fixed", "decision": "Fixed in PR 12."}
+    fixed_match = {"match": (0, json.dumps({finding_id: {"answer": "SAME", "record_id": 17, "possible_regression": True,
+                                                         "record": fixed_row}}), "")}
+    fixed_row_line = (f"- {finding_id}: the same defect as findings record row 17, state fixed, decision: Fixed in "
+                      f"PR 12.; a possible regression, since the row is fixed")
+    result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=fixed_match)
+    body = (result.posted or {}).get("body", "")
+    check("the body of a finding an earlier review graded must-fix-now, which matches a fixed row, keeps the row's "
+          "decision and possible-regression mark, and not the row's grade",
+          result.code == 0 and body.endswith(fixed_row_line), result.detail)
+    graded_in_file = json.dumps({"verdict": "APPROVE", "body": "Round 2.", "comments": [],
+                                 "merge_lane_codex_review_finding_grades":
+                                     [{"finding": finding_id, "grade": "does-not-hold", "reason": "Unreachable."}]})
+    result = run_program(scratch, graded_in_file, arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
+                         findings_record_match=fixed_match)
+    body = (result.posted or {}).get("body", "")
+    check("the body of a finding the findings record already holds, which the file grades, lists the file's grade, "
+          "and the row's decision and possible-regression mark, and not the row's grade",
+          result.code == 0 and f"- {finding_id} (P1): does-not-hold, Unreachable.: {text}\n" in body
+          and body.endswith(fixed_row_line), result.detail)
     result = run_program(scratch, answered("settled", "REQUEST_CHANGES", [blocking]),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
