@@ -97,11 +97,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import tokenize
 import traceback
 from pathlib import Path
 
@@ -222,17 +224,17 @@ class Recorder:
         self.timeouts = []
         self.answers = {MAIN_COMMIT_CALL: Completed(MAIN_COMMIT + "\n"),
                         **(answers or {})}
+        self.last_shown = ""
 
     def __call__(self, arguments, timeout=None, cwd=None, check=True):
         self.calls.append(with_question_read(arguments))
         self.timeouts.append(timeout)
-        if (arguments[:2] == ["git", "show"]
-                and arguments[2].startswith("origin/main:")
-                and not any("origin/main:" in key for key in self.answers)):
-            # Step 5 reads the heading of main's copy before its body edit.
-            # A case that is not about the title gets no heading, which the
-            # title read below matches, so the title is left alone.
-            return Completed()
+        if ("--state" in arguments and "merged" in arguments
+                and not any("--state merged" in key for key in self.answers)):
+            # A resumed filing asks whether its filing pull request merged.
+            # A case that is not about that gets none, so a case's answer
+            # for open pull requests is not read as a merged one.
+            return Completed("[]")
         for prefix, answer in self.answers.items():
             if prefix in " ".join(arguments):
                 if isinstance(answer, Exception):
@@ -241,12 +243,17 @@ class Recorder:
                     raise tool.Refused(
                         f"{' '.join(arguments[:3])} failed: "
                         f"{(answer.stderr or answer.stdout).strip()}", 1)
+                if arguments[:2] == ["git", "show"]:
+                    self.last_shown = answer.stdout or ""
                 return answer
+        if arguments[:2] == ["git", "show"]:
+            self.last_shown = ""
         if arguments[-2:] == ["--json", "title"]:
-            # The title read before step 5's body edit, answered as the
-            # heading an unanswered `git show` of main's copy gives, so a
-            # case that is not about the title sees it left alone.
-            return Completed(json.dumps({"title": ""}))
+            # The title read just after step 5 reads main's copy, answered
+            # as that copy's heading, so a case that is not about the title
+            # sees it left alone.
+            return Completed(json.dumps(
+                {"title": tool.first_heading(self.last_shown)}))
         return Completed()
 
     def commands(self):
@@ -2930,7 +2937,7 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
     source = filed_ghi_md(scratch, text=local)
     placeholder = tool.placeholder_body(tool.pairing_key(local), REPO)
     title_view = f"gh issue view 570 --repo {REPO} --json title"
-    main_copy = f"git show origin/main:{EDIT_RELATIVE}"
+    main_copy = f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}"
 
     def numbered_run(title, landed=True, extra=None):
         answers = {title_view: Completed(json.dumps({"title": title})),
@@ -3025,6 +3032,193 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
           outcome == (570, True)
           and len(one_edit_with_title(from_original, EDIT_TITLE)) == 1,
           (from_original.calls, lines))
+
+    moved, lines, outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={f"git show origin/main:{EDIT_RELATIVE}": Completed(
+            "", returncode=1, stderr="path not in origin/main")})
+    check("step 5 reads main's copy at the commit it listed the files from, "
+          "so a fetch that moves origin/main in between stops nothing",
+          outcome == (570, True)
+          and len(one_edit_with_title(moved, EDIT_TITLE)) == 1,
+          (outcome, moved.calls, lines))
+
+    class MainMovesAfterTheRead(Recorder):
+        """Another worktree's fetch moves origin/main, to a commit that
+        renamed the issue's file, once step 5 has read main's copy."""
+
+        def __call__(self, arguments, timeout=None, cwd=None, check=True):
+            if (" ".join(arguments) == MAIN_COMMIT_CALL
+                    and any(" ".join(call) == main_copy
+                            for call in self.calls)):
+                self.calls.append(list(arguments))
+                self.timeouts.append(timeout)
+                return Completed("9" * 40 + "\n")
+            return super().__call__(arguments, timeout, cwd, check)
+
+    moved_on = MainMovesAfterTheRead({
+        title_view: Completed(json.dumps(
+            {"title": "Handoff dialog: older words"})),
+        "gh issue view 570": issue_json("Handoff dialog: older words",
+                                        placeholder),
+        main_copy: Completed(FILE_TEXT),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0")})
+    lines = []
+    outcome = tool.create(source, REPO, scratch, moved_on, lines.append)
+    check("when origin/main moves after step 5 read main's copy, the body "
+          "keeps its placeholder and the run says step 5 was not done and why",
+          not moved_on.ran("gh issue edit")
+          and any(line.startswith("step 5 not done: origin/main moved from "
+                                  f"{MAIN_COMMIT}") for line in lines),
+          (outcome, moved_on.calls, lines))
+
+    dated_text = FILE_TEXT.replace(f"# {EDIT_TITLE}",
+                                   f"# {EDIT_TITLE} on 2026-11-26")
+    dated, lines, outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={main_copy: Completed(dated_text)})
+    check("a heading that gained a date in review is not made the title, "
+          "the body is linked, and the run says how to clear the date",
+          outcome == (570, True)
+          and len(one_edit_with_title(dated, None)) == 1
+          and any("title left as it is" in line and "2026-11-26" in line
+                  for line in lines)
+          and any(f"scripts/ghi-issue-write.py edit {EDIT_RELATIVE}" in line
+                  for line in lines),
+          (outcome, dated.calls, lines))
+
+    other_repo = "owner/repo"
+    other_placeholder = tool.placeholder_body(tool.pairing_key(local),
+                                              other_repo)
+    elsewhere = Recorder({
+        f"gh issue view 570 --repo {other_repo} --json title": Completed(
+            json.dumps({"title": "Handoff dialog: older words"})),
+        "gh issue view 570": issue_json("Handoff dialog: older words",
+                                        other_placeholder),
+        main_copy: Completed(dated_text),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0")})
+    lines = []
+    outcome = tool.create(source, other_repo, scratch, elsewhere, lines.append)
+    check("a dated heading in another repository is told to clear the date "
+          "with an edit command that carries that repository's --repo",
+          outcome == (570, True)
+          and any(f"scripts/ghi-issue-write.py edit {EDIT_RELATIVE} "
+                  f"--repo {other_repo}" in line for line in lines),
+          (outcome, elsewhere.calls, lines))
+
+    reviewed_heading = "Handoff dialog: words review chose"
+    reviewed = tool.with_issue_frontmatter(
+        FILE_TEXT.replace(f"# {EDIT_TITLE}", f"# {reviewed_heading}"),
+        REPO, 570, reviewed_heading)
+
+    def rerun_on_original_after_review_renamed(merged,
+                                               on_main=(EDIT_RELATIVE,)):
+        answers = {
+            "gh issue list": Completed(json.dumps([{
+                "number": 570, "title": EDIT_TITLE,
+                "body": tool.placeholder_body(key, REPO)}])),
+            title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+            "git show": Completed(reviewed),
+            "git ls-tree": Completed("".join(f"{path}\0" for path in on_main)),
+            "git ls-remote": Completed(""),
+            "gh pr create": Completed("pr\n"),
+        }
+        if merged:
+            answers["--state merged"] = Completed(json.dumps([{"number": 5}]))
+        recorder = Recorder(answers)
+        lines = []
+        outcome = tool.create(original, REPO, scratch, recorder, lines.append)
+        return recorder, lines, outcome
+
+    renamed, lines, outcome = rerun_on_original_after_review_renamed(True)
+    check("a rerun on the original source whose filing pull request merged "
+          "with a heading review changed, its branch deleted, lands nothing "
+          "again and sets the title to main's heading",
+          outcome == (570, True)
+          and not renamed.ran("git worktree add")
+          and not renamed.ran("gh pr create")
+          and len(one_edit_with_title(renamed, reviewed_heading)) == 1,
+          (outcome, renamed.calls, lines))
+    second_file = "docs/issues/570-another-file.md"
+    two_files, lines, outcome = rerun_on_original_after_review_renamed(
+        True, on_main=(EDIT_RELATIVE, second_file))
+    edits = one_edit_with_title(two_files, None)
+    check("a rerun whose filing pull request merged, with two files on main "
+          "for the issue, lands nothing again and links both",
+          outcome == (570, True)
+          and not two_files.ran("git worktree add")
+          and not two_files.ran("gh pr create")
+          and len(edits) == 1
+          and edits[0][edits[0].index("--body") + 1]
+          == tool.links_body(REPO, [EDIT_RELATIVE, second_file]),
+          (outcome, two_files.calls, lines))
+    class MergedIntoStaging(Recorder):
+        """gh, asked for merged pull requests from the filing branch,
+        finds one merged into a staging branch, and none into main."""
+
+        def __call__(self, arguments, timeout=None, cwd=None, check=True):
+            joined = " ".join(arguments)
+            if "gh pr list" in joined and "--state merged" in joined:
+                self.calls.append(list(arguments))
+                self.timeouts.append(timeout)
+                if "--base main" in joined:
+                    return Completed("[]")
+                return Completed(json.dumps([{"number": 7}]))
+            return super().__call__(arguments, timeout, cwd, check)
+
+    staging = MergedIntoStaging({
+        "gh issue list": Completed(json.dumps([{
+            "number": 570, "title": EDIT_TITLE,
+            "body": tool.placeholder_body(key, REPO)}])),
+        title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+        "git show": Completed(reviewed),
+        "git ls-tree": Completed(""),
+        "git ls-remote": Completed(""),
+        "gh pr create": Completed("pr\n")})
+    lines = []
+    try:
+        outcome = tool.create(original, REPO, scratch, staging, lines.append)
+    except tool.Refused as raised:
+        outcome = raised
+    check("a filing pull request merged into a base other than main is not "
+          "taken for the filing, so the rerun lands the file",
+          staging.ran("git worktree add")
+          and not isinstance(outcome, tool.Refused),
+          (outcome, staging.calls, lines))
+    emptied, lines, outcome = rerun_on_original_after_review_renamed(
+        True, on_main=())
+    check("a rerun whose filing pull request merged, with no file for the "
+          "issue left on main, says main holds none, prints no rerun "
+          "command, and lands and links nothing",
+          outcome == (570, False)
+          and any("main holds no file for issue 570" in line
+                  for line in lines)
+          and not any("rerun" in line.lower() and "ghi-issue-write.py create"
+                      in line for line in lines)
+          and not emptied.ran("git worktree add")
+          and not emptied.ran("gh pr create")
+          and not emptied.ran("gh issue edit"),
+          (outcome, emptied.calls, lines))
+    asked_prefixes = []
+    reporting = tool.report_open_ruling_questions
+    tool.report_open_ruling_questions = (
+        lambda number, done, prefixes, runner, report:
+        asked_prefixes.append(list(prefixes)))
+    try:
+        rerun_on_original_after_review_renamed(
+            True, on_main=(second_file, EDIT_RELATIVE))
+    finally:
+        tool.report_open_ruling_questions = reporting
+    filed_stem = Path(EDIT_RELATIVE).stem
+    check("a rerun whose filing pull request merged, with another file for "
+          "the issue listed first on main, looks for ruling questions under "
+          "the filed GHI-MD's name",
+          asked_prefixes == [[filed_stem, filed_stem[len("570-"):]]],
+          asked_prefixes)
+    unmerged, lines, outcome = rerun_on_original_after_review_renamed(False)
+    check("and with no merged filing pull request the rerun lands the file "
+          "as before",
+          unmerged.ran("git worktree add"), (outcome, unmerged.calls, lines))
     log_store_at(scratch / "default-log-store")
 
 
@@ -5952,6 +6146,49 @@ def run_adjudication_question_file_cases(scratch: Path):
                                   "answer") and "No space left" in line
                   for line in unwritable_lines), unwritable_lines)
 
+def string_literals_nested_in_a_same_quoted_f_string(source):
+    """Lines where a string literal sits inside an f-string's replacement
+    field and opens with the f-string's own quote. Python before 3.12 ends the
+    f-string at that quote, so the module does not compile there, while 3.12
+    and later parse it: compiling on a newer machine does not catch it. Only
+    3.12's tokenizer splits an f-string into tokens; before 3.12 a compile of
+    the whole module answers the same question."""
+    if sys.version_info < (3, 12):
+        try:
+            compile(source, "ghi-issue-write.py", "exec")
+        except SyntaxError as error:
+            return [error.lineno]
+        return []
+    open_quotes, nested = [], []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if open_quotes and token.type in (tokenize.STRING, tokenize.FSTRING_START):
+            if string_literal_quote(token.string).startswith(open_quotes[-1]):
+                nested.append(token.start[0])
+        if token.type == tokenize.FSTRING_START:
+            open_quotes.append(string_literal_quote(token.string))
+        elif token.type == tokenize.FSTRING_END:
+            open_quotes.pop()
+    return nested
+
+
+def string_literal_quote(text):
+    return re.match(r"[A-Za-z]*('''|\"\"\"|'|\")", text).group(1)
+
+
+def run_source_compiles_before_python_3_12_cases(scratch: Path):
+    # The project's minimum is Python 3.11, and the Mac's system python3 is 3.9.
+    source = Path(__file__).resolve().with_name("ghi-issue-write.py").read_text(encoding="utf-8")
+    nested = string_literals_nested_in_a_same_quoted_f_string(source)
+    check("ghi-issue-write.py nests no string in an f-string of the same quote, "
+          "so it compiles on Python 3.11", not nested,
+          f"lines {nested} put a string inside an f-string that opens with the same quote")
+    if sys.version_info >= (3, 12):
+        check("the nested-quote finder names the line of a same-quoted string "
+              "in an f-string, and not one of the other quote",
+              string_literals_nested_in_a_same_quoted_f_string(
+                  "x = f\"a {g('b')} c\"\ny = f\"{g(\"b\")}\"\n") == [2])
+
+
 def main():
     # Every tempfile name the tool picks, mkstemp's question files included,
     # lands in this run's own directory: a check for leftovers sees only this
@@ -5962,6 +6199,7 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-store-") as store:
                 log_store_at(Path(store) / "store")
+                run_group(run_source_compiles_before_python_3_12_cases, Path(run_directory))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-pull-request-description-test-") as name:
                     run_group(run_pull_request_description_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-") as name:

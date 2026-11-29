@@ -138,6 +138,11 @@ _git_environment_fixture_spec = importlib.util.spec_from_file_location(
 _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+_verdict_line_spec = importlib.util.spec_from_file_location(
+    "nn_test_suite_verdict_line_print_and_exit_common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
+_verdict_line_spec.loader.exec_module(verdict_line)
 
 # The scratch repository every cold-read suite builds, defined once.
 _scratch_repository_fixture_spec = importlib.util.spec_from_file_location(
@@ -360,11 +365,13 @@ ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the use
                           "wants to know when the fast read fell back to Sonnet.")
 
 failures = []
+passes = []
 
 
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
+        passes.append(case_name)
     else:
         print(f"FAIL  {case_name}: {detail}")
         failures.append(case_name)
@@ -2437,7 +2444,7 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           "unless step 2 of the /cold-read skill exempts this change" in result.stderr
           and "the cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
@@ -2545,7 +2552,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           "cold-read-fast-read: bare issue, pull request or task numbers in this "
           "walk draft: 2; the suggestions file lists each one." in result.stderr,
           repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the bare-number count, stdout is still exactly the report path",
           result.stdout.strip() == str(draft_suggestions)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     suggestions_text = (draft_suggestions.read_text(encoding="utf-8")
@@ -3546,5 +3553,4 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-    sys.exit(1)
-print("all cases passed")
+verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))
