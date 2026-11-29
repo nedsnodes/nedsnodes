@@ -11,7 +11,8 @@ Two landed documents assign work to a "pull-request skill" that does not exist,
 each saying "once it exists":
 
 - `docs/cross-project/nedschorus-founding-plan.md` gives it disposition of
-  durable files: `ghi-write` disposes an issue, and the pull-request skill
+  durable files (a file of lasting value that reaches main through a pull
+  request, such as a skill, a wiki page or a design): `ghi-write` disposes an issue, and the pull-request skill
   disposes a durable file, "because a durable file reaches main through a pull
   request and that is where its fate is decided."
 - `docs/issues/142-draft-md-skill.tool.design.md` has it invoke `draft-md` to write
@@ -20,8 +21,8 @@ each saying "once it exists":
 Searched and NOT FOUND: `gh issue list --state all --limit 100` searched for
 "pull request skill", "philosophy OR code-prompt OR CPC", and "branch base
 commit worktree" — no issue covers this skill, including among the candidate
-skill issues GHI [Candidate skill: define-work — bounded work-definition spec before ambiguous or substantial work](https://github.com/nedsnodes/nedsnodes/issues/15)-GHI [Candidate skill: eval-agent-change — baseline-vs-candidate A/B with trigger cases and raw-count reporting](https://github.com/nedsnodes/nedsnodes/issues/23). Built skills are cold-read, ghi-write, handoff,
-walk-me-through (`ls .claude/skills/`). So two designs are written against a
+skill issues GHI [Candidate skill: define-work — bounded work-definition spec before ambiguous or substantial work](https://github.com/nedsnodes/nedsnodes/issues/15)-GHI [Candidate skill: eval-agent-change — baseline-vs-candidate A/B with trigger cases and raw-count reporting](https://github.com/nedsnodes/nedsnodes/issues/23). The skills built when this was filed were
+cold-read, ghi-write, handoff and walk-me-through (`ls .claude/skills/`). So two designs are written against a
 component nothing tracks.
 
 A second gap, found while walking the branch problem (below), is that nothing
@@ -36,24 +37,27 @@ Getting a change to main. Four parts:
 2. **The pull request description** — invoking `draft-md`. Assigned by GHI [Build draft-md: the drafting-stage skill run before md-review (user-ruled 2026-08-22)](https://github.com/nedsnodes/nedsnodes/issues/142).
 3. **Creating the topic branch**, which nothing currently covers:
 
-   > Create every topic branch from the seat's own branch, after
-   > fast-forwarding that branch to current `origin/main`. Work that depends on
-   > an unmerged topic is not a new topic: branch it from that topic and say so
-   > in its pull request.
+   > Create every nn-topic-branch in a topic-worktree cut from `origin/main`.
+   > Work that depends on an unmerged topic is not a new topic: branch it from
+   > that topic's branch and say so in its pull request.
 
-   In commands: `git fetch origin`; `git checkout <seat-branch>`;
-   `git merge --ff-only origin/main`; `git checkout -b <topic-name>`.
+   The program `scripts/agent-seat-worktree-create-with-owner-file.py
+   <topic-name>` does this, and Claude Code's own worktree creation runs it
+   through the WorktreeCreate hook
+   `nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py`.
+   For work that depends on an unmerged topic, once the parent branch has been
+   pushed, the same program takes `--base origin/<parent-branch>`. Its pull
+   request is opened with `gh pr create --base <parent-branch>`, which declares
+   the dependency, and its description says which pull request must merge first.
 
    Why: `git checkout -b <name>` creates the branch at whatever commit the
    working copy stands on and moves the copy onto it. So the command that
    creates topic one leaves the copy standing on topic one, and the same
    command typed for topic two bases topic two on topic one — putting one
    topic's commits inside another's pull request with nothing reporting it.
-   A seat cannot stand on main between topics, because git allows one branch in
-   one working copy and main is held by the machine's main checkout. The seat's
-   own branch is the substitute. `--ff-only` is the safety: the seat's branch
-   carries no work of its own, so a refusal means something is there that
-   should not be. Near-miss on 2026-09-01: four topic branches were created in
+   The program cuts from `origin/main`, or from the parent branch `--base`
+   names, whatever commit the checkout it runs in stands on, so the short form
+   cannot happen. Near-miss on 2026-09-01: four topic branches were created in
    a row and each named `origin/main` explicitly; the short form would have
    produced the failure.
 4. **Recording the outcome on the issue the pull request finishes**, which
@@ -69,7 +73,9 @@ Getting a change to main. Four parts:
    requires — "Completion is an edit too: record the outcome in the GHI-MD,
    then close the issue with its reason" — given the moment that triggers it.
    Ruled by the user on 2026-09-29, in walk
-   open-items-this-seat-holds-2026-09-24, item 14, with his word "y". The item
+   open-items-this-seat-holds-2026-09-24, item 14
+   (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/open-items-this-seat-holds-2026-09-24-minutes.md`),
+   with his word "y". The item
    said: "Nothing in the path to main says 'the issue this pull request
    finishes now gets its outcome'", and recommended adding that duty to this
    skill.
@@ -99,8 +105,8 @@ Getting a change to main. Four parts:
 
 ## Architecture: code-prompt-code
 
-The skill is a state machine whose nodes are code or prompts (see the
-philosophy issue this is filed alongside). Deliberation is prose — which
+The skill is a state machine whose nodes are code or prompts (code-prompt-code, as the project
+glossary defines it). Deliberation is prose — which
 document a change disposes, what the description says. The mechanical branch
 sequence is a script. Enforcement is at the gate, which is code.
 
@@ -136,7 +142,8 @@ Two consequences:
 
 - The branch procedure becomes a minority path. After activation an agent
   creates a branch only for `nn-systems/main-gatekeeper/main-gatekeeper.py`, which the gate refuses
-  to check in (`gatekeeper-source-refused`). Everything else goes through the
+  to check in (`gatekeeper-source-refused`), and for work that depends on an
+  unmerged topic. Everything else goes through the
   gate with no branch, and where the caller stands is irrelevant.
 - **GHI [Build draft-md: the drafting-stage skill run before md-review (user-ruled 2026-08-22)](https://github.com/nedsnodes/nedsnodes/issues/142)'s assumption expires.** It assigns this skill the description of an
   agent-opened pull request. After activation the gate opens it, so either the
@@ -148,8 +155,7 @@ Two consequences:
 
 Do not build the skill yet. The boot-set rule (founding plan, resolved
 2026-07-24) is that a skill is pulled when a real task exposes the decision it
-encodes. Build the enforcement first — filed separately as the branch-sequence
-script and the `gh pr create` check — which has value while the gate is dormant
+encodes. Build the enforcement first — filed separately as GHI [Topic-branch base enforcement: a branch-creation script and a gh pr create check that refuses an undeclared carry of another PR's commits](https://github.com/nedsnodes/nedsnodes/issues/238), of which the `gh pr create` check, its piece 2, is not designed yet — which has value while the gate is dormant
 and keeps it afterward for the lane that survives.
 
 
@@ -177,11 +183,21 @@ trailer at check-in — `Gatekeeper-origin` (the session id from
 commit and pull request description, and `CLAUDE.md` still routes merges
 through the merge-lane seat "until the gatekeeper activates". The single
 overlapping fact is session identity, recorded for a different purpose at a
-different moment. **It does become transitional later:** [issue
-GHI [Deferred: main-gatekeeper activation shape 2 — a reviewer attached to the gate and an approving identity of its own](https://github.com/nedsnodes/nedsnodes/issues/357) describes the
+different moment. **It does become transitional later:** GHI [Deferred: main-gatekeeper activation shape 2 — a reviewer attached to the gate and an approving identity of its own](https://github.com/nedsnodes/nedsnodes/issues/357) describes the
 activation shape where the gate opens the pull request "with attribution
 computed", and GHI [Topic-branch base enforcement: a branch-creation script and a gh pr create check that refuses an undeclared carry of another PR's commits](https://github.com/nedsnodes/nedsnodes/issues/238)
 records the user's 2026-09-18 ruling that the gate stamps a `Claude-Session`
 trailer on both the commit and the pull request it composes. So this section is
 re-examined when GHI [main-gatekeeper — the single check-in gate (design: nn-systems/main-gatekeeper/main-gatekeeper.system.design.md)](https://github.com/nedsnodes/nedsnodes/issues/3)'s
 slice has the gate composing pull requests, not before.
+
+## Deferred-decisions
+
+- What the outcome edit records when a pull request finishes only part of an issue, and what the duty asks of an issue that has no GHI-MD, to be settled when the skill is built.
+- Whether the outcome duty is checked in code, at `gh pr create` or at merge, by reading each `Closes #N` and refusing unless the diff adds an `## Outcome` to GHI N's GHI-MD and sets `## Next action` to none; whether code makes that edit apart from the sentences saying what was done; and how the edit names a pull request whose number does not exist until it is opened, to be settled when the skill is built.
+- Whether code records the parent branch when the worktree is made and passes it to `gh pr create`, to be settled when the skill is built.
+- Which steps around the skill's judgment are code, such as choosing which duties apply, listing the documents a change might revise, and preparing the description file, to be settled when the skill is built.
+- How the skill quotes the attribution block, which appears nowhere in this repository, into a writing agent's brief, to be settled when the skill is built.
+- Which outputs of the skill's other duties the gate checks, and what makes a durable file declared, to be settled when the gate's check-in interface is built.
+- Whether a change that touches `nn-systems/main-gatekeeper/main-gatekeeper.py` and other files is split or goes wholly through a branch, to be settled at the gate's activation.
+- How the attribution block reaches a commit and a pull request description in full when the harness sends a reduced block, possibly stamped by `scripts/git-client-side-hooks/prepare-commit-msg`, to be settled when the skill is built.
