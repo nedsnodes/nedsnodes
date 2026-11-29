@@ -24,7 +24,6 @@ import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -2751,6 +2750,12 @@ check("every mounted snapshot is released afterwards, with diskutil unmount and 
       and not any(c.startswith("sudo") and "umount" in c for c in tm_warm_miss.calls),
       str(tm_warm_miss.calls))
 
+report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14",
+                                    snapshot_limit=1, runner=tm_warm_miss)
+check("a miss after checking one of two eligible snapshots is incomplete and gives the larger limit",
+      report.status == UNAVAILABLE and "--time-machine-snapshot-limit 2" in " ".join(report.lines),
+      (report.status, report.lines))
+
 tm_warm_hit = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
     (TM_FIND, (0, TM_DATA_ROOT + "/Users/el/Projects/nedsnodes/a/b.md\n", "")),
@@ -2943,6 +2948,12 @@ def run_main(argv, runner):
         code = finder.main(argv, runner=runner)
     return code, out.getvalue()
 
+
+tm_only = ["a/b.md", "--skip", "localsnapshots", "--skip", "git", "--skip", "reflog",
+           "--skip", "transcripts", "--skip", "timeshift", "--skip", "logstore"]
+code, output = run_main(tm_only + ["--time-machine-snapshot-limit", "1"], tm_warm_miss)
+check("a limited Time Machine path search exits incomplete with the limit for a full search",
+      code == 3 and "--time-machine-snapshot-limit 3" in output, (code, output))
 
 NOT_A_REPO = ("rev-parse --git-dir", (128, "", "fatal: not a git repository (or any of the parent directories): .git"))
 code, text = run_main(["a/b.md", "--repo", "/nonexistent-not-a-repo", "--transcripts-dir", "/nonexistent",
@@ -3544,6 +3555,52 @@ check("cited query: ... and the summary says where the copy went, and that nothi
       text)
 check("cited query: ... and the header shows the path searched and the form it was given in",
       "Searching every history the Mac and ned-box keep for: %s (given as %s)" % (minutes, cited) in text, text)
+
+# A directory that became a symlink after the commit that held the file: git holds a/b.md, and a/ now leads
+# to real-a/, so the search where the symlink leads finds nothing and the search as written must find it.
+with tempfile.TemporaryDirectory() as tmp:
+    repo = git_fixture_repo(tmp)
+    Path(repo, "real-a").mkdir()
+    Path(repo, "a").symlink_to("real-a")
+    # A snapshot taken after the symlink follows it, so a snapshot surface given the spelling as written
+    # offers the newer file as the older one; each must be asked for the spelling the symlink leads to only.
+    searched_by = {}
+    replaced = {}
+    for name in ("search_local_snapshots", "search_log_store", "search_transcripts", "search_timeshift",
+                 "search_time_machine"):
+        replaced[name] = getattr(finder, name)
+
+        def recorder(wanted, *args, _name=name, **kwargs):
+            searched_by.setdefault(_name, []).append(wanted)
+            return finder.SurfaceReport(_name, finder.NOT_FOUND, ["(recorded by the test)"])
+        setattr(finder, name, recorder)
+    os.chdir(str(repo))
+    try:
+        captured = io.StringIO()
+        recorded = RunsLocallyRefusesSsh([])
+        with contextlib.redirect_stdout(captured):
+            code = finder.main(["./a/b.md", "--repo", "."], runner=recorded)
+        text = captured.getvalue()
+    finally:
+        os.chdir(directory_before)
+        for name, function in replaced.items():
+            setattr(finder, name, function)
+    git_lines = [l for l in text.splitlines() if l.startswith("git ") and not l.startswith("git reflog")]
+    check("search through a directory that became a symlink: git is searched where the symlink leads, NOT "
+          "FOUND, and then as written, FOUND, exit 0",
+          code == 0 and len(git_lines) == 2 and "NOT FOUND" in git_lines[0] and "FOUND" in git_lines[1]
+          and "NOT FOUND" not in git_lines[1]
+          and "Searching every history the Mac and ned-box keep for: real-a/b.md (given as ./a/b.md)" in text
+          and "Searching every history the Mac and ned-box keep for: a/b.md (given as ./a/b.md)" in text,
+          "exit=%s\n%s" % (code, text))
+    check("... and git reflog is searched under both spellings too",
+          sum(1 for l in text.splitlines() if l.startswith("git reflog")) == 2, text)
+    check("... and every other surface is searched once, where the symlink leads, never as written",
+          sorted(searched_by) == sorted(replaced)
+          and all(spellings == ["real-a/b.md"] for spellings in searched_by.values()), repr(searched_by))
+    check("... and the run's line says only git and the git reflog search the spelling as written",
+          "./a/b.md runs through a symlink, so every surface searches real-a/b.md, where the symlink leads "
+          "now, and git and the git reflog then also search a/b.md, the spelling as written" in text, text)
 
 with tempfile.TemporaryDirectory() as tmp:
     repo = git_fixture_repo(tmp)
@@ -4470,6 +4527,71 @@ with tempfile.TemporaryDirectory() as tmp:
           "symlinks cannot be read from here",
           from_another_machine == str(home / "config" / "x.md"), repr(from_another_machine))
 
+    # A symlink to a file standing where a directory should be: the system refuses "./file-link/../e.md"
+    # with ENOTDIR, so --restore must refuse it too, not write beside the file the symlink leads to.
+    (tmp / "real" / "f.md").write_bytes(b"f\n")
+    (tmp / "file-link").symlink_to(tmp / "real" / "f.md")
+    os.chdir(str(tmp))
+    try:
+        code, out, errors, calls = run_restore(["./file-link/../e.md", "--restore", str(copy)])
+        try:
+            plain("./file-link/../e.md")
+            not_a_directory_refusal = None
+        except finder.CitedQueryCannotBePlaced as error:
+            not_a_directory_refusal = str(error)
+    finally:
+        os.chdir(directory_before)
+    check("--restore of a path through a symlink to a file and then .. is a usage error, exit 2, naming the "
+          "file the system cannot pass through, and writes nothing",
+          code == 2 and "Not a directory" in errors and os.path.realpath(str(tmp / "real" / "f.md")) in os.path.realpath(
+              errors.split("Not a directory: ", 1)[-1].split(". Give", 1)[0])
+          and not (tmp / "real" / "e.md").exists() and not (tmp / "e.md").exists() and calls == [],
+          "exit=%s calls=%s\n%s\n%s" % (code, calls, out, errors))
+    check("cited query: ... and the search is refused the same way, since the system cannot reach that path",
+          not_a_directory_refusal is not None and "refuses a directory on its way: Not a directory"
+          in not_a_directory_refusal, repr(not_a_directory_refusal))
+
+    # A search placed through a symlink reads where the symlink leads now; a backup from before the symlink
+    # was made holds the file under the spelling as written, which only git and the git reflog search, inside
+    # --repo.
+    every_surface = []
+    for surface in ("localsnapshots", "git", "reflog", "logstore", "transcripts", "box", "timemachine"):
+        every_surface += ["--skip", surface]
+    os.chdir(str(tmp))
+    try:
+        code, through_link, errors, calls = run_restore(["./link/s.md", "--repo", str(repo)] + every_surface)
+        code_plain, plain_dir, errors_plain, _ = run_restore(["./real/s.md", "--repo", str(repo)] + every_surface)
+    finally:
+        os.chdir(directory_before)
+    cwd_seen = os.path.realpath(str(tmp))
+    check("search through a symlinked directory outside --repo searches once, where the symlink leads, and "
+          "says the spelling as written is not searched, and why",
+          "./link/s.md runs through a symlink, so this run searches %s, where the symlink leads now. A copy "
+          "saved before the symlink was made, under %s, is not searched: only git and the git reflog search "
+          "the spelling as written, and only when it is inside --repo %s."
+          % (os.path.join(cwd_seen, "real", "inner", "s.md"), os.path.join(cwd_seen, "link", "s.md"), repo)
+          in through_link and through_link.count("Searching every history the Mac and ned-box keep for: ") == 1,
+          "exit=%s\n%s\n%s" % (code, through_link, errors))
+    check("search with no symlink on the way says nothing about one, and searches once",
+          "runs through a symlink" not in plain_dir
+          and plain_dir.count("Searching every history the Mac and ned-box keep for: ") == 1,
+          "exit=%s\n%s\n%s" % (code_plain, plain_dir, errors_plain))
+
+    finder.locator.KNOWN_HOST_HOMES["ned-box"] = str(home)
+    try:
+        finder.socket.gethostname = lambda: "ned-box"
+        scp_searched = plain("nedlern@ned-box:~/config/nedschorus/x.md")
+        scp_as_written = plain("nedlern@ned-box:~/config/nedschorus/x.md", place=os.path.normpath)
+    finally:
+        finder.socket.gethostname = real_gethostname
+        finder.locator.KNOWN_HOST_HOMES.clear()
+        finder.locator.KNOWN_HOST_HOMES.update(known_homes_before)
+    check("cited query: the scp form naming this machine is searched where its symlink leads, and its "
+          "spelling as written stays at hand for the search to name",
+          scp_searched == os.path.join(os.path.realpath(str(home)), "nedsnodes", "inner", "x.md")
+          and scp_as_written == str(home / "config" / "nedschorus" / "x.md"),
+          "%r %r" % (scp_searched, scp_as_written))
+
     real_expanduser = os.path.expanduser
     os.path.expanduser = lambda given: given
     try:
@@ -4495,24 +4617,18 @@ with tempfile.TemporaryDirectory() as tmp:
           code == 0 and (spaced / "k.md").read_bytes() == content
           and not (tmp / "repo ending in a space").exists(), "exit=%s\n%s\n%s" % (code, out, errors))
 
-# --restore refuses a <path> that is the copy itself, and a failed write leaves the file already there as it was.
+# --restore says on stderr what a failed put-back left at the path; the put-back itself is tested in
+# nn-systems/general-tools/tests/saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common-test.py.
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     content = b"the only copy\n"
     copy = tmp / "found" / "only.md"
     copy.parent.mkdir()
     copy.write_bytes(content)
-    symlink = tmp / "symlink.md"
-    symlink.symlink_to(copy)
-    hard_link = tmp / "hard-link.md"
-    os.link(copy, hard_link)
-    for name, destination in (("the same path", copy), ("a symlink to the copy", symlink),
-                              ("a hard link to the copy", hard_link)):
-        code, out, errors, calls = run_restore([str(destination), "--restore", str(copy)])
-        check("--restore to %s exits 1, says the two are the same file, and leaves the copy whole" % name,
-              code == 1 and "same file" in errors and "could NOT restore" in errors and out == ""
-              and copy.read_bytes() == content,
-              "exit=%s size=%s\n%s\n%s" % (code, copy.stat().st_size, out, errors))
+    code, out, errors, calls = run_restore([str(copy), "--restore", str(copy)])
+    check("--restore to the copy itself exits 1, says it could not restore, and leaves the copy whole",
+          code == 1 and "SameFileError" in errors and "could NOT restore" in errors and out == ""
+          and copy.read_bytes() == content, "exit=%s\n%s\n%s" % (code, out, errors))
 
     existing = tmp / "kept" / "e.md"
     existing.parent.mkdir()
@@ -4541,20 +4657,6 @@ with tempfile.TemporaryDirectory() as tmp:
           fresh_code == 1 and not fresh.exists() and "nothing was written there" in fresh_errors
           and sorted(p.name for p in existing.parent.iterdir()) == ["e.md"],
           "exit=%s\n%s" % (fresh_code, fresh_errors))
-
-    restored = tmp / "kept" / "made.md"
-    code, out, errors, calls = run_restore([str(restored), "--restore", str(copy)])
-    umask = os.umask(0)
-    os.umask(umask)
-    check("--restore to a new path gives the file the mode open() would, not mkstemp's 0600",
-          code == 0 and restored.read_bytes() == content
-          and stat.S_IMODE(restored.stat().st_mode) == 0o666 & ~umask,
-          "exit=%s mode=%o\n%s" % (code, stat.S_IMODE(restored.stat().st_mode), errors))
-    existing.chmod(0o640)
-    code, out, errors, calls = run_restore([str(existing), "--restore", str(copy)])
-    check("--restore over a file already there keeps that file's mode",
-          code == 0 and existing.read_bytes() == content and stat.S_IMODE(existing.stat().st_mode) == 0o640,
-          "exit=%s mode=%o\n%s" % (code, stat.S_IMODE(existing.stat().st_mode), errors))
 
 # A copy of this suite whose finder raises on import, as an unhandled error or a Ctrl-C would, still removes
 # its found-copies scratch folder.
