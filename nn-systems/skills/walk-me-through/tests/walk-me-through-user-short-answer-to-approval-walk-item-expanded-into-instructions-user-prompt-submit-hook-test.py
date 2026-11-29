@@ -3386,6 +3386,20 @@ def test_every_typed_message_copy_that_fails_is_reported_to_the_agent():
           result.returncode == 0 and context.startswith("The hook could not record the user's reply in the walk-minutes")
           and "PermissionError" in context and "#user_message_copied needs_no_outcome" in context
           and "The user answered \"a\" to item 3 of 9" in context, f"{result!r}")
+    case = CopyCase()
+    document = case.walk / "poem.md"
+    document.chmod(0o000)
+    try:
+        result = case.run("bump the code proposals")
+    finally:
+        document.chmod(0o644)
+    if os.geteuid() != 0:  # root reads a mode-000 file, so the failure cannot be caused
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+        check("a bump typed while the walk-document cannot be read still reports the failed copy, then that the bump "
+              "was not expanded, exit 0",
+              result.returncode == 0 and context.startswith(COPY_FAILED_RULE_OPENING) and "PermissionError" in context
+              and context.split("\n")[-1].startswith("The hook also failed to expand this prompt")
+              and case.copied_lines() == [], f"{result!r}")
 
 
 def hook_copy_beside_walk_finder_that_cannot_load():

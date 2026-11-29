@@ -5388,7 +5388,7 @@ def close(arguments):
                                    walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
                                        minutes_text, parser))
                  else None)
-    command = shlex.join(["python3", str(Path(__file__).resolve()), "close", "--cwd", str(top)])
+    command = step_command_with_cwd(top, "close")
     if rehearsed and missing and rehearsed[0]:
         raise Failure(CLOSE_COPIED_MESSAGE_NEEDS_OUTCOME.format(
             minutes=minutes, count=len(missing), document=document,

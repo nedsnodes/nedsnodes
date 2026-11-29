@@ -84,6 +84,8 @@ because the Mac's Python 3.9 cannot compile its patterns. When the append
 fails, the text adds APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES,
 which say why and give the line for the agent to add; when the copy fails
 before its line is built, it adds WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES.
+When the copy failed and expanding the answer then fails too, those lines still reach the agent, followed by
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.
 
 A, AO, Aa and D answer the item's recommendation: A, AO and Aa approve it,
 Aa only after an advisor check, which the agent makes as AA_SKILL_TEXT, the
@@ -356,6 +358,9 @@ WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAG
     "this agent-session's transcript, so it could not check that you typed `{prompt}`, and nothing was counted. A new "
     "agent-session, which a session-handoff starts, can count your answers again.\"",
 )
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE = (
+    "The hook also failed to expand this prompt as a short answer or bump: {error}. If it is one, ask the user to "
+    "type it again once the approval-walk's files can be read.")
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES = (
     "[rule walk-me-through-user-message-copied-to-walk-minutes] The hook did not copy the user's message into an "
     "approval-walk's walk-minutes, because {error!r}. If an approval-walk is open, a change he asks for here could be "
@@ -1291,7 +1296,14 @@ def bump_output(payload, bump):
 def output_for(payload):
     """Return the hook's output for the payload as a dict, or None, once the prompt is copied into the walk-minutes."""
     not_copied = user_message_copied_to_walk_minutes(payload)
-    output = answer_output_for(payload)
+    try:
+        output = answer_output_for(payload)
+    except Exception as error:
+        if not not_copied:
+            raise
+        # main's stderr line alone would drop the copy-failure lines and the line they give the agent to add.
+        output = {"hookSpecificOutput": {"additionalContext": WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.format(
+            error=repr(error))}}
     if not not_copied:
         return output
     # First, so the answer's own message keeps the order its lines depend on, such as the settled line coming last.
