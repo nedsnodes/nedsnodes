@@ -5951,7 +5951,7 @@ def test_a_git_fetch_that_does_not_end_in_time_is_stopped_and_reported_as_a_fail
     path = os.environ["PATH"]
     os.environ["PATH"] = f"{stub}:{path}"
     try:
-        program.missing_paths(found, [BRANCH_ONLY_PATH])
+        program.find_touched_paths_in_neither_checkout_nor_item_named_branches(found, [BRANCH_ONLY_PATH])
         reported = "no failure"
     except program.EvidenceCheckFailed as problem:
         reported = str(problem)

@@ -796,7 +796,7 @@ def fetched_branch_refs(found, paths):
     return [branch_ref(branch) for branch in branches]
 
 
-def missing_paths(found, paths):
+def find_touched_paths_in_neither_checkout_nor_item_named_branches(found, paths):
     """Return the paths neither in the checkout nor on a branch the item's branch line names."""
     refs = fetched_branch_refs(found, paths)
     return [path for path in paths if not (found.top / path).exists()
@@ -805,13 +805,14 @@ def missing_paths(found, paths):
 
 def touched_files_exist_problems(found):
     return [NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top, branch=BRANCH)
-            for path in missing_paths(found, found.touched)]
+            for path in find_touched_paths_in_neither_checkout_nor_item_named_branches(found, found.touched)]
 
 
 def code_fix_files_problems(found):
     # A code fix may add the test that shows it; any other new file is an addition the user sees.
+    looked_for = [path for path in found.touched if path not in found.tests]
     problems = [NOT_ASKED_NEW_FILE_PROBLEM.format(marker=TOUCHES, path=path, top=found.top)
-                for path in missing_paths(found, [path for path in found.touched if path not in found.tests])]
+                for path in find_touched_paths_in_neither_checkout_nor_item_named_branches(found, looked_for)]
     for path in found.tests:
         if "test" not in Path(path).name or not ((found.top / path).is_file() or path in found.touched):
             problems.append(NOT_ASKED_NOT_A_TEST_PROBLEM.format(marker=TEST, path=path, top=found.top))
