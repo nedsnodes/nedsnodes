@@ -38,7 +38,7 @@
     },
     {
       "name": "log-store-session-dialogs-refresh",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "scripts/log-store-session-dialogs-refresh-hack.py",
       "arguments": ["--failures-only"],
       "output": ".claude/log-store-session-dialogs-refresh.log",
@@ -203,7 +203,7 @@
     },
     {
       "name": "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "nn-systems/cold-read/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py",
       "arguments": [],
       "output": ".claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.log",
