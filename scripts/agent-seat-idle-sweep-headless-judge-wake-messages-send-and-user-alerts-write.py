@@ -44,8 +44,9 @@ Each invocation, under a lock that keeps two from overlapping:
    message, one task per sentence it and the later messages named, each with a TaskCreate or TaskUpdate call whose result
    succeeded and that sets `metadata.prerequisites` or `addBlockedBy`. Every rule 2 and rule 5
    message and every escalation offers, before its do-not-reply sentence, the command
-   `python3 scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
-   <message_id>` with the message's own id filled in; any wait ends once the agent-seat has run
+   `python3 <path>/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
+   <message_id>` with the absolute path of `scripts/` in the checkout the sweep runs from and the
+   message's own id filled in; any wait ends once the agent-seat has run
    that command with the id of a message sent on the wait. A message starts a wait, unless a wait is
    already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
    wait no rule 2 message was sent on, whose nudge reached the agent-seat, and named the task
