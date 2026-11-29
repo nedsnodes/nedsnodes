@@ -171,6 +171,8 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
         plan_program.write_text(("" if review_text_written_by_review_plan is None else
                                  f"from pathlib import Path\n"
                                  f"Path({str(review_file)!r}).write_text({review_text_written_by_review_plan!r})\n")
+                                + f"import os\nfrom pathlib import Path\n"
+                                f"Path({str(case / 'plan-gh-token')!r}).write_text(os.environ.get('GH_TOKEN', ''))\n"
                                 + f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
                                 f"sys.exit({plan_exit})\n")
         match_program = case / "stand-in-findings-record-match.py"
@@ -222,6 +224,8 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     match_calls_file = case / "match-calls.jsonl"
     run.match_calls = ([json.loads(line) for line in match_calls_file.read_text().splitlines()]
                        if match_calls_file.exists() else [])
+    plan_token_file = case / "plan-gh-token"
+    run.plan_gh_token = plan_token_file.read_text() if plan_token_file.exists() else None
     time.sleep(0.2 if interrupt is not None else 0)
     run.gh_left_running = hanging.exists() and running(int(hanging.read_text()))
     return run
@@ -890,6 +894,14 @@ def codex_finding_grade_cases(scratch):
                          review_plan=plan("no-reviewer-tier"))
     check("no run record at no-reviewer-tier posts the review, its body unchanged",
           result.code == 0 and result.posted["body"] == "APPROVE\n\nThe review body.", result.detail)
+    check("the review plan reads GitHub with the merge account's token, not the session's gh login",
+          result.plan_gh_token == MERGE_TOKEN, (result.plan_gh_token, result.detail))
+    result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), merge_token=None,
+                         review_plan=plan("no-reviewer-tier"))
+    check("an unreadable merge account token stops the post before the plan runs, and says why",
+          result.code == 2 and not result.calls and result.plan_gh_token is None
+          and "the review tier of commit" in result.stderr and "merge account's token" in result.stderr,
+          result.detail)
     result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(),
                          review_plan=(3, plan("no-reviewer-tier")[1], "a message has no fast-read command"))
     check("a plan that exits 3 has still printed its tier", result.code == 0, result.detail)
