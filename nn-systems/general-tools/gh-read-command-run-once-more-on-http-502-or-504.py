@@ -9,7 +9,7 @@ Only the last run's standard output, standard error and exit code are passed on,
 nothing a failed first run printed is mixed into the result. Python programs load this
 file by path and call its function; scripts/merge-gate.sh runs it.
 
-Exit code: gh's own.
+Exit code: gh's own; -h or --help alone prints this and exits 0.
 """
 
 import re
@@ -36,6 +36,9 @@ def gh_read_command_run_once_more_on_http_502_or_504(command, **subprocess_run_o
 
 
 def main(gh_arguments):
+    if gh_arguments in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     completed = gh_read_command_run_once_more_on_http_502_or_504(["gh", *gh_arguments])
     sys.stdout.buffer.write(completed.stdout)
     sys.stderr.buffer.write(completed.stderr)
