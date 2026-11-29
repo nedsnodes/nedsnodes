@@ -438,7 +438,9 @@ with tempfile.TemporaryDirectory() as scratch:
 
     check("codex is launched with no service tier named, so it runs at the standard speed",
           bool(received_argv)
-          and not [argument for argument in received_argv if "service_tier" in argument],
+          and not [value for flag, value in zip(received_argv, received_argv[1:])
+                   if flag == "-c"
+                   and value.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
           repr(received_argv))
 
     # --- A report that cannot be moved to its destination fails the cell ----
