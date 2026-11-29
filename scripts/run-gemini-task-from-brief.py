@@ -40,7 +40,7 @@ deadline covers model discovery and task execution after sandbox setup;
 the Codex launcher's process-group cleanup stops agy and its children.
 
 On ned-box, before its first agy starts, the run takes one of the agy run slots
-of nn-systems/general-tools/agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py,
+of nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py,
 waiting while all are taken, and keeps it to its end. The deadline starts after
 the wait.
 

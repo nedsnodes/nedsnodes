@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for nn-systems/general-tools/agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py
+"""Tests for nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
 and its use by the three programs that start agy.
 
-Run: python3 nn-systems/general-tools/tests/agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common-test.py
+Run: python3 nn-systems/general-tools/tests/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common-test.py
 
 No case runs the real agy or the real bwrap, and each runs with HOME in a scratch
 directory, so the machine's own slot files are never touched.
@@ -47,7 +47,7 @@ def load(name, path):
     return module
 
 
-slots = load("agy_run_slot", GENERAL_TOOLS / "agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py")
+slots = load("agy_run_slot", GENERAL_TOOLS / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
 fixture = load("cold_read_scratch_repository_fixture", COLD_READ / "tests" / "cold-read-scratch-repository-test-fixture.py")
 
 failures = []
@@ -153,7 +153,7 @@ class Scratch:
         return free
 
     def waits(self, process):
-        return within(WAIT_SECONDS, lambda: slots.AGY_RUN_SLOT_WAIT_LINE_PHRASE
+        return within(WAIT_SECONDS, lambda: slots.AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE
                       in process.error_path.read_text())
 
     def end(self):
@@ -186,7 +186,7 @@ def thirteen_at_once():
         waiting = []
         within(WAIT_SECONDS, lambda: waiting.extend(
             run for run in runs if not waiting
-            and slots.AGY_RUN_SLOT_WAIT_LINE_PHRASE in run.error_path.read_text()) or waiting)
+            and slots.AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE in run.error_path.read_text()) or waiting)
         # Longer than two checks for a free slot, so a 13th start would show.
         time.sleep(2.5 * slots.AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS)
         check("13 at once: 12 start agy, and the last waits and says so",

@@ -54,7 +54,7 @@ tight as the cold reads' own agy runs. On macOS the working directory is a fresh
 temporary directory, removed afterwards.
 
 On Linux agy starts once it has one of ned-box's agy run slots, which
-agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py holds; this
+agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py holds; this
 program waits while all are taken, which counts toward any limit its caller sets.
 
 Exit codes, and where each comes from:
@@ -90,9 +90,9 @@ GEMINI_LAUNCHER_PATH = (pathlib.Path(__file__).resolve().parents[1]
 
 
 _agy_run_slot_spec = importlib.util.spec_from_file_location(
-    "agy_run_slot_one_of_twelve_on_ned_box_take_and_release_common",
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
     pathlib.Path(__file__).resolve().parent
-    / "agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py")
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
 agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
 _agy_run_slot_spec.loader.exec_module(agy_run_slot)
 

@@ -125,7 +125,7 @@ minute for a login that cannot come headless, and exits 1; the cell's cause
 line is then logged-out, saying how to log agy in.
 
 AT MOST 12 AGY RUNS GO ON AT ONCE ON NED-BOX, across every program that starts
-agy: nn-systems/general-tools/agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py
+agy: nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
 says how. Each model run takes a slot first, and waits while all are taken. The
 wait does not count toward --per-model-run-timeout-seconds; it does count
 toward the stamp's duration_s and toward any limit the caller sets.
@@ -151,9 +151,9 @@ common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 
 _agy_run_slot_spec = importlib.util.spec_from_file_location(
-    "agy_run_slot_one_of_twelve_on_ned_box_take_and_release_common",
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
     pathlib.Path(__file__).resolve().parents[1] / "general-tools"
-    / "agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py")
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
 agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
 _agy_run_slot_spec.loader.exec_module(agy_run_slot)
 

@@ -21,7 +21,7 @@ import time
 
 AGY_RUNS_AT_ONCE_ON_NED_BOX_CEILING = 12
 AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS = 1.0
-AGY_RUN_SLOT_WAIT_LINE_PHRASE = "agy runs are going on on this machine, the most allowed; waiting for one to end"
+AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE = "agy runs are going on on this machine, the most allowed; waiting for one to end"
 
 
 def agy_run_slot_files_directory():
@@ -61,7 +61,7 @@ class AgyRunSlotOnNedBox:
             return
         descriptor = agy_run_slot_taken_now_or_none()
         if descriptor is None:
-            print(f"{self.program}: {AGY_RUNS_AT_ONCE_ON_NED_BOX_CEILING} {AGY_RUN_SLOT_WAIT_LINE_PHRASE}.",
+            print(f"{self.program}: {AGY_RUNS_AT_ONCE_ON_NED_BOX_CEILING} {AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE}.",
                   file=sys.stderr, flush=True)
             while descriptor is None:
                 time.sleep(AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS)

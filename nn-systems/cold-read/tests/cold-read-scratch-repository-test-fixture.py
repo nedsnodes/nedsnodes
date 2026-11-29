@@ -71,7 +71,7 @@ NED_BOX_HOME_MODULE = (
 # cold-read-agy-cell.py takes its agy run slot through this module.
 AGY_RUN_SLOT_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
-    / "agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py")
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
 # cold-read-fast-read.py reads the glossaries through this program's functions.
 NEW_SHARED_NAMES_LIST_PROGRAM = (
     SYSTEM_DIRECTORY.parent.parent / "scripts" / "new-shared-names-in-changed-files-list.py")
