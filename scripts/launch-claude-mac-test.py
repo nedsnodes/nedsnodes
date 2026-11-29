@@ -145,7 +145,7 @@ class MacLaunchSandbox:
                    'for argument in "$@"; do\n'
                    '  case "$argument" in (has-session) exit 1;; esac\n'
                    'done\n'
-                   f'printf \'%s\\n\' "$@" > "{self.captures}/tmux-argv.txt"\n'
+                   f'printf \'%s\\n\' "$@" >> "{self.captures}/tmux-argv.txt"\n'
                    f'echo "GH_TOKEN=${{GH_TOKEN-<unset>}}" > "{self.captures}/tmux-environment.txt"\n'
                    f'pwd -P > "{self.captures}/tmux-working-directory.txt"\n'
                    'pane_command=""\n'
@@ -988,14 +988,26 @@ def main() -> int:
               result.returncode == 1 and "cannot create test socket" in result.stderr
               and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
         sandbox = MacLaunchSandbox(root / "no-attach-tmux-option-fails")
-        created = sandbox.captures / "session-created"
         write_stub(sandbox.stubs, "tmux",
-                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
-                   f'*" new-session "*) touch "{created}"; echo "unknown option: copy-command" >&2; exit 1;; esac\n')
+                   'case " $* " in *" has-session "*) exit 1;; '
+                   '*" new-session "*) exit 0;; '
+                   '*" set-option "*) echo "unknown option: copy-command" >&2; exit 1;; esac\n')
         result = sandbox.run("~/agents")
         check("a detached launch whose session starts but whose tmux option fails exits 0 and says so",
               result.returncode == 0 and "unknown option: copy-command" in result.stderr
-              and "was started, but tmux failed to set one of its options" in result.stderr,
+              and "failed to set a tmux option" in result.stderr and "The launch exits 0" in result.stderr,
+              (result.returncode, result.stdout, result.stderr))
+        sandbox = MacLaunchSandbox(root / "no-attach-another-launch-creates-the-session-first")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; echo "duplicate session: seat-t" >&2; exit 1;; '
+                   f'*" set-option "*) touch "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch refused as a duplicate, because another launch created the session after the check, exits 1",
+              result.returncode == 1 and "duplicate session: seat-t" in result.stderr
+              and "was started" not in result.stderr and "tmux created the session" not in result.stderr
+              and not (sandbox.captures / "options-set").exists(),
               (result.returncode, result.stdout, result.stderr))
         # A running seat's launch is not a start, so it must not be refused as one.
         sandbox = MacLaunchSandbox(root / "no-attach-running-seat-missing-github-token-file")
