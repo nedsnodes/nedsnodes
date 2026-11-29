@@ -28,7 +28,7 @@ foreground command at its time limit. In order, it:
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
    each suite ran to the end, the last line of each failing suite's log is, whole, its failed
-   verdict line, such as `END 2026-11-24T23:10:02Z passed=12 failed=1 #nc_test_suite_fail`,
+   verdict line, such as `END <UTC time> passed=12 failed=1 #nc_test_suite_fail`,
    which a suite prints with
    nn-systems/general-tools/nn-test-suite-verdict-line-print-and-exit-common.py once it has run
    every case, and the cases are named. The log merges the suite's standard error into its
@@ -236,8 +236,8 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
         if not test_suite_runner.does_test_suite_log_end_with_its_failed_verdict_line(log))
     if no_verdict_line:
         return [], (f"the log of {', '.join(no_verdict_line)} does not end with a whole failed "
-                    "verdict line, such as \"END 2026-11-24T23:10:02Z passed=12 failed=1 "
-                    f"{test_suite_runner.verdict_line.TEST_SUITE_FAILED_VERDICT_HASHTAG}\", which a suite "
+                    "verdict line, such as \"END <UTC time> passed=12 failed=1 "
+                    f"{test_suite_runner.test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_HASHTAG}\", which a suite "
                     "prints last, once it has run every case, so its later cases may not have run. "
                     "The log holds the suite's standard error too, so a standard error line after "
                     "the verdict line also ends it. A suite prints the line by ending with "

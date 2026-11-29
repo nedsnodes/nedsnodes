@@ -190,7 +190,7 @@ def record_written(home, suites):
     return path
 
 
-VERDICT_LINE = program.test_suite_runner.verdict_line
+VERDICT_LINE = program.test_suite_runner.test_suite_verdict_line_module()
 
 
 LOG_DIRECTORIES_MADE = []
@@ -375,7 +375,6 @@ def main():
     runner = FakeRunner(suites=python_suite_ending_with_the_shared_verdict_line(),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD)))
     status, output, errors = run(runner)
-    log_text = (LOG_DIRECTORIES_MADE[-1] / f"{SUITE}.log").read_text() if LOG_DIRECTORIES_MADE[-1].exists() else ""
     check("a recorded failing test case in a real Python suite ending with the shared "
           "test_suite_verdict_line_print_and_exit is waived, and the log is removed once it is "
           "marked ready",

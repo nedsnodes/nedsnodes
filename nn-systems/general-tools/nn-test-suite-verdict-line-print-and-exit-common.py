@@ -2,7 +2,7 @@
 """An nn-test-suite's verdict line, printed as the last line of its standard output, and its exit.
 
 docs/nedsnodes-wiki/queue/nedsnodes-how-a-test-suite-reports-its-result.md defines the verdict
-line, such as `END 2026-11-24T23:10:02Z passed=12 failed=1 #nc_test_suite_fail`.
+line, such as `END <UTC time> passed=12 failed=1 #nc_test_suite_fail`.
 A suite prints it only once it has run every test case it would run, so a suite cut short never
 prints it. scripts/run-all-test-suites.py matches a log's last line against
 TEST_SUITE_FAILED_VERDICT_LINE_PATTERN to tell a failing suite that ran to the end from one that

@@ -679,13 +679,6 @@ git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_remov
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
 
-_verdict_line_spec = importlib.util.spec_from_file_location(
-    "nn_test_suite_verdict_line_print_and_exit_common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "nn-test-suite-verdict-line-print-and-exit-common.py")
-verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
-_verdict_line_spec.loader.exec_module(verdict_line)
-
 _next_step_lines_spec = importlib.util.spec_from_file_location(
     "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
@@ -2779,6 +2772,22 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     return text
 
 
+TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
+                                       / "general-tools"
+                                       / "nn-test-suite-verdict-line-print-and-exit-common.py")
+
+
+@functools.cache
+def test_suite_verdict_line_module():
+    """The shared module that prints a suite's verdict line."""
+    # Loaded only when asked for: test suites copy this runner into scratch trees without it.
+    specification = importlib.util.spec_from_file_location(
+        "nn_test_suite_verdict_line_print_and_exit_common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
 def does_test_suite_log_end_with_its_failed_verdict_line(log):
     """Whether the suite's log ends with a line that is, whole, its failed verdict line.
 
@@ -2791,7 +2800,8 @@ def does_test_suite_log_end_with_its_failed_verdict_line(log):
     except (OSError, TypeError):
         return False
     lines = text.rstrip("\r\n").split("\n")
-    return verdict_line.TEST_SUITE_FAILED_VERDICT_LINE_PATTERN.fullmatch(lines[-1].rstrip("\r")) is not None
+    pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
+    return pattern.fullmatch(lines[-1].rstrip("\r")) is not None
 
 
 def test_suite_ran_to_the_end(result):
