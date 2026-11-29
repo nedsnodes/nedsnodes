@@ -403,6 +403,10 @@ with tempfile.TemporaryDirectory() as workspace:
               (partial.stdout, partial_dialog.stat().st_mtime_ns))
         check("the refresh summary counts both written dialogs and the one failure",
               "wrote 2 session dialogs, 0 already current, 1 failed" in partial.stdout, partial.stdout)
+        still_broken = run(tracker_store, script_path=script_copy)
+        check("while the tracker keeps failing on one transcript, the next pass rewrites only that dialog",
+              still_broken.returncode == 1
+              and "wrote 1 session dialogs, 1 already current, 1 failed" in still_broken.stdout, still_broken.stdout)
         switch.unlink()
         recovered = run(tracker_store, script_path=script_copy)
         check("the next pass recovers the dialog with unchanged tracker and transcript bytes",
