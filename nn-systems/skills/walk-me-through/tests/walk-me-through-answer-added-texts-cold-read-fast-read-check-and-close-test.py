@@ -9231,6 +9231,14 @@ def test_check_counts_a_message_about_an_item_as_about_its_sub_steps_and_not_the
         check(f"approving {waiting} is {'' if refused else 'not '}refused by an open message about {copied}",
               result.returncode == (1 if refused else 0)
               and ("- id 1, " + copied in result.stderr) == refused, described(result))
+    two_hierarchies = ("# A walk\n\n## Item 1 of 2: one\n\nText.\n\n### Item 1.1 of 2: part\n\nText.\n\n"
+                       "Recommendation: do it.\n\n## Item 1 of 9: another one\n\nText.\n\nRecommendation: do it.\n")
+    for copied, refused in (("item 1 of 2", True), ("item 1 of 9", False)):
+        case = Case(next_to_present="item 1.1 of 2", document=two_hierarchies)
+        minutes_appended(case, copied_message_line(1, copied), "#user_message_outcome 1 open")
+        result = case.run("check")
+        check(f"with two items 1, approving item 1.1 of 2 is {'' if refused else 'not '}refused by an open message about "
+              f"{copied}", result.returncode == (1 if refused else 0), described(result))
     parent_below = ("# A walk\n\n### Item 1.1 of 2: part\n\nText.\n\nRecommendation: do it.\n\n"
                     "## Item 1 of 2: one\n\nText.\n\nRecommendation: do it.\n")
     case = Case(next_to_present="item 1.1 of 2", document=parent_below)

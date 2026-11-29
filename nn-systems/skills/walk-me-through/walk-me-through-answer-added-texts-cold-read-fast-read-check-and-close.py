@@ -5315,9 +5315,8 @@ def answer_approves_the_item(answered):
 
 def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, item, parser):
     """Return copied_message_entries' tuples for each message about item, a running count, whose newest outcome is
-    `open`, or `changed` while the item's text still has its baseline digest. A message is about item when item's
-    number is a sub-step of the message's, or the two share a number, whatever `of M` each gives, unless the two name
-    different headings."""
+    `open`, or `changed` while the item's text still has its baseline digest. A message is about item when it
+    names item's number or one item's is a sub-step of, unless the two `of M` pick different headings of that number."""
     minutes_text = minutes.read_text(encoding="utf-8")
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     # With no walk-document the caller's next step reports that failure.
@@ -5326,17 +5325,16 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
                      walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
                          minutes_text, document, parser) if entry[4]} if units is not None else set()
 
-    def headings_named(value, numbers, total):
+    def heading_picked(number, total):
         if units is None:
             return None
         try:
-            return walk_finder.waiting_item_units(document, value, numbers, total, parser, units)[1]
+            return walk_finder.waiting_item_units(document, item, [number], total, parser, units)[1]
         except walk_finder.UnusableRange:
             return None
 
     numbers, total = walk_finder.parse_items(item)
-    parent_numbers = {number[:at] for number in numbers for at, mark in enumerate(number) if mark == "."}
-    item_headings = headings_named(item, numbers, total)
+    numbers_and_parents = {*numbers, *(number[:at] for number in numbers for at, mark in enumerate(number) if mark == ".")}
     found = []
     for match, outcome in walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
             minutes_text, parser):
@@ -5348,10 +5346,9 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
         except walk_finder.UnusableRange as problem:
             raise Failure(f"nothing written: the copied message line with id {match['id']} names `{match['item']}`, "
                           f"which {problem}. Correct that line's item in the walk-minutes, then run this command again.")
-        if not set(copied_numbers) & {*numbers, *parent_numbers}:
-            continue
-        copied_headings = headings_named(match["item"], copied_numbers, copied_total)
-        if set(copied_numbers) & parent_numbers or item_headings is None or copied_headings is None or any(unit in item_headings for unit in copied_headings):
+        if any(None in headings or headings[0] == headings[1]
+               for headings in ((heading_picked(number, total), heading_picked(number, copied_total))
+                                for number in numbers_and_parents.intersection(copied_numbers))):
             found.append((match["id"], match["time"], match["item"], match["words"], unchanged))
     return found
 
