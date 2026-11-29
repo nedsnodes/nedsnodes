@@ -31,13 +31,19 @@ _attendance_check_spec.loader.exec_module(attendance_check)
 HERE = Path(__file__).resolve().parents[1]
 HOOK = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
+_alerts_spec = importlib.util.spec_from_file_location(
+    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+    HERE.parents[1] / "general-tools"
+    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+user_alerts = importlib.util.module_from_spec(_alerts_spec)
+_alerts_spec.loader.exec_module(user_alerts)
 WALK = "alerts-hook-test-walk-2026-10-27"
 AGENT_SEAT_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_AGENT_NAME"
 SESSION_ID_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_SESSION_ID"
 # The Claude Code session id of the agent-session each case runs the hook in.
 SESSION_ID = "session-under-test"
 # The agent-seat whose agent-session claims an alert naming none.
-DEFAULT_SEAT = "reboot-test"
+DEFAULT_SEAT = user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE
 failures = []
 
 
