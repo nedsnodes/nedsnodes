@@ -14,7 +14,8 @@ PATH that records its arguments and runs the command it was handed here; the
 machine's name is set per case; and the moment and the clock are passed in,
 so no case run inside this process sleeps. The runner waits for the machine's
 lock itself, so the stand-in plays a wait by what it prints and exits with. A
-case is failed by whatever leaves the program's main.
+case is failed by whatever leaves the program's main, except a real Ctrl-C, which
+stops the suite.
 
 Prints one line per case and exits non-zero if any case fails.
 """
@@ -330,9 +331,10 @@ class Fixture:
             stand_in_runner_behaviour=None, chmod_is_refused=False) -> RunResult:
         """main's exit code and output, with the fake ssh's calls, the stand-in
         runner's calls. The clock stands still, so a case takes no time. With
-        `runner_step_raises`, running the runner raises. Whatever leaves main is kept as
-        the result's `raised`, with no exit code, so it fails the case's check
-        and the suite goes on. With `chmod_is_refused`, every os.chmod made
+        `runner_step_raises`, running the runner raises. Whatever leaves main, except a
+        KeyboardInterrupt that is no InjectedInterrupt, is kept as the result's
+        `raised`, with no exit code, so it fails the case's check and the suite goes
+        on. With `chmod_is_refused`, every os.chmod made
         in this process while main runs raises PermissionError, which stands
         for a directory whose mode the program may not change."""
         scratch = self.scratch_for_next_run()
@@ -372,7 +374,7 @@ class Fixture:
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 code = program.main([*self.arguments(clone), *extra_arguments], now=now,
                                     monotonic=lambda: clock[0])
-        except BaseException as error:  # every one, an injected interrupt included, fails the case that reads the result unless it expects it
+        except BaseException as error:  # every one but a real Ctrl-C fails the case that reads the result unless it expects it
             if isinstance(error, KeyboardInterrupt) and not isinstance(error, InjectedInterrupt):
                 raise
             raised = error
@@ -1014,22 +1016,41 @@ def run_cases_on_ned_box(workspace: Path):
           repr(result))
     fixture_git(fixture.clone, "update-ref", "-d", ref)
 
+    def interrupted_runner_step(*_arguments):
+        raise InjectedInterrupt
+
+    real_runner_step = program.run_test_suite_runner_waiting_for_the_machine_lock
+    program.run_test_suite_runner_waiting_for_the_machine_lock = interrupted_runner_step
+    try:
+        result = run_with_git(ref_delete_fails)
+    finally:
+        program.run_test_suite_runner_waiting_for_the_machine_lock = real_runner_step
+    check("a failed ref delete is printed once, with the command that deletes the ref, when an "
+          "interrupt lands later, in the runner step",
+          isinstance(result.raised, InjectedInterrupt)
+          and result.stderr.count(f"git update-ref -d {ref} failed in {fixture.clone}") == 1
+          and result.stderr.count(f"update-ref -d {ref}\n") == 1,
+          repr(result))
+    fixture_git(fixture.clone, "update-ref", "-d", ref)
+
     def interrupted_at_the_ref_delete(clone, *arguments):
         if arguments[:2] == ("update-ref", "-d"):
             raise InjectedInterrupt
         return real_git(clone, *arguments)
 
+    interrupt_that_is_not_injected = KeyboardInterrupt()
+
     def really_interrupted_at_rev_parse(clone, *arguments):
         if arguments[:1] == ("rev-parse",):
-            raise KeyboardInterrupt
+            raise interrupt_that_is_not_injected
         return real_git(clone, *arguments)
 
     try:
         run_with_git(really_interrupted_at_rev_parse)
         real_interrupt_left_the_fixture = False
-    except InjectedInterrupt:
-        real_interrupt_left_the_fixture = False
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
+        if error is not interrupt_that_is_not_injected:
+            raise
         real_interrupt_left_the_fixture = True
     check("a real Ctrl-C inside the program is not kept as the case's result, so it stops "
           "the suite",

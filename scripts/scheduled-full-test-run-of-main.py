@@ -59,9 +59,9 @@ WHAT ONE RUN DOES, in order.
      worktree a killed run left at the same path is removed first. Only then
      does it delete the ref, also when the worktree add fails or the run is
      interrupted, even during the fetch, so a gc between the two cannot prune
-     the commit; a failed delete is written to the record and makes the run
-     exit 4, though the suites still run, and on an interrupt, which writes no
-     record, it is printed to stderr instead.
+     the commit; a failed delete is printed to stderr at once, as an interrupt
+     later in the run writes no record, and is written to the record and makes
+     the run exit 4, though the suites still run.
   3. Runs `<the Python running this program>
      <worktree>/scripts/run-all-test-suites.py --log-dir <logs>
      --record-inputs-with-strace --wait-for-lock-seconds 3600` from the
@@ -504,6 +504,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
     logs = directory / SCHEDULED_FULL_TEST_RUN_LOGS_DIRECTORY_NAME
     run_started = monotonic()
     steps_failed = []
+    cleanup_steps_failed = []
     commit = None
     completed = None
     seconds_waiting_for_lock = 0
@@ -511,20 +512,16 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
     fetch_destination = scheduled_full_test_run_main_fetch_destination_git_ref_name_for_temporary_directory(directory)
     fetched = None
     added = None
-    unwinding = True
 
-    def cleanup_step_failed(what_failed, instruction, interrupted):
-        steps_failed.append((what_failed, instruction))
-        # An interrupt skips the stderr report and the record below, so this is the one
-        # place the leftover and its remedy can be printed.
-        if interrupted:
-            print(f"{PROGRAM}: {what_failed}\n{instruction}", file=sys.stderr)
+    def cleanup_step_failed(what_failed, instruction):
+        cleanup_steps_failed.append(what_failed)
+        # Printed now, because an interrupt later skips the stderr report and the record below.
+        print(f"{PROGRAM}: {what_failed}\n{instruction}", file=sys.stderr)
 
     try:
         # The ref is deleted only once the worktree's detached HEAD holds the commit, so a
         # gc between the two cannot prune it; the finally also deletes it on an interrupt,
         # one that lands while git fetch runs included.
-        fetch_and_worktree_add_ended = False
         try:
             fetched = git(clone, "fetch", "--no-write-fetch-head", "--no-tags", "--refmap=",
                           "origin", f"+refs/heads/main:{fetch_destination}")
@@ -551,7 +548,6 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
                             f"{clone}: "
                             f"{git_output.git_stderr_first_error_message_else_last_line(added.stderr)}",
                             "Fix what git reports, then run this again."))
-            fetch_and_worktree_add_ended = True
         finally:
             # A fetch that failed wrote no ref, so there is none to delete.
             if fetched is None or fetched.returncode == 0:
@@ -562,8 +558,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
                         f"{git_output.git_stderr_first_error_message_else_last_line(deleted.stderr)}",
                         f"Fix what git reports, then delete the ref with: "
                         f"{PRINTED_GIT_COMMAND_IGNORING_THE_READERS_GIT_DIR} "
-                        f"-C {shlex.quote(str(clone))} update-ref -d {fetch_destination}",
-                        interrupted=not fetch_and_worktree_add_ended)
+                        f"-C {shlex.quote(str(clone))} update-ref -d {fetch_destination}")
         if added is not None and added.returncode == 0:
             shutil.rmtree(logs, ignore_errors=True)
             command = [
@@ -595,7 +590,6 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
                     f"and printed no {run_all_test_suites.SUMMARY_LINE_PREFIX} line, "
                     f"which is no verdict",
                     "Read the runner's stderr in the record, then run this again."))
-        unwinding = False
     finally:
         # Encloses the ref delete too, so an interrupt there does not leave the worktree.
         if added is not None and added.returncode == 0:
@@ -606,14 +600,14 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
                     f"Remove it with: chmod -R u+rwx {shlex.quote(str(worktree))} && "
                     f"rm -rf {shlex.quote(str(worktree))} && "
                     f"{PRINTED_GIT_COMMAND_IGNORING_THE_READERS_GIT_DIR} "
-                    f"-C {shlex.quote(str(clone))} worktree prune",
-                    interrupted=unwinding)
+                    f"-C {shlex.quote(str(clone))} worktree prune")
 
     record_lines = [
         f"{PROGRAM}: {machine}, {pacific_date} in {mark.PACIFIC_TIME_ZONE_NAME}, started "
         f"{now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"origin/main: {commit or 'not resolved'}"]
     record_lines.extend(what_failed for what_failed, _ in steps_failed)
+    record_lines.extend(cleanup_steps_failed)
     if completed is None:
         record_lines.append("runner exit code: none, the runner was not run")
     else:
@@ -664,7 +658,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
         return EXIT_RECORD_NOT_WRITTEN
 
     print(f"{PROGRAM}: record written to {citation}")
-    if steps_failed:
+    if steps_failed or cleanup_steps_failed:
         return EXIT_STEP_OF_THIS_PROGRAM_FAILED
     return completed.returncode
 
