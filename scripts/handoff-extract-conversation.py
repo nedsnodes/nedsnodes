@@ -81,6 +81,7 @@ import importlib.util
 import json
 import re
 import sys
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -171,13 +172,14 @@ def find_transcript_path(session_id: str, working_directory: Path) -> Path:
 
 
 def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
-                      include_subagent_tasks_and_reports=False):
+                      include_subagent_tasks_and_reports=False, *, unread_reply_lines=()):
     """Return (turns, skip_counts), counting malformed and oversized records as skipped.
 
     Each turn holds its voice, its text and its record's timestamp ("" when the record has none); a user or
     agent turn also holds its record's transcript line index.
     With drop_acknowledgements False, every agent message is kept, a short one after a
     notification included, so a reader attributing a user's reply sees the message it followed.
+    An unread reply keeps the preceding assistant turn at its original transcript line.
     With include_subagent_tasks_and_reports True, the turns also carry each subagent's tasks and reports,
     in voice SUBAGENT_VOICE, with the keys SubagentTracker documents. A task is the session's agent's
     words but has that voice too, so a caller collecting the "assistant" voice will not see it.
@@ -196,6 +198,7 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
         "injected": 0, "acknowledgement": 0, "resent_after_interrupt": 0,
     }
     following_injected_record = False
+    acknowledgements = set()
     # The harness re-sends queued user text after an interrupt; deduplicate only across that interrupt without intervening dialog.
     carried_queued_text = None
     interrupted_since_queued = False
@@ -257,10 +260,10 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
             # Once the tracker fails, no record can show it carried a report, so a short reply may answer one: keep it.
             if (drop_acknowledgements and following_injected_record and tracker_failure is None
                     and len(turn["text"].split()) <= MAXIMUM_ACKNOWLEDGEMENT_WORDS):
-                skip_counts["acknowledgement"] += 1
+                acknowledgements.add(index)
             else:
-                turns.append(turn)
                 carried_queued_text = None
+            turns.append(turn)
             following_injected_record = False
 
         if tracker is not None:
@@ -278,6 +281,16 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
             if carried_subagent_report:
                 following_injected_record = False
 
+    if acknowledgements:
+        if unread_reply_lines:
+            assistant_lines = [turn["line_index"] for turn in turns if turn["voice"] == "assistant"]
+            for line in unread_reply_lines:
+                position = bisect_left(assistant_lines, line)
+                if position:
+                    acknowledgements.discard(assistant_lines[position - 1])
+        skip_counts["acknowledgement"] = len(acknowledgements)
+        turns = [turn for turn in turns
+                 if turn["voice"] != "assistant" or turn["line_index"] not in acknowledgements]
     if tracker_failure is not None:
         turns.append(tracker_failure)
     return turns, skip_counts
@@ -541,7 +554,8 @@ def unread_queued_user_messages_with_enqueue_lines(transcript_path: Path) -> lis
     user record before the next agent record shows, or else the oldest from that record's sender, or, when no
     record follows before the next agent record, the oldest. A queued_command attachment delivers
     an absorbed remove. The record that delivers either removes no second copy; any other record showing a
-    message removes one copy.
+    message removes one copy. Not handled: when Claude Code sends an absorbed message again after an
+    interruption, that second record removes an equal message still pending, which is then not returned.
     Messages from another sender's known tag are left out. Each is a dict of its text and its enqueue's
     transcript line index, which keeps its place among the dialog turns.
     """
@@ -869,7 +883,11 @@ def complete_dialog_lines_with_turn_timestamps(transcript_path: Path):
     whose record has none. left_out_notes holds the text of each note saying the subagent tracker failed,
     so the lines lack every subagent turn; it is empty when the dialog is whole.
     """
-    turns, report = complete_dialog_turns_and_report(transcript_path)
+    return dialog_lines_with_turn_timestamps(*complete_dialog_turns_and_report(transcript_path))
+
+
+def dialog_lines_with_turn_timestamps(turns, report):
+    """Pair the rendered dialog lines with their source turns and return any tracker notes."""
     lines = render_companion(turns, report).split("\n")
     stamps = []
     for turn in turns:
@@ -924,7 +942,10 @@ def main(argv=None) -> int:
     session_id = arguments.session_id or transcript_path.stem
 
     try:
-        turns, skip_counts = read_dialog_turns(transcript_path, include_subagent_tasks_and_reports=True)
+        queued_user_messages = unread_queued_user_messages_with_enqueue_lines(transcript_path)
+        turns, skip_counts = read_dialog_turns(
+            transcript_path, include_subagent_tasks_and_reports=True,
+            unread_reply_lines=tuple(message["enqueue_line"] for message in queued_user_messages))
         dialog = [turn for turn in turns if turn["voice"] != SUBAGENT_VOICE]
         if not dialog:
             raise TranscriptProblem(
@@ -932,7 +953,6 @@ def main(argv=None) -> int:
                 f"(skipped: {skip_counts}) — refusing to write an empty extraction"
             )
 
-        queued_user_messages = unread_queued_user_messages_with_enqueue_lines(transcript_path)
         if arguments.boundary_quote:
             selected, start_index, quoted_index = select_turns_from_boundary(
                 dialog, arguments.boundary_quote, arguments.minimum_words

@@ -189,6 +189,11 @@ NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE = (
     "15 2 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/nn-shared-database/"
     "nn-shared-database-nightly-backup-with-integrity-check.py >> "
     "/home/nedlern/.claude/nn-shared-database-nightly-backup-with-integrity-check.log 2>&1")
+# The hourly file-name list of ned-box's newest Timeshift snapshot, which a bare-name backup search reads.
+NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE = (
+    "20 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
+    "timeshift-newest-snapshot-file-name-list-write.py >> "
+    "/home/nedlern/.claude/timeshift-newest-snapshot-file-name-list-write.log 2>&1")
 MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST = {
     "Label": "com.nedsnodes.nn-shared-database-newest-backup-copy-to-mac",
     "ProgramArguments": ["/opt/homebrew/bin/python3",
@@ -341,7 +346,8 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "cold-read-cell is denied, the weekly count of each hook rule ID in both machines' "
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
-      "user-rulings store's each-minute add, and no other",
+      "user-rulings store's each-minute add, the hourly file-name list of the newest "
+      "Timeshift snapshot, and no other",
       sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
                             "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
@@ -360,6 +366,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
                             "scheduled-full-test-run-of-main",
                             "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
+                            "timeshift-newest-snapshot-file-name-list-write",
                             "transcript-mirror-to-log-store",
                             "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner"],
       sorted(real_jobs))
@@ -530,6 +537,8 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "line:", NED_BOX_GUARDED_FILE_PRUNE_LINE,
           "nn-shared-database-nightly-backup-with-integrity-check — cron line:",
           NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE,
+          "timeshift-newest-snapshot-file-name-list-write — cron line:",
+          NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE,
           "claude-code-temp-folders-of-exited-agent-sessions-delete — cron line:",
           NED_BOX_TEMP_FOLDERS_DELETE_LINE,
           "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge — cron line:", NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE,
@@ -610,11 +619,11 @@ check("--help ends with the docstring's exit-codes paragraph and prints nothing 
       and " ".join(help_text.split()).endswith(
           "Exit codes: 0 done, or for --check every job matches; 1 a step failed after this "
           "program began changing the machine, or for --check a job differs or is not in the "
-          "table, or for --remove-not-in-table a crontab line was KEPT; 2 not run — a bad "
+          "table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad "
           "invocation, a table this program cannot use, a machine the table does not name, a "
           "job's program missing, a crontab that could not be read, or a shell parser that "
           "could not be installed; or for --check, a job not checked because `launchctl print` "
-          "could not report it, or a crontab line it could not read.")
+          "could not report it, or a crontab line or plist it could not read.")
       and "WHY THIS EXISTS" not in help_text and "THE TABLE is " not in help_text
       and "user-ruled" not in help_text, help_text)
 check("--check's help names both reasons for exit 1",
@@ -1658,7 +1667,7 @@ with tempfile.TemporaryDirectory() as temporary:
     check("a plist this program wrote is found when the table names no launchd job and no "
           "launchd_path; a plist written before the marker line is not",
           installer.plists_not_in_table(mac_without_launchd_path, [], marked_dir)
-          == [(last_retired_path, "com.nedsnodes.the-last-launchd-job")])
+          == ([(last_retired_path, "com.nedsnodes.the-last-launchd-job")], []))
     no_launchd_table = json.loads(FIXTURE_TABLE_PATH.read_text(encoding="utf-8"))
     for job in no_launchd_table["jobs"]:
         job["on"] = {machine_name: placement for machine_name, placement
@@ -1679,7 +1688,20 @@ with tempfile.TemporaryDirectory() as temporary:
           and f"removed: not in the table — deleted {last_retired_path}.\n" in printed,
           (exit_code, printed, errors))
     check("and nothing is looked for on a machine that is not macOS",
-          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == [])
+          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == ([], []))
+
+    unreadable_plist = marked_dir / "unreadable.plist"
+    unreadable_plist.symlink_to(marked_dir / "missing-target")
+    LAUNCH_AGENTS = marked_dir
+    try:
+        for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+            code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+            check(f"{mode} names an unreadable plist and leaves it alone",
+                  code == expected_code and str(unreadable_plist) in errors
+                  and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
+                  (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
 
     plist_path.write_bytes(plistlib.dumps(expected_plist, sort_keys=False))
     stub.loaded.add(TARGET)

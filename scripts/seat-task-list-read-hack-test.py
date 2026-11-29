@@ -312,6 +312,55 @@ with tempfile.TemporaryDirectory() as root:
     check("and the refusal says how to choose: --machine",
           "--machine" in ambiguous_message, ambiguous_message)
 
+with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {})
+    for option in ("--seats", "--every-task-list"):
+        output, message, code = run_and_code([option, "--store", str(store)])
+        check(f"{option} succeeds for a readable store holding no lists",
+              code == 0 and "No task lists" in output and not message,
+              (code, output, message))
+    _, message, code = run_and_code(["--seat", "absent", "--store", str(store)])
+    check("looking up a specific seat in an empty store still fails",
+          code == 1 and "No task lists" in message, (code, message))
+
+with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {})
+    (store / "unstattable").mkdir()
+    real_stat = Path.stat
+
+    def stat_failing_for_one_child(self, *arguments, **keywords):
+        if self.name == "unstattable":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, *arguments, **keywords)
+
+    Path.stat = stat_failing_for_one_child
+    try:
+        for option in ("--seats", "--every-task-list"):
+            output, message, code = run_and_code([option, "--store", str(store)])
+            check(f"{option} refuses a store whose child cannot be stat'd, not reading it as empty",
+                  code == 1 and "Could not read the task store" in message
+                  and "No task lists." not in output, (code, output, message))
+    finally:
+        Path.stat = real_stat
+
+for option in ("--seats", "--every-task-list"):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {})
+        real_task_lists_in_store = reader.task_lists_in_store
+
+        def task_lists_in_a_store_that_just_disappeared(store, machine):
+            store.rename(store.with_name("moved-away"))
+            return real_task_lists_in_store(store, machine)
+
+        reader.task_lists_in_store = task_lists_in_a_store_that_just_disappeared
+        try:
+            output, message, code = run_and_code([option, "--store", str(store)])
+        finally:
+            reader.task_lists_in_store = real_task_lists_in_store
+        check(f"{option} refuses a store that disappears after it was found, not reading it as empty",
+              code == 1 and "Could not read the task store" in message
+              and "No task lists." not in output, (code, output, message))
+
 # --- a missing store is not an empty list ----------------------------------
 
 with tempfile.TemporaryDirectory() as root:
@@ -1038,6 +1087,32 @@ with tempfile.TemporaryDirectory() as root:
     check("and that run exits non-zero too",
           remote_broken_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ,
           remote_broken_code)
+
+# tar sends a symlinked task list as the link alone, so its tasks are not read.
+def a_tar_with_a_top_level_symlink():
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(directory_member("./"))
+        link = tarfile.TarInfo("./nedsnodes-linked-tasks")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/elsewhere/nedsnodes-linked-tasks"
+        archive.addfile(link)
+    return buffer.getvalue()
+
+
+for option in ("--seats", "--every-task-list"):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {})
+        with pretending_the_host_is("Edwards-MacBook-Air.local"):
+            link_out, link_message, link_code = run_and_code(
+                [option, "--store", str(store), "--machine", "ned-box"],
+                runner=a_runner_returning(
+                    stdout=a_tar_with_a_top_level_symlink()))
+        check(f"{option} names a symlinked task list the other machine sent "
+              f"only as a link, and fails",
+              link_code == 1 and "nedsnodes-linked-tasks" in link_message
+              and "No task lists." not in link_out,
+              (link_code, link_out, link_message))
 
 # --- nothing is written outside the directory this run made ----------------
 

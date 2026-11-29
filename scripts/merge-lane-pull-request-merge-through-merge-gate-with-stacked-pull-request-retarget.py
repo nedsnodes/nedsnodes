@@ -31,7 +31,9 @@ Then main is tested where the merge changed it: the program fetches the merge
 commit alone from origin into --review-tools-worktree-at-main, which updates no
 remote-tracking branch, makes a detached worktree pr<n>-merge-commit-on-main-worktree
 at the merge commit GitHub reports, and runs that worktree's own
-scripts/run-all-test-suites.py with --only-suites-whose-recorded-inputs-changed-since
+scripts/run-all-test-suites.py with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, which
+gives its suites CPU priority over other test runs' suites, when that runner
+takes it, and with --only-suites-whose-recorded-inputs-changed-since
 once for each commit it compares with, so only the suites whose recorded inputs
 changed since a tested tree run: a suite runs only when the comparison with every
 such commit selects it, except that the runner judges a suite the head test run
@@ -185,7 +187,6 @@ import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree
 from pathlib import Path
 
 _common_spec = importlib.util.spec_from_file_location(
@@ -574,18 +575,6 @@ def recordings_matching_the_merge_commit_adopted(worktree, source, which_source,
     return True
 
 
-def suites_on_runner_lines(lines, prefix):
-    """Each suite on a line opening with prefix, with its log when a line names one."""
-    suites = {}
-    for line in lines:
-        if line.startswith(prefix):
-            words = line[len(prefix):].split()
-            if words:
-                log = line.partition(" — log ")[2].strip() or None
-                suites[words[0]] = log or suites.get(words[0])
-    return suites
-
-
 def merged_branch_last_commit_author_name_read(worktree, merge_commit, environment):
     """The author name of the merged branch's last commit, or None when git cannot read it."""
     author = subprocess.run(
@@ -642,43 +631,6 @@ def repair_task_no_longer_open(seat, task_id):
         return True
 
 
-def run_verdicts_by_suite(lines, junit_file):
-    """{suite: verdict} for each suite the run judged, and what went wrong reading junit_file, or
-    None.
-
-    A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
-    text of each SKIP line; and "ran_to_the_end", whether the suite ended on its own after every
-    case it would run. The runner names each test in junit.xml, a suite that printed no case
-    line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
-    verdict."""
-    logs = suites_on_runner_lines(lines, common.run_all_test_suites.FAILED_SUITE_LINE_PREFIX)
-    try:
-        root = xml.etree.ElementTree.parse(junit_file).getroot()
-    except FileNotFoundError:
-        return {}, f"{junit_file} does not exist"
-    except (OSError, xml.etree.ElementTree.ParseError) as caught:
-        return {}, f"{junit_file} could not be read: {caught}"
-    verdicts = {}
-    for element in root.iter("testsuite"):
-        if element.get("judged") == "false":
-            continue
-        suite = element.get("name")
-        verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
-                                              "ran_to_the_end": True})
-        verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
-                                     and element.get("ran_to_the_end") == "true")
-        for case in element.iter("testcase"):
-            if case.find("skipped") is not None:
-                verdict["skipped"].append(case.get("name"))
-            elif case.find("failure") is not None:
-                verdict["failed"][case.get("name")] = logs.get(suite)
-            else:
-                verdict["passed"].add(case.get("name"))
-    for verdict in verdicts.values():
-        verdict["passed"] -= set(verdict["failed"])
-    return verdicts, None
-
-
 def test_skipped(test, verdict):
     """Whether a SKIP line of the suite names test; its text is the name, then ": " and why."""
     return any(text == test or text.startswith(test + ": ") for text in verdict["skipped"])
@@ -721,7 +673,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                                 for line in lines):
         return kept
 
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged, but this test run's failed tests could not be named: {junit_error}\n"
               f"{tell_the_user}")
@@ -758,7 +710,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                 rerun.returncode, rerun.stdout)
             or (rerun.returncode == 0
                 and any(line.startswith(runner.SUMMARY_LINE_PREFIX) for line in rerun_lines)))
-        rerun_verdicts, rerun_junit_error = run_verdicts_by_suite(
+        rerun_verdicts, rerun_junit_error = runner.run_verdicts_by_suite(
             rerun_lines, rerun_log_dir / runner.JUNIT_XML_FILE_NAME)
         if not rerun_gave_every_verdict:
             print(f"STOP: merged, but the recorded failed suites could not all be run again: the "
@@ -1073,7 +1025,7 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
           f"failed test needs action.")
     if not any(line.startswith(runner.FAILED_SUITE_LINE_PREFIX) for line in lines):
         return kept
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged into {base_branch!r}, but this test run's failed tests could not "
               f"be named: {junit_error}\n{TELL_AUTHOR_AND_USER_THE_STOP_MESSAGE}")
@@ -1374,6 +1326,19 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
             f"{with_it}; else {without_it}; fi")
 
 
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+    """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
+    runner predates it.
+
+    A merge into a base branch other than main can carry a runner older than the flag, which
+    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
+    try:
+        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
+    except OSError:
+        return ()
+
+
 def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
     """Run the selective test run in a fresh worktree at merge_commit, the merge into base_branch;
     return an exit code. steps_before_the_test_run_done says whether the steps after the merge
@@ -1511,10 +1476,12 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
+    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(worktree / "scripts" / "run-all-test-suites.py"),
+        [sys.executable, str(runner_at_the_merge_commit),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env=environment, stdin=subprocess.DEVNULL)

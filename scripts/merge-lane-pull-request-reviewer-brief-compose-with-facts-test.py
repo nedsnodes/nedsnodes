@@ -471,12 +471,30 @@ def main():
                   and fact.endswith(": " + files + "."),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- fact ---\n{fact}")
 
-        for reviewed_before, said in (("", "is empty"), ("0" * 40, "names no commit")):
+        for reviewed_before, said in (("", "which names no commit"), ("0" * 40, "which names no commit"),
+                                      (None, "is null; set it to a string"), (7, "is 7; set it to a string")):
             completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
-            check(f"a fix-round whose reviewed_before {said} exits 1 naming the field, writing no brief",
-                  completed.returncode == 1 and "reviewed_before" in completed.stderr and said in completed.stderr
+            check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
+                  "field, writing no brief",
+                  completed.returncode == 1
+                  and "brief not composed: StepFailed: field `reviewed_before` of entry `7r6`" in completed.stderr
+                  and said in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        git_stand_in = scratch / "gh-stand-in" / "git"
+        git_stand_in.write_text("#!/bin/sh\n"
+                                'case "$*" in *"rev-parse --verify --quiet"*) kill -KILL $$ ;; esac\n'
+                                f'exec "{shutil.which("git")}" "$@"\n')
+        git_stand_in.chmod(0o755)
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r7"}])
+        git_stand_in.unlink()
+        check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
+              "reviewed_before that names no commit, writing no brief",
+              completed.returncode == 1 and "exited -9" in completed.stderr
+              and "names no commit" not in completed.stderr
+              and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         completed = run_program(scratch, helpers, [{**first_round, "tag": "8", "number": 8}])
         check("a pull request with no merged worktree exits 1, writing no brief",

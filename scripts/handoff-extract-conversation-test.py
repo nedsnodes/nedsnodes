@@ -784,6 +784,21 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a short final question stays in the tail when an unread reply answers it",
           "Approve the short change?" in tail and tail.index("Approve the short change?") < tail.index(INTRODUCTION), tail)
 
+    path = write_transcript(workspace, "short-question-after-notification.jsonl", [
+        *ordinary_records(),
+        user_record("<task-notification>completed an earlier task</task-notification>"),
+        assistant_record("Got it."),
+        user_record("<task-notification>tests are finished</task-notification>"),
+        assistant_record("Tests passed. Approve the change?"),
+        enqueue_record("A"),
+    ])
+    output = Path(workspace) / "short-question-after-notification.md"
+    extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    question = "Tests passed. Approve the change?"
+    check("the unread reply keeps the short question it followed, while earlier acknowledgements stay out",
+          question in tail and tail.index(question) < tail.index(INTRODUCTION) and "Got it." not in tail, tail)
+
     path = write_transcript(workspace, "reply-queued-before-short-question.jsonl", [
         *ordinary_records(), assistant_record("Long item 1 question: approve the first change?"), enqueue_record("A"),
         assistant_record("Approve item 2?"),
