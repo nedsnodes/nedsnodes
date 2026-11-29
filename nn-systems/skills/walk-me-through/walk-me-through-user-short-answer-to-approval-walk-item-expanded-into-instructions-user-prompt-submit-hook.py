@@ -373,7 +373,8 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_
     "The hook did not copy this prompt into the open approval-walk's walk-minutes, because it could not read the "
     "transcript {path}, which says whether the user typed the prompt: {error}. If he typed it, a change he asks for in "
     "it could be lost at a session-handoff.",
-    "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it.")
+    "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it, "
+    "whatever a later line of this hook's message says.")
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE = (
     "If the user typed this prompt, add this line as the last line of the walk-minutes {minutes}, word for word, so that "
     "a successor and a fresh-agent rewriting the item find his words:\n{line}")

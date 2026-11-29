@@ -1038,7 +1038,9 @@ def waiting_item_units(document, value, numbers, total, parser, all_units=None):
 
 def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parser):
     """The digest the module docstring's COPIED USER MESSAGES describes, of the items the running count item_count
-    names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item."""
+    names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item or is missing."""
+    if not document.is_file():
+        return USER_MESSAGE_NO_ITEM_BASELINE
     text = document.read_text(encoding="utf-8")
     units = item_unit_spans(text, parser)
     try:
@@ -1066,9 +1068,7 @@ def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, do
                 f"in his words: {text_wrapped_as_markdown_code_span(message)}")
     copied_ids = [int(match["id"]) for match in map(USER_MESSAGE_COPIED_LINE.match, prose_lines(minutes_text, parser))
                   if match]
-    # With no walk-document the message is still copied, so that it still needs an outcome.
-    baseline = (approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser) if document.is_file()
-                else USER_MESSAGE_NO_ITEM_BASELINE)
+    baseline = approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser)
     return (f"#user_message_copied {max(copied_ids, default=0) + 1} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
             f"{count[0]} baseline {baseline}, in his words: {text_wrapped_as_markdown_code_span(message)}")
 

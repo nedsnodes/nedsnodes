@@ -170,6 +170,14 @@ def test_changed_counts_only_when_the_items_text_changed():
     check_silent("`changed` passes once the item's text changed", case.run())
     case.document.write_text(WALK_DOCUMENT.replace("## Item 3 of 9: the poem page", "## Withdrawn: the poem page"))
     check_silent("`changed` passes when the item was removed", case.run())
+    case = Case()
+    case.document.unlink()
+    case.minutes.write_text("# Minutes\n\n#next_to_present item 3 of 9\n" + walk_finder.approval_walk_minutes_user_message_copied_line_build(
+        "", "item 3 of 9", case.document, "please reword the page", datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc),
+        walk_finder.markdown_parser()) + "\n#user_message_outcome 1 changed\n")
+    refusal = reason(case.run())
+    check("`changed` refuses while the walk-document, missing when the message was copied, is still missing",
+          refusal is not None and " baseline none, " in case.minutes.read_text(), refusal)
 
 
 def test_a_change_the_walk_document_held_before_the_copy_is_recorded_as_no_change():
@@ -330,7 +338,7 @@ def test_a_fault_exits_1_and_names_the_hook():
           and result.stdout == "", f"{result!r}")
     case = Case()
     case.add("#user_message_outcome 1 changed")
-    case.document.unlink()
+    case.document.write_bytes(b"\xff\xfe")
     result = case.run()
     check("a walk-document that cannot be read exits 1 on stderr", result.returncode == 1 and HOOK_SCRIPT.stem in result.stderr
           and result.stdout == "", f"{result!r}")

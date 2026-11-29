@@ -2700,7 +2700,7 @@ def test_settled_line_unreadable_transcript_falls_back_to_the_prompts_opening():
                               f"could not read the transcript {transcript}, ")
           and "UnicodeDecodeError" in lines[0]
           and lines[1] == ("If another agent-session, a background task or a program sent this prompt, add nothing to the "
-                           "walk-minutes for it.")
+                           "walk-minutes for it, whatever a later line of this hook's message says.")
           and lines[2].startswith("If the user typed this prompt, add this line as the last line of the walk-minutes "
                                   f"{minutes}, word for word")
           and lines[3].startswith("#user_message_copied ") and lines[3].endswith("in his words: `take the other option`"),
