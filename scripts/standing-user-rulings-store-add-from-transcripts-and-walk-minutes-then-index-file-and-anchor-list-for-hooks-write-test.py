@@ -705,13 +705,11 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         program.open_store = real_open_store
     printed = stderr.getvalue()
-    check("when the run-history write fails after an output write did, the output's FAILED line is still printed, "
-          "then the run history's, and exit is 1",
-          raised is None and exit_code == 1
+    check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
+          "text are printed before the run-history error is raised",
+          isinstance(raised, sqlite3.OperationalError) and str(raised) == "database or disk is full"
           and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in printed
-          and "FAILED: this run's line in the run history of" in printed
-          and "database or disk is full" in printed
-          and printed.index("FAILED: the index file") < printed.index("FAILED: this run's line in the run history"),
+          and f"`python3 {PROGRAM.resolve()}` once more" in printed,
           f"exit {exit_code}, raised {raised!r}: {printed}")
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.

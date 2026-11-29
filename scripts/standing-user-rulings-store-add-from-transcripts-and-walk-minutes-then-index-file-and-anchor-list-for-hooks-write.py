@@ -314,13 +314,6 @@ OUTPUT_FAILED_INSTRUCTIONS = (
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
 )
-RUN_HISTORY_FAILED_INSTRUCTIONS = (
-    "The store keeps every entry this run added, and the files above are as the lines above say; only this "
-    "run's line in the store's run history is missing.",
-    "If the error says the disk is full, free space on the log-store's disk first.",
-    "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
-    "agent-seat that owns this program, the FAILED line above with SendMessage.",
-)
 REPOSITORY_UNREADABLE_INSTRUCTIONS = (
     "Nothing was added: tags are fixed when an entry is added, so no entry is added without origin/main's files.",
     "Run `git -C {checkout} fetch origin main`, then `" + RUN_AGAIN_COMMAND + "` again.",
@@ -862,16 +855,10 @@ def run(log_store, agents_directory, repository_checkout, failures_only=False):
             if its_instructions == instructions:
                 print(line, file=sys.stderr)
         print("\n".join(instructions), file=sys.stderr)
-    try:
-        with connection:
-            connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
-                               "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
-                               (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
-    except sqlite3.Error as error:
-        failures.append(FAILED_LINE.format(what=f"this run's line in the run history of {store_directory / STORE_FILE_NAME}",
-                                           error=error))
-        print(failures[-1], file=sys.stderr)
-        print("\n".join(RUN_HISTORY_FAILED_INSTRUCTIONS), file=sys.stderr)
+    with connection:
+        connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
+                           "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
+                           (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
     connection.close()
     if not failures_only:
         print(SUMMARY_LINE.format(user_words=user_words_added, walk=walk_added, set_count=set_count,
