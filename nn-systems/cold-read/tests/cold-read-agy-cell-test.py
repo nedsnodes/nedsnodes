@@ -579,6 +579,10 @@ def credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs):
           cell_reads.get(str(agy_login_canary)) == canary_text, repr(cell_reads))
 
 
+AGY_PROMPT_LIMIT_PROBE = ("/home/nedlern/nedsnodes-logs/seats/prime-intellect/"
+                          "agy-user-message-cut-size-bisect-2026-11-24/agy-user-message-cut-exact-size-probe.py")
+
+
 def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
     """The real agy, in the launcher's real sandbox: its version must be the one
     AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES was measured on, since an agy that cuts
@@ -592,14 +596,21 @@ def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
         env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
     installed = completed.stdout.strip()
     measured = agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION
-    check(f"the installed agy is version {measured}, the one agy's prompt limit was measured on",
+    limit = agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+    check(f"the installed agy's version is {measured}, the version agy's prompt limit was measured on",
           completed.returncode == 0 and installed == measured,
-          f"agy --version exited {completed.returncode} and printed {installed!r}; stderr={completed.stderr!r}.\n"
-          f"Run agy-user-message-cut-exact-size-probe.py, which the comment beside "
-          f"AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES in nn-systems/cold-read/cold-read-agy-cell.py names, on the "
-          f"installed agy at {agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES} bytes and one byte over, twice "
-          f"each. Then set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES to the longest size read whole, and "
-          f"AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION to the installed version.")
+          f"agy --version exited {completed.returncode} and printed {installed!r}, not {measured!r}; "
+          f"stderr={completed.stderr!r}. The launchers' prompt limit, {limit} bytes, may not hold for this agy.\n"
+          f"On ned-box, measure it again: python3 {AGY_PROMPT_LIMIT_PROBE} <this checkout> gemini-4-hydrogen-low "
+          f"<new log file under your agent-seat's folder in the log-store> {limit} {limit} {limit + 1} {limit + 1}\n"
+          f"Each run prints canary_answered_whole. If both runs at {limit} are whole and both at {limit + 1} are "
+          f"not, the limit holds: set AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in "
+          f"nn-systems/cold-read/cold-read-agy-cell.py to {installed!r}, and change the stubs that print "
+          f"{measured!r} in this suite, scripts/run-gemini-task-from-brief-test.py and "
+          f"nn-systems/general-tools/tests/agy-print-prompt-run-in-empty-home-sandbox-test.py to match.\n"
+          f"If the runs say otherwise, or disagree, do not change the constants: report these lines and the probe's "
+          f"output to the agent or user who asked for this test run.\n"
+          f"Make the change on a topic branch of its own, not on the branch under test.")
 
 
 with tempfile.TemporaryDirectory() as scratch:
