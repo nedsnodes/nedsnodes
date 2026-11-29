@@ -154,7 +154,7 @@ def real_sandbox_cases(root, home):
         check("the sandbox mounts /run/systemd/resolve read-only, as this machine has it",
               "/run/systemd/resolve" in read_only, repr(sorted(read_only)))
     else:
-        print("SKIP  the /run/systemd/resolve bind: this machine has no /run/systemd/resolve.")
+        print("SKIP  [this machine cannot run it] the /run/systemd/resolve bind: this machine has no /run/systemd/resolve.")
     echoing = root / "echoing-agy"
     stub_agy(echoing, ECHOING_AGY_BODY)
     result = run_program(home, f"{echoing}:{bwrap_directory}", "--model", "gemini-x", "say hi")
@@ -222,8 +222,8 @@ def cases_with_the_stand_in_sandbox(root, home):
 
 class StubGeminiLauncher:
     """Stands in for the Gemini launcher: a fixed macOS prefix, and an environment
-    filter that removes one more variable than the real one, so a case can tell
-    that the program uses the launcher's filter."""
+    filter that removes only a test variable, so a case can tell that the
+    program uses the launcher's filter rather than a list of its own."""
 
     EXTRA_REMOVED_VARIABLE = "AGY_PRINT_PROMPT_TEST_VARIABLE_THE_SHARED_FILTER_REMOVES"
 
@@ -290,7 +290,7 @@ def working_directory_cases():
 
 def main() -> int:
     if not sys.platform.startswith("linux"):
-        print("SKIP  every case: the empty-home sandbox is bwrap on Linux, and this "
+        print("SKIP  [this machine cannot run it] every case: the empty-home sandbox is bwrap on Linux, and this "
               "machine is not Linux.")
         return 0
     real_sandbox_cases_only = REAL_SANDBOX_CASES_ONLY_FLAG in sys.argv[1:]
