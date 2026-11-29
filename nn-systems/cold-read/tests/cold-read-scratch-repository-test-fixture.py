@@ -68,6 +68,10 @@ GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_
 # cold-read-grid.py reads ned-box's home and the Mac's mount of it from this module.
 NED_BOX_HOME_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools" / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+# cold-read-agy-cell.py takes its agy run slot through this module.
+AGY_RUN_SLOT_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "agy-run-slot-one-of-twelve-on-ned-box-take-and-release-common.py")
 # cold-read-fast-read.py reads the glossaries through this program's functions.
 NEW_SHARED_NAMES_LIST_PROGRAM = (
     SYSTEM_DIRECTORY.parent.parent / "scripts" / "new-shared-names-in-changed-files-list.py")
@@ -108,6 +112,7 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(GIT_OUTPUT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(GIT_REDIRECTING_REMOVAL_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(NED_BOX_HOME_MODULE, repository / "nn-systems" / "general-tools")
+    shutil.copy2(AGY_RUN_SLOT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE, repository / "nn-systems" / "general-tools")
     (repository / "scripts").mkdir(exist_ok=True)
     shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")

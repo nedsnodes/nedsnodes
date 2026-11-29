@@ -871,9 +871,11 @@ def run_model_chain(
     recover_report_from_stdout=None, model_to_effort=None,
     recognised_failure_texts=(), child_environment=None,
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
-    report_wait_after_result_line_seconds: float = 0.0,
+    report_wait_after_result_line_seconds: float = 0.0, model_run_slot=None,
 ) -> int:
-    """Try models until one produces a report, then stamp the report."""
+    """Try models until one produces a report, then stamp the report. Each model
+    run takes and releases `model_run_slot`, when given, an object with take(),
+    release() and pass_fds."""
     # parse_agent_binary_final_result_from_stdout_line takes effect only with per_model_run_timeout_seconds.
     # build_invocation must apply the same per-model effort mapping used by the stamp.
     failed_attempts: list[str] = []
@@ -882,6 +884,17 @@ def run_model_chain(
     for model in chain:
         # Clear failed attempts' reports so the next model cannot receive credit for their text.
         report.unlink(missing_ok=True)
+        if model_run_slot is not None:
+            try:
+                model_run_slot.take()
+            except OSError as error:
+                failed_attempts.append(f"{model}({type(error).__name__})")
+                print(f"{program}: {model} was not started: its run slot could not be taken: {error}",
+                      file=sys.stderr)
+                print(cause_line(program, *classify_failed_attempt(
+                    stdout="", stderr="", exit_code=None, recognised_texts=(),
+                    start_error=str(error))), file=sys.stderr)
+                continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.
         attempt_started_at = time.time()
         command, stdin_text = build_invocation(model, prompt)
@@ -893,6 +906,8 @@ def run_model_chain(
         # The reviewer program holds the record's being-written lock too, so a cell killed while its
         # reviewer still writes the report leaves the record unshipped until the reviewer exits.
         pass_fds = record_names.record_directory_being_written_lock_pass_fds_for_child_writers(report.parent)
+        if model_run_slot is not None:
+            pass_fds = (*pass_fds, *model_run_slot.pass_fds)
         # Both streams carry failure diagnostics; stderr also carries the agent-binary's token total.
         try:
             if per_model_run_timeout_seconds is None:
@@ -919,6 +934,9 @@ def run_model_chain(
                 stdout="", stderr="", exit_code=None, recognised_texts=(),
                 start_error=str(error))), file=sys.stderr)
             continue
+        finally:
+            if model_run_slot is not None:
+                model_run_slot.release()
         if completed.stderr:
             print(completed.stderr, file=sys.stderr, end="")
         if isinstance(completed, ReviewerRunEndedByResultLine):
@@ -1032,6 +1050,7 @@ def run_cell(
     cold_read_cell_launcher_own_command_line_options_adder=None,
     pass_cold_read_tier_to_invocation_builder: bool = False,
     per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
+    model_run_slot=None,
 ) -> int:
     """cold_read_cell_launcher_own_command_line_options_adder, when given, adds
     one launcher's own options to the parser, and invocation_builder then also
@@ -1039,7 +1058,7 @@ def run_cell(
     pass_cold_read_tier_to_invocation_builder, invocation_builder also gets the
     cold-read-tier as tier=. per_model_run_timeout_seconds_from_parsed_arguments_getter,
     when given, takes the parsed arguments and returns the value used in place
-    of per_model_run_timeout_seconds."""
+    of per_model_run_timeout_seconds. model_run_slot is run_model_chain's."""
     # Include failed attempts in the cell's total cost.
     cell_started_at = time.time()
     parser = build_argument_parser(
@@ -1116,6 +1135,7 @@ def run_cell(
             per_model_run_timeout_seconds=per_model_run_timeout_seconds,
             parse_agent_binary_final_result_from_stdout_line=parse_agent_binary_final_result_from_stdout_line,
             report_wait_after_result_line_seconds=report_wait_after_result_line_seconds,
+            model_run_slot=model_run_slot,
         )
         if exit_code == 0 and staging_directory is not None:
             exit_code = move_staged_report(program, reviewer_report, report)
