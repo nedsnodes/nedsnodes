@@ -108,9 +108,8 @@ object is refused too; the agent then asks merge-lane-2. Then:
 - a finding with no grade in the file and no findings record row needing none needs no grade
   when a review the merge-lane account posted earlier on the same commit graded it, as when
   a description edit settles a must-fix-now finding and the next round has no new commit;
-  the program reads the pull request's reviews only when a finding has no grade in the file,
-  whether the findings record holds it or not, since an earlier must-fix-now grade on a
-  recorded finding needs its answer, or when the file gives an answer below. A file may grade such a finding again, and its grade replaces the earlier one.
+  body_with_codex_answers() says when the program reads the pull request's reviews for
+  those grades. A file may grade such a finding again, and its grade replaces the earlier one.
   Such a finding that the match answers NEW with no row is added with its earlier grade, and
   the program refuses one that has no grade at all.
   For each one the earlier review graded must-fix-now, the file's optional
@@ -384,9 +383,10 @@ def codex_grades_of_earlier_reviews_on_commit(reviews, head):
     GitHub lists reviews oldest first. Only the grades below a body's last line that is exactly
     CODEX_GRADES_BODY_HEADING are read, the ones this program appended, since the reviewer's own text, or a graded
     finding's heading, may quote the heading; a PENDING review, which GitHub shows its author unposted, is skipped.
-    Not handled: a body that quotes the heading line and a grade line after the grades this program appended, or
-    in a review it appended none to, as in a Markdown fence or a findings record decision's text; the read starts at
-    the quoted heading, so the quoted grade is read as real and replaces any real one.
+    Not handled: a body that quotes the heading line after the grades this program appended, or in a review it
+    appended none to, as in a Markdown fence or a findings record decision's text; the read starts at the quoted
+    heading, so every grade this program appended to that review is skipped, and a grade line quoted right below
+    the heading is read as real.
     A grade's third item is the rest of its line, from which earlier_grade_reason() reads a does-not-hold reason."""
     graded_line = re.compile(r"- ([0-9a-f]{12}) \(P[0-3]\): (" + "|".join(
         map(re.escape, (*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE))) + r")(?=[,:])")
