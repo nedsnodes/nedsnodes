@@ -149,11 +149,13 @@ def last_nonempty_line(text: str) -> str:
     return lines[-1].strip() if lines else ""
 
 
-def print_failure(cause: str, stderr: str = "") -> int:
+def print_failure(cause: str, stderr: str = "", stopped_while_printing: str = "") -> int:
     for line in FAILURE_INSTRUCTIONS:
         print(line)
     if cause:
         print(f"The fast read's last line: {cause}")
+    if stopped_while_printing:
+        print(f"The last line it had printed on standard error: {stopped_while_printing}")
     launcher_lines = cell_launcher_lines(stderr)
     for line in launcher_lines:
         print(line)
@@ -189,7 +191,8 @@ def main() -> int:
 
     if exit_code is None:
         return print_failure(
-            f"none; stopped after {FAST_READ_TIMEOUT_SECONDS} seconds", stderr)
+            f"none; stopped after {FAST_READ_TIMEOUT_SECONDS} seconds", stderr,
+            stopped_while_printing=last_nonempty_line(stderr))
     report_line = last_nonempty_line(stdout)
     # Exit 1 means other failures too, so only the record line says the record was all that failed.
     only_the_record_not_shipped = exit_code == 1 and any(

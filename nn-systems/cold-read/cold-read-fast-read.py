@@ -596,8 +596,9 @@ _cell_common_spec.loader.exec_module(cell_common)
 # at p99.
 COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS = 10 * 60
 # Each Gemini attempt of the read on ned-box is bounded by the time after
-# which the agy cell kills each model of the cold-read-tier's chain; the five
-# minutes more cover git, the shipper and the connect.
+# which the agy cell kills each model of the cold-read-tier's chain, not counting
+# its wait for an agy run slot; the five minutes more cover git, the shipper and
+# the connect.
 COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS = (
     FAST_READ_ATTEMPTS * len(agy_cell.TIER_TO_AGY_MODEL_CHAIN[FAST_READ_TIER])
     * agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS
@@ -1549,9 +1550,11 @@ def run_one_fast_clarify_cell(
     """One attempt through `launcher`. Returns (the launcher's exit code,
     its stderr and stdout together).
 
-    Both of the launcher's streams are re-emitted on stderr: the launcher
-    itself prints nothing on stdout, and this program's stdout is reserved
-    for its one line.
+    Both of the launcher's streams are re-emitted on stderr as they come: the
+    launcher itself prints nothing on stdout, this program's stdout is reserved
+    for its one line, and a caller that stops this read at its own time limit
+    still gets what the launcher had printed, such as that it waits for an agy
+    run slot.
     """
     command = [
         sys.executable, str(launcher),
@@ -1559,15 +1562,20 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
-    completed = subprocess.run(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, check=False,
-    )
-    if completed.stderr:
-        print(completed.stderr, file=sys.stderr, end="")
-    if completed.stdout:
-        print(completed.stdout, file=sys.stderr, end="")
-    return completed.returncode, completed.stderr + completed.stdout
+    lines = []
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True,
+    ) as process:
+        try:
+            for line in process.stdout:
+                print(line, file=sys.stderr, end="", flush=True)
+                lines.append(line)
+        except BaseException:
+            # As subprocess.run does: a read stopped by SIGTERM must not wait for the launcher.
+            process.kill()
+            raise
+    return process.returncode, "".join(lines)
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:

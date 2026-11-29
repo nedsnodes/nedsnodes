@@ -1171,6 +1171,36 @@ with tempfile.TemporaryDirectory() as scratch:
                  "COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 1\n"),
         encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    # Red: the launcher's lines reach the read's stderr only after the launcher
+    # ends, so a caller that stops the read at its own limit loses them. The
+    # launcher stands in for one that waits for an agy run slot.
+    streamed_launcher = scratch / "streamed-launcher.py"
+    streamed_seen = scratch / "streamed-seen"
+    streamed_launcher.write_text(
+        "import pathlib, sys, time\n"
+        "print('waiting for a slot', file=sys.stderr, flush=True)\n"
+        f"seen = pathlib.Path({str(streamed_seen)!r})\n"
+        "for _ in range(200):\n"
+        "    if seen.exists():\n"
+        "        sys.exit(3)\n"
+        "    time.sleep(0.1)\n"
+        "sys.exit(4)\n", encoding="utf-8")
+
+    class StderrThatTouchesSeen(io.StringIO):
+        def write(self, text):
+            if "waiting for a slot" in text:
+                streamed_seen.write_text("", encoding="utf-8")
+            return super().write(text)
+
+    streamed_stderr = StderrThatTouchesSeen()
+    with contextlib.redirect_stderr(streamed_stderr):
+        streamed_code, streamed_output = script_under_test_module().run_one_fast_clarify_cell(
+            streamed_launcher, scratch / "t.md", scratch / "r.md", scratch / "p.md")
+    check("the launcher's lines reach the read's stderr while the launcher still runs",
+          streamed_code == 3 and "waiting for a slot" in streamed_output
+          and "waiting for a slot" in streamed_stderr.getvalue(),
+          repr((streamed_code, streamed_output)))
+
     deadline_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"hang": True}},
