@@ -972,7 +972,7 @@ TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT = 10
 TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS = (
     r"nn\x2dtest\x2dsuites\x2dof\x2dmerge\x2dlane\x2dafter\x2dmerge\x2dtest\x2druns.slice")
 TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT = 100
-MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_WITHOUT_ITS_SLICE_LINE_PREFIX = (
+MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX = (
     "this merge-lane after-merge test run keeps admission's CPU rule: ")
 TEST_SUITE_MEMORY_CEILING_BYTES_OF_SUITES_THAT_NEED_MORE = {
     "scripts/scheduled-full-test-run-of-main-test.py": 24 * 10**9,
@@ -5411,7 +5411,7 @@ def main(argv=None, platform=None):
                 report.line(f"suites run without a cgroup scope each, so their CPU seconds "
                             f"and peak memory are not recorded: {cgroup_unavailable_because}")
                 if flagged_in_test_sandboxes:
-                    report.line(MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_WITHOUT_ITS_SLICE_LINE_PREFIX
+                    report.line(MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX
                                 + f"{cgroup_slice} could not be set up, so its suites would get "
                                 f"neither CPU weight {cgroup_slice_cpu_weight} nor their memory "
                                 f"ceilings")

@@ -1826,7 +1826,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
               "where suites cannot run in cgroup scopes, a suite still waits for the machine's CPU "
               "to fall under admission's threshold, and the run says it kept the CPU rule",
               code == runner.EXIT_COULD_NOT_RUN and "PASS a-test.py" not in printed
-              and any(line.startswith(runner.MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_WITHOUT_ITS_SLICE_LINE_PREFIX)
+              and any(line.startswith(runner.MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX)
                       for line in printed.splitlines())
               and "whatever the machine's CPU use" not in printed, (code, printed[-800:]))
 
