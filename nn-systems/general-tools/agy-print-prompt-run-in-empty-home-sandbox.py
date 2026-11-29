@@ -58,11 +58,15 @@ is only as
 tight as the cold reads' own agy runs. On macOS the working directory is a fresh empty
 temporary directory, removed afterwards.
 
+On Linux agy starts once it has one of ned-box's agy run slots, which
+agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py holds; this
+program waits while all are taken, which counts toward any limit its caller sets.
+
 Exit codes, and where each comes from:
 - 2: argument parsing, on any argument error, such as a missing --model or
   PROMPT or an unknown option. Nothing was run.
-- 1, with a line on stderr: agy or the sandbox program is not on PATH.
-  Nothing was run.
+- 1, with a line on stderr: agy or the sandbox program is not on PATH, or the
+  run slot could not be taken. Nothing was run.
 - 1, with a line on stderr: agy exited 0 but its result line is missing or
   its status is not SUCCESS. Nothing is printed to stdout.
 - any other outcome: the code the sandbox program exited with. That is agy's
@@ -90,6 +94,14 @@ PROGRAM = "agy-print-prompt-run-in-empty-home-sandbox"
 AGY_PATH_INSIDE_SANDBOX = "/run/agy-bin/agy"
 GEMINI_LAUNCHER_PATH = (pathlib.Path(__file__).resolve().parents[1]
                         / "cold-read" / "cold-read-agy-cell.py")
+
+
+_agy_run_slot_spec = importlib.util.spec_from_file_location(
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    pathlib.Path(__file__).resolve().parent
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
+_agy_run_slot_spec.loader.exec_module(agy_run_slot)
 
 
 def empty_home_sandbox_prefix(home: pathlib.Path, agy_path: str) -> list:
@@ -143,8 +155,18 @@ def main() -> int:
             command = [*empty_home_sandbox_prefix(pathlib.Path.home(), agy_path),
                        AGY_PATH_INSIDE_SANDBOX, *agy_arguments]
         environment = launcher.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ)
-        completed = subprocess.run(command, input=stdin_text, stdout=subprocess.PIPE, text=True,
-                                   cwd=working_directory, env=environment)
+        slot = agy_run_slot.AgyRunSlotOnNedBox(PROGRAM)
+        try:
+            slot.take()
+        except OSError as error:
+            print(f"{PROGRAM}: refused: its run slot could not be taken, so agy was not run: {error}",
+                  file=sys.stderr)
+            return 1
+        try:
+            completed = subprocess.run(command, input=stdin_text, stdout=subprocess.PIPE, text=True,
+                                       cwd=working_directory, env=environment, pass_fds=slot.pass_fds)
+        finally:
+            slot.release()
     exit_code = completed.returncode
     results = [result for result in map(
         launcher.agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,

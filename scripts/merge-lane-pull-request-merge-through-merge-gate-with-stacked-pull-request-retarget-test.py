@@ -1025,6 +1025,21 @@ def suite_selection_main_commit_cases(scratch):
             input="not a commit\n", capture_output=True, text=True, env=GIT_ENVIRONMENT,
             check=True).stdout.strip()
 
+    def recorded_by_a_later_commit_and_earliest_failed_at_one_the_branch_holds(directory):
+        # Main's later commit recorded the test first, and a run of the commit the branch was cut
+        # from, finishing later, found it failing too.
+        failed_suites_record_written(directory)
+        record = failed_suites_record_of(directory)
+        cut_from = git_output(directory / "review-tools", "rev-parse", "HEAD")
+        later = subprocess.run(
+            ["git", *GIT_IDENTITY, "-C", str(directory / "review-tools"), "commit-tree",
+             "HEAD^{tree}", "-p", cut_from, "-m", "main's later commit"],
+            capture_output=True, text=True, env=GIT_ENVIRONMENT, check=True).stdout.strip()
+        for fields in record["scripts/broken-test.py"]["failed_tests"].values():
+            fields.update(commit=later, earliest_failed_commit=cut_from, last_failed_commit=later)
+        failed_suites_record_file(directory).write_text(json.dumps(record))
+        failed_suites_as_written.append(record)
+
     def one_recorded_and_one_new_case(directory):
         failed_suites_record_written(directory, tests=["case recorded"])
         failed_suites_as_written.append(failed_suites_record_of(directory))
@@ -1033,6 +1048,11 @@ def suite_selection_main_commit_cases(scratch):
 
     for name, runner_output, expected_exit, expected_lines, unexpected in (
             ("failed-into-another-branch-only-what-main-fails", RUNNER_FAILED, 0,
+             ["the test run of 'stacked-topic-branch' at ",
+              "failed only tests already on the failed suites record"],
+             ["STOP", "main may be broken"]),
+            ("failed-into-another-branch-recorded-later-but-earliest-failed-commit-held",
+             RUNNER_FAILED, 0,
              ["the test run of 'stacked-topic-branch' at ",
               "failed only tests already on the failed suites record"],
              ["STOP", "main may be broken"]),
@@ -1047,11 +1067,11 @@ def suite_selection_main_commit_cases(scratch):
              ["STOP: merged, but the test run of 'stacked-topic-branch' at ",
               "failed tests that are not main's failures", TELL_AUTHOR_AND_USER,
               "is on the failed suites record, ",
-              ", which keeps the main commit whose test run recorded it first, ",
+              ", which keeps the earliest main commit known to fail it, ",
               ". 'stacked-topic-branch' does not hold that commit, so this program counts the "
               "failure as 'stacked-topic-branch''s own. It may still be main's: when two of "
-              "main's after-merge test runs overlap, the later commit's run can record the "
-              "test first, though the earlier commit fails it too.\n",
+              "main's after-merge test runs overlap, the run of an earlier commit that fails "
+              "it too may not have finished yet.\n",
               "If that test passes there, 'stacked-topic-branch' broke it: the author fixes it on "
               "'stacked-topic-branch'.\n",
               "If scripts/broken-test.py is not in that commit, main gained it after "
@@ -1068,11 +1088,11 @@ def suite_selection_main_commit_cases(scratch):
              ["STOP: merged, but the test run of 'stacked-topic-branch' at ",
               "failed tests that are not main's failures", TELL_AUTHOR_AND_USER],
              ["main may be broken", "nothing is needed",
-              "which keeps the main commit whose test run recorded it first"]),
+              "which keeps the earliest main commit known to fail it"]),
             ("failed-into-another-branch-first-failing-commit-unknown", RUNNER_FAILED, 3,
              ["STOP: pull request 10 merged into 'stacked-topic-branch', but git could not say "
-              "whether 'stacked-topic-branch' holds ffffffffffff, the main commit whose test run "
-              "first failed scripts/broken-test.py: case a, so this program counts the failure of every "
+              "whether 'stacked-topic-branch' holds ffffffffffff, the earliest main commit known "
+              "to fail scripts/broken-test.py: case a, so this program counts the failure of every "
               "test first failed there as 'stacked-topic-branch''s own, not main's; the STOP this "
               "program prints last lists those failures among the ones that are not main's. "
               "`git rev-list --first-parent --parents "
@@ -1089,6 +1109,8 @@ def suite_selection_main_commit_cases(scratch):
                 recorded_at_commit(commit_the_branch_does_not_hold),
             "failed-into-another-branch-main-took-the-cut-from-commit-in-by-a-merge":
                 recorded_at_commit(commit_the_branch_holds_only_through_its_second_parent),
+            "failed-into-another-branch-recorded-later-but-earliest-failed-commit-held":
+                recorded_by_a_later_commit_and_earliest_failed_at_one_the_branch_holds,
             "failed-into-another-branch-recorded-suite-new-case": one_recorded_and_one_new_case,
             "failed-into-another-branch-first-failing-commit-unknown":
                 # Two tests first failed at one commit: one git fault, one STOP.
@@ -1179,13 +1201,13 @@ def before_the_merge_queue_stop_line(output):
 
 
 def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
-    stop_file_name = program.MERGE_QUEUE_STOP_FILE_NAME
+    stop_file_name = "merge-queue-stopped.txt"
     exit_code, output, _, _, _ = run_case(
         scratch, "passes-leaves-no-stop-file", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT))
     outputs = scratch / "passes-leaves-no-stop-file" / "outputs"
     check("a merge that exits 0 writes no merge queue stop file, and leaves the lock file",
           exit_code == 0 and not (outputs / stop_file_name).exists()
-          and (outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME).is_file(),
+          and (outputs / "merge-program.lock").is_file(),
           f"exit {exit_code}\n{output}")
 
     exit_code, output, _, _, _ = run_case(
@@ -1794,6 +1816,55 @@ def failed_suites_kept_in_view_cases(scratch):
                   "repair_task_id"] is None,
               f"exit {exit_code}\n{output}\n{record}")
 
+        def task_write_reports_a_linked_task_then_fails(*_):
+            raise program.task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+                7, OSError("disk full"))
+
+        program.task_write.agent_seat_task_list_new_pending_task_write = (
+            task_write_reports_a_linked_task_then_fails)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-writer-reports-linked-task", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_new_pending_task_write = saved_write
+        record = failed_suites_record_of(scratch / "failed-suite-writer-reports-linked-task")
+        check("the task id the writer's linked-then-failed error carries is the one the record and "
+              "the STOP name, with no task file read to find it",
+              exit_code == 3
+              and "STOP: merged, but the task writer wrote repair task #7 to" in output
+              and "the repair task could not be written" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] == 7,
+              f"exit {exit_code}\n{output}\n{record}")
+
+        saved_mark_write = program.task_write.agent_seat_task_list_high_water_mark_write
+
+        def task_list_replaced_after_the_link(list_directory, value):
+            Path(list_directory).rename(Path(list_directory).with_name("moved-away-tasks"))
+            Path(list_directory).mkdir()
+            raise OSError("the task list was replaced")
+
+        program.task_write.agent_seat_task_list_high_water_mark_write = (
+            task_list_replaced_after_the_link)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-task-list-replaced-after-link", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_high_water_mark_write = saved_mark_write
+        directory = scratch / "failed-suite-task-list-replaced-after-link"
+        record = failed_suites_record_of(directory)
+        check("a task list replaced between the link and the high-water mark write: the repair "
+              "task is reported as not written, and the record names no task",
+              exit_code == 3 and "the repair task could not be written" in output
+              and "the task writer wrote repair task" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] is None,
+              f"exit {exit_code}\n{output}\n{record}")
+
         def mark_unwritable_after_the_task_is_linked(directory):
             # A directory at .highwatermark makes the writer's rename onto it raise after it has
             # linked the task file, however the writer names its partial file.
@@ -2113,7 +2184,7 @@ def failed_suites_kept_in_view_cases(scratch):
     runs = iter(range(1000))
 
     def kept_in_view_directly(last_failed_commit, tested_commit, junit,
-                              test="scripts/x-test.py"):
+                              test="scripts/x-test.py", first_recorded=None, earliest=None):
         run = next(runs)
         home = scratch / f"direct-home-{run}"
         log_dir = scratch / f"direct-logs-{run}"
@@ -2125,11 +2196,15 @@ def failed_suites_kept_in_view_cases(scratch):
             record = (home / ".local" / "state" / "nedsnodes"
                       / "failed-after-merge-test-suites-on-main.json")
             record.parent.mkdir(parents=True)
-            record.write_text(json.dumps({"scripts/x-test.py": {"failed_tests": {test: {
-                "commit": older if last_failed_commit != "0" * 40 else last_failed_commit,
+            fields = {
+                "commit": first_recorded or (
+                    older if last_failed_commit != "0" * 40 else last_failed_commit),
                 "last_failed_commit": last_failed_commit, "pull_request": "9", "log": None,
                 "failed_at": "2026-11-20T17:18:00Z", "repair_task_agent_seat": None,
-                "repair_task_id": None}}}}))
+                "repair_task_id": None}
+            if earliest is not None:
+                fields["earliest_failed_commit"] = earliest
+            record.write_text(json.dumps({"scripts/x-test.py": {"failed_tests": {test: fields}}}))
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
                 kept = program.failed_suites_kept_in_view(
@@ -2171,6 +2246,31 @@ def failed_suites_kept_in_view_cases(scratch):
           worked and refreshed["last_failed_commit"] == newer and refreshed["commit"] == older
           and worked_after and "scripts/x-test.py" in left_after,
           f"{left}\n{left_after}\n{output}")
+
+    worked, left, output = kept_in_view_directly(newer, older, still_failing,
+                                                 first_recorded=newer, earliest=newer)
+    lowered = left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"]
+    check("runs finishing out of order: a failure the newer commit's run recorded first, which "
+          "the older commit's run then fails too, keeps the older commit as the earliest main "
+          "commit failing it, and the newer as the commit that recorded it",
+          worked and lowered["earliest_failed_commit"] == older and lowered["commit"] == newer
+          and lowered["last_failed_commit"] == newer, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(newer, newer, still_failing,
+                                                 first_recorded=newer, earliest=older)
+    check("a failure at a commit later than the earliest one known leaves the earliest as it was",
+          worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(newer, older, still_failing,
+                                                 first_recorded=newer, earliest="0" * 40)
+    check("an earliest commit git cannot judge is left as it was and is a STOP",
+          not worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == "0" * 40
+          and "STOP: merged, but scripts/x-test.py stays" in output, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(older, newer, still_failing)
+    check("a record written before earliest_failed_commit existed is read with it taken as the "
+          "test's commit, and written back with it",
+          worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
 
     def newest_passing_written_directly(held, merge_commit, hold_the_lock_for=0.0,
                                         git_returncode=None):
@@ -2267,7 +2367,8 @@ def failed_suites_kept_in_view_cases(scratch):
     check("a recorded test stays unchanged when its suite, at a later commit, failed another "
           "case and stopped before this one with no traceback, as a shell suite under set -e does",
           worked and left.get("scripts/x-test.py", {}).get("failed_tests", {}).get("case a") == {
-              "commit": older, "last_failed_commit": older, "pull_request": "9", "log": None,
+              "commit": older, "earliest_failed_commit": older, "last_failed_commit": older,
+              "pull_request": "9", "log": None,
               "failed_at": "2026-11-20T17:18:00Z", "repair_task_agent_seat": None,
               "repair_task_id": None}
           and "left the failed suites record" not in output, f"{worked} {left}\n{output}")
@@ -2329,9 +2430,70 @@ def failed_suites_kept_in_view_cases(scratch):
     junit_file.write_text('<testsuites><testsuite name="scripts/x-test.py" judged="false" '
                           'ran_to_the_end="false"><testcase name="scripts/x-test.py">'
                           '<failure message="x"/></testcase></testsuite></testsuites>')
-    verdicts, error = program.run_verdicts_by_suite([], junit_file)
+    verdicts, error = program.common.run_all_test_suites.run_verdicts_by_suite([], junit_file)
     check("a suite NOT RUN or stopped by the run gives no verdict, not even a failure",
           verdicts == {} and error is None, f"{verdicts} {error}")
+
+
+def gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch):
+    gateway_errors = ({"exit": 1, "stdout": "[cut", "stderr": "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)\n"},
+                      {"exit": 1, "stdout": "[cut", "stderr": "gh: Bad Gateway (HTTP 502)\n"})
+    not_found = {"exit": 1, "stderr": "gh: Branch not found (HTTP 404)\n"}
+    branch_on_github = {"stdout": json.dumps({"name": BRANCH})}
+    merge_failed = {"exit": 1, "stderr": "non-200 OK status code: 502 Bad Gateway\n"}
+
+    def calls_of(gh_calls, *prefix):
+        return [argv for argv in argvs(gh_calls) if argv[:len(prefix)] == list(prefix)]
+
+    for number, error in enumerate(gateway_errors):
+        for route, what, answers, other_routes, command, expected in (
+                ("view-branches", "the pull request's branch", lambda routes: [error, routes["view-branches"]], {},
+                 ["pr", "view"], 3),
+                ("pr list", "the open pull requests", lambda routes: [error, routes["pr list"]], {},
+                 ["pr", "list"], 2),
+                ("view-state", "the state after the merge", lambda routes: [error, routes["view-state"]], {},
+                 ["pr", "view"], 3),
+                ("api-read-branch", "the merged branch", lambda routes: [error, not_found],
+                 {"pr merge": merge_failed}, ["api"], 2),
+                ("api-read-branch", "the merged branch after its delete failed",
+                 lambda routes: [branch_on_github, error, not_found],
+                 {"pr merge": merge_failed, "api-delete-branch": {"exit": 1, "stderr": "HTTP 422\n"}}, ["api"], 4)):
+            routes = {**default_routes(STACKED_AND_NOT), **other_routes}
+            routes[route] = answers(routes)
+            exit_code, output, gh_calls, _, _ = run_case(
+                scratch, f"gateway-error-{number}-{what.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+            calls = calls_of(gh_calls, *command)
+            check(f"a read of {what} that fails once with `{error['stderr'].strip()}` is run once more, "
+                  f"and the program exits 0",
+                  exit_code == 0 and len(calls) == expected and len(calls_of(gh_calls, "pr", "merge")) == 1
+                  and "STOP" not in output, f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+
+    for name, error, tries in (("twice with HTTP 504", gateway_errors[0]["stderr"], 2),
+                               ("with HTTP 401", "HTTP 401: Bad credentials (https://api.github.com/graphql)\n", 1)):
+        routes = default_routes(STACKED_AND_NOT)
+        routes["pr list"] = {"exit": 1, "stderr": error}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"list-fails-{name.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"an open pull request list that fails {name} is run {tries} time(s) in all and stops before the "
+              f"merge, exit 2, quoting gh's error",
+              exit_code == 2 and len(calls_of(gh_calls, "pr", "list")) == tries
+              and not calls_of(gh_calls, "pr", "merge")
+              and f"could not be found: {error}{RERUN_ONCE_THEN}{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
+              f"exit {exit_code}\n{output}")
+
+    for write, prefix, other_routes, code, message in (
+            ("pr edit", ["pr", "edit"], {}, 2, "could not retarget pull request #20"),
+            ("pr merge", ["pr", "merge"], {"view-state": {"stdout": '{"state":"OPEN","mc":null}\n'}}, 1,
+             "STOP: not merged: pull request 10 is OPEN after the merge command ran"),
+            ("api-delete-branch", ["api", f"repos/nedsnodes/nedsnodes/git/refs/heads/{BRANCH}"],
+             {"pr merge": merge_failed, "api-read-branch": branch_on_github}, 3,
+             f"STOP: merged, but the branch {BRANCH} is still on GitHub and could not be deleted")):
+        routes = {**default_routes(STACKED_AND_NOT), **other_routes, write: gateway_errors[0]}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"write-gateway-error-{write.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"a write, {write}, that fails with HTTP 504 is not run again, exit {code}",
+              exit_code == code and len(calls_of(gh_calls, *prefix)) == 1 and message in output
+              and gateway_errors[0]["stderr"].strip() in output, f"exit {exit_code}\n{output}")
 
 
 def main():
@@ -2518,6 +2680,8 @@ def main():
               and f"could not be found: HTTP 502\n{RERUN_ONCE_THEN}"
                   f"{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
               f"exit {exit_code}\n{output}")
+
+        gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch)
 
         routes = default_routes(STACKED_AND_NOT, merge_exit=1)
         routes["view-state"] = {"stdout": '{"state":"OPEN","mc":null}\n'}
@@ -2785,6 +2949,26 @@ def main():
               and not any("pr10-merge-commit-on-main-worktree" in path for path in registered_worktrees(
                   scratch / "after-merge-passes" / "review-tools")),
               f"exit {exit_code}\n{output}")
+
+        name = "after-merge-runner-takes-the-merge-lane-flag"
+        exit_code, output, _, _, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            origin_files={"scripts/run-all-test-suites.py":
+                          FAKE_RUNNER + "# takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight\n"})
+        calls = runner_calls(scratch, name)
+        check("when the runner at the merge commit takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, the "
+              "after-merge test run is given it; the fake runner of the case above, which "
+              "predates the flag, is not",
+              exit_code == 0 and len(calls) == 1
+              and calls[0]["argv"][:3] == ["--only-suites-whose-recorded-inputs-changed-since",
+                                           HEAD, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"],
+              f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+        check("a runner that cannot be read is given no --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, so the "
+              "test run that starts it reports why",
+              program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name / "no-such-runner.py") == ()
+              and program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name) == ())
 
         def head_test_run_recordings(directory):
             saved = directory / "outputs" / "hr" / "pr10" / "recorded-inputs"

@@ -245,7 +245,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.fail(f"process {pid} still not dead after {timeout}s; last state {last!r}")
 
     def test_bad_arguments(self):
-        for extra in (("--deadline-minutes", "nan"), ("--deadline-minutes", "0"),
+        for extra in (("--deadline-minutes", "1e308"), ("--deadline-minutes", "nan"), ("--deadline-minutes", "0"),
                       ("--sandbox", "invalid"), ("--writable-root", str(self.base)),
                       ("-C", str(self.base / "absent")),
                       ("--run-log", str(self.brief)), ("-o", str(self.brief)),
@@ -279,6 +279,7 @@ class GeminiTaskTests(unittest.TestCase):
     def test_start_failure(self):
         with patch.object(runner.agy_cell, "credential_sandbox_prefix", return_value=["/no/such/bwrap"]), \
                 patch.object(runner.shutil, "which", return_value="bwrap"), \
+                patch.dict(os.environ, HOME=str(self.home)), \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(runner.main(self.args), 1)
             self.assertIn("listing models", stderr.getvalue())
