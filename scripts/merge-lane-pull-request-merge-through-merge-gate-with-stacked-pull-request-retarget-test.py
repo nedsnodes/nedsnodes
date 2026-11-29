@@ -2235,8 +2235,8 @@ def failed_suites_kept_in_view_cases(scratch):
     check("a commit git cannot judge keeps the test and is a STOP",
           not worked and "scripts/x-test.py" in left
           and "STOP: merged, but scripts/x-test.py stays" in output
-          and f"whether the commit it last failed at, {'0' * 40}, is an ancestor of {newer}: "
-          in output and "earliest commit" not in output, f"{worked} {left}\n{output}")
+          and f"whether the commit it last failed at, {'0' * 40}, is an ancestor of the merge "
+              f"commit, {newer}: " in output and "earliest commit" not in output, f"{worked} {left}\n{output}")
 
     still_failing = x_suite('<testcase name="scripts/x-test.py"><failure message="x"/></testcase>')
     worked, left, _ = kept_in_view_directly(older, newer, still_failing)
@@ -2269,8 +2269,8 @@ def failed_suites_kept_in_view_cases(scratch):
           not worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
               "earliest_failed_commit"] == "0" * 40
           and "STOP: merged, but scripts/x-test.py stays" in output
-          and f"whether {older} is an ancestor of the earliest commit it is known to fail at, "
-              f"{'0' * 40}: " in output
+          and f"whether the merge commit, {older}, is an ancestor of the earliest commit it is known "
+              f"to fail at, {'0' * 40}: " in output
           and "it last failed at" not in output, f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly("0" * 40, newer, still_failing,
                                                  first_recorded="0" * 40, earliest="1" * 40)

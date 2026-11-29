@@ -761,7 +761,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
         if ancestor.returncode not in (0, 1):
             undecided.setdefault(test_named(suite, test), []).append(
                 f"git could not say whether the commit it last failed at, {last}, is an ancestor "
-                f"of {merge_commit}: {git_error(ancestor)}")
+                f"of the merge commit, {merge_commit}: {git_error(ancestor)}")
         return ancestor.returncode == 0
 
     def earlier_than_earliest_failed(suite, test, fields):
@@ -775,8 +775,8 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
             capture_output=True, text=True, env=environment, stdin=subprocess.DEVNULL)
         if ancestor.returncode not in (0, 1):
             undecided.setdefault(test_named(suite, test), []).append(
-                f"git could not say whether {merge_commit} is an ancestor of the earliest commit "
-                f"it is known to fail at, {earliest}: {git_error(ancestor)}")
+                f"git could not say whether the merge commit, {merge_commit}, is an ancestor of the "
+                f"earliest commit it is known to fail at, {earliest}: {git_error(ancestor)}")
         return ancestor.returncode == 0
 
     def why_it_leaves(suite, test, fields):
