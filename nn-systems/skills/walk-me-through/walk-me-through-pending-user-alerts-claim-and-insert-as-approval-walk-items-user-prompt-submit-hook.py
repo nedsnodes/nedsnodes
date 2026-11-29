@@ -89,7 +89,7 @@ INSERT_FAILED_LINES = (
     "Then do what that command prints, and act on the user's prompt.",
     "If you cannot fix the cause now, act on the user's prompt: an alert no walk-minutes name is offered again "
     "on the user's first prompt, 30 minutes or more after this one, in the agent-session of the agent-seat the "
-    "alert names, or of reboot-test when it names none.",
+    "alert names, or of {seat_when_alert_names_none} when it names none.",
 )
 WALK_OPEN_LINES = (
     "Before you act on the user's prompt, add the alerts to approval-walk {walk} as items placed after the whole of "
@@ -106,7 +106,7 @@ NO_WALK_LINES = (
     "and its text from the alert's file.",
     "As soon as you create its walk-minutes, write these lines into them, one per alert; an alert that no "
     "walk-minutes name 30 minutes after this prompt is offered again on the user's next prompt in the "
-    "agent-session of the agent-seat the alert names, or of reboot-test when it names none:",
+    "agent-session of the agent-seat the alert names, or of {seat_when_alert_names_none} when it names none:",
 )
 USER_ALERT_LINE = "  #user_alert {id}"
 WALK_UNKNOWN_LINE = ("The hook could not tell whether an approval-walk is open in this checkout, because reading "
@@ -175,12 +175,13 @@ def open_walk_name(cwd):
     return None if walk is None else walk[0].name[:-len(walk_finder.MINUTES_SUFFIX)]
 
 
-def context_for(alerts, claimed_directory, cwd):
+def context_for(alerts, claimed_directory, cwd, seat_when_alert_names_none):
     lines = [CLAIMED_OPENING_LINE.format(count=len(alerts))]
     lines += [ALERT_LINE.format(title=alert.get("title"), id=alert.get("id"),
                                 path=claimed_directory / f"{alert.get('id')}.json") for alert in alerts]
     ids = " ".join(str(alert.get("id")) for alert in alerts)
-    no_walk_lines = list(NO_WALK_LINES) + [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
+    no_walk_lines = [line.format(seat_when_alert_names_none=seat_when_alert_names_none) for line in NO_WALK_LINES]
+    no_walk_lines += [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
 
     def walk_lines(walk):
         return [line.format(program=INSERT_PROGRAM, cwd=cwd, ids=ids, walk=walk) for line in WALK_OPEN_LINES]
@@ -191,10 +192,11 @@ def context_for(alerts, claimed_directory, cwd):
                          + walk_lines("<its name>") + [IF_NO_WALK] + no_walk_lines)
     if walk is None:
         return "\n".join(lines + no_walk_lines)
-    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts]))
+    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts],
+                                          seat_when_alert_names_none))
 
 
-def insert_lines(walk, cwd, alert_ids):
+def insert_lines(walk, cwd, alert_ids, seat_when_alert_names_none):
     """Run INSERT_PROGRAM on alert_ids, and say what it did or how it failed."""
     arguments = [sys.executable, str(INSERT_PROGRAM), "--cwd", str(cwd), *alert_ids]
     command = " ".join(shlex.quote(argument) for argument in ["python3", *arguments[1:]])
@@ -208,7 +210,8 @@ def insert_lines(walk, cwd, alert_ids):
             return [line.format(walk=walk, command=command, output=result.stdout.rstrip("\n"))
                     for line in INSERTED_LINES]
         code, error_text = result.returncode, (result.stderr or result.stdout).strip() or "nothing"
-    return [line.format(walk=walk, code=code, error=error_text, command=command) for line in INSERT_FAILED_LINES]
+    return [line.format(walk=walk, code=code, error=error_text, command=command,
+                        seat_when_alert_names_none=seat_when_alert_names_none) for line in INSERT_FAILED_LINES]
 
 
 def headless(environment):
@@ -249,7 +252,8 @@ def output_for(payload, environment, user_alerts=None):
     else:
         if not alerts:
             return None
-        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd())
+        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd(),
+                              user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
 
