@@ -263,7 +263,8 @@ def read_turns(path):
     return turns, malformed
 
 
-def transcripts(projects_dir, seats, since_hours):
+def transcripts(projects_dir, seats, since_hours, unlisted):
+    """Return the transcripts' paths, adding to unlisted the OSError of each project directory that could not be listed."""
     paths = []
     with os.scandir(projects_dir) as projects:
         for project in projects:
@@ -271,9 +272,12 @@ def transcripts(projects_dir, seats, since_hours):
                 continue
             if seats and not any(seat in project.name for seat in seats):
                 continue
-            with os.scandir(project.path) as entries:
-                paths.extend(entry.path for entry in entries
-                             if not entry.name.startswith(".") and entry.name.endswith(".jsonl"))
+            try:
+                with os.scandir(project.path) as entries:
+                    paths.extend(entry.path for entry in entries
+                                 if not entry.name.startswith(".") and entry.name.endswith(".jsonl"))
+            except OSError as error:
+                unlisted.append(error)
     paths.sort()
     if since_hours is not None:
         floor = time.time() - since_hours * 3600
@@ -318,11 +322,14 @@ def main():
     parser.add_argument("--list-seats", action="store_true")
     args = parser.parse_args()
 
+    unlisted = []
     try:
-        paths = transcripts(args.projects_dir, args.seat, args.since_hours)
+        paths = transcripts(args.projects_dir, args.seat, args.since_hours, unlisted)
     except OSError as error:
         print(f"Could not list transcripts: {error}", file=sys.stderr)
         return 2
+    for error in unlisted:
+        print(f"Could not list transcripts: {error}", file=sys.stderr)
 
     if args.list_seats:
         seen = {}
@@ -331,7 +338,7 @@ def main():
             seen[seat] = seen.get(seat, 0) + 1
         for seat in sorted(seen):
             print(f"{seen[seat]:4d}  {seat}")
-        return 0
+        return 2 if unlisted else 0
 
     if not args.patterns:
         parser.error("give at least one PATTERN, or --list-seats")
@@ -354,7 +361,7 @@ def main():
     if note:
         print(note, file=sys.stderr)
 
-    incomplete = False
+    incomplete = bool(unlisted)
     for path in read:
         try:
             turns, malformed = read_turns(path)

@@ -143,7 +143,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
     extractor, extractor_sha256, tracker_failure = refresh_common.load_extractor()
     dialogs_directory = root / refresh_common.SESSION_DIALOGS_DIRECTORY_NAME
     extractor_sha256_file = dialogs_directory / refresh_common.EXTRACTOR_SHA256_FILE_NAME
-    written = current = failed = 0
+    written = current = failed = partial_dialogs_retried_next_pass = 0
     if tracker_failure is not None:
         unreadable_tracker_path, tracker_error = tracker_failure
         # Counted as a failure, so the digest is not kept and every dialog is written again once the tracker is back.
@@ -180,6 +180,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
             written += 1
             if tracker_failure is None:  # A missing tracker was already reported for the whole pass.
                 failed += 1
+                partial_dialogs_retried_next_pass += 1
                 print(f"FAILED: {transcript} — {error}")
         except Exception as error:
             # One unreadable transcript must not keep every other session's dialog stale.
@@ -194,8 +195,9 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
         failed += 1
         print(f"FAILED: cannot read {path}, so the sessions under it get no dialog — "
               f"{type(error).__name__}: {error}; make it readable by this user, and each directory on its path searchable")
-    if not failed and not extractor_unchanged:
-        # Kept only after a pass with no failure, so a dialog the new extractor could not write is retried.
+    if failed == partial_dialogs_retried_next_pass and not extractor_unchanged:
+        # Kept only when every failure is a partial dialog, whose change time of 0 has it retried by itself; after any
+        # other failure, a dialog the new extractor could not write is retried because the digest is not kept.
         try:
             extractor_sha256_file.write_text(extractor_sha256 + "\n", encoding="utf-8")
         except OSError as error:
