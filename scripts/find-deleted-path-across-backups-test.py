@@ -5050,8 +5050,8 @@ with tempfile.TemporaryDirectory() as tmp:
           and not (tmp / "real" / "e.md").exists() and not (tmp / "e.md").exists() and calls == [],
           "exit=%s calls=%s\n%s\n%s" % (code, calls, out, errors))
     check("cited query: ... and the search is refused the same way, since the system cannot reach that path",
-          not_a_directory_refusal is not None and "refuses a directory on its way: Not a directory"
-          in not_a_directory_refusal, repr(not_a_directory_refusal))
+          not_a_directory_refusal is not None and "The operating system cannot follow" in not_a_directory_refusal
+          and "Not a directory: " in not_a_directory_refusal, repr(not_a_directory_refusal))
 
     # A search placed through a symlink reads where the symlink leads now; a backup from before the symlink
     # was made holds the file under the spelling as written, which git and the git reflog search only inside
@@ -5264,7 +5264,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("search through a symlink whose spelling as written finds only the version the first pass found "
           "reports it once: git FOUND, then git NOT FOUND saying it was already reported, one copy",
           code == 0 and len(git_lines) == 2 and "NOT FOUND" not in git_lines[0] and "NOT FOUND" in git_lines[1]
-          and "every version found under docs/x.md is one already reported above, so none is copied again" in text
+          and "git holds no version under docs/x.md other than those listed above, under the path searched first, so none "
+              "is copied again" in text
           and "x-2.md" not in text,
           "exit=%s\n%s" % (code, text))
 
@@ -5285,9 +5286,8 @@ with tempfile.TemporaryDirectory() as tmp:
         os.chdir(directory_before)
     check("search for a path the system cannot reach now is not a usage error: it says so and searches the "
           "spelling as written, once",
-          code != 2 and "./file-link/sub/old.md cannot be placed where its symlinks lead now, because the system "
-                        "refuses a directory on its way: Not a directory" in out
-          and "The search takes it as written, %s." % os.path.join(os.path.realpath(str(tmp)), "file-link", "sub", "old.md") in out
+          code != 2 and "The operating system cannot follow ./file-link/sub/old.md: Not a directory" in out
+          and "The search takes it as the absolute path %s." % os.path.join(os.path.realpath(str(tmp)), "file-link", "sub", "old.md") in out
           and out.count("Searching every history the Mac and ned-box keep for: ") == 1
           and "runs through a symlink" not in out,
           "exit=%s\n%s\n%s" % (code, out, errors))
@@ -5363,7 +5363,12 @@ with tempfile.TemporaryDirectory() as tmp:
     _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./a/b.md", "--repo", "."] + skip_git, given)
     check("... and for ./a/b.md, which Timeshift is not given as written, says it is not searched",
           given["search_timeshift"] == [led] and "under a/b.md, is not searched: git and the git reflog search the "
-          "spelling as written, and this run skips both." in text, "%s\n%s" % (given, text))
+          "spelling as written, and this run skips both. Timeshift tests the spelling as written only of an absolute "
+          "or ~/ path." in text, "%s\n%s" % (given, text))
+    _, text = main_through_symlink_with_other_surfaces_recorded(
+        repo, ["./a/b.md", "--repo", ".", "--skip", "timeshift"] + skip_git)
+    check("... and with Timeshift skipped too, says nothing of Timeshift",
+          "this run skips both." in text and "Timeshift" not in text, text)
 
     outside = os.path.join(tmp, "out-link", "b.md")
     given = {}
@@ -5382,10 +5387,59 @@ with tempfile.TemporaryDirectory() as tmp:
           given == {"search_timeshift": [os.path.join(repo, "file-link", "sub", "old.md")],
                     "search_local_snapshots": "file-link/sub/old.md", "search_log_store": "file-link/sub/old.md",
                     "search_transcripts": "file-link/sub/old.md", "search_time_machine": "file-link/sub/old.md"}
-          and "The search takes it as written, %s." % os.path.join(repo, "file-link", "sub", "old.md") in text
+          and "The search takes it as the absolute path %s." % os.path.join(repo, "file-link", "sub", "old.md") in text
           and "very surface searches" not in text
           and finder._local_snapshot_probe_path("file-link/sub/old.md", repo, finder.run_command)[0]
           == os.path.join(repo, "real-a", "plain.md", "sub", "old.md"), "%s\n%s" % (given, text))
+
+    # A symlink outside --repo to a file inside it: the notice, the header and git must name one path, so the path
+    # is converted once, as the same path given absolute is.
+    Path(tmp, "outside-file-link").symlink_to(Path(repo, "real-a", "plain.md"))
+    spelled = os.path.join(tmp, "outside-file-link", "sub", "old.md")
+    runs = []
+    for query in (os.path.relpath(spelled, repo), spelled):
+        given = {}
+        _, text = main_through_symlink_with_other_surfaces_recorded(repo, [query, "--repo", "."], given)
+        runs.append((given, text))
+    given, text = runs[0]
+    check("search for a path the system cannot reach, outside --repo through a symlink into it: the header, git and the "
+          "other surfaces are given where the symlink leads, as for the same path given absolute",
+          "The search takes it as the absolute path %s, with each \"..\" removed as text." % spelled in text
+          and "keep for: real-a/plain.md/sub/old.md (given as ../outside-file-link/sub/old.md)" in text
+          and "matching 'real-a/plain.md/sub/old.md'" in text and given["search_transcripts"] == "real-a/plain.md/sub/old.md"
+          and given["search_timeshift"] == [spelled, os.path.join(repo, "real-a", "plain.md", "sub", "old.md")]
+          and "under %s, is searched only by Timeshift" % spelled in text and given == runs[1][0], "%s\n%s" % (given, text))
+
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./file-link/../x.md", "--repo", "."], given)
+    check("search for a path the system cannot reach that holds .. says the .. was removed as text, and does not call "
+          "that path as written",
+          "The search takes it as the absolute path %s, with each \"..\" removed as text." % os.path.join(repo, "x.md")
+          in text and "takes it as written" not in text and given["search_transcripts"] == "x.md",
+          "%s\n%s" % (given, text))
+
+    # A symlink inside --repo that leads outside it: Timeshift is given the one spelling, as typed.
+    Path(tmp, "elsewhere").mkdir()
+    Path(repo, "leads-out").symlink_to(Path(tmp, "elsewhere"))
+    leading_out = os.path.join(repo, "leads-out", "x.md")
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [leading_out, "--repo", "."], given)
+    check("search for a full path inside --repo whose symlink leads outside it: Timeshift is given one spelling, and the "
+          "line does not say it tests both", given["search_timeshift"] == [leading_out]
+          and "then also search leads-out/x.md" in text and both_tested not in text, "%s\n%s" % (given, text))
+    given = {}
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [leading_out, "--repo", "."] + skip_git, given)
+    check("... and with git and the git reflog skipped, the line says Timeshift searches the spelling as written",
+          given["search_timeshift"] == [leading_out] and "under leads-out/x.md, is searched only by Timeshift" in text,
+          "%s\n%s" % (given, text))
+
+    # A symlink to the top level that a later .. climbs out of names nothing below the top level.
+    Path(tmp, "top-link").symlink_to(repo)
+    climbing = os.path.join(tmp, "top-link", "..", os.path.basename(repo), "b.md")
+    _, text = main_through_symlink_with_other_surfaces_recorded(repo, [climbing, "--repo", "."])
+    check("search for an absolute path that climbs out of a symlink to the top level and back in has one spelling, b.md",
+          "keep for: b.md (given as %s)" % climbing in text and "runs through a symlink" not in text
+          and text.count("Searching every history the Mac and ned-box keep for: ") == 1, text)
 
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
 # callback that raises leaves the exit status 0.
