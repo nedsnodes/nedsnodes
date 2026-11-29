@@ -78,7 +78,10 @@ and keywords, unless the definition has type parameters, as in class Holder[T]: 
 each type parameter's bound and default, are read with the type parameters' names hiding the
 function's locals of the same names.
 
-A message built any other way is not found.
+A message built any other way is not found. Nor is a local in a + chain without a literal, as in
+cmd + END, when one of the chain's operands is a list or tuple display or a list comprehension, even
+where collections.UserString turns that list into text. A list the chain does not itself show, as in
+cmd + args or cmd + list(args), is not told from a string.
 
 An entry's kind is "prompt", text a program hands an agent as its instructions, when it was
 found by following local names and reached the form through a local name containing
@@ -601,14 +604,18 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
 
     def is_addition_chain_holding_a_local_string(self, expression):
         """True for a + chain one of whose operands is a local name of the innermost function that
-        local_string_bindings binds to a string built from a literal, as in instruction + END."""
+        local_string_bindings binds to a string built from a literal, as in instruction + END. A chain
+        with a list or tuple operand builds a list, as in cmd + [FLAG] + args, so it is not one."""
         if not (self.enclosing_local_string_bindings and isinstance(expression, ast.BinOp)
                 and isinstance(expression.op, ast.Add)):
             return False
         bindings = self.enclosing_local_string_bindings[-1]
+        operands = addition_chain_operands(expression)
+        if any(isinstance(operand, (ast.List, ast.Tuple, ast.ListComp)) for operand in operands):
+            return False
         return any(isinstance(operand, ast.Name) and operand.id in bindings
                    and operand.id not in self.hidden_names_stack[-1]
-                   for operand in addition_chain_operands(expression))
+                   for operand in operands)
 
 
 def is_string_expression(expression):
