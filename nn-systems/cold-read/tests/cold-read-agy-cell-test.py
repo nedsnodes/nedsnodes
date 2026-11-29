@@ -80,6 +80,12 @@ WHAT IS PINNED HERE.
     for the sandbox program on PATH. With no sandbox program on PATH the
     launcher refuses, exit 64, and never starts agy.
 
+  - The real agy, run in the launcher's real sandbox, reports the version
+    AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION names, so an agy upgrade
+    fails this suite until agy's prompt limit is measured again. It runs
+    only with --real-sandbox-cases-only, and not on a machine with no agy
+    on PATH.
+
   - The Google login. A GEMINI_API_KEY the caller set never reaches agy,
     nor does a GH_TOKEN or GITHUB_TOKEN,
     and a key file at .config/nedsnodes/gemini-api.key in the scratch home
@@ -185,7 +191,7 @@ SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 # outside the stub's process group, that holds the stub's stdout and stderr
 # open for that many seconds,
 # and "exit" is the code to exit with. `agy --version` prints the plan's
-# "--version" step's "stdout", 1.5.16 by default, and exits with its "exit".
+# "--version" step's "stdout", 1.5.20 by default, and exits with its "exit".
 # The report path arrives by
 # environment, as in the other cell tests, so a reworded template cannot
 # unhook the stub.
@@ -197,7 +203,7 @@ plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
 if argv[1:] == ["--version"]:
     version_step = plan.get("--version", {})
-    sys.stdout.write(version_step.get("stdout", "1.5.16\\n"))
+    sys.stdout.write(version_step.get("stdout", "1.5.20\\n"))
     sys.exit(version_step.get("exit", 0))
 prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
 stdin_line = ""
@@ -573,10 +579,34 @@ def credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs):
           cell_reads.get(str(agy_login_canary)) == canary_text, repr(cell_reads))
 
 
+def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
+    """The real agy, in the launcher's real sandbox: its version must be the one
+    AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES was measured on, since an agy that cuts
+    at a lower size would cut a prompt the launchers let through, and exit 0."""
+    if shutil.which("agy") is None:
+        print("Not run here: agy is not on PATH, so no launcher on this machine hands agy a prompt")
+        return
+    completed = subprocess.run(
+        [*agy_cell.credential_sandbox_prefix(), "agy", "--version"], capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=agy_cell.AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
+        env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+    installed = completed.stdout.strip()
+    measured = agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION
+    check(f"the installed agy is version {measured}, the one agy's prompt limit was measured on",
+          completed.returncode == 0 and installed == measured,
+          f"agy --version exited {completed.returncode} and printed {installed!r}; stderr={completed.stderr!r}.\n"
+          f"Run agy-user-message-cut-exact-size-probe.py, which the comment beside "
+          f"AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES in nn-systems/cold-read/cold-read-agy-cell.py names, on the "
+          f"installed agy at {agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES} bytes and one byte over, twice "
+          f"each. Then set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES to the longest size read whole, and "
+          f"AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION to the installed version.")
+
+
 with tempfile.TemporaryDirectory() as scratch:
     scratch = Path(scratch).resolve()  # macOS: /var is a link to /private/var, and the scripts resolve
     stubs = scratch / "stub-bin"
     if REAL_SANDBOX_CASES_ONLY:
+        installed_agy_is_the_version_its_prompt_limit_was_measured_on_case()
         credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs)
         print()
         if failures:
@@ -701,7 +731,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
             check("the refusal names the prompt's size, the limit, the installed agy's version and what to do",
                   f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
-                  and "the installed agy is version 1.5.16." in result.stderr
+                  and "the installed agy is version 1.5.20." in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
                   and "also tell the user" not in result.stderr
@@ -718,7 +748,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
           result.returncode == 64
           and "the installed agy is version unknown: agy --version exited 3." in result.stderr
-          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.16, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
+          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.20, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
           repr(result.stderr))
     saved_run = agy_cell.subprocess.run
 
