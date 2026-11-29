@@ -354,7 +354,6 @@ def run_missing_launcher_case(workspace: Path):
             "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
             "mac-reference-checkout-launcher-scripts-directory-path-constant-common.py",
             "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
-            "pull-request-conflict-with-main-rebase-or-replace-answer-common.py",
             "reusable-prompt-file-recognized-by-name-ending-and-not-ghi-md-common.py",
             "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py"):
         (general_tools_home / general_tools_module).write_text(
@@ -443,7 +442,7 @@ def run_end_to_end_case(workspace: Path):
     hides.
     """
     if shutil.which("tmux") is None:
-        print("SKIP  end-to-end: tmux is not installed")
+        print("SKIP  [this machine cannot run it] end-to-end: tmux is not installed")
         return
 
     isolated = workspace / "isolated"
@@ -533,7 +532,7 @@ def run_per_seat_server_end_to_end_case(workspace: Path):
     must name that socket in its record.
     """
     if shutil.which("tmux") is None:
-        print("SKIP  per-seat end-to-end: tmux is not installed")
+        print("SKIP  [this machine cannot run it] per-seat end-to-end: tmux is not installed")
         return
 
     isolated = workspace / "isolated"

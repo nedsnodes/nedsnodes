@@ -84,7 +84,7 @@ def linux_only_cases_run_here(cases):
     """
     if sys.platform.startswith("linux"):
         return True
-    print(f"SKIP  {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
+    print(f"SKIP  [this machine cannot run it] {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
     return False
 
 
@@ -366,6 +366,83 @@ with tempfile.TemporaryDirectory() as scratch:
           "SELECTED passes-test.sh: no recording of its inputs on this machine yet"
           in result.stdout and "passes-test.sh" in ran(root),
           (result.stdout, ran(root)))
+
+# --- A suite's raw traces go once its recording is saved -----------------------
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    result = run(root)
+    check("a run saves a suite's recording and keeps none of its raw traces in the log "
+          "directory, since nothing reads them once the recording is saved",
+          result.returncode == 0 and list((root / "recordings").glob("*/a-test.py.json"))
+          and (root / "logs" / "recorded-inputs").is_dir()
+          and not list((root / "logs" / "recorded-inputs").iterdir()),
+          (result.returncode, result.stderr,
+           sorted(str(path) for path in (root / "logs").rglob("*"))))
+
+# A trace exists only after its suite has run, so this fails the release, not the clearing.
+TRACE_RELEASE_FAILS_DRIVER = r'''
+import importlib.util, pathlib, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+real_unlink = pathlib.Path.unlink
+def unlink(path, missing_ok=False):
+    if path.name.endswith(".hook") and path.exists():
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_unlink(path, missing_ok=missing_ok)
+pathlib.Path.unlink = unlink
+sys.exit(program.main(arguments))
+'''
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"fails-test.py": "sys.exit(1)\n"})
+    result = run(root, driver=TRACE_RELEASE_FAILS_DRIVER)
+    check("when a suite's raw trace cannot be deleted, the suite's FAIL still stands, the run "
+          "exits 1, and a line names the trace left behind and the error",
+          result.returncode == 1
+          and any(line.startswith("FAIL") and "fails-test.py" in line
+                  for line in lines(result.stdout))
+          and any(line.startswith("raw input trace of fails-test.py left at ")
+                  and "Permission denied" in line for line in lines(result.stdout)),
+          (result.returncode, result.stdout, result.stderr))
+
+
+def run_without_log_dir(root, home):
+    """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in ("TMPDIR", "TEMP", "TMP")}
+    environment.update({"HOME": str(home), RAN_FILE_VARIABLE: str(root / "ran.txt")})
+    command = program_command_line(root)
+    del command[command.index("--log-dir"):command.index("--log-dir") + 2]
+    return subprocess.run([sys.executable, *command], capture_output=True, text=True,
+                          env=environment, stdin=subprocess.DEVNULL, check=False)
+
+
+# --- Without --log-dir or TMPDIR, the log directory is on disk under ~/.cache ----
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    home = root / "home"
+    home.mkdir()
+    result = run_without_log_dir(root, home)
+    parent = home / ".cache" / "run-all-test-suites-temporary-log-directories"
+    made = list(parent.glob("run-all-test-suites-*"))
+    check("with no --log-dir and TMPDIR unset, the log directory is made under "
+          "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
+          result.returncode == 0 and len(made) == 1
+          and (made[0] / "test-run-report.txt").is_file(),
+          (result.returncode, result.stderr, made))
+    (home / ".cache").rename(home / "cache-moved-aside")
+    (home / ".cache").write_text("a file where the directory should be\n")
+    result = run_without_log_dir(root, home)
+    check("when that directory cannot be made, the program exits 2, names it and says "
+          "to give a --log-dir",
+          result.returncode == 2 and str(parent) in result.stderr
+          and "Run this again with a --log-dir" in result.stderr,
+          (result.returncode, result.stderr))
 
 # --- An all-passing checkout exits 0 -----------------------------------------
 with tempfile.TemporaryDirectory() as scratch:
@@ -963,7 +1040,7 @@ with tempfile.TemporaryDirectory() as scratch:
           in out, out)
 
     # Given twice, as the after-merge test run gives it the pull request's head test run's
-    # commit and the newest main commit whose after-merge test run passed.
+    # commit and the suite selection main commit.
     changed = git(repo, "rev-parse", "HEAD").stdout.strip()
     result = selective_run(root, base, changed)
     out = lines(result.stdout)
@@ -4966,10 +5043,8 @@ with tempfile.TemporaryDirectory() as scratch:
         {name: None for name in module.SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST}),
         encoding="utf-8")
     _, all_fallback_source = module.suite_sandbox_lists_read_from_checkout_under_test(checkout)
-    lists_file.write_text(checkout_runner_source(
-        {name: None for name in module.SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST}
-        | {REAL_CLAUDE: "SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI = {\"scripts/a-test.py\"}\n"}),
-        encoding="utf-8")
+    lists_file.write_text("SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI = {\"scripts/a-test.py\"}\n",
+                          encoding="utf-8")
     _, set_and_lacking_source = module.suite_sandbox_lists_read_from_checkout_under_test(checkout)
 check("when the checkout lacks one list, the lists' source names the checkout's file and this "
       "program for that list",
