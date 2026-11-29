@@ -96,8 +96,10 @@ object is refused too; the agent then asks merge-lane-2. Then:
   scripts/findings-record-codex-finding-match-and-row-add-or-decide.py match, which
   answers SAME with the findings record row already holding the finding, or NEW. A SAME
   finding whose text answers `#pull_request_triggers_the_defect` no needs no grade; one
-  that answers yes is graded like any other. For a SAME finding with no grade, the posted body quotes its row's state, grade and decision
-  under a heading, and calls it a possible regression when the row is fixed. Once every
+  that answers yes is graded like any other. For a SAME finding that needs no grade, the posted
+  body quotes its row's state, grade and decision under a heading, and calls it a possible
+  regression when the row is fixed; the row's grade is left out when the body lists the finding
+  with a grade of its own. Once every
   grade is accepted, the same program's add adds each NEW finding, with its grade, to the
   findings record, before the review is posted. The success line counts the findings held
   and added, and names each possible regression and possible miss. When either
@@ -409,7 +411,8 @@ EARLIER_GRADE_LINE_REVIEW_SUFFIX = re.compile(
 
 def earlier_grade_reason(rest, heading):
     """The reason an earlier review's grade line gives before the finding's heading, as a does-not-hold grade
-    has one, from the rest of the line after its grade; None when it gives none."""
+    has one, from the rest of the line after its grade; None when it gives none. A reason that itself ends
+    ", graded in review <digits>" loses that ending, because an inherited grade's line ends the same way."""
     return EARLIER_GRADE_LINE_REVIEW_SUFFIX.sub("", rest.removesuffix(f": {heading}")).removeprefix(", ") or None
 
 
@@ -714,7 +717,7 @@ def review_tier_of_commit(plan_program, number, head):
 def body_with_codex_answers(body, comments, answers, findings, plan, number, head, review_file, outputs_directory,
                             recorded=None, earlier_grades_read=None, verdict=None):
     """Return the body with the Codex grades, and with the findings record rows of the findings in recorded,
-    or raise CodexRunRecordUnusable with the whole refusal when an answer is missing or does not fit the run
+    without the row's grade for a finding the Codex grades list, or raise CodexRunRecordUnusable with the whole refusal when an answer is missing or does not fit the run
     records. plan, review_tier_of_commit()'s answer, is None unless findings is None. recorded holds, by
     finding id, the match program's SAME answer for each finding the findings record already holds, which
     needs no grade unless an earlier review on this commit graded it must-fix-now. earlier_grades_read, called
@@ -779,9 +782,10 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} answers {SETTLED_ANSWER} for Codex finding(s) "
             f"{', '.join(settled_yet_blocking)}, but each is named by a {BLOCKING_CATEGORY} comment in it.\n"
-            f"For each finding that still blocks the merge, answer {STILL_OPEN_ANSWER}, with the verdict "
-            f"REQUEST_CHANGES; for each finding this round settled, remove its comment. Then run the same command "
-            f"again.")
+            f"For each finding that still blocks the merge, answer {STILL_OPEN_ANSWER} and make the review's "
+            f"verdict REQUEST_CHANGES. For each finding this round settled, remove its id from each {BLOCKING_CATEGORY} "
+            f"comment naming it, and remove a comment that then names no finding still blocking. Then run the "
+            f"same command again.")
     still_open = [finding for finding in must_fix_now_before if settled_or_open[finding] == STILL_OPEN_ANSWER]
     if still_open and verdict == "APPROVE":
         raise CodexRunRecordUnusable(
@@ -821,19 +825,22 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
                      + f": {findings[finding][1]}")
     if lines:
         body = "\n".join((f"{body}\n\n{CODEX_GRADES_BODY_HEADING}", *lines))
-    return body + findings_record_rows_already_holding_lines(recorded, f"\n\n{FINDINGS_RECORD_BODY_HEADING}")
+    return body + findings_record_rows_already_holding_lines(recorded, f"\n\n{FINDINGS_RECORD_BODY_HEADING}",
+                                                             listed_with_own_grade={*grades, *graded_before})
 
 
-def findings_record_rows_already_holding_lines(recorded, heading):
+def findings_record_rows_already_holding_lines(recorded, heading, listed_with_own_grade=()):
     """The heading and one line per Codex finding the findings record already holds, quoting its row's state,
-    grade and decision; empty when it holds none of them."""
+    grade and decision, but not the grade of a finding in listed_with_own_grade, so that a reader never sees two
+    grades for one finding; empty when it holds none of them."""
     if not recorded:
         return ""
     lines = []
     for finding, answer in recorded.items():
         row = answer["record"]
-        lines.append(f"- {finding}: the same defect as findings record row {row['record_id']}, state {row['state']}, "
-                     f"grade {row['grade']}" + (f", decision: {row['decision']}" if row["decision"] else "")
+        lines.append(f"- {finding}: the same defect as findings record row {row['record_id']}, state {row['state']}"
+                     + (f", grade {row['grade']}" if finding not in listed_with_own_grade else "")
+                     + (f", decision: {row['decision']}" if row["decision"] else "")
                      + ("; a possible regression, since the row is fixed" if answer["possible_regression"] else ""))
     return "\n".join((heading, *lines))
 
