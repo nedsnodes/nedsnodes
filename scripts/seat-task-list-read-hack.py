@@ -71,16 +71,19 @@ def machine_shown(machine):
     return machine
 
 
-def task_list_directories(store):
-    """Return the store's task list directories; raises OSError when the store cannot be listed or a child cannot be stat'd."""
-    # Path.is_dir() returns False on a failed stat, which would read as an empty store.
-    return sorted(path for path in store.iterdir() if stat.S_ISDIR(path.stat().st_mode))
-
-
 def task_lists_in_store(store, machine):
-    """Return task lists paired with their source machine."""
-    return [TaskListLocation(machine, directory)
-            for directory in task_list_directories(store)]
+    """Return (task lists paired with their source machine, problems); raises OSError when the store cannot be listed."""
+    locations, problems = [], []
+    for path in sorted(store.iterdir()):
+        # Path.is_dir() returns False on a failed stat, which would drop the child without a word.
+        try:
+            is_directory = stat.S_ISDIR(path.stat().st_mode)
+        except OSError as error:
+            problems.append(f"Could not read {path.name} in the task store on {machine} at {store}: {error}")
+            continue
+        if is_directory:
+            locations.append(TaskListLocation(machine, path))
+    return locations, problems
 
 
 def no_store_notice(machine, store):
@@ -246,9 +249,10 @@ def unpack_task_store_members(archive, store, machine):
         if len(parts) == 1 and not member.isfile():
             # tar sends a symlinked task list as the link alone, without the tasks behind it.
             problems.append(
-                f"{member.name} in {machine}'s task store is neither a "
-                f"directory nor a plain file, such as a symlink, so it was "
-                f"not read.\n"
+                f"{parts[0]} in {machine}'s task store, "
+                f"~/{STORE_UNDER_HOME}, is neither a directory nor a plain "
+                f"file (it may be a symlink), so it was not read. It does not "
+                f"stop the store's other task lists from being read.\n"
                 f"Read it on {machine} itself if it is a task list you "
                 f"want.")
             continue
@@ -276,12 +280,13 @@ def read_task_lists(machines, store, scratch, runner):
                 problems.append(no_store_notice(machine, store))
                 continue
             try:
-                found = task_lists_in_store(store, machine)
+                found, store_problems = task_lists_in_store(store, machine)
             except OSError as error:
                 problems.append(f"Could not read the task store on {machine} at {store}: {error}")
                 continue
             machines_read.append(machine)
             locations.extend(found)
+            problems.extend(store_problems)
             continue
         archive_bytes, fetch_problems = fetch_task_store_archive(
             machine, runner)
@@ -292,13 +297,10 @@ def read_task_lists(machines, store, scratch, runner):
         problems.extend(unpack_problems)
         if unpacked is None:
             continue
-        try:
-            found = task_lists_in_store(unpacked, machine)
-        except OSError as error:
-            problems.append(f"Could not read the task store copied from {machine}: {error}")
-            continue
+        found, store_problems = task_lists_in_store(unpacked, machine)
         machines_read.append(machine)
         locations.extend(found)
+        problems.extend(store_problems)
     return sorted(locations), problems, machines_read
 
 
@@ -353,10 +355,17 @@ def sort_key(task):
 
 
 def read_tasks(directory):
-    """Return (tasks_in_id_order, unreadable_files) for one list."""
+    """Return (tasks_in_id_order, names of what could not be read) for one list.
+
+    A list that cannot be listed comes back as no tasks and its own directory's name."""
     # UnicodeDecodeError is a ValueError, including a truncated multibyte character.
     tasks, unreadable = [], []
-    for path in sorted(directory.glob("*.json")):
+    try:
+        # Path.glob() yields nothing, and does not raise, for a directory it cannot list.
+        paths = sorted(path for path in directory.iterdir() if path.suffix == ".json")
+    except OSError:
+        return tasks, [directory.name]
+    for path in paths:
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -371,13 +380,13 @@ def read_tasks(directory):
 
 
 def unreadable_files_notice(unreadable):
-    """Return lines naming unreadable files, or an empty string."""
+    """Return lines naming unreadable files and task list directories, or an empty string."""
     if not unreadable:
         return ""
-    return (f"These files could not be read and are left out of this "
-            f"answer: {', '.join(unreadable)}.\n"
-            f"Open an unreadable file yourself if the task you want is in "
-            f"it.")
+    return (f"These files or task list directories could not be read and are "
+            f"left out of this answer: {', '.join(unreadable)}.\n"
+            f"Open an unreadable file or directory yourself if the task you "
+            f"want is in it.")
 
 
 def matches_status(task, wanted_open_only):

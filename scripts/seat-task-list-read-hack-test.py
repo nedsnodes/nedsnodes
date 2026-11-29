@@ -186,7 +186,7 @@ def run(argv, runner=None):
 
 def locations_in(store, machine="mac"):
     """The task lists of one store, as the resolver takes them."""
-    return reader.task_lists_in_store(store, machine)
+    return reader.task_lists_in_store(store, machine)[0]
 
 
 SAMPLE = {
@@ -323,25 +323,40 @@ with tempfile.TemporaryDirectory() as root:
     check("looking up a specific seat in an empty store still fails",
           code == 1 and "No task lists" in message, (code, message))
 
-with tempfile.TemporaryDirectory() as root:
-    store = build_store(root, {})
-    (store / "unstattable").mkdir()
-    real_stat = Path.stat
-
-    def stat_failing_for_one_child(self, *arguments, **keywords):
-        if self.name == "unstattable":
-            raise PermissionError(13, "Permission denied", str(self))
-        return real_stat(self, *arguments, **keywords)
-
-    Path.stat = stat_failing_for_one_child
-    try:
-        for option in ("--seats", "--every-task-list"):
+for option in ("--seats", "--every-task-list"):
+    with tempfile.TemporaryDirectory() as root:
+        # Mode 0444 lets the store be listed but fails the stat of each child.
+        store = build_store(root, {"nedsnodes-unstattable-tasks": [task(1, "A")]})
+        store.chmod(0o444)
+        try:
             output, message, code = run_and_code([option, "--store", str(store)])
-            check(f"{option} refuses a store whose child cannot be stat'd, not reading it as empty",
-                  code == 1 and "Could not read the task store" in message
-                  and "No task lists." not in output, (code, output, message))
-    finally:
-        Path.stat = real_stat
+        finally:
+            store.chmod(0o755)
+        check(f"{option} names a child of the store that cannot be stat'd, not reading the store as empty",
+              code == 1 and f"Could not read nedsnodes-unstattable-tasks in the task store on "
+              f"{reader.this_machine_name()} at {store}: " in message
+              and "No task lists." not in output, (code, output, message))
+
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {"nedsnodes-readable-tasks": [task(1, "Beside the link")]})
+        (store / "nedsnodes-dangling-tasks").symlink_to(Path(root) / "nowhere")
+        output, message, code = run_and_code([option, "--store", str(store)])
+        check(f"{option} keeps a readable list beside a dangling symlink, names the link and fails",
+              code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ and not message
+              and "readable" in output.split("This answer is incomplete")[0]
+              and "Could not read nedsnodes-dangling-tasks in the task store" in output, (code, output, message))
+
+for arguments in (["--seats"], ["--every-task-list"], ["--seat", "list-a"]):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {"list-a": [task(1, "Unlistable")]})
+        (store / "list-a").chmod(0o000)
+        try:
+            output, message, code = run_and_code(arguments + ["--store", str(store)])
+        finally:
+            (store / "list-a").chmod(0o755)
+        check(f"{arguments[0]} names a task list directory that cannot be listed, not reading it as empty",
+              code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ and not message
+              and reader.unreadable_files_notice(["list-a"]) in output, (code, output, message))
 
 for option in ("--seats", "--every-task-list"):
     with tempfile.TemporaryDirectory() as root:
@@ -1110,7 +1125,8 @@ for option in ("--seats", "--every-task-list"):
                     stdout=a_tar_with_a_top_level_symlink()))
         check(f"{option} names a symlinked task list the other machine sent "
               f"only as a link, and fails",
-              link_code == 1 and "nedsnodes-linked-tasks" in link_message
+              link_code == 1 and "nedsnodes-linked-tasks in ned-box's task "
+              "store, ~/.claude/tasks, is neither" in link_message
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
 
