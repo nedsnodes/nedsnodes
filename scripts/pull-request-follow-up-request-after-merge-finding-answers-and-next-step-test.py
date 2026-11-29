@@ -119,8 +119,9 @@ if os.environ.get("FAKE_MARK_READY_REFUSES"):
     sys.exit(1)
 if os.environ.get("FAKE_MARK_READY_KILLED"):
     os.kill(os.getpid(), int(os.environ["FAKE_MARK_READY_KILLED"]))
-print("PASS scripts/suite-test.py (1.0s)")
-print("pull request ready for review: marked ready")
+print(os.environ.get("FAKE_MARK_READY_PRINTS", "pull request ready for review: running, in a scratch worktree of "
+      "0123456789ab, scripts/run-all-test-suites.py\\nNOT SELECTED scripts/other-test.py\\nPASS scripts/suite-test.py (1.0s)\\n"
+      "pull request ready for review: marked ready"))
 print("pull request ready for review: the scratch worktree was not removed", file=sys.stderr)
 """
 READY_PROGRAM_PATH = program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
@@ -128,7 +129,7 @@ READY_PROGRAM_PATH = program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITE
 
 def ready_program_printed(number="2001"):
     """What open-pull-request prints of a fake ready-for-review program's run that exits 0."""
-    return (f"What {READY_PROGRAM_PATH} {number} printed, beside its PASS lines:\npull request ready for review: marked ready\n"
+    return (f"What {READY_PROGRAM_PATH} {number} printed, without its test runner's output:\npull request ready for review: marked ready\n"
             "pull request ready for review: the scratch worktree was not removed\n")
 
 
@@ -976,7 +977,8 @@ def test_open_finds_pull_request_already_open():
                                  f"the title and description in {description} failed: gh pr edit exited 1: HTTP 502: "
                                  "edit; the file is kept and no link was recorded\n")
               and "If GitHub or the network failed, run the same open-pull-request command again once.\n" in err
-              and fails_line("open-pull-request", start="Otherwise pass") in err and err.endswith(SUBAGENT_END)
+              and fails_line("open-pull-request", start="If neither holds, or the command run again fails the same way, pass")
+              in err and err.endswith(SUBAGENT_END)
               and description.exists() and "answers" not in case.answers(), f"{calls}\n{out}{err}")
         code, out, err, calls = run_after_create(case, worktree)
         check("after gh pr edit fails, the same open-pull-request command run again sets the title and description, "
@@ -1030,8 +1032,8 @@ def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_pro
             "open-pull-request ran, so that answer was kept and the link was not recorded:\n"
             "1. Left out: no longer holds\n"
             "If the pull request does not handle a finding listed here, leave that finding as it is.\n"
-            "If it does handle one, add the pull request's link after the answer on that finding's line in the message "
-            "finish-and-print-merge-lane-2-message prints, before you send it.\n")
+            f"If it does handle one, add \" (handled after that answer by {LINK})\" at the end of that finding's line in "
+            "the message finish-and-print-merge-lane-2-message prints, before you send it.\n")
     for label, findings, meanwhile, expected_code, expected_answers, expected_out in (
             ("an answer to another finding is kept", "1", leave_out_finding_2, 0, {"1": recorded, "2": left_out},
              ready_program_printed()
@@ -1075,8 +1077,9 @@ def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_pro
               and f"{description} changed while open-pull-request ran, so it was left in place; {LINK} has the title "
                   "and description the file held when open-pull-request started.\n"
                   "If it now holds the next topic branch's title and description, leave it.\n"
-                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, keeping the description's "
-                  "line \"#follow_up_request pull request 1964\", then remove the file.\n"
+                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, adding at the end of the "
+                  "description the line \"#follow_up_request pull request 1964\", unless the file holds it, then remove "
+                  "the file.\n"
               in out, out + err)
     finally:
         case.close()
@@ -1094,14 +1097,15 @@ def test_open_when_the_ready_for_review_program_cannot_start_or_is_killed():
               code == 2 and err.startswith(
                   f"FAILED: {READY_PROGRAM_PATH} 2001 exited -9, so it did not confirm that pull request {LINK} is ready "
                   f"for review. {description} is kept and no link was recorded. It printed nothing.\n")
-              and "If it printed nothing, run the same open-pull-request command again once in that state.\n" in err
+              and "If it printed nothing, run the same open-pull-request command again once, with topic-one checked "
+                  f"out and {description} unchanged.\nIf it prints nothing that time too, or " in err
               and description.exists() and "answers" not in case.answers(), out + err)
         original_executable = sys.executable
         failed = None
         with case.in_process(worktree):
             sys.executable = str(case.root / "missing-python")
             try:
-                program.mark_ready_for_review_after_its_test_suites_pass("topic-one", str(worktree), LINK, description)
+                program.mark_ready_for_review_after_its_test_suites_pass(NUMBER, "topic-one", str(worktree), LINK, description)
             except program.StepFailed as failure:
                 failed = failure
             finally:
@@ -1109,8 +1113,11 @@ def test_open_when_the_ready_for_review_program_cannot_start_or_is_killed():
         check("a ready-for-review program that cannot start is FAILED, naming the error and that the command can run again",
               failed is not None and str(failed).startswith(
                   f"{READY_PROGRAM_PATH} could not start for pull request {LINK}: [Errno 2]")
-              and str(failed).endswith(f"{description} is kept and no link was recorded, so the same open-pull-request "
-                                       "command run again tries again"), str(failed))
+              and str(failed).endswith(f"{description} is kept and no link was recorded")
+              and failed.instructions.startswith("If the error is one you can fix, fix it, then run the same "
+                                                 "open-pull-request command again, which finds the pull request open ")
+              and fails_line("open-pull-request", start="If you cannot fix it, or the command run again fails the same "
+                             "way, pass") in failed.instructions, f"{failed}\n{failed and failed.instructions}")
     finally:
         case.close()
 
@@ -1132,12 +1139,16 @@ def test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile()
                   f"REFUSED: Opened {LINK}, but a new follow-up request for pull request 1964 was saved while "
                   "open-pull-request ran, so the link was not recorded: finding 1 it was run for may be other findings "
                   f"now. {description} is kept.\n")
-              and "open-pull-request --handled-finding-numbers <n>[,<n>...]\n" in err
+              and f"Read the new request's findings in {saved}.\n" in err
+              and "has merged, remove " + str(description) in err
+              and f'record-finding-leave-out-reason <n> --reason "Handled by {LINK}, which merged before its link could '
+                  'be recorded"\n' in err
               and description.exists() and case.answers() is None, out + err)
-        code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "2",
-                                  FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
-        check("the command that refusal prints records the pull request's link for the new request's finding",
-              code == 0 and case.answers()["answers"] == {"2": {"link": OPEN_LINK, "branch": "topic-one"}}
+        [command] = [line.partition(": ")[2] for line in err.splitlines() if "has not merged, run this" in line]
+        _, program_path, number, *arguments = shlex.split(command.replace("<n>[,<n>...]", "2"))
+        code, out, err = case.run(worktree, *arguments, confirmed=False, FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+        check("the command that refusal prints, run as printed, records the pull request's link for the new request's "
+              "finding", (program_path, number) == (program.PROGRAM, str(NUMBER)) and code == 0 and case.answers()["answers"] == {"2": {"link": OPEN_LINK, "branch": "topic-one"}}
               and not description.exists(), out + err)
     finally:
         case.close()
@@ -1239,6 +1250,60 @@ def test_open_passes_on_what_a_push_that_succeeds_prints():
               code == 0 and "git push -u origin topic-one succeeded, and printed:\n" in err
               and "pre-push: the conflict check exited with status 1, so x went unchecked" in err
               and f"Opened {LINK}" in out, out + err)
+    finally:
+        case.close()
+
+
+def test_open_names_the_link_when_the_records_cannot_be_read_again():
+    for label, file_name_format, error in (
+            ("the saved request", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "the saved follow-up request "),
+            ("the answers file", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "could not read ")):
+        case = Case()
+        try:
+            worktree = started(case)
+            case.commit_change()
+            description = case.write_description()
+            path = case.states() / file_name_format.format(number=NUMBER)
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=f": > {shlex.quote(str(path))}")
+            check(f"{label} emptied while the ready-for-review program runs is FAILED with exit 2, naming the pull "
+                  "request and keeping the title and description file",
+                  code == 2 and err.startswith(f"FAILED: Opened {LINK}, but its link was not recorded and {description} "
+                                               f"is kept, because {error}{path}")
+                  and fails_line("open-pull-request") + f"Opened {LINK}, but" in err
+                  and description.exists() and path.read_text() == "", out + err)
+        finally:
+            case.close()
+
+
+def test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output():
+    ready = program.load_script_beside_this_one(Path(READY_PROGRAM_PATH).name)
+    written = io.StringIO()
+
+    def lines_runner(command, cwd, line_received):
+        for line in ("SELECTED scripts/suite-test.py\n", "PASS scripts/suite-test.py (1.0s)\n", "FAIL scripts/mains-test.py\n"):
+            line_received(line)
+        return 0
+
+    ready.test_run_status_and_log_directory_in_scratch_worktree(
+        "0" * 40, "1" * 40, lambda argv, **options: subprocess.CompletedProcess(
+            argv, 1 if "remove" in argv else 0, "", "busy" if "remove" in argv else ""),
+        lines_runner, written, "retry")
+    mains = (ready.MESSAGE_PREFIX + "every failing test case is main's:\n  scripts/mains-test.py: a case\n"
+             + ready.MESSAGE_PREFIX + "marked ready for review.")
+    printed = written.getvalue()
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_PRINTS=printed + mains)
+        kept_from_run = printed[printed.index(ready.MESSAGE_PREFIX + "the scratch worktree "):]
+        check("of the real ready-for-review program's test run, open-pull-request prints the messages and their "
+              "continuation lines, and none of the test runner's lines",
+              code == 0 and "FAIL scripts/mains-test.py" in printed
+              and "If git worktree list still names it: run git worktree prune.\n" in kept_from_run
+              and out.startswith(f"What {READY_PROGRAM_PATH} 2001 printed, without its test runner's output:\n"
+                                 f"{kept_from_run}{mains}\n"), out + err)
     finally:
         case.close()
 
@@ -2211,6 +2276,8 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
              test_open_records_nothing_when_the_ready_for_review_program_refuses,
              test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
+             test_open_names_the_link_when_the_records_cannot_be_read_again,
+             test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output,
              test_open_when_the_ready_for_review_program_cannot_start_or_is_killed,
              test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile,
              test_start_refuses_before_the_switch,
