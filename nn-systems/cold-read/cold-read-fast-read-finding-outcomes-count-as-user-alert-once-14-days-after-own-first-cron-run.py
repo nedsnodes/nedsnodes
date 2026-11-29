@@ -17,9 +17,13 @@ log-store's cold-read-records, and the alert is written through
 nn-systems/general-tools/user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py. The
 alert's action asks for this job's removal from the table, since it has done its one count.
 
+A count that cannot be made is not the user's to hear of: it becomes a pending task on OWNING_AGENT_SEAT's task
+list, `~/.claude/tasks/nedsnodes-<OWNING_AGENT_SEAT>-tasks/`, one task however many days it fails, and a user-alert
+only when that task cannot be written. The first run that makes the count marks that task completed.
+
 Exit status: 0 when the program waits, wrote the alert, or wrote it before. 1 when the count could not be made,
-writing a user-alert saying so, and trying again on the next day's run; or when an alert or the state file could
-not be written. Its output goes to the cron log above.
+trying again on the next day's run; or when a task, an alert or the state file could not be written. Its output
+goes to the cron log above.
 """
 import argparse
 import datetime
@@ -46,6 +50,12 @@ def _load(name, path):
 
 outcomes_count = _load("cold_read_fast_read_finding_outcomes_applied_and_declined_count_per_question",
                        HERE / "cold-read-fast-read-finding-outcomes-applied-and-declined-count-per-question.py")
+agent_seat_task_list = _load(
+    "agent_seat_task_list_new_pending_task_write_common",
+    HERE.parent / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+agent_seat_task_file = _load(
+    "agent_seat_task_list_task_file_rewrite_common",
+    HERE.parent / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
 user_alerts = _load(
     "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
     HERE.parent / "general-tools" / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
@@ -62,10 +72,53 @@ COUNT_ACTION = (
     f"agent on ned-box should also remove the job {JOB_NAME} from "
     "nn-systems/general-tools/scheduled-jobs-on-each-machine.json in a pull request, since it has made its one count "
     "and only says so on each later run.")
+OWNING_AGENT_SEAT = "cold-read-improvement"
+# No date or error in the subject: a task with the same subject already open is not written again.
+FAILED_TASK_SUBJECT = (f"The two-week count of cold-read-fast-read finding outcomes could not be made: run "
+                       f"{THIS_PROGRAM} by hand on ned-box and fix the cause")
 FAILED_TITLE = "The two-week count of cold-read-fast-read finding outcomes could not be made"
 FAILED_ACTION = (
     f"An agent on ned-box can run python3 {THIS_PROGRAM} by hand, read the error it prints, and fix its cause; the job "
     "tries again each day, and writes the count's user-alert once a run succeeds.")
+
+
+def owning_agent_seat_task_list_directory():
+    return Path.home() / ".claude" / "tasks" / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks"
+
+
+def failed_count_task_or_user_alert_write(text):
+    """Write the failed count as a pending task for OWNING_AGENT_SEAT, or, when that fails, as a user-alert; print
+    which, on stderr."""
+    list_directory = owning_agent_seat_task_list_directory()
+    try:
+        list_directory.mkdir(parents=True, exist_ok=True)
+        write = agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject
+        task_id, written_now = write(
+            list_directory, FAILED_TASK_SUBJECT,
+            f"{text}\n\n{FAILED_ACTION} That run marks this task completed.")
+    except OSError as task_error:
+        print(f"The task for {OWNING_AGENT_SEAT} saying so could not be written, so a user-alert is written "
+              f"instead: {task_error!r}", file=sys.stderr)
+        try:
+            user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
+        except OSError as alert_error:
+            print(f"The user-alert saying so could not be written either, so no alert reached pending/: "
+                  f"{alert_error!r}", file=sys.stderr)
+        return
+    print(f"{'Wrote' if written_now else 'Left open'} task #{task_id} in {list_directory} for {OWNING_AGENT_SEAT}.",
+          file=sys.stderr)
+
+
+def failed_count_open_task_mark_completed():
+    """Mark the open task a failed count wrote completed, if there is one; return its id or None. Raises OSError."""
+    open_task = agent_seat_task_list.agent_seat_task_list_open_task_with_subject_find(
+        owning_agent_seat_task_list_directory(), FAILED_TASK_SUBJECT)
+    if open_task is None:
+        return None
+    task_id, task = open_task
+    agent_seat_task_file.agent_seat_task_list_task_file_rewrite(
+        owning_agent_seat_task_list_directory() / f"{task_id}.json", {**task, "status": "completed"})
+    return task_id
 
 
 def state_directory():
@@ -114,12 +167,17 @@ def main(argv=None):
     except outcomes_count.RecordsDirectoryUnreadable as error:
         text = f"No finding outcomes were counted: {error.args[0]}"
         print(text, file=sys.stderr)
-        try:
-            user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
-        except OSError as alert_error:
-            print(f"The user-alert saying so could not be written either, so no alert reached pending/: "
-                  f"{alert_error!r}", file=sys.stderr)
+        failed_count_task_or_user_alert_write(text)
         return 1
+    try:
+        completed = failed_count_open_task_mark_completed()
+    except OSError as error:
+        print(f"The count was made, but the open task of an earlier failed count, subject {FAILED_TASK_SUBJECT!r} "
+              f"in {owning_agent_seat_task_list_directory()}, could not be marked completed, so no count alert was "
+              f"written; the next run tries again: {error!r}", file=sys.stderr)
+        return 1
+    if completed is not None:
+        print(f"Marked task #{completed} of {OWNING_AGENT_SEAT}, an earlier failed count, completed.")
     text = COUNT_TEXT_OPENING + table + (
         "\nThese outcomes files could not be read, so the table leaves them out:\n" + "\n".join(unreadable)
         if unreadable else "")
