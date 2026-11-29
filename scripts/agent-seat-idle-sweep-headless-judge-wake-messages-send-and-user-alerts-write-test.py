@@ -27,6 +27,7 @@ import site
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -275,6 +276,88 @@ def ends_with_do_not_reply_once(text):
     return text.endswith("\n\n" + DO_NOT_REPLY) and text.count(DO_NOT_REPLY) == 1
 
 
+def load_program_with_scratch_home(path, module_name):
+    """Modules the program imports fix paths under HOME as they load: never the real one."""
+    real_home, scratch_home = os.environ.get("HOME"), SUITE_ROOT / "home-at-load"
+    scratch_home.mkdir(exist_ok=True)
+    os.environ["HOME"] = str(scratch_home)
+    try:
+        specification = importlib.util.spec_from_file_location(module_name, path)
+        program = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(program)
+        return program
+    finally:
+        if real_home is None:
+            del os.environ["HOME"]
+        else:
+            os.environ["HOME"] = real_home
+
+
+def main_run_in_forked_child(main, argv, environment):
+    """(exit code, stdout + stderr) of main() in a forked child, ended as the interpreter would end it and
+    read through pipes to their end as subprocess.run reads: starting an interpreter and running the
+    program's imports is most of what a launch costs."""
+    stdout_read, stdout_write = os.pipe()
+    stderr_read, stderr_write = os.pipe()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    child = os.fork()
+    if child == 0:
+        exit_code = 1
+        try:
+            os.close(stdout_read)
+            os.close(stderr_read)
+            for pipe, descriptor in ((stdout_write, 1), (stderr_write, 2)):
+                os.dup2(pipe, descriptor)
+                os.close(pipe)
+            sys.stdout = io.TextIOWrapper(io.FileIO(1, "w", closefd=False), encoding="utf-8")
+            sys.stderr = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8",
+                                          errors="backslashreplace", line_buffering=True)
+            os.environ.clear()
+            os.environ.update(environment)
+            time.tzset()
+            tempfile.tempdir = None
+            sys.argv = list(argv)
+            try:
+                exit_code = main()
+            except SystemExit as stopped:
+                exit_code = stopped.code
+            if exit_code is None:
+                exit_code = 0
+            elif not isinstance(exit_code, int):
+                print(exit_code, file=sys.stderr)
+                exit_code = 1
+        except BaseException:
+            traceback.print_exc()
+            exit_code = 1
+        finally:
+            # Never return: the child would go on with the rest of the suite.
+            try:
+                for stream in (sys.stdout, sys.stderr):
+                    if not stream.closed:
+                        stream.flush()
+            except BaseException:
+                exit_code = 120
+            finally:
+                os._exit(exit_code & 0xFF)
+    os.close(stdout_write)
+    os.close(stderr_write)
+    errors = []
+    try:
+        with os.fdopen(stdout_read, "rb") as stdout, os.fdopen(stderr_read, "rb") as stderr:
+            # A thread, so that a child that fills one pipe while the other is read does not wait for ever.
+            reader = threading.Thread(target=lambda: errors.append(stderr.read()))
+            reader.start()
+            output = stdout.read()
+            reader.join()
+        _, status = os.waitpid(child, 0)
+    except BaseException:
+        os.kill(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+        raise
+    return os.waitstatus_to_exitcode(status), (output + errors[0]).decode("utf-8")
+
+
 class Machine:
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(dir=str(SUITE_ROOT)))
@@ -371,7 +454,7 @@ class Machine:
         return ([json.loads(path.read_text()) for path in sorted(pending.glob("*.json"))]
                 if pending.is_dir() else [])
 
-    def run(self, minutes, *extra, path_has_fake=True, runner_source=None):
+    def run(self, minutes, *extra, path_has_fake=True, runner_source=None, real_process=False):
         environment = dict(os.environ)
         environment["HOME"] = str(self.home)
         # Python finds the user's site-packages from HOME, and on the Mac markdown-it-py is installed there.
@@ -391,7 +474,7 @@ class Machine:
                      str(self.claude_json), "--due-task-raise-state-directory",
                      str(self.root / "due-task-raise-state"), "--log-file", str(self.log), "--state-directory",
                      str(self.state), "--machine-name", "ned-box", *extra]
-        if runner_source is None and path_has_fake:
+        if runner_source is None and path_has_fake and not real_process:
             return self.run_forked(arguments, environment)
         runner = ["-c", runner_source] if runner_source else []
         completed = subprocess.run([sys.executable, *runner, str(PROGRAM), *arguments],
@@ -401,70 +484,10 @@ class Machine:
     program_loaded_once = None
 
     def run_forked(self, arguments, environment):
-        """Run the program's main() in a forked child of the program, loaded once, ending the child as
-        the interpreter would end it: starting an interpreter and running the program's imports is most
-        of what a launch costs."""
         if Machine.program_loaded_once is None:
-            # Modules the program imports fix paths under HOME as they load; never the real one.
-            real_home, scratch_home = os.environ.get("HOME"), SUITE_ROOT / "home-at-load"
-            scratch_home.mkdir()
-            os.environ["HOME"] = str(scratch_home)
-            try:
-                specification = importlib.util.spec_from_file_location("idle_sweep_program_to_fork", PROGRAM)
-                program = importlib.util.module_from_spec(specification)
-                specification.loader.exec_module(program)
-            finally:
-                if real_home is None:
-                    del os.environ["HOME"]
-                else:
-                    os.environ["HOME"] = real_home
-            Machine.program_loaded_once = program
-        program = Machine.program_loaded_once
-        with tempfile.TemporaryFile("w+", dir=self.root) as stdout, \
-                tempfile.TemporaryFile("w+", dir=self.root) as stderr:
-            sys.stdout.flush()
-            sys.stderr.flush()
-            child = os.fork()
-            if child == 0:
-                exit_code = 1
-                try:
-                    os.dup2(stdout.fileno(), 1)
-                    os.dup2(stderr.fileno(), 2)
-                    sys.stdout = io.TextIOWrapper(io.FileIO(1, "w", closefd=False), encoding="utf-8")
-                    sys.stderr = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8",
-                                                  errors="backslashreplace", line_buffering=True)
-                    os.environ.clear()
-                    os.environ.update(environment)
-                    time.tzset()
-                    tempfile.tempdir = None
-                    sys.argv = [str(PROGRAM), *arguments]
-                    try:
-                        exit_code = program.main()
-                    except SystemExit as stopped:
-                        exit_code = stopped.code
-                    if exit_code is None:
-                        exit_code = 0
-                    elif not isinstance(exit_code, int):
-                        print(exit_code, file=sys.stderr)
-                        exit_code = 1
-                except BaseException:
-                    traceback.print_exc()
-                    exit_code = 1
-                finally:
-                    try:
-                        sys.stdout.flush()
-                        sys.stderr.flush()
-                    finally:
-                        os._exit(exit_code & 0xFF if isinstance(exit_code, int) else 1)
-            try:
-                _, status = os.waitpid(child, 0)
-            except BaseException:
-                os.kill(child, signal.SIGKILL)
-                os.waitpid(child, 0)
-                raise
-            stdout.seek(0)
-            stderr.seek(0)
-            return os.waitstatus_to_exitcode(status), stdout.read() + stderr.read()
+            Machine.program_loaded_once = load_program_with_scratch_home(PROGRAM, "idle_sweep_program_to_fork")
+        return main_run_in_forked_child(
+            Machine.program_loaded_once.main, [str(PROGRAM), *arguments], environment)
 
 
 HANDOFF_TEXT_START = "Your handoff was put off at"
@@ -474,7 +497,8 @@ machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
 machine.script(sent_ok())
-code, output = machine.run(0)
+# In a process of its own: the interpreter's start, argv, exit code and output.
+code, output = machine.run(0, real_process=True)
 calls = machine.claude_calls()
 check("rule 3: exit 0, one headless agent-session", code == 0 and len(calls) == 1, (code, output))
 argv = calls[0]["argv"] if calls else []
@@ -3105,7 +3129,7 @@ machine.handoff_put_off()
 machine.state.mkdir()
 with (machine.state / "run.lock").open("w") as held:
     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    code, output = machine.run(0)
+    code, output = machine.run(0, real_process=True)
 check("an earlier invocation still running: this one does nothing and exits 0",
       code == 0 and "still running" in output and not machine.claude_calls()
       and not machine.events(), (code, output))
@@ -3114,7 +3138,7 @@ machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.log.parent.mkdir(parents=True)
 machine.log.write_text("{not json\n{}\n")
-code, output = machine.run(0)
+code, output = machine.run(0, real_process=True)
 check("an unreadable log: a traceback, exit 1, and a task for reboot-test, no user-alert",
       code == 1 and "IdleSweepLogLineNotUtf8Json" in output and not machine.alerts()
       and len(machine.owner_tasks()) == 1 and machine.owner_task_subjects()[0].startswith(
@@ -3365,7 +3389,7 @@ machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
 machine.script({"child": 30, "sleep": 30, "answer": {"sent": True, "reason": "r"}})
 began = datetime.now(timezone.utc)
-code, _ = machine.run(0, "--headless-timeout-seconds", "1")
+code, _ = machine.run(0, "--headless-timeout-seconds", "1", real_process=True)
 took = (datetime.now(timezone.utc) - began).total_seconds()
 check("a sender past its time whose child holds its output open: stopped in seconds, not 30",
       code == 1 and took < 15
@@ -5006,6 +5030,98 @@ check("an escalation sender that drops an older owed sentence: the fresh promise
       "message",
       [event["step"] for event in machine.events("message_sent")][-1] == "escalate",
       machine.events("message_sent"))
+
+# --- main_run_in_forked_child ends a main() as the interpreter ends a program ----------------------
+
+
+def raises_after_printing():
+    print("printed first")
+    raise ValueError("went wrong")
+
+
+def killed():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def prints_to_a_closed_descriptor():
+    print("lost")
+    os.close(1)
+
+
+def fills_both_pipes():
+    sys.stderr.write("e" * 300000)
+    sys.stdout.write("o" * 300000)
+
+
+def forked(main):
+    return main_run_in_forked_child(main, ["program"], dict(os.environ))
+
+
+code, output = forked(raises_after_printing)
+check("forked main that raises: exit 1, what it printed, and a traceback",
+      code == 1 and "printed first" in output and "Traceback" in output and "ValueError: went wrong" in output,
+      (code, output))
+for name, main, expected in (("sys.exit of text", lambda: sys.exit("no seat"), (1, "no seat\n")),
+                             ("sys.exit of a code", lambda: sys.exit(3), (3, "")),
+                             ("sys.exit of nothing", lambda: sys.exit(), (0, "")),
+                             ("a returned code", lambda: 4, (4, "")),
+                             ("no return value", lambda: None, (0, ""))):
+    check(f"forked main that ends by {name}", forked(main) == expected, forked(main))
+check("forked main killed by a signal: the signal's number, negative", forked(killed)[0] == -signal.SIGKILL,
+      forked(killed))
+check("forked main whose stdout cannot be flushed: exit 120, as the interpreter's",
+      forked(prints_to_a_closed_descriptor)[0] == 120,
+      forked(prints_to_a_closed_descriptor))
+code, output = forked(fills_both_pipes)
+check("forked main that fills both pipes: all its output, stdout first",
+      code == 0 and output == "o" * 300000 + "e" * 300000, (code, len(output)))
+code, output = main_run_in_forked_child(lambda: print(sys.argv, os.environ["MARK"]), ["p", "--x"], {"MARK": "m"})
+check("forked main is given its argv and its environment", (code, output) == (0, "['p', '--x'] m\n"), output)
+
+real_thread, real_fork, started = threading.Thread, os.fork, []
+
+
+class ThreadThatCannotStart:
+    def __init__(self, target):
+        pass
+
+    def start(self):
+        raise RuntimeError("no thread")
+
+
+def fork_recorded():
+    started.append(real_fork())
+    return started[-1]
+
+
+threading.Thread, os.fork, raised = ThreadThatCannotStart, fork_recorded, None
+try:
+    forked(lambda: time.sleep(60))
+except RuntimeError as error:
+    raised = str(error)
+finally:
+    threading.Thread, os.fork = real_thread, real_fork
+try:
+    os.kill(started[0], 0)
+    child_left = True
+except ProcessLookupError:
+    child_left = False
+check("a suite-side failure after the fork: the child is stopped, and the error reaches the suite",
+      raised == "no thread" and not child_left, (raised, started))
+
+broken_program = SUITE_ROOT / "broken-program.py"
+broken_program.write_text("raise ImportError('missing module')\n")
+home_before, raised = os.environ.get("HOME"), None
+try:
+    load_program_with_scratch_home(broken_program, "broken_program")
+except ImportError as error:
+    raised = str(error)
+check("a program that cannot be imported: the error reaches the suite, with HOME put back",
+      raised == "missing module" and os.environ.get("HOME") == home_before, (raised, os.environ.get("HOME")))
+seen_home = SUITE_ROOT / "seen-home.py"
+seen_home.write_text("import os\nSEEN = os.environ['HOME']\n")
+check("a program is loaded with a HOME of the suite's",
+      load_program_with_scratch_home(seen_home, "seen_home").SEEN == str(SUITE_ROOT / "home-at-load"))
 
 if failures:
     print(f"{len(failures)} case(s) failed")
