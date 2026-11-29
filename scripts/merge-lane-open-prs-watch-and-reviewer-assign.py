@@ -1130,30 +1130,13 @@ def event_file_count_of_appended_lines_found_whole_from_append_offset(path, offs
     return held
 
 
-def open_task_with_subject_exists(task_list_directory, subject):
-    """Say whether a task with the subject is not marked completed. Raises OSError."""
-    if not task_list_directory.is_dir():
-        return False
-    for path in task_list_directory.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            # Claude Code may be replacing the file or have deleted it since the listing.
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("status") != "completed"):
-            return True
-    return False
-
-
 def failure_reported(task_list_directory, kind, detail):
     """Print the failure, open one task for its kind, and return the exit status 1."""
     warn(f"merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
     subject = FAILURE_TASK_SUBJECT_PREFIX + kind
     try:
-        if not open_task_with_subject_exists(task_list_directory, subject):
-            agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
-                task_list_directory, subject, redact_secrets(detail))
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+            task_list_directory, subject, redact_secrets(detail))
     except OSError as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: could not open a task in {task_list_directory}: {error}")
     return 1
@@ -1168,7 +1151,9 @@ def events_task_opened_when_due(state, state_path, events_path, task_list_direct
             f"the event file {events_path} holds {total} lines, but {delivered} were already "
             f"delivered, so it was truncated. Restore it, or set event_lines_delivered in "
             f"{state_path} to {total} once you have read what it holds.")
-    if total == delivered or open_task_with_subject_exists(task_list_directory, agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE):
+    if total == delivered or agent_seat_task_list.agent_seat_task_list_open_task_with_subject_find(
+            task_list_directory,
+            agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE) is not None:
         return None
     last_opened = state["last_events_task_opened_at"]
     if last_opened is not None and now - last_opened < WATCH_OPEN_PULL_REQUESTS_MINIMUM_SECONDS_BETWEEN_EVENTS_TASKS:

@@ -113,3 +113,34 @@ def agent_seat_task_list_high_water_mark_write(list_directory, value):
     except OSError:
         partial_path.unlink(missing_ok=True)
         raise
+
+
+def agent_seat_task_list_open_task_with_subject_find(list_directory, subject):
+    """Return (id, task) of the lowest-numbered task on the list that has the subject and is not
+    marked completed, or None, as when the list directory does not exist. Raises OSError."""
+    list_directory = Path(list_directory)
+    if not list_directory.is_dir():
+        return None
+    task_ids = sorted(int(path.stem) for path in list_directory.iterdir()
+                      if TASK_FILE_NAME_PATTERN.fullmatch(path.name))
+    for task_id in task_ids:
+        try:
+            task = json.loads((list_directory / f"{task_id}.json").read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            # Claude Code may be replacing the file or have deleted it since the listing.
+            continue
+        if (isinstance(task, dict) and task.get("subject") == subject
+                and task.get("status") != "completed"):
+            return task_id, task
+    return None
+
+
+def agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+        list_directory, subject, description):
+    """Write a new pending task into the list unless a task there not marked completed has the
+    subject; return (that task's or the new task's id, True when written now). Raises what
+    agent_seat_task_list_new_pending_task_write raises."""
+    open_task = agent_seat_task_list_open_task_with_subject_find(list_directory, subject)
+    if open_task is not None:
+        return open_task[0], False
+    return agent_seat_task_list_new_pending_task_write(list_directory, subject, description), True

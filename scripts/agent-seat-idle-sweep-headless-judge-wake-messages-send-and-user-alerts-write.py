@@ -993,18 +993,10 @@ def open_pull_request_events_task(seat, tasks_root):
 def owning_agent_seat_task_opened_unless_open(tasks_root, subject, description):
     """Open a task on OWNING_AGENT_SEAT's task list unless one with the subject that is not marked
     completed is there; return the new task's id, or None. Raises OSError."""
-    list_directory = tasks_root / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks"
-    if list_directory.is_dir():
-        for path in list_directory.glob("*.json"):
-            try:
-                task = json.loads(path.read_text(encoding="utf-8"))
-            except ValueError:
-                continue
-            if (task.get("status") != "completed"  # pragma: no mutate, Claude Code writes pending, in_progress or completed, and both others sort after completed, so > says the same
-                    and task.get("subject") == subject):
-                return None
-    return agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
-        list_directory, subject, description)
+    task_id, opened = (
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+            tasks_root / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks", subject, description))
+    return task_id if opened else None
 
 
 # --- One invocation ---
