@@ -699,11 +699,6 @@ with tempfile.TemporaryDirectory() as scratch_name:
     # this machine that only Linux gives.
     if linux_only_cases_run_here("the child subreaper on Linux"):
         bwrap_prefix = ("/usr/bin/bwrap",)
-        code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
-        check("on Linux, the program becomes the child subreaper before the suite runs",
-              code == program.EXIT_PASSED_OR_KILLED and "linux" in subreaper_calls,
-              (code, output, subreaper_calls))
-
         class SaturatedMachineReadings(IdleMachineReadings):
             def cpu_percent_average(self):
                 return 100.0
@@ -718,17 +713,19 @@ with tempfile.TemporaryDirectory() as scratch_name:
         program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = SaturatedMachineReadings
         saved_alarm = signal.signal(signal.SIGALRM, admission_waited)
         signal.alarm(20)
+        errors = io.StringIO()
         try:
-            code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
-            waited = False
-        except AdmissionWaitedOnTheMachine:
-            code, waited = None, True
+            with contextlib.redirect_stderr(errors):
+                code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, saved_alarm)
             program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = saved_readings
         check("the in-process Linux case does not wait on this machine's CPU use, even at 100%",
-              not waited and code == program.EXIT_PASSED_OR_KILLED, (code, waited))
+              code == program.EXIT_PASSED_OR_KILLED, (code, output[-300:], errors.getvalue()[-1000:]))
+        check("on Linux, the program becomes the child subreaper before the suite runs",
+              code == program.EXIT_PASSED_OR_KILLED and "linux" in subreaper_calls,
+              (code, output, subreaper_calls))
 
     original_clean_up = program.runner.clean_up_after_earlier_runs
     program.runner.clean_up_after_earlier_runs = lambda *arguments: [
