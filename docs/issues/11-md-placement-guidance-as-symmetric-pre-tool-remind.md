@@ -51,7 +51,7 @@ The fourth is the valuable one, because it gives the homes table its **first con
 - Which program checks Half two's rules (the Stop hook, a pull request check or a git hook) and what each rule's failure does, to be set when Half two is built.
 - Where the repository root's known list of files lives and who keeps it, to be set when Half two is built.
 - Whether Half two waits until the user has corrected the four cases, and what `scripts/` accepts besides code, to be set when Half two is built.
-- Which page keeps the homes, what the other two statements become, and whether the consolidation is part of Half two or a separate change before it, to be set when the homes tables are consolidated.
+- Which page keeps the homes, and what the other two statements become, to be set before the homes tables are consolidated.
 - Whether the homes are held as data, from which the table is generated, or the check reads the table in a fixed row format, to be set when Half two is built.
 - Whether the check of the homes table also fails on a row that names a directory or a mechanism that does not exist, the drift the 2026-09-10 survey found by hand.
 - Whether the check of the homes table fails when it finds no homes table or more than one, so that it cannot run before the consolidation lands.
