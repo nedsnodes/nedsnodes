@@ -121,16 +121,15 @@ def read_state(folder):
     return InForce(newest, text)
 
 
-def read_state_within_deadline(folder, reader=None):
+def read_state_within_deadline(folder):
     """read_state(folder), or FolderUnreachable when it has not returned within READ_DEADLINE_SECONDS.
 
     An error the read raises is raised here, so the caller reports it as its own failure."""
-    reader = reader or read_state
     outcome = {}
 
     def read():
         try:
-            outcome["state"] = reader(folder)
+            outcome["state"] = read_state(folder)
         except BaseException as error:
             outcome["error"] = error
 
