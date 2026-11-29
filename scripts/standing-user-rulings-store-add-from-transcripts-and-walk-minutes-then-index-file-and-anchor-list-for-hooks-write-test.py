@@ -643,6 +643,29 @@ with tempfile.TemporaryDirectory() as directory:
           and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors
           and earlier_anchors == b"/CLAUDE.md\n", described(result))
 
+# The index file cannot be replaced, and the one on disk ends early, between complete records.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("earlier, about CLAUDE.md", "2026-10-21T00:00:00Z"),
+                                human("later, about .claude/skills/find-info/SKILL.md", "2026-10-22T00:00:00Z")])
+    earlier_run = case.run()
+    index_path = case.store_directory / program.INDEX_FILE_NAME
+    anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
+    earlier_anchors = anchor_path.read_bytes()
+    header_and_first_row = index_path.read_text(encoding="utf-8").splitlines(keepends=True)[:2]
+    index_path.write_text("".join(header_and_first_row), encoding="utf-8")
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir()
+    result = case.run()
+    check("an index file on disk with fewer entries than its header's standing_entry_count is reported FAILED, "
+          "naming the index file, and the anchor list is left as it was and reported not written",
+          earlier_run.returncode == 0
+          and earlier_anchors == b"/.claude/skills/find-info/SKILL.md\n/CLAUDE.md\n/nn-systems/skills/\n"
+          and result.returncode == 1
+          and f"FAILED: the anchor list {anchor_path}: the index file {index_path} holds 1 entries, but its "
+              f"header's standing_entry_count is 2" in result.stderr
+          and anchor_path.read_bytes() == earlier_anchors
+          and f"anchor list {anchor_path} not written" in result.stdout, described(result))
+
 # One run replaces the index file and cannot write the anchor list; the next cannot replace the index file.
 with tempfile.TemporaryDirectory() as directory:
     case = Case(directory)

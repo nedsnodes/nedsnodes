@@ -88,12 +88,13 @@ An anchor is a literal string a hook finds in a tool's file path: "/<path>" for 
 GHI-MD is on origin/main; a GHI without one has no anchor, nor has a pull request or a task. The leading
 "/" keeps "scripts/x.py" from matching "other-scripts/x.py". Each file is written beside itself and renamed
 over the old one, so a reader sees a whole file; the index file is written first, and the anchor list is
-written from the index file then on disk, an earlier run's when this run's could not be written, so the two
-stay in step.
+written from the index file then on disk, an earlier run's when this run's could not be written, so a run
+that writes the anchor list leaves the two in step. An index file on disk that holds fewer or more entries than
+its header's standing_entry_count is reported FAILED, and the anchor list is left as it was.
 
 OUTPUT AND EXIT. One line on stdout, none with --failures-only: what was added, and the two files' entries, anchors and sizes, or
 "not written" for a file this run did not write. Each failure prints a line on stderr starting FAILED, after
-this run's index_program_runs row is written. Exit 0 when nothing failed; 1 when a transcript or
+the write of this run's index_program_runs row is tried. Exit 0 when nothing failed; 1 when a transcript or
 walk-minutes file could not be read (the others are still added, and the next run tries it again) or the
 index file or the anchor list could not be written (the store keeps what was added); 2 when it could not
 run at all: the store cannot be opened, or origin/main cannot be read in the repository checkout, since
@@ -312,7 +313,7 @@ OUTPUT_FAILED_INSTRUCTIONS = (
     "The store keeps every entry this run added. Each file a FAILED line above names is left as an earlier run "
     "wrote it whole, since each is renamed into place only once written, and hooks go on reading it; a file no "
     "FAILED line names was replaced with this run's. The anchor list is written from the index file on disk, "
-    "so the two hold the same entries even when the index file is an earlier run's.",
+    "so a run that writes it brings the two back in step even when the index file is an earlier run's.",
     "If the error says the disk is full, free space on the log-store's disk first.",
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
@@ -762,12 +763,19 @@ def index_lines(connection, repository, built_at):
 
 def anchors_in_index_file(path):
     """Return the anchors of the index file at path, sorted. Raises OSError, or ValueError or KeyError for a
-    file this program did not write whole."""
+    file this program did not write whole, such as one that ends before the header's standing_entry_count."""
     anchors = set()
     with open(path, encoding="utf-8") as stream:
-        next(stream, None)
+        expected = json.loads(next(stream, "null") or "null")
+        if not isinstance(expected, dict):
+            raise ValueError(f"the index file {path} has no header line")
+        rows = 0
         for line in stream:
             anchors.update(json.loads(line)["anchors"])
+            rows += 1
+    if rows != expected["standing_entry_count"]:
+        raise ValueError(f"the index file {path} holds {rows} entries, but its header's standing_entry_count is "
+                         f"{expected['standing_entry_count']}, so the anchor list was left as it was")
     return sorted(anchors)
 
 
@@ -850,8 +858,8 @@ def run(log_store, agents_directory, repository_checkout, failures_only=False):
     except OSError as error:
         failures_with_instructions.append((FAILED_LINE.format(what=f"the index file {index_path}", error=error),
                                            OUTPUT_FAILED_INSTRUCTIONS))
-    # Read from the file on disk, which is an earlier run's when this run's was not written, so that the two
-    # files hold the same entries whichever write failed, in this run or an earlier one.
+    # Read from the file on disk, which is an earlier run's when this run's was not written, so that a successful
+    # anchor write brings the two files back in step even when the index write failed, in this run or an earlier one.
     try:
         anchors = anchors_in_index_file(index_path)
         anchor_list_written = ANCHOR_LIST_WRITTEN.format(anchors=len(anchors), size=write_whole(anchor_path, anchors))
