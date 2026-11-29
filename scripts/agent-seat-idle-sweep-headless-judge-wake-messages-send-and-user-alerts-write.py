@@ -1888,8 +1888,10 @@ class Sweep:
         their records), the sentences checked), ("failed", None, []), ("paused", None, []) or
         ("all backed", None, the sentences checked). The caller logs the sentences checked, except,
         when a pause a later launch starts holds back the promise message, the unbacked ones, which
-        are judged again after the reset; a judge stopped by the pause logs none, and a failed judge
-        logs them all."""
+        are judged again after the reset; a judge stopped by the pause logs none. A failed judge logs
+        the sentences it was to judge, and puts them on the open wait, if one is, for its re-check;
+        the sentences code settled unbacked still get their message, so the outcome is "failed" only
+        when there are none."""
         checked = self.log.checked_sentences(seat)
         new_by_code_reading = fields.verdict_sentences_grouped_by_code_reading(
             item for item in verdict.get(fields.SENTENCES, [])
@@ -1925,9 +1927,11 @@ class Sweep:
                 return "paused", None, []
             if problem:
                 if wait:
-                    self.sentences_on_open_wait(seat, wait, new)
-                self.sentences_checked(seat, new)
-                return "failed", None, []
+                    self.sentences_on_open_wait(seat, wait, judged)
+                self.sentences_checked(seat, judged)
+                if not unbacked:
+                    return "failed", None, []
+                return "unbacked", self.promise_message(unbacked), unbacked
             for answer in outcome.answer["sentences"]:
                 backed[answer["index"]] = answer["backed"]
             self.record({"event": "judge_answer", "agent_seat": seat, "rule": 2,

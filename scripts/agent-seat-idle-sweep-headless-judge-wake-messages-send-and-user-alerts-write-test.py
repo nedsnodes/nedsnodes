@@ -2069,6 +2069,46 @@ check("rule 2, a promise code finds unbacked and an announced action to judge: t
       [item["sentence"] for item in judge_facts.get("sentences", [])] == [ANNOUNCED]
       and len(calls) == 2 and "You promised \"I'll report when PR 927 merges.\"" in calls[1]["prompt"]
       and ANNOUNCED not in calls[1]["prompt"], calls)
+# A failed judge still leaves the reminder for a promise code settled unbacked without it.
+machine = Machine()
+machine.seat("alpha", [user("go"), assistant(f"{PROMISE} {ANNOUNCED}"), turn_end()])
+machine.script(JUDGE_FAILS, sent_ok())
+code, _ = machine.run(0)
+check("rule 2, the judge of an announced action fails beside a promise code finds unbacked: the "
+      "failure is reported, and the nudge names the promise only",
+      code == 1 and machine.owner_task_subjects() == [HEADLESS_FAILED_TASK_SUBJECT]
+      and [event["step"] for event in machine.events("message_sent")] == ["nudge"]
+      and "You promised \"I'll report when PR 927 merges.\"" in machine.events("message_sent")[0]["text"]
+      and ANNOUNCED not in machine.events("message_sent")[0]["text"]
+      and sorted(event["sentence"] for event in machine.events("sentence_checked"))
+      == sorted([PROMISE, ANNOUNCED]),
+      (code, machine.events("message_sent"), machine.events("sentence_checked")))
+machine.script()
+machine.run(3)
+check("rule 2: after the failed judge, neither sentence is judged or raised again",
+      not machine.claude_calls(), machine.claude_calls())
+LATER_PROMISE = "I'll report when PR 928 merges."
+machine = Machine()
+machine.seat("alpha", [user("go"), assistant(PROMISE), turn_end()])
+machine.script(sent_ok())
+machine.run(0)
+machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(0.5)),
+               assistant(f"{LATER_PROMISE} {OPENING_PULL_REQUEST}", at(1)), turn_end(at(1)))
+machine.script(JUDGE_FAILS, sent_ok())
+machine.run(7)
+wait = [event for event in machine.events("wait_step")]
+check("rule 2, on an open wait, the judge fails beside a promise code finds unbacked: a message on "
+      "the wait names the promise only, and the wait answers for the sentence the judge did not judge",
+      [event["sentences"] for event in machine.events("promise_message")] == [[LATER_PROMISE]]
+      and OPENING_PULL_REQUEST not in machine.events("message_sent")[-1]["text"]
+      and len(wait) == 1, (machine.events("promise_message"), machine.events("message_sent")))
+machine.script(rechecked(True, True, True))
+machine.run(16)
+recheck_facts = first_judge_facts(machine.claude_calls())
+check("re-check: the sentence whose first judge failed and the promise named after it are both asked "
+      "about",
+      sorted(item["sentence"] for item in recheck_facts.get("sentences", []))
+      == sorted([PROMISE, LATER_PROMISE, OPENING_PULL_REQUEST]), recheck_facts.get("sentences"))
 for case, answer in (("an index missing", {"sentences": []}),
                      ("backed not true or false", {"sentences": [{"index": 0, "backed": "yes",
                                                                   "reason": "r"}]})):
