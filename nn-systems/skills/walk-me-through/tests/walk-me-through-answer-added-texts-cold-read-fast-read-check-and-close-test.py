@@ -7418,7 +7418,7 @@ PREPARE = ("approval-walk-next-item-cold-read-fast-read-and-page-publish-instruc
            "for-user-answer")
 PAGE_AHEAD_LINK = "--approval-walk-item-page-built-ahead-artifact-link"
 PAGE_AHEAD_FAILED = "--approval-walk-item-page-built-ahead-publish-failure-message-to-record"
-JUDGEMENTS = "--approval-walk-next-item-judgements"
+JUDGEMENTS = "--approval-walk-next-item-readiness-record-agent-judged-show-or-settle-and-independent-of-or-depends-on-waiting-item-answer"
 THREE_PAGE = "https://claude.ai/artifact/item-three"
 FOUR_PAGE = "https://claude.ai/artifact/item-four"
 FOUR_HEADING = "## Item 4 of 5: four\n"
@@ -7825,7 +7825,7 @@ def test_the_prepare_step_prepares_nothing_when_no_item_comes_after_and_reports_
 
 
 SETTLE = "approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-waiting"
-ADVISOR = "--advisor-answer-on-settling"
+ADVISOR = "--advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user"
 RECENT_RULING = f"GHI-MD 2118 line 63 ({RECENT_RULING_DATE})"
 
 

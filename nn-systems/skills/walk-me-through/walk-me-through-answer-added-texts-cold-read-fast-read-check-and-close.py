@@ -29,9 +29,9 @@ Usage, from the agent-session's checkout, each command run as
       [--possibly-stale-system-status-claims-rechecked WHAT_YOU_RAN_AND_WHEN]
       [--approval-walk-item-page-built-ahead-artifact-link LINK
        | --approval-walk-item-page-built-ahead-publish-failure-message-to-record WHAT
-       | --approval-walk-next-item-judgements TEXT_KEY show|settle independent|depends]
+       | --approval-walk-next-item-readiness-record-agent-judged-show-or-settle-and-independent-of-or-depends-on-waiting-item-answer TEXT_KEY show|settle independent|depends]
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-waiting
-      (--not-asked KIND|... --advisor-answer-on-settling no-objection|objected|call-failed
+      (--not-asked KIND|... --advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user no-objection|objected|call-failed
        | --already-decided USER_RULING [A|D] | --now-over-later-already-decided
        | --moved-on REASON)
 
@@ -672,7 +672,7 @@ answer and the item he sees next. It refuses, writing nothing, unless the next
 item is judged `settle` and `independent` as NEXT ITEM PREPARED says, with
 nothing in its lines naming the waiting item; unless each text an answer to it
 adds has a cold-read-record; while the last answer check wrote has no close; and,
-for --not-asked, unless --advisor-answer-on-settling is `no-objection`, since
+for --not-asked, unless --advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user is `no-objection`, since
 the advisor is asked before that flag is given. It makes an unnumbered next item
 the waiting one on copies of the walk-minutes and the walk-document, as check
 --bump does, runs check and close on the copies, and puts the copies in place
@@ -1884,11 +1884,11 @@ PAGE_AHEAD_ITEM_BEFORE_NEXT_LINK = (
     "Item {before}'s page, {link}, has no Next link to {item}'s page yet: after {item}'s text and before its closing "
     "line, run `{command}` and publish the file it writes to {link}.")
 ITEM_PAGE_RECORD_LINE = "#item_page {item} {link}"
-NEXT_ITEM_JUDGEMENTS_FLAG = "--approval-walk-next-item-judgements"
+NEXT_ITEM_JUDGEMENTS_FLAG = "--approval-walk-next-item-readiness-record-agent-judged-show-or-settle-and-independent-of-or-depends-on-waiting-item-answer"
 READINESS_STATE_SUFFIX = "-approval-walk-item-readiness-state.json"
 JUDGED_SHOW, JUDGED_SETTLE = "show", "settle"
 JUDGED_INDEPENDENT, JUDGED_DEPENDS = "independent", "depends"
-ADDED_TEXT_READS_DIRECTORY_SUFFIX = "-item-added-text-cold-read-fast-read-review-status-per-text-hash"
+ADDED_TEXT_READS_DIRECTORY_SUFFIX = "-approval-walk-item-answer-added-texts-cold-read-fast-read-review-status-files-directory-per-text-hash"
 NEXT_ITEM_HOLDS_SUB_STEPS = ("{after}, the item after {item}, holds `###` sub-steps, which are read one at a time when "
                              "{after} comes, so nothing is prepared ahead.")
 NEXT_ITEM_READ_LINES = (
@@ -1936,7 +1936,7 @@ NAMES_WAITING_IN_TEXT = "names {item} in its text"
 NOT_READY_SUB_STEPS = "- it holds `###` sub-steps, which are prepared when it comes"
 NEXT_ITEM_SETTLE_STEP = ("approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-"
                          "waiting")
-ADVISOR_ANSWER_FLAG = "--advisor-answer-on-settling"
+ADVISOR_ANSWER_FLAG = "--advisor-objected-or-not-to-recording-approval-walk-item-as-settled-without-asking-user"
 ADVISOR_NO_OBJECTION = "no-objection"
 ADVISOR_ANSWERS = (ADVISOR_NO_OBJECTION, "objected", "call-failed")
 ADVISOR_ANSWER_PLACEHOLDER = "<the advisor's answer>"
@@ -5872,9 +5872,9 @@ def next_item_prepared_while_waiting_item_waits(arguments):
     if (arguments.approval_walk_item_page_built_ahead_artifact_link is not None
             or arguments.approval_walk_item_page_built_ahead_publish_failure_message_to_record is not None):
         print(next_item_publish_recorded(walk_finder, top, minutes, arguments, after, item))
-    elif arguments.approval_walk_next_item_judgements is not None:
+    elif arguments.approval_walk_next_item_readiness_record_agent_judged_show_or_settle_and_independent_of_or_depends_on_waiting_item_answer is not None:
         print(next_item_judgements_recorded(walk_finder, top, minutes, parser,
-                                            arguments.approval_walk_next_item_judgements, after, numbers, total, item))
+                                            arguments.approval_walk_next_item_readiness_record_agent_judged_show_or_settle_and_independent_of_or_depends_on_waiting_item_answer, after, numbers, total, item))
     else:
         exit_code = next_item_prepared(walk_finder, top, minutes, parser, arguments, after, item, document)
         if exit_code is None:
@@ -5995,11 +5995,11 @@ def next_item_settled_while_waiting_item_waits(arguments):
     if not after:
         raise Failure(NEXT_ITEM_SETTLE_NONE.format(item=item))
     after_named, number, text, _, numbered_document = after
-    if arguments.not_asked is not None and arguments.advisor_answer_on_settling != ADVISOR_NO_OBJECTION:
+    if arguments.not_asked is not None and arguments.advisor_objected_or_not_to_recording_approval_walk_item_as_settled_without_asking_user != ADVISOR_NO_OBJECTION:
         with walk_files_copied(minutes, numbered_document):
             command = check_command_with_cwd(top, "--not-asked", str(arguments.not_asked))
         raise Failure(NEXT_ITEM_SETTLE_ADVISOR.format(
-            after=after_named, answer=arguments.advisor_answer_on_settling or f"no {ADVISOR_ANSWER_FLAG}",
+            after=after_named, answer=arguments.advisor_objected_or_not_to_recording_approval_walk_item_as_settled_without_asking_user or f"no {ADVISOR_ANSWER_FLAG}",
             unchecked=no_answer_case(arguments.not_asked).unchecked or NOT_ASKED_UNCHECKED.format(
                 grounds=not_asked_grounds(arguments.not_asked)), command=command, prepare=prepare))
     with walk_files_copied(minutes, numbered_document) as copy:
