@@ -11,7 +11,7 @@ Usage, from the agent-session's checkout:
       [--obvious | --after-advisor | --disapproved | --deferred | --option N
        | --part-answer N=ANSWER ... | --moved-on-no-decision
        | --not-asked KIND|adds-nothing|none|weak-cost-only|weak-alters-earlier-approved-text-only
-       | --already-decided USER_RULING | --now-over-later-already-decided
+       | --already-decided USER_RULING [A|D] | --now-over-later-already-decided
        | --moved-on REASON]
       --user-reply-as-typed REPLY    (every answer but --not-asked, --already-decided,
                                       --now-over-later-already-decided and --moved-on)
@@ -33,10 +33,21 @@ in `--part-answer 1=A --part-answer 2=D`, gives that part its own answer, A, AO
 or D. Z is not taken for a part, and a part number given twice is refused,
 writing nothing. Three flags record an item the user does not answer, so that no
 agent writes a deciding line by hand: --already-decided for an item an earlier
-user-ruling decides as the item recommends, USER_RULING citing that ruling,
-which adds the `#new` texts as A does; --now-over-later-already-decided, the
+user-ruling decides, USER_RULING citing that ruling, followed by the answer the
+ruling gives: nothing or A when it decides the item as the item recommends,
+which adds the `#new` texts as A does; D when it decides the item against its
+recommendation, for its alternative, which adds the `#new_if_d` texts as D does
+and is recorded as disapproved; any other value after USER_RULING is refused,
+writing nothing, and so is --already-decided given twice; --now-over-later-already-decided, the
 same with the now-over-later ruling as its citation; and --moved-on for an item the walk
-leaves with no decision, REASON saying why, which changes nothing. When the
+leaves with no decision, REASON saying why, which changes nothing. While the
+walk-minutes' last answer, for any item and of any kind, has no close after it,
+as when the advisor objected to a settling and the item is shown after all,
+check refuses, writing nothing, every --not-asked, --already-decided and
+--now-over-later-already-decided, and the read step offers neither a no-answer
+row nor the now-over-later settling, since a settling then could record an item
+twice and reverse what that answer recorded; the user's own answer is still
+taken. When the
 walk-minutes hold an `#item_page` line for the item, a link or a failed
 publish, the user was shown it, so --moved-on writes its answer line opening
 `shown to the user,` in place of `settled without asking the user,`, and CLOSE
@@ -139,6 +150,20 @@ Given `none` for an item rated weak, or a `weak-` value for one rated none, it
 writes nothing and names the values that fit the rating. The minutes write the
 answer as `not asked, ` and the row's label.
 
+--already-decided refuses, writing nothing, a USER_RULING found only in
+walk-minutes or a handoff dialog and dated more than RULING_DAYS_APPLIED, 90,
+days before today, since the walk-me-through skill applies such a ruling only
+that long. A citation that names a standing document with a line or section
+in it, as STANDING_DOCUMENT_PLACE_CITED finds one, such as `GHI-MD 2118 line 63`,
+is taken at any age; a standing document only mentioned, or named inside a
+quotation, does not count. Any other citation's ruling is dated by the earliest
+YYYY-MM-DD date in it that is not part of a name, since dates after the ruling's,
+such as a merge's, often follow it; the date in `foo-2026-10-14-minutes.md` is
+not read. A citation holding no such date is refused too: its ruling is taken
+as too old, and the user is asked again unless the cited line holds the date.
+Today is the local date. The now-over-later citation the program
+supplies is not checked, since the program itself records that ruling.
+
 `--now-over-later-already-decided` is --already-decided with the citation
 supplied by the program, NOW_OVER_LATER_USER_RULING_CITATION, the user-ruling
 that he is always for building now when the agents recommend now over later;
@@ -236,7 +261,8 @@ whose heading's point opens with "summary"; an item deferred a second time
 leaves the walk and stays open, and so does an item deferred for the first
 time when the next item the minutes do not record after it in the walk is the
 summary item and no unshown item is still to come; for --already-decided or --moved-on, that the
-walk does not come back to the item, with the ruling or the reason. For a
+walk does not come back to the item, with the ruling or the reason, an already-decided
+item recorded `<rejected>` when its ruling's answer is D. For a
 deferral it also puts `(deferred: moved to just before the summary item)` right
 after the running count of the item's walk-document heading, before it writes
 the minutes, so the heading says why the item comes late; in a walk with no
@@ -257,7 +283,8 @@ count, or its whole title when it has no number, opens with "summary". When
 the next item is unnumbered, a `## <title>` heading as the walk finder reads
 one, CLOSE first writes its running count into that heading, `## Item K of M:
 <title>`, K one more than the highest whole number any item heading holds and
-M the walk finder's count of the items shown and waiting, and names it with
+M as the walk finder's approval_walk_item_total_shown_and_waiting_counted_from_walk_document
+gives it, and names it with
 the same K and M. The line naming the next item gives that counted M,
 whatever M the walk-document's headings give.
 
@@ -284,7 +311,7 @@ differ.
 The walk name is the walk-minutes' file name without `-minutes.md`; a
 review line matches only when, whitespace at its ends aside, it is that line
 exactly. The word is `approved` for an answer recorded `<accepted>`, an
-option, an already-decided item and an item settled without asking included;
+option, an item already decided as it recommends and an item settled without asking included;
 `disapproved` for one recorded `<rejected>`; `deferred` for a deferral, a
 second one included; `moved_on` for either move on; and `part_answers` for
 answers to parts. merge-lane-2's pull request intake reads the comment. Each gh
@@ -380,7 +407,14 @@ as CHECK does and before it starts any read, an item with a `#new` or
 before any read, an item whose text up to its first `###` sub-step, or one of
 whose `###` sub-steps, holds more than 500 words, counting every run of
 characters between spaces that holds a letter or a digit, on every line but
-those opening `#approval_walk_item_`. Then, for an item that is to be shown, it
+those opening `#approval_walk_item_`. When the line names one `##` item
+whose `###` sub-step headings hold no running count, and none of its
+sub-steps has one, the step first writes `Item K.1 of M: `, `Item K.2 of M: `
+and so on into them, K the item's number and M its heading's, leaving the
+headings of its Withdrawn versions as they are, and starts again; unnumbered,
+the sub-steps would be read as the item's own lines, so one answer would
+decide every one of them. A sub-step that the count's four words take over
+the limit is refused with its heading numbered. Then, for an item that is to be shown, it
 refuses, before any read, an item whose text states the
 current status of something outside the walk, such as an agent-seat offline,
 `claude` logged out, a machine down or work on hold, as
@@ -466,9 +500,9 @@ prints no such command.
 
 USER'S EARLIER WORDS. For an item that is to be shown, the step then runs
 walk-me-through-approval-walk-item-title-search-user-messages-in-session-dialogs-and-lines-in-walk-minutes-print.py
-once for each heading that names a waiting item, with its title, in the
-closing line's form too when that differs, as when the title holds a link,
-and the numbers of the waiting items it names; a lone waiting item's search
+once, giving it the title of each heading that names a waiting item, in
+the closing line's form too when that differs, as when the title holds a
+link, each with the numbers of the waiting items its heading names; a lone waiting item's search
 also gives the title of each earlier text of it read, which the next
 paragraph finds, and a Withdrawn heading carries no title. It prints what that program prints right after its first line, which
 names the read's report: each message the user typed
@@ -621,10 +655,11 @@ QUOTATION_LINE = re.compile(r"^\s*>")
 QUOTATION_MARKERS = re.compile(r"^\s*(?:>\s?)*")
 ANSWER_LINE = re.compile(r"^(?P<item>items? .+?): (?P<settled>the user answered|settled without asking the user,|"
                          r"shown to the user,) "
-                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor))?(?: #case_against_[a-z_]+)? "
+                         r"(?P<answered>.+?)(?: #approved_(?:obvious|after_advisor)#?)?(?: #case_against_[a-z_]+#?)? "
                          r"\([^)]*\)(?: in his words \".*\")?, which makes (?:its change\. Fast reads:|no change\.)$",
                          re.I)
-MARKER_END = r"(?=[*_`]*(?:[:\s]|$))"
+# A marker is read with or without the closing `#` a hashtag takes.
+MARKER_END = r"#?(?=[*_`]*(?:[:\s]|$))"
 # Any list or quotation marks, then any emphasis or code marks, ahead of a marker; the list and quotation mark rule is
 # the walk finder's, which the `#new` mark pattern is built from too, so every marker line takes the same list and
 # quotation marks; only that rule is shared, and each marker keeps its own emphasis rule.
@@ -696,6 +731,11 @@ def no_kind_problems(found):
 
 def has_new_text_problems(found):
     return [] if proposed_texts(found.marks, {NEW_MARK}) else [MissingEvidenceLine(NOT_ASKED_NO_NEW_TEXT_PROBLEM)]
+
+
+def adds_nothing_problems(found):
+    # A `#new_if_d` text is what the alternative would add, so it stays; a `#new` text is what approving adds.
+    return [NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
 
 
 def touched_files_exist_problems(found):
@@ -796,7 +836,8 @@ EVERY_RATING = ("none", "weak", "medium", "strong", "very strong")
 DROPPED_PROPOSAL_VALUE = "proposed-check-dropped-search-found-no-case"
 DROPPED_PROPOSAL_GROUND = "that the problem the dropped proposal guarded against may still come, at any rating"
 HANDOFF_INTERNALS_VALUE = "handoff-internals"
-HANDOFF_INTERNALS_CITATION = "the user-ruling on the handoff's internals in nn-systems/handoff/handoff.system.design.md"
+HANDOFF_INTERNALS_CITATION = ("the user-ruling on the handoff's internals in nn-systems/handoff/handoff.system.design.md, "
+                              "section User-rulings")
 HANDOFF_INTERNALS_NAMED = re.compile(r"handoff|initial-agent-instructions", re.I)
 # The one list of what needs no answer from the user: a new kind is one new row here.
 NO_ANSWER_CASES = (
@@ -844,7 +885,7 @@ NO_ANSWER_CASES = (
     NoAnswerCase(NOT_ASKED_ADDS_NOTHING, NOT_ASKED_ADDS_NOTHING_LABEL,
                  "an item whose recommendation adds and changes nothing, such as leaving out a definition, a check or "
                  "a step that its alternative would add, whatever its case against is rated",
-                 EVERY_RATING, (), (), "none; any rating", None, NOT_ASKED_FLAG,
+                 EVERY_RATING, (), (adds_nothing_problems,), "no `#new` text; any rating", None, NOT_ASKED_FLAG,
                  "whether the item's recommendation adds and changes nothing"),
     NoAnswerCase(NOT_ASKED_RATED_NONE, "case against none",
                  "an item of none of these kinds whose case against is rated none, unless it adds words the user has "
@@ -934,6 +975,7 @@ def no_answer_table_text():
 
 
 HASHTAG_MARKER = re.compile(r"#[A-Za-z0-9_-]+")
+HASHTAG_MARKER_CLOSING_HASH = re.compile(r"^(#[A-Za-z0-9_-]+)#$")
 NOT_MARKDOWN_FILES = ":(exclude)*.md"
 GLOSSARY_FILES = "*-glossary.md"
 STATUS_LINE_PREFIX = "- "
@@ -951,6 +993,12 @@ PART_ARGUMENT_PROBLEM = ("`{value}` is not a part's answer: give the part's numb
                          "`1=A`; a part takes no Z, so a deferral is given to the whole item with --deferred")
 PART_REPEATED = ("nothing written: --part-answer gives {parts} more than one answer.\n"
                  "Run check again giving each part's number once, with the letter the user gave that part.")
+ALREADY_DECIDED_WHOLE_ANSWERS = ("A", "D")
+ALREADY_DECIDED_ANSWERS_PROBLEM = (
+    "nothing written: --already-decided was given {answers} after USER_RULING, which is not an answer a ruling "
+    "gives: after USER_RULING it takes nothing or A, for a ruling that decides the item as it recommends, or D, "
+    "for one that decides it against its recommendation, for its alternative.\n"
+    "Run check again with the answer the ruling gives.")
 
 NO_PROPOSED_TEXT = "no proposed text marked"
 STATUS_ALREADY_DONE = "`{mark}` text {number}, \"{excerpt}\": fast read already done ({record})."
@@ -1099,6 +1147,11 @@ CLOSE_ALREADY_RECORDED = (
     "Run `{command}` first, with the flag for the user's answer as `--help` lists it, then close.\n"
     "If check failed, fix what it printed before running close.")
 CLOSE_HELD_MINUTES = "{item}: answer held: {new_item}, raised by a fast-read finding, waits for the user's answer. <open>"
+# Every line close writes to record an answer; only these mark the answer closed.
+CLOSE_RECORD_TEMPLATES = (CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_DEFERRED_MINUTES,
+                          CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES, CLOSE_MOVED_ON_NO_DECISION_MINUTES,
+                          CLOSE_DEFERRED_AGAIN_MINUTES, CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_MINUTES,
+                          CLOSE_HELD_MINUTES)
 HELD_ANSWER_LINE = re.compile(r"^(items?\s[^:]*): answer held: (items?\s.+?), raised by a fast-read finding", re.I)
 CLOSE_TOOK_EFFECT_LINES = (
     "{item}'s answer is recorded in the minutes, and its change may now be made.",
@@ -1189,6 +1242,7 @@ CLOSE_DEFERRED_HEADING_NOT_NOTED = ("Its heading in {document} names other items
 SUMMARY_HEADING = re.compile(r"\bof\s+\d+\b[*_\s:.\-\u2013\u2014]*summary\b|^\s*##\s+[*_\s]*summary\b", re.I)
 NEWLINE = "\n"
 UNNUMBERED_HEADING_PARTS = re.compile(r"^(\s*##[ \t]+)(.*?)(?:[ \t]+#+)?[ \t]*$")
+SUB_STEP_HEADING_PARTS = re.compile(r"^(\s*###[ \t]+)(.*?)(?:[ \t]+#+)?[ \t]*$")
 # The four categories of section 2 of
 # docs/nedsnodes-wiki/queue/nedsnodes-goals-and-philosophy-founding-statement-and-agent-working-principles.md,
 # in the order their items are shown.
@@ -1424,6 +1478,8 @@ NOT_ASKED_SEARCH_WINDOW_FUTURE_PROBLEM = ("- its `{marker}` line's search ends o
                                           "the last day actually searched.")
 NOT_ASKED_SEARCH_FOUND_CASES_PROBLEM = ("- its `{marker}` line found {count} cases; a case found is the failure that "
                                         "has happened, so the proposal is shown to the user with those cases cited.")
+NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would add, so its recommendation adds "
+                                          "something and it is shown.")
 NOT_ASKED_DROPPED_PROPOSAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would add; an item that drops a "
                                                "proposal adds no text, so it recommends something else and is shown.")
 # Fixed fields, not prose: a tally phrase such as `0 cases in total; will look in ...` holds an `in` that names no
@@ -1473,6 +1529,8 @@ CLOSE_NOT_SHOWN_LINES = (
     "{item} is recorded in the minutes as settled without being shown to the user.",
 )
 CLOSE_ALREADY_DECIDED_CHANGE = "Its change may now be made."
+CLOSE_ALREADY_DECIDED_AGAINST_CHANGE = ("It is recorded as disapproved: the change its alternative describes may now "
+                                        "be made, and the change its recommendation describes may not.")
 # Both line formats are agreed with merge-lane-2, whose hold command writes the first into its review and whose
 # pull request intake reads the second; change neither without changing those programs.
 HELD_ON_RULING_LINE = "#held_on_ruling {walk} item {number}"
@@ -1482,8 +1540,10 @@ RULING_GIVEN_DEFERRED, RULING_GIVEN_MOVED_ON, RULING_GIVEN_PART_ANSWERS = "defer
 GH_PROGRAM = "gh"
 GH_TIMEOUT_SECONDS = 60  # pragma: no mutate, a limit a second longer or shorter behaves the same
 HELD_PULL_REQUESTS_LIST = ("pr", "list", "--state", "open", "--limit", "1000", "--json", "number,reviews")
+# Reads a review line as pull_requests_held_on does. `gh --jq` runs gojq, whose regular expressions lack some of
+# jq's, such as lookahead.
 HELD_PULL_REQUESTS_BY_HAND_JQ = ('.[] | select(any(.reviews[].body | split("\\n")[] | gsub("^\\\\s+|\\\\s+$"; ""); '
-                                 '. == {line})) | .number')
+                                 '. == {line} or . == {closed_form_line})) | .number')
 RULING_GIVEN_POSTED = "The ruling on item {number} is posted as `{ruling}` on pull request {pull_request}, held on it."
 RULING_GIVEN_LOOKUP_FAILED = (
     "The minutes record the answer to item {number}, but the open pull requests merge-lane-2 holds until that item "
@@ -1530,6 +1590,34 @@ ITEM_READ_RUN_FACTS = ", because your changes since its last cold-read-fast-read
 ITEM_READ_NOT_RUN = ("{item}: no new cold-read-fast-read: your changes since its last one ({report}) touch no "
                      "number, path, file or program name, link, or line holding \"Recommendation:\", "
                      "\"The alternative:\" or `#case_against`.")
+RULING_DAYS_APPLIED = 90
+STANDING_DOCUMENT_PLACE_CITED = re.compile(
+    r"(?:GHI-MD\s*\d+|[\w./-]*(?:CLAUDE|AGENTS|SKILL)\.md|docs/nedsnodes-wiki/[\w./&-]+|docs/issues/[\w./-]+"
+    r"|[\w./-]*design\.md|[\w./-]+-instructions\.md)`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
+# A standing document named inside the user's quoted words is not what the citation cites.
+QUOTATION = re.compile(r'"[^"]*"|“[^”]*”')
+# A date glued to a hyphen, a letter or a slash is part of a name, such as a walk-minutes file's.
+RULING_DATE = re.compile(r"(?<![\w./-])(\d{4}-\d\d-\d\d)(?=T\d|[^\w-]|$)")
+RULING_TOO_OLD = (
+    "nothing written: --already-decided was refused for {item}, because its citation {citation} names no standing "
+    "document with a line or section in it, such as `GHI-MD 2118 line 63`, and the earliest date in it, {date}, is "
+    "{days} days before today; the walk-me-through skill applies a ruling found only in walk-minutes or a "
+    "handoff dialog for {limit} days.\n"
+    "If the ruling bears on {item}, quote it in the item with its date, show the item to the user, ask whether the "
+    "ruling still holds, and run check with the flag for his answer.\n"
+    "If a standing document records the same ruling, run check again citing that document and the line or section "
+    "that records it.")
+RULING_UNDATED = (
+    "nothing written: --already-decided was refused for {item}, because its citation {citation} names no standing "
+    "document with a line or section in it, such as `GHI-MD 2118 line 63`, and holds no date written "
+    "YYYY-MM-DD outside a name, so it is taken as too old; the walk-me-through skill applies a ruling found only in "
+    "walk-minutes or a handoff dialog for {limit} days.\n"
+    "If the walk-minutes line or session dialog line that records the ruling holds its date, add that date to the "
+    "citation, as in \"(2026-11-20)\", and run check again.\n"
+    "If the ruling has no date and bears on {item}, quote it in the item, show the item to the user, ask whether the "
+    "ruling still holds, and run check with the flag for his answer.\n"
+    "If a standing document records the same ruling, run check again citing that document and the line or section "
+    "that records it.")
 NOW_OVER_LATER_FLAG = "--now-over-later-already-decided"
 NOW_OVER_LATER_USER_RULING_CITATION = (
     "the user-ruling at line 361 of nedlern@ned-box:/home/nedlern/agents/cold-read-improvement/docs/walk/"
@@ -1541,6 +1629,15 @@ NOW_OVER_LATER_REFUSED = (
     "always for building now when the agents recommend now over later, because that user-ruling settles only an "
     "item whose one choice is now or later, and {item} holds other choices:\n{problems}\n"
     "Present {item} to the user, then run check with the flag for his answer, as `--help` lists it.")
+ALREADY_DECIDED_REPEATED = ("--already-decided was given more than once; give it once, with the one ruling that "
+                            "decides the item and the answer that ruling gives")
+SETTLING_FLAGS = ("--not-asked", NOW_OVER_LATER_FLAG, "--already-decided")
+SECOND_SETTLING_REFUSED = (
+    "nothing written: {item} was not settled with `{flag}`, because the last answer in {minutes}, to {pending}, has "
+    "no close after it, so a settling now could record an item twice, and could reverse what that answer recorded.\n"
+    "If that answer settled {pending} without asking the user and {pending} was then shown to him, record his own "
+    "answer with one of these, as `--help` lists them:\n{commands}\n"
+    "Otherwise run `{close}` and do what it prints.")
 NOW_OVER_LATER_PARTS = "- a `Part N.` paragraph, each part answered on its own, on line {lines}"
 NOW_OVER_LATER_OPTIONS = "- a line opening `Option N`, another option he can pick, on line {lines}"
 NOW_OVER_LATER_NEW_IF_D = "- a `#new_if_d` text, what his disapproval would do instead, on line {lines}"
@@ -1555,9 +1652,9 @@ ITEM_READ_LINES = (
     "section says.",
     "If you change {item} after this, run `{command}` and do what it prints; it reads {item} again only when your "
     "changes touch a fact.",
-    "Then present {item}" + PRESENT_UNLESS_NOW_OVER_LATER_CLAUSE,
+    "Then present {item}{now_over_later_clause}",
 )
-ITEM_READ_NOT_RUN_NEXT = "Present {item}" + PRESENT_UNLESS_NOW_OVER_LATER_CLAUSE
+ITEM_READ_NOT_RUN_NEXT = "Present {item}{now_over_later_clause}"
 # The form scripts/agent-seat-due-task-raise-hook.py's parse_prerequisites reads.
 WAITING_ON_ITEM_PREREQUISITE_LINE = ("If a task waits on the user's decision on {item}, append this entry to the "
                                      "task's metadata.prerequisites list and give TaskUpdate the whole list, every "
@@ -1587,6 +1684,7 @@ ITEM_READ_SUB_STEP_NAMED = (
     "`#next_to_present {sub_step}` to {minutes}, naming the first sub-step of {item} the walk-minutes record no answer "
     "to, and reads {sub_step} instead of {item}.")
 WITHDRAWN_VERSION_HEADING = "#### Withdrawn version {version} of item {number}"
+WITHDRAWN_VERSION_HEADING_MARKUP = WITHDRAWN_VERSION_HEADING.split()[0]
 NUMBER_PREDICTED = "number_predicted"
 # In a read's outcome: the heading its text was kept under, so the text is kept once, whatever is later written
 # near that heading.
@@ -2360,7 +2458,12 @@ def guarded_paths(top, paths):
 
 def answered_word(arguments, walk_finder):
     """The answer as the walk-minutes write it: approved, disapproved, approved option N, or each part's word,
-    as in `part 1 approved #approved_obvious, part 2 disapproved`."""
+    as in `part 1 approved #approved_obvious, part 2 disapproved`; for --already-decided, the answer its ruling gives
+    before the citation, as in `disapproved, already decided by ...`, an approval left out."""
+    if arguments.already_decided is not None:
+        ruled = ALREADY_DECIDED_PREFIX + walk_finder.text_wrapped_as_markdown_code_span(arguments.already_decided)
+        word = answered_word(argparse.Namespace(**dict(vars(arguments), already_decided=None)), walk_finder)
+        return ruled if word == APPROVED else f"{word}, {ruled}"
     if arguments.part_answer:
         return ", ".join(f"part {number} {PART_WORDS[letter]}" for number, letter in sorted(arguments.part_answer))
     if arguments.disapproved:
@@ -2373,8 +2476,6 @@ def answered_word(arguments, walk_finder):
         return f"{APPROVED} option {arguments.option}"
     if arguments.not_asked is not None:
         return f"not asked, {not_asked_label(arguments.not_asked)}"
-    if arguments.already_decided is not None:
-        return ALREADY_DECIDED_PREFIX + walk_finder.text_wrapped_as_markdown_code_span(arguments.already_decided)
     if arguments.moved_on is not None:
         return MOVED_ON_PREFIX + walk_finder.text_wrapped_as_markdown_code_span(arguments.moved_on)
     return APPROVED
@@ -2410,12 +2511,34 @@ def answer_check_commands(top):
     return "\n".join(commands)
 
 
+printed_command_path_override_words = []
+
+
 def step_command_with_cwd(top, step, *words):
     """The command for one step of this program that it tells the agent to run. Every such command is built here,
     shell-quoted, because each must survive a path holding a space and must name the walk's checkout with --cwd:
     the agent may run it from another checkout, which it would otherwise act on instead. step may hold a flag, as
     `close --hold-answer-until-new-item-answered` does."""
-    return shlex.join(["python3", str(Path(__file__).resolve()), *step.split(), *words, "--cwd", str(top)])
+    return shlex.join(["python3", str(Path(__file__).resolve()), *step.split(), *words, "--cwd", str(top),
+                       *printed_command_path_override_words])
+
+
+def explicit_path_override_words(arguments):
+    """The path overrides this run was given, absolute because a printed command may run from another directory.
+    Without them a printed command would run another reader, search other records or log counts elsewhere."""
+    words = []
+    for directory in arguments.cold_read_records or []:
+        words += ["--cold-read-records", os.path.abspath(directory)]
+    if arguments.fast_read_program != FAST_READ_PROGRAM:
+        words += ["--fast-read-program", os.path.abspath(arguments.fast_read_program)]
+    if arguments.counts_log:
+        words += ["--counts-log", os.path.abspath(arguments.counts_log)]
+    return words
+
+
+def flag_and_value_words(flag, value):
+    """The words for a flag and its value; argparse rejects a separate value that opens with a dash."""
+    return [f"{flag}={value}"] if value.startswith("-") else [flag, value]
 
 
 def check_command_with_cwd(top, *words):
@@ -2435,26 +2558,29 @@ def check_words(arguments):
         words.append("--obvious")
     if arguments.after_advisor:
         words.append("--after-advisor")
-    if arguments.disapproved:
+    # --already-decided carries its own D, which it set on these arguments.
+    ruled = arguments.already_decided is not None
+    if arguments.disapproved and not ruled:
         words.append("--disapproved")
     if arguments.deferred:
         words.append("--deferred")
     if arguments.moved_on_no_decision:
         words.append("--moved-on-no-decision")
     if arguments.moved_on is not None:
-        words += ["--moved-on", arguments.moved_on]
+        words += flag_and_value_words("--moved-on", arguments.moved_on)
     if arguments.option is not None:
         words += ["--option", str(arguments.option)]
     if arguments.not_asked is not None:
         words += ["--not-asked", str(arguments.not_asked)]
     if arguments.now_over_later_already_decided:
         words.append(NOW_OVER_LATER_FLAG)
-    elif arguments.already_decided is not None:
-        words += ["--already-decided", arguments.already_decided]
+    elif ruled:
+        words += [*flag_and_value_words("--already-decided", arguments.already_decided),
+                  *arguments.already_decided_answers]
     for number, letter in arguments.part_answer or []:
         words += ["--part-answer", f"{number}={letter}"]
     if (arguments.user_reply_as_typed or "").strip():
-        words += ["--user-reply-as-typed", arguments.user_reply_as_typed]
+        words += flag_and_value_words("--user-reply-as-typed", arguments.user_reply_as_typed)
     return words
 
 
@@ -2553,7 +2679,10 @@ def not_asked_problems(kind, rating, lines, marks, top, item):
 
 
 def not_system_glossary_problems(touched, top, item):
-    """Return a problem for each touched path that is not a system glossary git tracks in the checkout at top."""
+    """Return a problem for each touched path that is not a system glossary git tracks in the checkout at top.
+
+    Not handled: the hashtag glossary, which lists hashtags, not system-terms, is taken as a system glossary here, so an
+    item touching only it can settle as kind 7."""
     glossaries_listed = load_module("system_glossaries_listed_on_the_project_glossary_test",
                                     SYSTEM_GLOSSARIES_LISTED_FILE)
     project_glossary = glossaries_listed.PROJECT_GLOSSARY_RELATIVE_PATH
@@ -2592,10 +2721,13 @@ def marker_reader_pattern(marker):
 
 
 def glossary_term_or_marker_problems(found, touched, top, item):
-    """Return why a kind 6 item, a glossary term put in or a hashtag marker added to Markdown prose, cannot settle."""
+    """Return why a kind 6 item, a glossary term put in or a hashtag marker added to Markdown prose, cannot settle.
+
+    Not handled: an item that adds a hashtag no page uses yet. The hashtag glossary test then needs the hashtag
+    glossary to list it, and naming that glossary in `#not_asked_touches` is refused here, so such an item is asked."""
     problems = []
     terms = [name for value in found[GLOSSARY_TERM] for name in rename_names(value)]
-    markers = words(found[ADDED_HASHTAG_MARKER])
+    markers = [HASHTAG_MARKER_CLOSING_HASH.sub(r"\1", value) for value in words(found[ADDED_HASHTAG_MARKER])]
     if not terms and not markers:
         problems.append(MissingEvidenceLine(NOT_ASKED_NO_TERM_OR_MARKER_PROBLEM.format(term=GLOSSARY_TERM,
                                                                                        marker=ADDED_HASHTAG_MARKER)))
@@ -2633,11 +2765,41 @@ def now_over_later_problems(walk_finder, minutes, value, numbers, total, parser)
                       for problem, numbers in found.items() if numbers]
 
 
+def already_decided_answer_set(arguments):
+    """Set the answer --already-decided gives after USER_RULING on the arguments, D as --disapproved does; raise
+    Failure, writing nothing, for any other than nothing, A or D."""
+    answers = arguments.already_decided_answers
+    if len(answers) > 1 or any(answer.upper() not in ALREADY_DECIDED_WHOLE_ANSWERS for answer in answers):
+        raise Failure(ALREADY_DECIDED_ANSWERS_PROBLEM.format(answers=" ".join(f"`{answer}`" for answer in answers)))
+    arguments.disapproved = [answer.upper() for answer in answers] == ["D"]
+
+
+def refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(citation, item, walk_finder):
+    """Raise Failure for an --already-decided citation that cites no place in a standing document and whose ruling
+    is older than RULING_DAYS_APPLIED days, or has no date this function can read."""
+    if STANDING_DOCUMENT_PLACE_CITED.search(QUOTATION.sub("", citation)):
+        return
+    dates = []
+    for text in RULING_DATE.findall(citation):
+        with contextlib.suppress(ValueError):
+            dates.append(datetime.date.fromisoformat(text))
+    spanned = walk_finder.text_wrapped_as_markdown_code_span(citation)
+    if not dates:
+        raise Failure(RULING_UNDATED.format(item=item, citation=spanned, limit=RULING_DAYS_APPLIED))
+    earliest = min(dates)
+    days = (datetime.date.today() - earliest).days
+    if days > RULING_DAYS_APPLIED:
+        raise Failure(RULING_TOO_OLD.format(item=item, citation=spanned, date=earliest.isoformat(), days=days,
+                                            limit=RULING_DAYS_APPLIED))
+
+
 def check(arguments):
     if arguments.bump is not None:
         return bump(arguments)
     if arguments.now_over_later_already_decided:
         arguments.already_decided = NOW_OVER_LATER_USER_RULING_CITATION
+    if arguments.already_decided is not None:
+        already_decided_answer_set(arguments)
     part_numbers = [number for number, _ in arguments.part_answer or []]
     repeated = sorted({number for number in part_numbers if part_numbers.count(number) > 1})
     if repeated:
@@ -2663,6 +2825,15 @@ def check(arguments):
         raise Failure(NAVIGATION_WORD_REFUSED.format(words=words, item=item,
                                                      answered=answered_word(arguments, walk_finder),
                                                      command=moved_on_no_decision_command))
+    pending = unclosed_last_answer(walk_finder, minutes, parser) if not_shown_flag in SETTLING_FLAGS else None
+    if pending:
+        raise Failure(SECOND_SETTLING_REFUSED.format(item=item, flag=not_shown_flag, minutes=minutes,
+                                                     pending=pending["item"],
+                                                     close=step_command_with_cwd(top, "close"),
+                                                     commands=answer_check_commands(top)))
+    if arguments.already_decided is not None and not arguments.now_over_later_already_decided:
+        refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(arguments.already_decided, item,
+                                                                                    walk_finder)
     if arguments.now_over_later_already_decided:
         document, problems = now_over_later_problems(walk_finder, minutes, value, numbers, total, parser)
         if problems:
@@ -2971,13 +3142,14 @@ def waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, par
         for unit in walk_finder.item_unit_spans(text, parser) if set(unit[0]) & set(numbers)]
 
 
-def latest_read(reads, item):
-    """Return (key, outcome) of the latest read of the item that wrote its report, or None; a read ahead that no read
-    step has used is no item's read."""
+def latest_read(walk_finder, reads, numbers):
+    """Return (key, outcome) of the latest read of the item numbered numbers that wrote its report, or None; a read
+    ahead that no read step has used is no item's read. Matched by number, since a re-plan changes M in the label."""
     done = []
     for path in reads.glob("*-outcome.json") if reads.is_dir() else []:
         outcome = json.loads(path.read_text(encoding="utf-8"))
-        if outcome["item"] == item and outcome["status"] == READ_DONE and not outcome.get(NUMBER_PREDICTED):
+        if (walk_finder.parse_items(outcome["item"])[0] == numbers and outcome["status"] == READ_DONE
+                and not outcome.get(NUMBER_PREDICTED)):
             done.append((outcome["finished"], path.name[:-len("-outcome.json")], outcome))
     return max(done)[1:] if done else None
 
@@ -3005,51 +3177,70 @@ def blank_lines_stripped(text):
 
 def item_title(walk_finder, line, with_text_after_title=False):
     """The title an item's heading or opening line gives it: without its indentation, list or quotation mark, `#`
-    marks, running count, deferred note, `revised` label and the emphasis delimiters around the count, which
-    renumbering or revising the item does not change. A bold opening's title ends where its emphasis closes, as in
-    `**Item 3 of 9: the first** More detail.`; with_text_after_title keeps the text after it, without the closing
-    delimiter."""
+    marks, running count or the label item_opening_lines reads under a shared heading, deferred note, `revised`
+    label and the emphasis delimiters around the count, which renumbering or revising the item does not change. A
+    bold paragraph or list opening's title ends where its emphasis closes, as in `**Item 3 of 9: the first** More
+    detail.`; with_text_after_title keeps the text after it, without the closing delimiter. A heading's text after
+    the emphasis closes is its title's too, as in `## **Item 3 of 9: Keep this** (but not that)`."""
     line = walk_finder.approval_walk_item_heading_with_deferred_note_removed(line)
     line = re.sub(rf"^\s*{walk_finder.MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}*", "", line)
+    heading = line.startswith("#")
     line = line.lstrip("#").strip()
-    count = walk_finder.HEADING_COUNT.match(line)
+    count = walk_finder.HEADING_COUNT.match(line) or walk_finder.ITEM_LABEL.match(line)
     if not count:
         return line
     opener = re.match(r"[*_]*", line)[0]
-    # One match reads the label at most once; the emphasis can close before the label, as in `**Item 3 of 9**:
-    # (revised) x`, or after it, as in `**Item 3 of 9 (revised):** x`. The label is only `(revised)` or `revised:`,
-    # so a title opening with the word, as in `**Item 3 of 9:** Revised estimates`, keeps it.
+    # One match reads the label at most once, through the finder's own label pieces; the emphasis can close before
+    # the label, as in `**Item 3 of 9**: (revised) x`, or after it, as in `**Item 3 of 9 (revised):** x`.
     separators = r"[ :,.;]*"
-    label = r"(?:[\s,:;.\-\u2013\u2014]*(?:\(revised\)|revised:)[ :,.;]*)?"
+    revised = walk_finder.APPROVAL_WALK_ITEM_HEADING_REVISED_LABEL_REGEX
+    label = rf"(?:[\s,:;.\-\u2013\u2014]*{revised}[ :,.;\-\u2013\u2014]*)?"
     closer = re.escape(opener)
     opening = re.match(rf"{separators}(?:(?P<before>{closer}){separators}{label}|{label}(?P<after>{closer})"
                        rf"{separators}|{label})", line[count.end():], re.I)
     title = line[count.end() + opening.end():]
-    closed = opening["before"] is not None or opening["after"] is not None
+    closed = any(opening.groupdict().get(group) is not None for group in ("before", "after"))
     if closed or not opener:
         return title.rstrip()
-    # The emphasis that opened before the count closes after the title; a delimiter inside a code span, or with
-    # a space before it, as in `x ** 2`, closes nothing.
-    code = [span.span() for span in walk_finder.CODE_SPAN.finditer(title)]
-    closer = next((found.start() for found in re.finditer(re.escape(opener), title)
-                   if found.start() > 0 and not title[found.start() - 1].isspace()  # pragma: no mutate, the opener was taken off position 0 above, so > 0, > -1 and >= 0 agree
-                   and not any(start <= found.start() < end for start, end in code)), None)
-    if closer is not None:
-        after = title[closer + len(opener):]
-        title = title[:closer] + (after if with_text_after_title else "")
+    found = emphasis_closer(walk_finder, title, opener)
+    if found is not None:
+        after = title[found + len(opener):]
+        title = title[:found] + (after if heading or with_text_after_title else "")
     return title.rstrip()
 
 
-def markdown_with_link_syntax_dropped(markdown, parser):
+def emphasis_closer(walk_finder, text, opener):
+    """The position in text of the delimiter run that closes the emphasis opener opened before it, or None, as
+    markdown-it's delimiter scan reads each run, so `x ** 2` and `foo__bar` close nothing and `foo___` closes at its
+    run's start; never a run inside a code span, which the scan does not see."""
+    from markdown_it.rules_inline import StateInline
+    code = [span.span() for span in walk_finder.CODE_SPAN.finditer(text)]
+    state = StateInline(text, inline_delimiter_scan_parser(walk_finder), {}, [])
+    for found in re.finditer(rf"{re.escape(opener[0])}+", text):
+        at = found.start()
+        if any(start <= at < end for start, end in code):
+            continue
+        scanned = state.scanDelims(at, opener[0] == "*")
+        if scanned.can_close and scanned.length >= len(opener):
+            return at
+    return None
+
+
+@functools.cache
+def inline_delimiter_scan_parser(walk_finder):
+    return walk_finder.markdown_parser()
+
+
+def markdown_with_link_syntax_dropped(markdown, parser, hook):
     """The inline Markdown with each link's text kept, its link syntax gone and the rest's emphasis and code spans as
     written, as an earlier message quoting the title would give it; unlike the closing line's point, nothing is
-    escaped."""
+    escaped. hook is the short-answer hook's module, whose markdown_it_code_inline_token_to_code_span_markdown_with_padding_restored rebuilds a code span."""
     pieces = []
     for token in parser.parseInline(markdown)[0].children:
         if token.type in ("link_open", "link_close"):
             continue
         if token.type == "code_inline":
-            pieces.append(token.markup + token.content + token.markup)
+            pieces.append(hook.markdown_it_code_inline_token_to_code_span_markdown_with_padding_restored(token))
         elif token.type in ("softbreak", "hardbreak"):
             pieces.append(" ")
         else:
@@ -3132,6 +3323,31 @@ def earlier_read_texts_kept_as_withdrawn_versions(walk_finder, minutes, value, n
     return [line for _, _, _, line in kept if line is not None]
 
 
+def top_level_headings(walk_finder, tokens):
+    """(first line, line after the heading, level, text, markup) of each top-level heading; a setext heading's
+    underline is inside it."""
+    return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
+            for index, token in enumerate(tokens)
+            if token.type == "heading_open" and token.map is not None and token.level == 0]
+
+
+def versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number, line_count):
+    """Return (the versions kept below the live version of the unit whose heading is line first, the line they end
+    at), each version as its entry in headings: (first line, line after the heading, level, text, markup) of each
+    top-level heading. spans are item_unit_spans' units. The versions are the sections under the Withdrawn headings
+    that name item number or no item, such as `#### Withdrawn version 1 of this item`, from the live version's end to
+    the next unit of any kind or the next heading as high as the unit's own heading or higher, such as a `## Part 2`
+    below a `### Item` heading."""
+    start = next(other[4] for other in spans if other[3] == first)
+    level = next((found[2] for found in headings if found[0] == first), 0)
+    end = min([other[3] for other in spans if other[3] > first] + [line_count]
+              + [found[0] for found in headings if found[0] >= start and found[2] <= level
+                 and not walk_finder.WITHDRAWN_HEADING.match(found[3])])
+    return [found for found in headings if start <= found[0] < end
+            and walk_finder.WITHDRAWN_HEADING.match(found[3])
+            and number in (walk_finder.withdrawn_heading_items(found[3]) or {number})], end
+
+
 def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, first, number, earlier, item,
                                                    live_text, document, kept_line, inserted_heading_lines=None):
     """Insert into lines, a walk-document's, each of earlier, as (key, outcome, text), whose outcome records no
@@ -3141,10 +3357,8 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
     given. For one whose body is already kept there, return (key, outcome, that version's heading line, None), so
     that its keeping is recorded too, such as after a run whose outcome write failed.
 
-    The versions kept below are the sections under the top-level Withdrawn headings that name item number or no item,
-    such as `#### Withdrawn version 1 of this item`, from the live version's end to the next item or the next
-    heading as high as the unit's own heading or higher, such as a `## Part 2` below a `### Item` heading, which also
-    bounds where a version is inserted."""
+    The versions kept below are those versions_kept_below_live_version_and_their_end returns, whose end is also where
+    a version is inserted."""
     kept = []
     for key, outcome, copied in earlier:
         if (outcome.get(WALK_ITEM_READ_OUTCOME_WITHDRAWN_VERSION_HEADING_TEXT_KEPT_UNDER_KEY)
@@ -3153,20 +3367,9 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
         body = heading_body(walk_finder, copied)
         text = "\n".join(lines)
         spans = walk_finder.item_unit_spans(text, parser)
-        start = next(other[4] for other in spans if other[3] == first)
-        tokens = parser.parse(text)
-        # (first line, line after the heading, level, text) of each top-level heading; a setext heading's underline
-        # is inside it.
-        headings = [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content)
-                    for index, token in enumerate(tokens)
-                    if token.type == "heading_open" and token.map is not None and token.level == 0]
-        level = next((found[2] for found in headings if found[0] == first), 0)
-        below = min([other[3] for other in spans if other[3] > first] + [len(lines)]
-                    + [found[0] for found in headings if found[0] >= start and found[2] <= level
-                       and not walk_finder.WITHDRAWN_HEADING.match(found[3])])
-        withdrawn = [found for found in headings if start <= found[0] < below
-                     and walk_finder.WITHDRAWN_HEADING.match(found[3])
-                     and number in (walk_finder.withdrawn_heading_items(found[3]) or {number})]
+        headings = top_level_headings(walk_finder, parser.parse(text))
+        withdrawn, below = versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number,
+                                                                          len(lines))
         kept_bodies = {as_written_key("\n".join(lines[found[1]:end])):
                        lines[found[0]].strip()
                        for found, end in zip(withdrawn, [*(later[0] for later in withdrawn[1:]), below])}
@@ -3453,6 +3656,123 @@ def approval_walk_item_first_numbered_sub_step_without_answer(walk_finder, minut
                 if level in sub_steps)
 
 
+def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser,
+                                                            write=True):
+    """Write `Item K.n of M: ` into each unnumbered `###` sub-step heading of the one `##` item numbers names, K
+    the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
+    written; with write False, only refuse or return False. The headings counted are the live `###` headings the
+    item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
+    no Withdrawn section and in no other item's unit. A version kept below a unit under a `####` Withdrawn heading
+    ends where versions_kept_below_live_version_and_their_end says, so the `###` headings of a version kept below
+    item 2 stay inside it, while a `###` after one kept below sub-step 2.1 does not. Any other Withdrawn section,
+    such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own. A `###`
+    sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`, counts as an owned
+    unnumbered one unless the unit above it is another item's; a malformed heading at another level ends the unit
+    above it. Not handled: a malformed sub-step heading followed by a numbered sub-step whose total differs from the
+    item's, as in `### Items 2.4 to 2.3 of 4` then `### Item 2.2 of 3`; the walk finder ends the item's span at the
+    malformed heading and skips the numbered one, so neither is counted. An item
+    that names several items is left as it is. Refuses, writing nothing, when an owned heading has no title, when
+    the item has numbered sub-steps and also an unnumbered one, and when a count it would write is already another
+    heading's."""
+    if len(numbers) != 1:
+        return False
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    text = document.read_text(encoding="utf-8")
+    all_units = walk_finder.item_unit_spans(text, parser)
+    unit = walk_finder.waiting_item_units(document, value, numbers, total, parser, all_units)[1][0]
+    tokens = parser.parse(text)
+    heading = next((token for token in tokens if token.map is not None and token.map[0] == unit[3]
+                    and token.type == "heading_open"), None)
+    if heading is None or heading.markup != walk_finder.UNNUMBERED_ITEM_HEADING_MARKUP or len(unit[0]) != 1:
+        return False
+    lines = text.split("\n")
+    numbered = walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit)
+    end = max([unit[4]] + [each[4] for each in numbered])
+    headings = top_level_headings(walk_finder, tokens)
+    markups = {line: markup for line, _, _, _, markup in headings}
+    readable = [each for each in all_units if each[2] is None]
+    # A unit whose count the walk finder could not read is a malformed sub-step heading when it is a `###` one, an
+    # owned candidate; at any other level it is still another unit's start.
+    others = [each for each in all_units if each != unit and each not in numbered
+              and (each[2] is None or markups.get(each[3]) != APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP)]
+
+    def stands_under_another_item(line):
+        above = max((each for each in all_units if each[3] < line and (each in others or each in readable)),
+                    key=lambda each: each[3])
+        return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
+
+    withdrawn = []
+    for each in readable:
+        for number in each[0]:
+            kept, kept_end = versions_kept_below_live_version_and_their_end(
+                walk_finder, headings, all_units, each[3], number, len(lines))
+            withdrawn += [(line, kept_end) for line, _, _, _, markup in kept
+                          if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
+    withdrawn += [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
+                             + [len(lines)]))
+                  for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    owned = [(line, content) for line, _, _, content, markup in headings
+             if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
+             and not any(each[3] == line for each in readable)
+             and not any(first <= line < last for first, last in withdrawn)
+             and not any(each[3] <= line < each[4] for each in others)
+             and not (any(each[3] == line for each in all_units) and stands_under_another_item(line))]
+    for line, content in owned:
+        # The parsed content, not the line: `### ###` is a heading whose title is empty.
+        if not content.strip():
+            raise Failure(SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED.format(line=line + 1, item=unit[0][0]))
+    owned = [line for line, _ in owned]
+    if numbered and owned:
+        # An unnumbered heading among numbered sub-steps would be read, and decided, as part of the item or the
+        # sub-step above it.
+        raise Failure(UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED.format(
+            item=unit[0][0], headings="\n".join(
+                f"- line {line + 1}: {lines[line].strip()}"
+                for line in sorted(set(owned) | {each[3] for each in numbered}))))
+    if numbered or not owned:
+        return False
+    written = []
+    for position, line in enumerate(owned, start=1):
+        marks, title = SUB_STEP_HEADING_PARTS.match(lines[line]).groups()
+        number = f"{unit[0][0]}.{position}"
+        held = [each[3] for each in all_units if number in each[0]]
+        if held:
+            raise Failure(SUB_STEP_COUNT_ALREADY_HELD_REFUSED.format(
+                number=number, heading=lines[line].strip(), line=line + 1,
+                other=lines[held[0]].strip(), other_line=held[0] + 1))
+        written.append((line, NUMBERED_HEADING.format(marks=marks, number=number, total=unit[1] or total,
+                                                      title=title)))
+    if not write:
+        return False
+    for line, numbered_heading in written:
+        lines[line] = numbered_heading
+    document.write_text("\n".join(lines), encoding="utf-8")
+    return True
+
+
+SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED = (
+    "REFUSED: nothing written: line {line} of the walk-document is a `###` heading with no title inside waiting item "
+    "{item}, so the read step cannot number it as a sub-step.\n"
+    "Give it the sub-step's point as its title, as in `### <the sub-step's point>`, or delete it, then run the read "
+    "step again.")
+SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
+    "REFUSED: nothing written: the read step would number the waiting item's sub-step at line {line}, \"{heading}\", "
+    "as Item {number}, but the walk-document already has a heading with that count at line {other_line}, "
+    "\"{other}\", outside the waiting item, so the walk-document would hold two headings for Item {number}.\n"
+    "If that heading belongs to an earlier version of the item, put `Withdrawn: ` just before `Item` in it, as in "
+    "`### Withdrawn: Item {number} of <M>: <the point>`, so that no program counts it, then run the read step again.\n"
+    "If it belongs to another item, tell the user which two headings clash and ask which one keeps the count.")
+UNNUMBERED_SUB_STEP_BESIDE_NUMBERED_ONES_REFUSED = (
+    "REFUSED: nothing written: the waiting item {item} has numbered `###` sub-steps and also an unnumbered one, so "
+    "the unnumbered one's lines would be read, and decided, as part of the item or the numbered sub-step above it. Its "
+    "sub-step headings, numbered and not:\n{headings}\n"
+    "Number each unnumbered heading as `### Item {item}.<n> of <M>: <point>`, <n> following the order of the "
+    "headings above and <M> the walk's item count, renumbering the later sub-steps that are not yet answered, then "
+    "run the read step again.\n"
+    "If a numbered heading listed belongs to an earlier version of the item, put `Withdrawn: ` just before `Item` in "
+    "it instead, as in `### Withdrawn: Item {item}.1 of <M>: <the point>`, so that no program counts it.")
+
+
 def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, total, parser, named):
     """Return the waiting item's walk-document path when the item is one the no-answer table settles without
     showing it, as the step's docstring says, or None. named is the item as check names it."""
@@ -3468,15 +3788,12 @@ def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, t
     if TOUCHES in evidence(lines) and not_asked_problems(NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_NONE, lines, marks,
                                                          top, named):
         return None
-    return None if settling_left_unclosed(walk_finder, minutes, parser, named) else document
+    return None if unclosed_last_answer(walk_finder, minutes, parser) else document
 
 
-def settling_left_unclosed(walk_finder, minutes, parser, named):
-    """True when the walk-minutes' last answer settles the named item without asking the user and no close follows
-    it, as when the advisor objected: the item is then shown, and rerunning the settling would record it twice."""
-    match = unclosed_last_answer(walk_finder, minutes, parser)
-    settled = {f"not asked, {not_asked_label(kind)}" for kind in NOT_ASKED_KINDS + NOT_ASKED_NO_KIND_VALUES}
-    return bool(match and match["item"].lower() == named.lower() and match["answered"] in settled)
+def answer_is_already_decided(answered):
+    """True when the walk-minutes answer was recorded by --already-decided, whatever answer its ruling gives."""
+    return answered.startswith((ALREADY_DECIDED_PREFIX, f"{DISAPPROVED}, {ALREADY_DECIDED_PREFIX}"))
 
 
 CASE_AGAINST_ONE_TIME_WORK_RULE = (
@@ -3502,7 +3819,7 @@ NO_ANSWER_ROW_NOT_CHECKED = ("- {label}: its evidence could not be checked, so i
 
 def no_answer_rows_for_waiting_item_lines(walk_finder, top, minutes, value, numbers, total, parser, named, item):
     """The no-answer table's rows the waiting item could settle by, as the docstring's read-step paragraph says."""
-    if numbers[1:] or settling_left_unclosed(walk_finder, minutes, parser, named):
+    if numbers[1:] or unclosed_last_answer(walk_finder, minutes, parser):
         return []
     document, lines, marks, _, _ = item_lines(walk_finder, minutes, value, numbers, total, parser)
     ratings = [CASE_AGAINST_RATING.match(match[1]) for match in map(CASE_AGAINST_LINE.match, lines) if match]
@@ -3544,14 +3861,32 @@ def no_answer_table_row_text_or_none_from_evidence_check_problems(case, problems
     return None
 
 
-def unclosed_last_answer(walk_finder, minutes, parser):
-    """Return the ANSWER_LINE match of the walk-minutes' last answer line when no close line follows it, else None."""
+def close_record_line(item, line):
+    """Whether line is one close writes to record item's answer, read from close's own templates: an agent's note
+    that only opens with item's label, as in `item 25 of 39: the user's words, not an answer yet`, is not one."""
+    return any(re.fullmatch(re.sub(r"\\\{[a-z_]+\\\}", ".*?",
+                                   re.escape(template.rstrip()).replace(re.escape("{item}"), re.escape(item))),
+                            line.rstrip())
+               for template in CLOSE_RECORD_TEMPLATES)
+
+
+def last_answer_line(walk_finder, minutes, parser):
+    """Return (match, the lines after it, closed) for the walk-minutes' last answer line, or None when there is none.
+    closed holds when a line close writes for that answer's label follows it."""
     lines = walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
     for index in range(len(lines) - 1, -1, -1):
         match = ANSWER_LINE.match(lines[index])
         if match:
-            return None if any(line.startswith(match["item"] + ": ") for line in lines[index + 1:]) else match
+            after = lines[index + 1:]
+            return match, after, any(close_record_line(match["item"], line) for line in after)
     return None
+
+
+def unclosed_last_answer(walk_finder, minutes, parser):
+    """Return the ANSWER_LINE match of the walk-minutes' last answer line when no close line follows it, else None:
+    while it returns one, nothing may settle any item."""
+    found = last_answer_line(walk_finder, minutes, parser)
+    return found[0] if found and not found[2] else None
 
 
 def item_read_findings_without_outcomes_lines(item, report, outcome_file, fast_read_program, command,
@@ -3622,7 +3957,7 @@ def approval_walk_item_title_search_groups(walk_finder, document, value, numbers
         # also searched as `a filter`; and the title with only its link syntax dropped, as an earlier message
         # quoting it would write it.
         forms = [title, hook.approval_walk_item_heading_point_without_links(line.strip(), parser),
-                 markdown_with_link_syntax_dropped(title, parser)]
+                 markdown_with_link_syntax_dropped(title, parser, hook)]
         return list(dict.fromkeys(form for form in forms if form))
 
     groups = []
@@ -3656,7 +3991,7 @@ def approval_walk_item_title_search_groups(walk_finder, document, value, numbers
 def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_finder, minutes, groups, numbers,
                                                                          item, command):
     """Return (the lines TITLE_SEARCH_PROGRAM prints for each of groups, as approval_walk_item_title_search_groups
-    returns them, one search per group, a function that saves them and returns the lines to print after them);
+    returns them, in one search, a function that saves them and returns the lines to print after them);
     raise Failure when a search failed.
 
     Print them with lines_printed_with_title_search_saved_after, which saves them only once they are printed: the
@@ -3675,25 +4010,25 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
     if session_id and title_search_cache_titles(cache) == titles:
         return [TITLE_SEARCH_CACHE_PRINTED_BEFORE.format(item=item, path=cache)], lambda: []
     lines = []
-    for group_titles, group_numbers in groups:
-        # In the `=` form, so that a title opening with `-` is not read as an option.
-        words = ([f"--title={title}" for title in group_titles]
-                 + [f"--item-number={number}" for number in group_numbers])
-        result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        try:
-            exits = load_module("title_search", TITLE_SEARCH_PROGRAM)
-        # Whatever a search that cannot load raises, it is a failed search, reported as the others are.
-        except Exception as error:
-            raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
-                item=item, exit=result.returncode, command=command, said=title_search_failure_said(
-                    result.stderr, f"FAILED: loading the title search here raised {error!r}.")))
-        if result.returncode not in (exits.EXIT_FOUND, exits.EXIT_NOTHING_FOUND):
-            raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
-                item=item, exit=result.returncode, command=command, said=title_search_failure_said(
-                    result.stderr, f"FAILED: the title search exited {result.returncode} without a FAILED line of "
-                                   f"its own, so it crashed or was stopped.")))
-        lines += result.stdout.rstrip("\n").split("\n") if result.stdout.strip() else []
+    # One search for every group, each title with its own numbers, so an agent-session or walk-minutes line naming
+    # titles of two groups is printed once; in the `=` form, so that a title opening with `-` is not read as an option.
+    words = [f"--title-of-items={','.join(group_numbers)}:{title}"
+             for group_titles, group_numbers in groups for title in group_titles]
+    result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL)
+    try:
+        exits = load_module("title_search", TITLE_SEARCH_PROGRAM)
+    # Whatever a search that cannot load raises, it is a failed search, reported as the others are.
+    except Exception as error:
+        raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
+            item=item, exit=result.returncode, command=command, said=title_search_failure_said(
+                result.stderr, f"FAILED: loading the title search here raised {error!r}.")))
+    if result.returncode not in (exits.EXIT_FOUND, exits.EXIT_NOTHING_FOUND):
+        raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
+            item=item, exit=result.returncode, command=command, said=title_search_failure_said(
+                result.stderr, f"FAILED: the title search exited {result.returncode} without a FAILED line of "
+                               f"its own, so it crashed or was stopped.")))
+    lines += result.stdout.rstrip("\n").split("\n") if result.stdout.strip() else []
     if not session_id:
         return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(
             path=minutes.parent / TITLE_SEARCH_CACHE_DIRECTORY_NAME,
@@ -3749,7 +4084,9 @@ def waiting_item_read(arguments, sub_step_of=None):
     earlier_read_texts_kept_as_withdrawn_versions for that item and each item above it) when the line names an
     item split into numbered sub-steps: the sub-step is read in its place, and its line is added to the walk-minutes,
     and each such item's earlier read texts are kept as withdrawn versions, only once every refusal has passed, so a
-    refused read leaves the walk-minutes and the walk-document as they were."""
+    refused read leaves the walk-minutes and the walk-document as they were, except for the running counts
+    approval_walk_item_unnumbered_sub_step_headings_numbered writes into the item's sub-step headings, which
+    a sub-step those four words take over the word limit is refused with, and which a rerun keeps."""
     walk_finder = load_walk_finder()
     top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
     if sub_step_of:
@@ -3760,11 +4097,18 @@ def waiting_item_read(arguments, sub_step_of=None):
     if rechecked is not None and not rechecked.strip():
         raise Failure(SYSTEM_STATUS_CLAIMS_RECHECKED_EMPTY)
     # Repeated in every command the step prints, so a rerun it asks for is not refused again for the same claims.
-    rechecked_words = [SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG, rechecked] if rechecked else []
+    rechecked_words = flag_and_value_words(SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG, rechecked) if rechecked else []
     rerun = read_step_command_with_cwd(
         top, *([AFTER_FIXES_FLAG] if arguments.after_fixes_reread_only_when_facts_change else []), *rechecked_words)
     # Before walk_document_items, which can write: a missing copy refuses with nothing written.
     earlier = earlier_read_texts_of_item(walk_finder, minutes, value, numbers, total, parser, reads, rerun)
+    # Its refusals come before walk_document_items writes, so their "nothing written" is true. A walk-document that is
+    # gone, or names no such item, is left to walk_document_items, which refuses it with its own message.
+    try:
+        approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser,
+                                                                write=False)
+    except (OSError, walk_finder.UnusableRange):
+        pass
     count, _, _, _, _ = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
                                                 WAITING_ITEM_READ_STEP, top)
     total = total or count
@@ -3780,6 +4124,9 @@ def waiting_item_read(arguments, sub_step_of=None):
     if rewrite_file is None:
         approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value, numbers, total, parser, item,
                                                         command)
+    # Unnumbered, the sub-steps are read as the item's own lines, so one answer would decide them all.
+    if approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser):
+        return waiting_item_read(arguments, sub_step_of)
     sub_step = approval_walk_item_first_numbered_sub_step_without_answer(walk_finder, minutes, value, numbers, total,
                                                                          parser)
     keep = (walk_finder, minutes, value, numbers, total, parser, earlier, item, text, command_reading_again)
@@ -3859,10 +4206,14 @@ def waiting_item_read(arguments, sub_step_of=None):
     not_shown = rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, total, parser, named)
     if not_shown is not None:
         settle = check_command_with_cwd(top, "--not-asked", NOT_ASKED_RATED_NONE)
-        print("\n".join(line.format(item=item, document=not_shown, command=settle,
-                                    read_command=command_reading_again)
-                        for line in [*RATED_NONE_NOT_SHOWN_LINES, *no_answer_rows]))
+        # The rows are already formatted, and may hold braces from a path or a title.
+        print("\n".join([*(line.format(item=item, document=not_shown, command=settle,
+                                        read_command=command_reading_again)
+                            for line in RATED_NONE_NOT_SHOWN_LINES), *no_answer_rows]))
         return 0
+    now_over_later_clause = ("." if unclosed_last_answer(walk_finder, minutes, parser)
+                             else PRESENT_UNLESS_NOW_OVER_LATER_CLAUSE.format(
+                                 now_over_later_command=check_command_with_cwd(top, NOW_OVER_LATER_FLAG)))
     key = text_key(text)
     while read_outcome(reads, key) is None and worker_alive(reads, key):
         time.sleep(READ_POLL_SECONDS)
@@ -3876,7 +4227,8 @@ def waiting_item_read(arguments, sub_step_of=None):
         if ahead:
             why = (ITEM_READ_RUN_AHEAD_FAILED.format(line=outcome["failed"]) if outcome
                    else ITEM_READ_RUN_AHEAD_ENDED.format(log=reads / f"{key}.log"))
-        latest = latest_read(reads, item) if arguments.after_fixes_reread_only_when_facts_change else None
+        latest = (latest_read(walk_finder, reads, numbers) if arguments.after_fixes_reread_only_when_facts_change
+                  else None)
         if latest is not None:
             last_text = (reads / f"{latest[0]}.md").read_text(encoding="utf-8").rstrip("\n")
             facts = approval_walk_item_before_and_after_fixes_compare_for_changed_fact_words_needing_another_cold_read_fast_read(last_text, text, top)
@@ -3887,7 +4239,7 @@ def waiting_item_read(arguments, sub_step_of=None):
                     item, latest[1]["report"], reads / f"{latest[0]}-outcome.json", arguments.fast_read_program,
                     command, command_reading_again)
                 rest = no_answer_rows + (withheld or [ITEM_READ_NOT_RUN_NEXT.format(
-                    item=item, now_over_later_command=check_command_with_cwd(top, NOW_OVER_LATER_FLAG))]
+                    item=item, now_over_later_clause=now_over_later_clause)]
                     + waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser))
                 lines_printed_with_title_search_saved_after(
                     ITEM_READ_NOT_RUN.format(item=item, report=latest[1]["report"]), past_words, rest)
@@ -3914,7 +4266,7 @@ def waiting_item_read(arguments, sub_step_of=None):
                                                          command_reading_again)
     rest = (no_answer_rows
             + [line.format(item=item, document=document, command=command,
-                           now_over_later_command=check_command_with_cwd(top, NOW_OVER_LATER_FLAG))
+                           now_over_later_clause=now_over_later_clause)
                for line in (ITEM_READ_LINES[:1] if withheld else ITEM_READ_LINES)]
             + (withheld or waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser)))
     lines_printed_with_title_search_saved_after(
@@ -3932,21 +4284,20 @@ def items_shown_to_user(walk_finder, minutes, numbers, parser):
 def last_answer(walk_finder, minutes, parser, top):
     """Return (item, answered, status lines, how the line opens after the item, as in `shown to the user,`) of the
     walk-minutes' last answer line, or raise Failure when there is none or a close already recorded it."""
-    lines = walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
-    for index in range(len(lines) - 1, -1, -1):
-        match = ANSWER_LINE.match(lines[index])
-        if match:
-            statuses = []
-            for line in lines[index + 1:]:
-                if not line.startswith(STATUS_LINE_PREFIX):
-                    break
-                statuses.append(line[len(STATUS_LINE_PREFIX):])
-            # Every line close writes for an answer opens with its item; without this, a close after a
-            # check that failed reads the earlier, already closed answer as one held for a new item.
-            if any(line.startswith(match["item"] + ": ") for line in lines[index + 1:]):
-                raise Failure(CLOSE_ALREADY_RECORDED.format(minutes=minutes, item=match["item"],
-                                                            command=check_command_with_cwd(top)))
-            return match["item"], match["answered"], statuses, match["settled"]
+    found = last_answer_line(walk_finder, minutes, parser)
+    if found:
+        match, after, closed = found
+        # Without this, a close after a check that failed reads the earlier, already closed answer as one held for
+        # a new item.
+        if closed:
+            raise Failure(CLOSE_ALREADY_RECORDED.format(minutes=minutes, item=match["item"],
+                                                        command=check_command_with_cwd(top)))
+        statuses = []
+        for line in after:
+            if not line.startswith(STATUS_LINE_PREFIX):
+                break
+            statuses.append(line[len(STATUS_LINE_PREFIX):])
+        return match["item"], match["answered"], statuses, match["settled"]
     raise Failure(f"{minutes} has no line recording the user's answer; run "
                   f"`{check_command_with_cwd(top)}` first, with the flag for the user's answer as "
                   f"`--help` lists it.")
@@ -4045,8 +4396,10 @@ def heading_title(walk_finder, line):
     heading = walk_finder.approval_walk_item_heading_with_deferred_note_removed(line).replace("`", "")
     parts = UNNUMBERED_HEADING_PARTS.match(heading)
     title = parts[2] if parts else heading.lstrip("#")
+    # At most one separator, and a dash only when a space or emphasis follows it, so a title such as `--help` keeps
+    # its own leading hyphens, as the waits-on line naming it does.
     title = re.sub(r"^[*_\s]*items?\s+[\d.]+(?:\s*(?:,|&|\band\b|\bto\b|-|–)\s*[\d.]+)*\s+of\s+\d+\b"
-                   r"[*_\s:.\-–—]*", "", title, flags=re.I)
+                   r"[*_\s]*(?:[:.]|[-–—](?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
     return squeezed(title.strip(" *_")).lower()
 
 
@@ -4206,13 +4559,14 @@ def numbered_heading(heading, number, total):
 def unnumbered_item_numbered(walk_finder, minutes, first, units):
     """Write the running count `Item K of M: ` into the unnumbered item heading on line first of the walk-document,
     K and M as the walk finder's approval_walk_next_unnumbered_item_number and approval_walk_item_total_shown_and_waiting_counted_from_walk_document give them for
-    units, the walk-document's units; return K."""
+    units, the walk-document's units; return (K, M)."""
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     lines = document.read_text(encoding="utf-8").split("\n")
     number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-    lines[first] = numbered_heading(lines[first], number, walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units))
+    total = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
+    lines[first] = numbered_heading(lines[first], number, total)
     document.write_text("\n".join(lines), encoding="utf-8")
-    return number
+    return number, total
 
 
 def unnumbered_item_text_once_numbered(walk_finder, minutes, first, units, number, total):
@@ -4257,8 +4611,8 @@ def new_item_for_held_answer_numbered(walk_finder, minutes, value, answered_numb
             document=document, item=" and ".join(answered_numbers), new_item=f"`{lines[units[after][3]].strip()}`",
             waited_on=", ".join(f"`{lines[other].strip()}`" if isinstance(other, int) else f"item {other}"
                                 for other in to_come)))
-    number = unnumbered_item_numbered(walk_finder, minutes, units[after][3], units)
-    return f"item {number} of {walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)}"
+    number, total = unnumbered_item_numbered(walk_finder, minutes, units[after][3], units)
+    return f"item {number} of {total}"
 
 
 def deferred_item_heading_noted(walk_finder, minutes, numbers, total, parser, noted=True):
@@ -4604,6 +4958,11 @@ def gh_failure(command, top, gh_program, timeout):
     return result.stdout, None
 
 
+def pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag(line):
+    """line, a HELD_ON_RULING_LINE, with its hashtag in the closed form, as in `#held_on_ruling# w item 3`."""
+    return line.replace(" ", "# ", 1)
+
+
 def pull_requests_held_on(lines, top, gh_program, timeout):
     """Return ({held line: [the open pull requests whose review holds that line on a line of its own]}, None), or
     (None, what went wrong) when the open pull requests cannot be listed."""
@@ -4613,10 +4972,11 @@ def pull_requests_held_on(lines, top, gh_program, timeout):
     try:
         pull_requests = json.loads(output)
         held = {line: [] for line in lines}
+        closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag
         for pull_request in pull_requests:
             found = {line.strip() for review in pull_request["reviews"] for line in (review["body"] or "").split("\n")}
             for line in lines:
-                if line in found:
+                if line in found or closed_form(line) in found:
                     held[line].append(pull_request["number"])
     except (ValueError, TypeError, KeyError) as error:
         return None, f"printed what is not a list of pull requests with their reviews: {error!r}"
@@ -4630,13 +4990,15 @@ def ruling_given_comments_posted(walk_name, rulings, top, gh_program, timeout):
     lines = {HELD_ON_RULING_LINE.format(walk=walk_name, number=number): (number, word) for number, word in rulings}
     held, error = pull_requests_held_on(list(lines), top, gh_program, timeout)
     in_top = f"cd {shlex.quote(str(top))} && gh "
+    closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag
     output, failed = [], bool(error)
     for line, (number, word) in lines.items():
         body = RULING_GIVEN_LINE.format(walk=walk_name, number=number, word=word)
         values = {"number": number, "walk": walk_name, "word": word}
         if error:
-            list_command = (in_top + shlex.join(HELD_PULL_REQUESTS_LIST) + " --jq "
-                            + shlex.quote(HELD_PULL_REQUESTS_BY_HAND_JQ.format(line=json.dumps(line))))
+            jq = HELD_PULL_REQUESTS_BY_HAND_JQ.format(line=json.dumps(line),
+                                                      closed_form_line=json.dumps(closed_form(line)))
+            list_command = in_top + shlex.join(HELD_PULL_REQUESTS_LIST) + " --jq " + shlex.quote(jq)
             output += [text.format(error=error, list_command=list_command, **values,
                                    comment_command=in_top + "pr comment <number> --body " + shlex.quote(body))
                        for text in RULING_GIVEN_LOOKUP_FAILED]
@@ -4661,15 +5023,16 @@ def bump(arguments):
     top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
     pending = unclosed_last_answer(walk_finder, minutes, parser)
     if pending:
-        bump_command = check_command_with_cwd(top, "--bump", arguments.bump,
-                                              *(["--user-reply-as-typed", arguments.user_reply_as_typed]
+        bump_command = check_command_with_cwd(top, *flag_and_value_words("--bump", arguments.bump),
+                                              *(flag_and_value_words("--user-reply-as-typed",
+                                                                     arguments.user_reply_as_typed)
                                                 if arguments.user_reply_as_typed else []))
         raise Failure(BUMP_ANSWER_NOT_CLOSED.format(minutes=minutes, item=pending["item"],
                                                     close_command=step_command_with_cwd(top, "close"),
                                                     bump_command=bump_command))
     waiting, numbers, total = waiting_items(walk_finder, value, minutes)
-    _, _, _, units, placing = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
-                                                  "check --bump", top, stamp=False)
+    count, _, _, units, placing = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
+                                                      "check --bump", top, stamp=False)
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     lines = document.read_text(encoding="utf-8").split("\n")
     title = heading_title(walk_finder, "## " + arguments.bump.strip().lstrip("# "))
@@ -4689,7 +5052,6 @@ def bump(arguments):
     _, waiting_units = walk_finder.waiting_item_units(document, value, numbers, total, parser, units)
     before = waiting_units[0][3]
     number = walk_finder.approval_walk_next_unnumbered_item_number(units)
-    count = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units)
     # Numbered before it moves: an unnumbered heading above the walk-document's first numbered item is no item.
     block = [numbered_heading(lines[first], number, count)] + lines[first + 1:end]
     while block and not block[-1].strip():
@@ -4762,11 +5124,14 @@ def close(arguments):
         output = [line.format(item=item) for line in (CLOSE_MOVED_ON_SHOWN_LINES
                                                       if settled == CHECK_MOVED_ON_SHOWN_PREFIX
                                                       else CLOSE_NOT_SHOWN_LINES)]
-    elif answered.startswith(ALREADY_DECIDED_PREFIX):
-        held_outcome = OUTCOMES[APPROVED]
-        recorded = CLOSE_ALREADY_DECIDED_MINUTES.format(item=item, ruling=answered[len(ALREADY_DECIDED_PREFIX):],
-                                                      outcome=held_outcome)
-        output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [CLOSE_ALREADY_DECIDED_CHANGE]
+    elif answer_is_already_decided(answered):
+        # The ruling comes last and may hold any words, so the answer is read only from before it.
+        ruled_answer, _, ruling = answered.partition(ALREADY_DECIDED_PREFIX)
+        against = ruled_answer.startswith(DISAPPROVED)
+        held_outcome = OUTCOMES[DISAPPROVED if against else APPROVED]
+        recorded = CLOSE_ALREADY_DECIDED_MINUTES.format(item=item, ruling=ruling, outcome=held_outcome)
+        change = CLOSE_ALREADY_DECIDED_AGAINST_CHANGE if against else CLOSE_ALREADY_DECIDED_CHANGE
+        output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [change]
                   + list(CLOSE_TOOK_EFFECT_NEXT))
     else:
         parts = PART_IN_ANSWER.findall(answered)
@@ -4822,7 +5187,8 @@ def close(arguments):
         if first in placing:  # Not the summary item, which stays where it is.
             first, units = unshown_items_gathered_behind_chosen(walk_finder, minutes, first, units, placing, parser,
                                                                 answered_numbers, total)
-        numbers = [unnumbered_item_numbered(walk_finder, minutes, first, units)]
+        number, count = unnumbered_item_numbered(walk_finder, minutes, first, units)
+        numbers = [number]
     # A number several headings name, such as 3 in `3 of 9` and `3 of 12`, takes its heading's M, so the read step
     # can tell which heading the line names.
     shown_total = count
@@ -4863,9 +5229,12 @@ def main(argv=None):
                              "summary item; records no decision")
     answer.add_argument("--option", type=int, choices=OPTION_NUMBERS,
                         help="check: the answer was O2 or O3, approving the item's \"Option N\" paragraph")
-    answer.add_argument("--already-decided", metavar="USER_RULING",
-                        help="check: not shown, since an earlier user-ruling decides the item as it recommends; "
-                             "USER_RULING cites it")
+    answer.add_argument("--already-decided", nargs="+", action="append", metavar=("USER_RULING", "ANSWER"),
+                        help="check: not shown, since an earlier user-ruling decides the item; USER_RULING cites "
+                             "it, and ANSWER is the answer the ruling gives: none or A as the item recommends, or D "
+                             "against its recommendation, for its alternative; refused when USER_RULING cites no "
+                             "line or section of a standing document, such as a GHI-MD, and its earliest YYYY-MM-DD "
+                             "date is missing or more than 90 days before today")
     answer.add_argument(NOW_OVER_LATER_FLAG, action="store_true",
                         help="check: not shown, since its only choice is whether to build something now or later "
                              "and it recommends now; records it as already decided by the user's answer to item 42 "
@@ -4913,6 +5282,10 @@ def main(argv=None):
     parser.add_argument("--gh-program", default=GH_PROGRAM, help=argparse.SUPPRESS)
     parser.add_argument("--gh-timeout", type=float, default=GH_TIMEOUT_SECONDS, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
+    if len(arguments.already_decided or []) > 1:
+        parser.error(ALREADY_DECIDED_REPEATED)
+    arguments.already_decided, *arguments.already_decided_answers = (arguments.already_decided or [[None]])[0]
+    printed_command_path_override_words[:] = explicit_path_override_words(arguments)
     copy_problem = None if arguments.step == READ_AHEAD_WORKER_STEP else walk_me_through_walk_document_timestamped_copy_save_on_ned_box_and_oldest_copies_prune(arguments)
     try:
         exit_code = {"check": check, "close": close, WAITING_ITEM_READ_STEP: waiting_item_read,

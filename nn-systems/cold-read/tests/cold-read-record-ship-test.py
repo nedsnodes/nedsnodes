@@ -1426,6 +1426,9 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
         if not landed_triage.exists():
             landed_triage.parent.mkdir(parents=True, exist_ok=True)
             landed_triage.write_text(theirs, encoding="utf-8")
+            # Older than ours: a newer store copy is kept, as the case below tests.
+            ours_seconds = (triage_record / "triage.md").stat().st_mtime
+            os.utime(landed_triage, (ours_seconds - 3600, ours_seconds - 3600))
         return answer
 
     racing.store_inventory = inventory_then_land_triage
@@ -1444,6 +1447,106 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
           "REPLACED triage.md" in err
           and hashlib.sha256(theirs.encode()).hexdigest() in err, err)
 
+    # --- A store triage file newer than the local copy is kept, rule 4 ------
+    # A worktree's record shipped on removal carried a triage file older than
+    # the store's, which had gained a line since, and the old copy replaced it.
+    newer_store = scratch / "newer-store" / "cold-read-records"
+    newer_record = make_record(scratch / "newer-records", "newer-2026-11-20",
+                               {"a.md": "# shared\n",
+                                "cold-read-triage.md": "# triage\n\nas triaged\n"})
+    code, out, err = ship_in_process(newer_store, newer_record)
+    newer_stored_triage = newer_store / newer_record.name / "cold-read-triage.md"
+    appended = "# triage\n\nas triaged\nruling: closed by the user's answer\n"
+    newer_stored_triage.write_text(appended, encoding="utf-8")
+    old_seconds = newer_stored_triage.stat().st_mtime - 3600
+    os.utime(newer_record / "cold-read-triage.md", (old_seconds, old_seconds))
+    (newer_record / "b.md").write_text("# a report added later\n", encoding="utf-8")
+    code, out, err = ship_in_process(newer_store, newer_record)
+    check("a store triage file newer than the local copy is not replaced: the "
+          "shipment is REFUSED, the store keeps its copy, nothing is announced as "
+          "replaced, and other new files are still added",
+          code == 2 and out.startswith("REFUSED:") and out.count("\n") == 1
+          and "the log-store's cold-read-triage.md in" in out
+          and "the other new files were added" in out
+          and newer_stored_triage.read_text(encoding="utf-8") == appended
+          and (newer_store / newer_record.name / "b.md").is_file()
+          and "REPLACED" not in err,
+          f"exit {code}: {out}{err}")
+    copy_command = (f"cp {newer_stored_triage} {newer_record / 'cold-read-triage.md'}")
+    compare_command = f"diff {newer_record / 'cold-read-triage.md'} {newer_stored_triage}"
+    check("the refusal gives the command that compares the two copies, the one that "
+          "copies the log-store's over the local one, and says to add the log-store's "
+          "text when the local copy holds text of its own",
+          compare_command in out and copy_command in out
+          and "If no line opens `<`, replace this checkout's copy" in out
+          and "keeps the log-store's `>` text that is still wanted" in out
+          and "An exit other than 0 (the same) or 1 (they differ) means the comparison "
+              "did not run" in out, out)
+    compared = subprocess.run(compare_command.split(), capture_output=True, text=True)
+    check("following the refusal, the comparison shows only lines opening `>`, the "
+          "log-store's appended ruling",
+          compared.returncode == 1
+          and [line for line in compared.stdout.splitlines() if line[:1] in "<>"]
+          == ["> ruling: closed by the user's answer"], compared.stdout)
+    # From the Mac the compare command fetches over ssh. A stub `ssh` that runs
+    # its remote command here stands in for a reachable ned-box, and one that
+    # fails as an unreachable host does for the outage the command must show.
+    remote_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
+        "ned-box", newer_record / "cold-read-triage.md", newer_stored_triage)
+    # A reachable host whose `cat` fails, and a failing `mktemp`, each make a
+    # step before `diff` exit 1, which must not pass through as "they differ".
+    unreadable_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
+        "ned-box", newer_record / "cold-read-triage.md", scratch / "no-such-stored-triage.md")
+    compare_stubs = {}
+    for stub_name, stubs, command in (
+            ("reachable", {"ssh": 'shift\nexec "$@"\n'}, remote_compare),
+            ("unreachable", {"ssh": 'echo "ssh: connect to host $1 port 22: '
+                                    'No route to host" >&2\nexit 255\n'}, remote_compare),
+            ("unreadable", {"ssh": 'shift\nexec "$@"\n'}, unreadable_compare),
+            ("no-mktemp", {"ssh": 'shift\nexec "$@"\n',
+                           "mktemp": 'echo "mktemp: failed to create file" >&2\nexit 1\n'},
+             remote_compare)):
+        stub_directory = scratch / f"compare-ssh-{stub_name}"
+        stub_directory.mkdir()
+        for program, stub_body in stubs.items():
+            (stub_directory / program).write_text("#!/bin/sh\n" + stub_body, encoding="utf-8")
+            (stub_directory / program).chmod(0o755)
+        compare_stubs[stub_name] = subprocess.run(
+            ["/bin/sh", "-c", command], capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{stub_directory}{os.pathsep}{os.environ['PATH']}"})
+    reachable, unreachable = compare_stubs["reachable"], compare_stubs["unreachable"]
+    check("from the Mac, with ned-box reachable, the compare command shows only the "
+          "log-store's appended ruling, opening `>`",
+          reachable.returncode == 1
+          and [line for line in reachable.stdout.splitlines() if line[:1] in "<>"]
+          == ["> ruling: closed by the user's answer"],
+          reachable.stdout + reachable.stderr)
+    check("from the Mac, with ned-box unreachable, the compare command prints no `<` "
+          "line and exits other than 0 or 1, so it cannot read as the checkout's copy "
+          "holding text the log-store's lacks",
+          unreachable.returncode not in (0, 1)
+          and not any(line.startswith("<") for line in unreachable.stdout.splitlines()),
+          f"exit {unreachable.returncode}: {unreachable.stdout}{unreachable.stderr}")
+    for stub_name, situation in (("unreadable", "ned-box reachable but its `cat` failing"),
+                                 ("no-mktemp", "`mktemp` failing")):
+        failed = compare_stubs[stub_name]
+        check(f"from the Mac, with {situation}, the compare command exits 2, as `diff` "
+              f"does for trouble, and not 1, which reads as \"they differ\"",
+              failed.returncode == 2
+              and not any(line[:1] in "<>" for line in failed.stdout.splitlines()),
+              f"exit {failed.returncode}: {failed.stdout}{failed.stderr}")
+    subprocess.run(copy_command.split(), check=True)
+    code, out, err = ship_in_process(newer_store, newer_record)
+    check("after the refusal's copy command, the record ships as nothing new",
+          code == 0 and "nothing new" in out, f"exit {code}: {out}{err}")
+    merged = appended + "a local change\n"
+    (newer_record / "cold-read-triage.md").write_text(merged, encoding="utf-8")
+    code, out, err = ship_in_process(newer_store, newer_record)
+    check("a local triage file merged after the store's copy is newer and replaces it",
+          code == 0 and "cold-read-triage.md replaced" in out
+          and newer_stored_triage.read_text(encoding="utf-8") == merged,
+          f"exit {code}: {out}{err}")
+
     # --- An overlapping replacement of triage.md lands after this one's -----
     # Both shipments replace triage.md; the other's rename lands second, so
     # this shipment's read-back holds the other's triage: never shipped:.
@@ -1453,6 +1556,8 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
     overtaken_triage = overtaken_store / overtaken_record.name / "triage.md"
     overtaken_triage.parent.mkdir(parents=True)
     overtaken_triage.write_text("# triage, the store's\n", encoding="utf-8")
+    overtaken_ours_seconds = (overtaken_record / "triage.md").stat().st_mtime
+    os.utime(overtaken_triage, (overtaken_ours_seconds - 3600, overtaken_ours_seconds - 3600))
     saved_replace = os.replace
 
     def replace_then_the_other_replaces(source, target, *args, **kwargs):

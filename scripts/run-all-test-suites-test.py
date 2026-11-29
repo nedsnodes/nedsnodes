@@ -84,7 +84,7 @@ def linux_only_cases_run_here(cases):
     """
     if sys.platform.startswith("linux"):
         return True
-    print(f"SKIP  {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
+    print(f"SKIP  [this machine cannot run it] {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
     return False
 
 
@@ -367,6 +367,83 @@ with tempfile.TemporaryDirectory() as scratch:
           in result.stdout and "passes-test.sh" in ran(root),
           (result.stdout, ran(root)))
 
+# --- A suite's raw traces go once its recording is saved -----------------------
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    result = run(root)
+    check("a run saves a suite's recording and keeps none of its raw traces in the log "
+          "directory, since nothing reads them once the recording is saved",
+          result.returncode == 0 and list((root / "recordings").glob("*/a-test.py.json"))
+          and (root / "logs" / "recorded-inputs").is_dir()
+          and not list((root / "logs" / "recorded-inputs").iterdir()),
+          (result.returncode, result.stderr,
+           sorted(str(path) for path in (root / "logs").rglob("*"))))
+
+# A trace exists only after its suite has run, so this fails the release, not the clearing.
+TRACE_RELEASE_FAILS_DRIVER = r'''
+import importlib.util, pathlib, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+real_unlink = pathlib.Path.unlink
+def unlink(path, missing_ok=False):
+    if path.name.endswith(".hook") and path.exists():
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_unlink(path, missing_ok=missing_ok)
+pathlib.Path.unlink = unlink
+sys.exit(program.main(arguments))
+'''
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"fails-test.py": "sys.exit(1)\n"})
+    result = run(root, driver=TRACE_RELEASE_FAILS_DRIVER)
+    check("when a suite's raw trace cannot be deleted, the suite's FAIL still stands, the run "
+          "exits 1, and a line names the trace left behind and the error",
+          result.returncode == 1
+          and any(line.startswith("FAIL") and "fails-test.py" in line
+                  for line in lines(result.stdout))
+          and any(line.startswith("raw input trace of fails-test.py left at ")
+                  and "Permission denied" in line for line in lines(result.stdout)),
+          (result.returncode, result.stdout, result.stderr))
+
+
+def run_without_log_dir(root, home):
+    """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in ("TMPDIR", "TEMP", "TMP")}
+    environment.update({"HOME": str(home), RAN_FILE_VARIABLE: str(root / "ran.txt")})
+    command = program_command_line(root)
+    del command[command.index("--log-dir"):command.index("--log-dir") + 2]
+    return subprocess.run([sys.executable, *command], capture_output=True, text=True,
+                          env=environment, stdin=subprocess.DEVNULL, check=False)
+
+
+# --- Without --log-dir or TMPDIR, the log directory is on disk under ~/.cache ----
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    home = root / "home"
+    home.mkdir()
+    result = run_without_log_dir(root, home)
+    parent = home / ".cache" / "run-all-test-suites-temporary-log-directories"
+    made = list(parent.glob("run-all-test-suites-*"))
+    check("with no --log-dir and TMPDIR unset, the log directory is made under "
+          "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
+          result.returncode == 0 and len(made) == 1
+          and (made[0] / "test-run-report.txt").is_file(),
+          (result.returncode, result.stderr, made))
+    (home / ".cache").rename(home / "cache-moved-aside")
+    (home / ".cache").write_text("a file where the directory should be\n")
+    result = run_without_log_dir(root, home)
+    check("when that directory cannot be made, the program exits 2, names it and says "
+          "to give a --log-dir",
+          result.returncode == 2 and str(parent) in result.stderr
+          and "Run this again with a --log-dir" in result.stderr,
+          (result.returncode, result.stderr))
+
 # --- An all-passing checkout exits 0 -----------------------------------------
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -477,7 +554,7 @@ with tempfile.TemporaryDirectory() as scratch:
     lock_file = root / "waited.lock"
     flock_program = shutil.which("flock")
     if flock_program is None:
-        print("SKIP the case of a flock -w waiter beside a waiting run: flock is not installed")
+        print("SKIP  [this machine cannot run it] the case of a flock -w waiter beside a waiting run: flock is not installed")
     else:
         order_file = root / "order.txt"
         with open(lock_file, "a+") as held:
@@ -963,7 +1040,7 @@ with tempfile.TemporaryDirectory() as scratch:
           in out, out)
 
     # Given twice, as the after-merge test run gives it the pull request's head test run's
-    # commit and the newest main commit whose after-merge test run passed.
+    # commit and the suite selection main commit.
     changed = git(repo, "rev-parse", "HEAD").stdout.strip()
     result = selective_run(root, base, changed)
     out = lines(result.stdout)
@@ -2441,41 +2518,41 @@ with tempfile.TemporaryDirectory() as scratch:
           "of cases, so it recorded only what the cases that ran read" in lines(result.stdout),
           result.stdout)
 
-# A suite a cause outside this repository stopped, such as claude's usage limit, is NOT RUN,
+# A suite a cause outside this repository stopped, such as claude logged out, is NOT RUN,
 # not FAIL, and names the cause; a failing case in the same run still fails the run.
 OUTSIDE_CAUSE_EXIT = module.NN_TEST_SUITE_EXIT_CODE_FOR_NOT_RUN_BECAUSE_A_CAUSE_OUTSIDE_THIS_REPOSITORY_STOPPED_ITS_CASES
-STOPPED_BY_WEEKLY_LIMIT = ("print('PASS  a case that needs no claude')\n"
-                           "print(\"NOT RUN: the trial; claude stopped: account-limit — weekly limit · "
-                           "resets Nov 16, 8pm (America/Los_Angeles)\")\n"
-                           f"sys.exit({OUTSIDE_CAUSE_EXIT})\n")
+STOPPED_BY_CLAUDE_LOGGED_OUT = ("print('PASS  a case that needs no claude')\n"
+                                "print(\"NOT RUN: the trial; claude stopped: logged-out — Not logged in · "
+                                "Please run /login\")\n"
+                                f"sys.exit({OUTSIDE_CAUSE_EXIT})\n")
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
-    repo = make_repo(root, {"claude-limit-test.py": STOPPED_BY_WEEKLY_LIMIT, "passes-test.py": PASSES})
+    repo = make_repo(root, {"claude-logged-out-test.py": STOPPED_BY_CLAUDE_LOGGED_OUT, "passes-test.py": PASSES})
     base = head(repo)
     result = run(root)
     not_run_lines = [line for line in lines(result.stdout)
-                     if line.startswith(module.NOT_RUN_SUITE_LINE_PREFIX + "claude-limit-test.py ")]
+                     if line.startswith(module.NOT_RUN_SUITE_LINE_PREFIX + "claude-logged-out-test.py ")]
     check("a suite that exits the outside-cause exit code is NOT RUN, not FAIL, with its last line "
           "as the cause, and the run exits 2 with no suite failed",
           result.returncode == module.EXIT_COULD_NOT_RUN
           and len(not_run_lines) == 2
-          and all("stopped by an outside cause: NOT RUN: the trial; claude stopped: account-limit — "
-                  "weekly limit · resets Nov 16, 8pm (America/Los_Angeles)" in line for line in not_run_lines)
+          and all("stopped by an outside cause: NOT RUN: the trial; claude stopped: logged-out — "
+                  "Not logged in · Please run /login" in line for line in not_run_lines)
           and not any(line.startswith(module.FAILED_SUITE_LINE_PREFIX) for line in lines(result.stdout))
           and any(line.startswith(module.SUMMARY_LINE_PREFIX) and " 1 passed, 0 failed, 1 not run, " in line
                   for line in lines(result.stdout)), (result.returncode, result.stdout))
     commit_files(repo, {"other.txt": "x\n"}, "unrelated")
     result = select_since(root, base)
     check("a suite NOT RUN for an outside cause is selected again by the next selective run",
-          "claude-limit-test.py" in ran(root) and "passes-test.py" not in ran(root),
+          "claude-logged-out-test.py" in ran(root) and "passes-test.py" not in ran(root),
           (ran(root), result.stdout))
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
-    make_repo(root, {"claude-limit-test.py": STOPPED_BY_WEEKLY_LIMIT, "fails-test.py": "sys.exit(1)\n"})
+    make_repo(root, {"claude-logged-out-test.py": STOPPED_BY_CLAUDE_LOGGED_OUT, "fails-test.py": "sys.exit(1)\n"})
     result = run(root)
     check("beside a suite NOT RUN for an outside cause, a failing suite still makes the run exit 1",
           result.returncode == module.EXIT_SOME_FAILED
-          and any(line.startswith(module.NOT_RUN_SUITE_LINE_PREFIX + "claude-limit-test.py ")
+          and any(line.startswith(module.NOT_RUN_SUITE_LINE_PREFIX + "claude-logged-out-test.py ")
                   for line in lines(result.stdout)), (result.returncode, result.stdout))
 
 with tempfile.TemporaryDirectory() as scratch:
@@ -4966,10 +5043,8 @@ with tempfile.TemporaryDirectory() as scratch:
         {name: None for name in module.SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST}),
         encoding="utf-8")
     _, all_fallback_source = module.suite_sandbox_lists_read_from_checkout_under_test(checkout)
-    lists_file.write_text(checkout_runner_source(
-        {name: None for name in module.SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST}
-        | {REAL_CLAUDE: "SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI = {\"scripts/a-test.py\"}\n"}),
-        encoding="utf-8")
+    lists_file.write_text("SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI = {\"scripts/a-test.py\"}\n",
+                          encoding="utf-8")
     _, set_and_lacking_source = module.suite_sandbox_lists_read_from_checkout_under_test(checkout)
 check("when the checkout lacks one list, the lists' source names the checkout's file and this "
       "program for that list",
@@ -5059,6 +5134,7 @@ junit_directory = ran_to_the_end_directory / "junit"
 junit_directory.mkdir()
 module.write_case_times_suite_resources_and_junit_xml_of_run(junit_directory, [
     {"suite": "scripts/a-test.py", "exit": 1, "seconds": 1.0, "log": clean_log,
+     "output_complete": True,
      "skips": ["SKIP  case s: no Mac"],
      "cases": [dict(case_line("FAIL", "case a: x"), seconds=0.5, ended=0.5, unix_time=0.0)]},
     {"suite": "scripts/b-test.py", "exit": 2, "seconds": 0.0, "log": clean_log, "skips": [],
@@ -5083,7 +5159,36 @@ check("the JUnit XML names each skipped case, and says whether each suite ran to
       and junit_suites["scripts/b-test.py"].get("ran_to_the_end") == "false"
       and junit_suites["scripts/b-test.py"].get("judged") == "false",
       xml.etree.ElementTree.tostring(junit_root))
+check("the JUnit XML gives each suite's exit status and whether its output was complete",
+      [(junit_suites[name].get("exit"), junit_suites[name].get("output_complete"))
+       for name in ("scripts/a-test.py", "scripts/b-test.py")] == [("1", "true"), ("2", "false")],
+      xml.etree.ElementTree.tostring(junit_root))
+check("the JUnit XML counts each skipped case among a suite's tests",
+      junit_suites["scripts/a-test.py"].get("tests") == "2"
+      and junit_suites["scripts/a-test.py"].get("skipped") == "1",
+      xml.etree.ElementTree.tostring(junit_root))
 shutil.rmtree(ran_to_the_end_directory)
+
+skipped_sibling = module.test_cases_with_failing_case_names_resolved_against_the_suites_other_case_names(
+    [case_line("FAIL", "p: X: got 1")], ["p: Y: no Mac"])
+check("a failing case's name is read against the suite's SKIP lines too, so a skipped sibling "
+      "case leaves it the name a passing sibling would",
+      [(case["name"], case["detail"]) for case in skipped_sibling] == [("p: X", "got 1")],
+      skipped_sibling)
+
+for how, text, expected in (
+        ("reached its SUMMARY with only FAIL suites", "FAIL scripts/a-test.py exit 1\nSUMMARY: 0 passed, 1 failed\n", True),
+        ("was cut short at its run time limit before its SUMMARY",
+         "FAIL scripts/a-test.py exit 1\n"
+         f"{module.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX}\n"
+         "SUMMARY: 0 passed, 1 failed\n", False),
+        ("was cut short, in a runner's bare-name form",
+         "FAIL scripts/a-test.py exit 1\nrun-all-test-suites: not run to the end — stopped\n"
+         "SUMMARY: 0 passed, 1 failed\n", False)):
+    check(f"a run that {how} {'has' if expected else 'does not have'} failed suites as its only "
+          f"problem",
+          module.run_all_test_suites_output_parse_whether_failed_suites_were_the_runs_only_problem(
+              module.EXIT_SOME_FAILED, text) is expected, text)
 
 print()
 # The count is printed so a short run is visible on sight: a run that ends

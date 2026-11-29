@@ -6,7 +6,7 @@ answers from a routes file the case writes, keyed by its arguments joined with s
 prefix of them when the key ends with "*"; it exits 1 on an unarranged call, and appends each
 call's arguments to the calls file. A fake `git` beside it answers `git ls-remote` with FAKE_GIT_LS_REMOTE_STDOUT,
 FAKE_GIT_LS_REMOTE_STDERR and FAKE_GIT_LS_REMOTE_EXIT, by default origin's branch at the head and branch the case's gh pr view route
-names, and hands every other git command to the real git.
+names; FAKE_GIT_MERGE_TREE_EXIT makes `git merge-tree` fail with that exit code; it hands every other git command to the real git.
 
 Run: python3 scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check-test.py
 """
@@ -81,6 +81,10 @@ sys.exit(route.get("exit", 0))
 
 FAKE_GIT = r'''#!/bin/sh
 for argument in "$@"; do
+    if [ "$argument" = merge-tree ] && [ -n "$FAKE_GIT_MERGE_TREE_EXIT" ]; then
+        printf 'fatal: the fake merge-tree failed\n' >&2
+        exit "$FAKE_GIT_MERGE_TREE_EXIT"
+    fi
     if [ "$argument" = ls-remote ]; then
         printf '%s\n' "$*" >> "$FAKE_GIT_LS_REMOTE_CALLS"
         printf '%s' "$FAKE_GIT_LS_REMOTE_STDOUT"
@@ -447,10 +451,23 @@ def brief_cases(root, repository, base, frozen_head):
           f"it printed: that agent runs python3 {PROGRAM.resolve()} {NUMBER} again" in out
           and out.index("ANSWER: replace") < out.index("2. Check each finding")
           and "take none of steps 2 to 8" not in out, out)
-    check("brief: a conflict defers to the conflict check's report, and asks for no merge itself",
+    check("brief: a conflict defers to the conflict check's report",
           "If it reports VERDICT: CONFLICT with any other answer, do what its report says." in out
-          and "merge origin/main as its report says" not in out and "merge nothing" not in out
-          and "had you merge origin/main" not in out and "--after-conflict-merge" not in out, out)
+          and "merge origin/main as its report says" not in out and "--after-conflict-merge" not in out, out)
+    check("brief: step 1 says when to merge origin/main, with the command, and that a conflict stops the "
+          "round for the replace route, after the conflict check and before any change",
+          "Then, if a finding can be fixed or tested only with what origin/main has and the branch lacks" in out
+          and f"before changing anything: {in_worktree}git fetch origin && git merge --no-edit origin/main\n" in out
+          and "Resolve nothing by hand and change nothing in the merge's commit" in out
+          and f"If git stops on a conflict, run {in_worktree}git merge --abort, then stop" in out
+          and f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which prints the replace route." in out
+          and "Merge nothing but origin/main." in out
+          and out.index("If it reports VERDICT: CONFLICT with any other answer") < out.index("git merge --no-edit")
+          < out.index("2. Check each finding"), out)
+    check("brief: step 4 puts the one commit after the merge, and lets the merge alone be the fix",
+          "4. Put every change in one commit on top of the branch as step 1 left it, after the merge when step 1 "
+          "made one. If no finding holds, or the merge alone fixes every finding that holds, make no commit of "
+          "your own." in out, out)
     check("brief: says what to do when the push itself fails, and numbers the steps after the check on",
           "7. When it passes with a commit not yet pushed" in out and "8. If anything fails after the push" in out
           and "9. " not in out and "step 7" not in out
@@ -939,15 +956,23 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
 
     git(made, "reset", "-q", "--hard", frozen_head)
     write_answers(GOOD_ANSWERS, 60)
+    kept_directory = (Path(git(made, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+                      / "fix-round-answers-kept-copies" / f"pr-{NUMBER}-review-11")
+    shutil.rmtree(kept_directory, ignore_errors=True)
+    moved = kept_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
+    move_line = f"mkdir -p {kept_directory} && mv {answers} {moved}"
     code, out, err = run(root, repository, dated_routes)
     check("stopped round: no fix-round commit and every answer written refuses the brief, exit 1, saying to finish "
-          "the round with --check, and leaves the answers file as it was",
+          "the round with --check or to move the answers file into the round's kept-copies directory, and leaves "
+          "the answers file as it was",
           code == 1 and out == ""
           and f"is at the frozen-head {frozen_head[:12]} with no fix-round commit, and its answers file {answers} "
           "answers every finding of this round, so a fix-round subagent wrote every answer.\n"
           "If that subagent is still working there, wait for it to finish.\n"
           "If the answers describe fixes, which means the fix-round commit was reset away, or if you mean to start the "
-          f"round again: delete {answers}, then run this command:\n"
+          "round again: move the answers file into this round's kept-copies directory with this command, then run "
+          "the command after it, whose brief names the moved copy for the next subagent to read:\n"
+          f"{move_line}\n"
           f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}\n"
           + finish in err
           and answers.read_text() == GOOD_ANSWERS, err + out)
@@ -956,15 +981,15 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     check("stopped round: with no fix-round commit, the --check command that refusal names, run as printed, prints "
           "the message for merge-lane-2",
           code == 0 and "Send merge-lane-2 this message with SendMessage" in check_out, check_out + check_err)
-    answers.unlink()
+    move_codes = printed_commands_exit_codes([line for line in refusal.splitlines() if line.startswith("mkdir -p ")],
+                                             made, made)
     code, out, err, line = run_printed_command(
         root, dated_routes, refusal, f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}") or (1, "", "", "")
-    check("stopped round: with no fix-round commit, deleting the answers file and running the command that refusal "
-          "names, its arguments copied from its line, where its cd goes, prints the brief",
-          line == f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}" and code == 0
-          and answers.read_text() == "1. \n2. \n", line + err + out)
-    kept_directory = (Path(git(made, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-                      / "fix-round-answers-kept-copies" / f"pr-{NUMBER}-review-11")
+    check("stopped round: with no fix-round commit, the move command that refusal names, then its rerun, run as "
+          "printed, print the brief, which names the moved copy holding every answer",
+          move_codes == [0] and line == f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}" and code == 0
+          and answers.read_text() == "1. \n2. \n" and moved.read_text() == GOOD_ANSWERS
+          and f"kept unchanged at {moved}" in out, f"{move_codes} {line}\n{err}{out}")
     shutil.rmtree(kept_directory, ignore_errors=True)
     write_answers(GOOD_ANSWERS, -60)
     code, out, err = run(root, repository, dated_routes)
@@ -972,9 +997,10 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
           code == 0 and answers.read_text() == "1. \n2. \n", err + out)
     kept_copies = {path: path.read_text() for path in kept_directory.iterdir()}
     check("answers kept: the file the brief replaced is in a new copy that the brief names",
-          list(kept_copies.values()) == [GOOD_ANSWERS] and f"copied it unchanged to {next(iter(kept_copies))}" in out
+          list(kept_copies.values()) == [GOOD_ANSWERS] and f"kept unchanged at {next(iter(kept_copies))}" in out
           and "Read that copy, and copy into the new file each answer that still answers a finding below, under that "
-              "finding's number." in " ".join(out.split()), f"{kept_copies}\n{out}")
+              "finding's number. An answer that describes a fix answers its finding only when that fix is in the "
+              "topic-worktree." in " ".join(out.split()), f"{kept_copies}\n{out}")
     partial = "1. Fixed the lookup.\n2. \n"
     write_answers(partial, 60)
     code, out, err = run(root, repository, dated_routes)
@@ -984,8 +1010,8 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
           and all(path.read_text() == text for path, text in kept_copies.items()), err + out)
     check("answers kept: the brief names the earlier copy, then the copy it just made",
           len(new_copies) == 1
-          and 0 <= out.find(f"copied it unchanged to {next(iter(kept_copies))}")
-          < out.find(f"copied it unchanged to {new_copies[0]}"), out)
+          and 0 <= out.find(f"kept unchanged at {next(iter(kept_copies))}")
+          < out.find(f"kept unchanged at {new_copies[0]}"), out)
     first_review = json.loads(dated_routes[REVIEWS]["stdout"].splitlines()[0])
     second_part_routes = routes_for(frozen_head, [first_review, dict(first_review, id=12,
                                                                      html_url=f"{URL}#pullrequestreview-12")],
@@ -997,7 +1023,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     check("answers kept: a rerun after merge-lane-2 posts a second changes-requested review on the same frozen-head "
           "keeps the round's copies directory and names every copy made before it",
           code == 0 and len(list(kept_directory.iterdir())) == len(copies_of_round) + 1
-          and all(f"copied it unchanged to {path}" in out for path in copies_of_round), err + out)
+          and all(f"kept unchanged at {path}" in out for path in copies_of_round), err + out)
     for path in set(kept_directory.iterdir()) - set(copies_of_round):
         path.unlink()
     other_review_directory = kept_directory.parent / f"pr-{NUMBER}-review-12"
@@ -1055,13 +1081,13 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     code, out, err = run(root, repository, dated_routes)
     check("answers kept: a rerun that finds a blank file makes no copy and still names every copy of the round",
           code == 0 and len(list(kept_directory.iterdir())) == count == 2
-          and all(f"copied it unchanged to {path}" in out for path in kept_directory.iterdir()), err + out)
+          and all(f"kept unchanged at {path}" in out for path in kept_directory.iterdir()), err + out)
     shutil.rmtree(kept_directory)
     write_answers("1. \n\n2. \n", 60)
     code, out, err = run(root, repository, dated_routes)
     check("answers kept: a file holding only numbered lines and blank lines, with no copy kept, gets no line in the "
           "brief",
-          code == 0 and not kept_directory.exists() and "copied it unchanged" not in out, err + out)
+          code == 0 and not kept_directory.exists() and "kept unchanged at" not in out, err + out)
     kept_directory.write_text("a file where the directory of copies goes")
     write_answers(partial, 60)
     code, out, err = run(root, repository, dated_routes)
@@ -1339,16 +1365,6 @@ def check_cases(root, repository, base, frozen_head):
           and f"{amended[:12]} (1 parent), {second[:12]} (1 parent)" in err and "1 parents" not in err, err)
 
     git(repository, "reset", "-q", "--hard", frozen_head)
-    git(repository, "merge", "-q", "--no-edit", "origin/main")
-    code, out, err = run(root, repository, routes_for(frozen_head, reviews),
-                         "--check", "--answers", answers)
-    check("check: a merge of origin/main refuses, and says to drop it", code == 1
-          and "one non-merge commit" in err and "drop any merge of main" in err
-          and "(2 parents)" in err, err)
-    after_merge = commit_file(repository, "hook.py", "four\n", "fix after merge")
-    code, out, err = run(root, repository, routes_for(after_merge, reviews), "--check", "--answers", answers)
-    check("check: a merge of origin/main and one commit refuse", code == 1
-          and "has 2 commits" in err, err)
     code, out, err = run(root, repository, routes_for(frozen_head, reviews),
                          "--check", "--answers", answers, "--after-conflict-merge")
     check("check: --after-conflict-merge is no longer accepted", code == 2
@@ -1517,6 +1533,102 @@ def pull_request_2213_comment(comment_id, path, body):
 def comments_route(review_id, comments):
     return {f"api --paginate repos/{{owner}}/{{repo}}/pulls/{NUMBER}/reviews/{review_id}/comments --jq .[]":
             {"stdout": lines(comments)}}
+
+
+def merge_of_origin_main_cases(root, repository, base, frozen_head):
+    """A merge of origin/main that git makes without a conflict is a fix-round, alone or with one commit after it;
+    any other merge is refused. The scratch origin/main adds main.txt to base, and the frozen-head adds hook.py."""
+    reviews = [review(commit_id=frozen_head)]
+    answers = answers_file(root, GOOD_ANSWERS)
+
+    # As in pull request 3164, main changed a function's signature, and the branch's lines do not conflict with it.
+    git(repository, "checkout", "-q", "main-line")
+    main_tip = commit_file(repository, "marks.py", "def new_marks(text, tokens, ranges, shown):\n    return shown\n",
+                           "main adds an argument")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    git(repository, "merge", "-q", "--no-edit", "origin/main")
+    merge = git(repository, "rev-parse", "HEAD")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge of origin/main with no text conflict, alone and not pushed, passes, and the "
+          "names main brought in are not listed", code == 0 and "Not pushed yet" in out
+          and HEADING not in err and "marks.py" not in out + err and "main.txt" not in out + err, out + err)
+    code, out, err = run(root, repository, routes_for(merge, reviews), "--check", "--answers", answers)
+    check("merge check: a pushed merge of origin/main alone passes, and the message names the merge and "
+          "main's commit", code == 0 and f"a merge {merge} of origin/main's {main_tip} that git makes without "
+          "a conflict, as --check confirmed, and no other commit." in out, out + err)
+
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers,
+                         environment_extra={"FAKE_GIT_MERGE_TREE_EXIT": "128"})
+    check("merge check: git merge-tree failing fails with exit 2, saying what git printed",
+          code == 2 and "git merge-tree" in err and "the fake merge-tree failed" in err, out + err)
+
+    fix = commit_file(repository, "hook.py", "new_marks(text, tokens, ranges, shown)\n", "pass shown")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge of origin/main and one fix commit, not pushed, passes",
+          code == 0 and "Not pushed yet" in out, out + err)
+    code, out, err = run(root, repository, routes_for(fix, reviews), "--check", "--answers", answers)
+    check("merge check: a pushed merge and fix commit pass, naming both, and main's files are not listed as "
+          "files no finding names", code == 0 and f"then one fix commit {fix}." in out
+          and "main.txt" not in out and "marks.py" not in out, out + err)
+
+    git(repository, "checkout", "-q", "main-line")
+    main_tip = commit_file(repository, "later.txt", "later\n", "main moves on")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    git(repository, "reset", "-q", "--hard", merge)
+    git(repository, "merge", "-q", "--no-edit", "origin/main")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a second merge of origin/main after the first refuses", code == 1
+          and "has 2 commits" in err and err.count("(2 parents)") == 2, err)
+    git(repository, "reset", "-q", "--hard", fix)
+
+    commit_file(repository, "hook.py", "five\n", "a third commit")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge and two commits refuse", code == 1 and "has 3 commits" in err
+          and "a merge of origin/main that git makes without a conflict, alone or followed by one non-merge "
+          "commit; either may be followed by one non-merge commit that changes only nn-architecture-overview "
+          "pages." in err, err)
+
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    commit_file(repository, "hook.py", "early\n", "fix before the merge")
+    git(repository, "merge", "-q", "--no-edit", "origin/main")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a commit before the merge refuses", code == 1 and "has 2 commits" in err
+          and "(1 parent)" in err and "(2 parents)" in err, err)
+
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    git(repository, "merge", "-q", "--no-ff", "--no-commit", "origin/main")
+    (repository / "hook.py").write_text("changed inside the merge\n")
+    git(repository, "add", "hook.py")
+    git(repository, "commit", "-q", "--no-edit")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge holding a change of its own refuses, saying how to move the change after it",
+          code == 1 and "differs from the merge git makes" in err
+          and f"git reset --hard {frozen_head} and git merge --no-edit {main_tip}" in err, err)
+
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    git(repository, "checkout", "-q", "-b", "elsewhere", base)
+    stray = commit_file(repository, "stray.txt", "s\n", "not on main")
+    git(repository, "checkout", "-q", BRANCH)
+    git(repository, "merge", "-q", "--no-edit", stray)
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge of a commit not on origin/main refuses", code == 1
+          and f"brings in {stray[:12]}, which is not on origin/main" in err, err)
+
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    git(repository, "checkout", "-q", "main-line")
+    main_tip = commit_file(repository, "hook.py", "main's own\n", "main adds hook.py too")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    subprocess.run(["git", "-C", str(repository), "merge", "-q", "--no-edit", "origin/main"], capture_output=True)
+    (repository / "hook.py").write_text("resolved by hand\n")
+    git(repository, "add", "hook.py")
+    git(repository, "commit", "-q", "--no-edit")
+    code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
+    check("merge check: a merge of origin/main whose conflict was resolved by hand refuses, sending the pull "
+          "request to the replace route", code == 1 and "has conflicts in hook.py, resolved by hand" in err
+          and f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which prints the replace route" in err, err)
 
 
 def commissioned_reviewer_cases(root, repository, base, frozen_head):
@@ -2840,6 +2952,27 @@ def architecture_overview_cases(root, repository, _base, _frozen_head):
           code == 1 and "The round has 2 commits" in err and "changes only nn-architecture-overview pages" in err,
           out + err)
 
+    # Item 67.2's fix-round entry: a merge of origin/main, its one fix commit, then the one overview commit.
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    git(repository, "checkout", "-q", "-b", "overview-main-line", described)
+    main_tip = commit_file(repository, "main.txt", "main\n", "main moves on")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    git(repository, "reset", "-q", "--hard", frozen_head)
+    git(repository, "merge", "-q", "--no-edit", "origin/main")
+    merge = git(repository, "rev-parse", "HEAD")
+    merge_fix = commit_file(repository, "nn-systems/demo/demo.py", "three\n", "round changes described code after the merge")
+    merge_overview = commit_file(repository, DEMO_OVERVIEW, demo_overview_text(merge_fix), "overview checked against that fix")
+    write_claim_check_report(report_directory, repository, merge_overview)
+    code, out, err = check_round_at(frozen_head)
+    check("overview: a merge of origin/main, a fix commit and one overview-only commit naming it pass",
+          code == 0 and "Not pushed yet" in out, out + err)
+    code, out, err = check_round_at(merge_overview)
+    check("overview: after the push, the message for merge-lane-2 names the merge, the fix commit and the overview commit",
+          code == 0 and f"a merge {merge} of origin/main's {main_tip} that git makes without a conflict, as --check "
+          f"confirmed, then one fix commit and one nn-architecture-overview commit, ending in {merge_overview}." in out,
+          out + err)
+
 
 def architecture_overview_check_cannot_read_case(_root, repository, _base, frozen_head):
     program = load_program()
@@ -2916,7 +3049,8 @@ def fix_commit_range_two_commit_round_cases(_root, repository, _base, _frozen_he
         original_directory = os.getcwd()
         os.chdir(repository)
         try:
-            return program.fix_commit_range(frozen_head, program.commits_since(frozen_head, head), "merge-lane-2")
+            return program.fix_commit_range(NUMBER, program.MERGE_LANE_2_REVIEWER_LOGIN, frozen_head,
+                                            program.commits_since(frozen_head, head), "merge-lane-2")
         except program.Refused as refusal:
             return refusal
         finally:
@@ -2947,10 +3081,10 @@ def fix_commit_range_two_commit_round_cases(_root, repository, _base, _frozen_he
     overview_after_frozen_head_merge = commit_file(repository, DEMO_OVERVIEW, demo_overview_text(fix_merge_after_frozen_head),
                                                    "overview after the merge")
     result = round_range(overview_after_frozen_head_merge)
-    check("round shape: a first commit that is a merge whose first parent is the frozen-head, so its parent list "
-          "sorts after [frozen-head], refuses",
-          isinstance(result, program.Refused) and "The round has 2 commits" in str(result)
-          and f"{fix_merge_after_frozen_head[:12]} (2 parents), {overview_after_frozen_head_merge[:12]} (1 parent)" in str(result),
+    check("round shape: a first commit that is a merge whose first parent is the frozen-head, of a commit not on "
+          "origin/main, refuses",
+          isinstance(result, program.Refused)
+          and f"The merge {fix_merge_after_frozen_head[:12]} brings in {side[:12]}, which is not on origin/main" in str(result),
           repr(result))
 
 
@@ -3374,6 +3508,7 @@ case("brief", brief_cases)
 case("topic-worktree", topic_worktree_cases)
 case("conflict check", conflict_check_cases)
 case("check", check_cases)
+case("merge of origin/main", merge_of_origin_main_cases)
 case("pushed head read from origin", pushed_head_read_from_origin_cases)
 case("history git cannot walk", history_git_cannot_walk_case)
 case("commissioned reviewer", commissioned_reviewer_cases)
