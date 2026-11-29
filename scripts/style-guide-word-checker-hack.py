@@ -5,6 +5,16 @@ The word list is the "Words to avoid" table of docs/nedsnodes-wiki/nedsnodes-sty
 read at import, so the page agents read and the list this checker flags cannot differ.
 
 Inflections are explicit because generated forms also match unrelated words.
+
+Not handled in a fragment, a piece cut from the middle of a file: prose after an unclosed
+fence stays hidden as code, and is not searched, when no blank line comes before that prose,
+when the prose is indented by one space or more, or when the fence is indented by fewer than
+four columns. Text a fragment adds inside a fence the file already holds is searched as prose.
+
+It can fail by missing a word or by flagging one that is right where it stands; it changes no
+file, so the harm is a word left in or an edit the writer need not make. When the style guide
+page is missing or cannot be read, or its table is malformed, the import raises an error.
+
 Keep Python 3.9 compatibility for the Mac's /usr/bin/python3."""
 
 import re

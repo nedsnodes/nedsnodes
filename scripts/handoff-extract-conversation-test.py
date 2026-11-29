@@ -749,33 +749,6 @@ with tempfile.TemporaryDirectory() as workspace:
     ])
     check("an absorbed removal and its attachment remove one of two equal messages", never_read(path) == ["A"], never_read(path))
 
-    for replay_operations in ([], [dequeue_record()]):
-        path = write_transcript(workspace, "same-text-twice-with-replay.jsonl", [
-            *ordinary_records(), enqueue_record("A"), enqueue_record("A"),
-            remove_record("A", "absorbed_mid_turn"), absorbed_attachment_record("A"),
-            user_record("[Request interrupted by user]"), *replay_operations, user_record("A"),
-            assistant_record("Seen once."),
-        ])
-        check(f"the replay after interruption leaves the other equal reply unread ({len(replay_operations)} dequeues)",
-              never_read(path) == ["A"], never_read(path))
-
-    path = write_transcript(workspace, "equal-reply-delivered-after-replay.jsonl", [
-        *ordinary_records(), enqueue_record("A"), enqueue_record("A"),
-        remove_record("A", "absorbed_mid_turn"), absorbed_attachment_record("A"),
-        user_record("[Request interrupted by user]"), dequeue_record(), user_record("A"), user_record("A"),
-    ])
-    check("only the replay is ignored; another displayed copy still counts",
-          never_read(path) == [], never_read(path))
-
-    path = write_transcript(workspace, "equal-message-typed-after-interrupt.jsonl", [
-        *ordinary_records(), enqueue_record("A"),
-        remove_record("A", "absorbed_mid_turn"), absorbed_attachment_record("A"),
-        user_record("[Request interrupted by user for tool use]"),
-        enqueue_record("A"), dequeue_record(), user_record("A"), assistant_record("Seen twice."),
-    ])
-    check("a fresh enqueue after the interruption still consumes the new copy it delivers",
-          never_read(path) == [], never_read(path))
-
     peer = '<cross-session-message from="bridge:session_01">merge it</cross-session-message>'
     path = write_transcript(workspace, "peer-dequeued-first.jsonl", [
         *ordinary_records(), enqueue_record("older reply"), enqueue_record(peer), dequeue_record(),

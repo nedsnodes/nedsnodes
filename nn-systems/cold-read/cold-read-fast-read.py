@@ -663,8 +663,7 @@ def lines_ending_with_message_for_the_user(message_for_the_user: str,
 def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tuple = ()) -> int:
     """Run the fast read on ned-box on `ned_box_target` with `options`, with
     the script of the ned-box checkout holding it, relay its output in Mac
-    mount paths, and return its exit code, or 1 when it could not be run.
-    A completed report already visible on the Mac survives a signal ending SSH."""
+    mount paths, and return its exit code, or 1 when it could not be run."""
     directory = str(pathlib.PurePosixPath(ned_box_target).parent)
     session_id = os.environ.get(record_names.AGENT_SESSION_ID_ENVIRONMENT_VARIABLE)
     session_assignment = (
@@ -759,13 +758,8 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
     if completed.returncode == 0:
         sys.stdout.write(stdout)
         return 0
-    # The remote read prints its report path after the report has been written.
+    # Negative when a signal killed ssh, which is no exit status.
     if completed.returncode < 0:
-        report_lines = stdout.splitlines()
-        if (len(report_lines) == 1 and os.path.isabs(report_lines[0])
-                and os.path.isfile(report_lines[0])):
-            sys.stdout.write(stdout)
-            return 0
         failure = (f"ssh was killed by signal {-completed.returncode} before the "
                    f"cold-read-fast-read on ned-box finished")
         print(f"{PROGRAM}: {failure}; the read's own lines up to then, if any, "

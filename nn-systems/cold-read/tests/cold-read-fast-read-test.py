@@ -2789,10 +2789,6 @@ if [ "$STAND_IN_SSH_MODE" = unreachable-saying-two-lines ]; then
     echo "nedlern@ned-box: Permission denied (publickey)." >&2
     exit 255
 fi
-if [ "$STAND_IN_SSH_MODE" = killed-after-output ]; then
-    python3 -c 'import json, os, sys; sys.stdout.write(json.loads(os.environ["STAND_IN_REMOTE_FAST_READ_PLAN"])["stdout"])'
-    kill -TERM $$
-fi
 if [ "$STAND_IN_SSH_MODE" = killed ]; then
     kill -TERM $$
 fi
@@ -2989,20 +2985,6 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
               "before what to do on any other failure of the second run",
               -1 < killed_again < stderr.find("When the second run fails in any other way"),
               repr(stderr))
-
-        mac_suggestions.write_text("# Completed report\n", encoding="utf-8")
-        exit_code, stdout, stderr = read_from_mac(mac_draft, ssh_mode="killed-after-output")
-        check("a signal after the completed report was named preserves the result",
-              exit_code == 0 and stdout == f"{mac_suggestions}\n"
-              and "before the cold-read-fast-read on ned-box finished" not in stderr,
-              f"exit {exit_code}; {stdout!r}; {stderr!r}")
-        for result_line in (f"{ned_box_suggestions.with_name('missing.md')}\n",
-                            f"{ned_box_suggestions}\nFAILED (late failure)\n"):
-            exit_code, stdout, stderr = read_from_mac(
-                mac_draft, ssh_mode="killed-after-output", remote_stdout=result_line)
-            check("a missing report or ambiguous result still fails after a signal",
-                  exit_code == 1 and "ssh was killed by signal" in stderr, (exit_code, stdout, stderr))
-        mac_suggestions.unlink()
 
         exit_code, stdout, stderr = read_from_mac(mac_draft, ssh_mode="hangs",
                                                   timeout_seconds=0.5)
