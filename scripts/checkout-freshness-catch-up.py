@@ -1223,8 +1223,9 @@ def merges_from_main(checkout: Path):
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges. Raises GitCommandFailed when git cannot read a merge's
-    second parent or cannot say whether that parent is on origin/main.
+    branch's merges. Raises GitCommandFailed when git cannot read the checkout's
+    git directory or a merge's second parent, or cannot say whether that parent
+    is on origin/main.
 
     A merge of another nn-topic-branch is not the banned thing, so the second
     parent is tested for being on main rather than every merge being flagged.
@@ -1267,8 +1268,6 @@ def merges_from_main(checkout: Path):
     if merges.returncode != 0:
         return None
     git_directory = run_git_or_raise(["rev-parse", "--absolute-git-dir"], checkout, timeout=15).stdout.strip()
-    # A fix-round's clean merge of origin/main into its frozen-head is allowed, and the fix-round check confirms
-    # it; the fix-round brief records the frozen-head in this checkout's git directory.
     fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(Path(git_directory))
     flagged = []
     for sha in merges.stdout.split():

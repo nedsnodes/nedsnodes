@@ -2691,6 +2691,8 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
           len(catch_up_module.merges_from_main(fix_round_seat) or []) == 1,
           str(catch_up_module.merges_from_main(fix_round_seat)))
     for case_name, matches in (
+            ("a failed read of the checkout's git directory",
+             lambda arguments: arguments[:2] == ["rev-parse", "--absolute-git-dir"]),
             ("a failed read of a merge's second parent",
              lambda arguments: arguments[:3] == ["rev-parse", "--verify", "--quiet"]
              and arguments[3].endswith("^2")),
