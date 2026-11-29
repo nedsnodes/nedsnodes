@@ -8,8 +8,8 @@ order given, to one of the two runners:
   input on each input in turn, in this process, its output printed as it comes.
 
   each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code() runs the program once
-  per input as a child process, started in the order given, at most at_most_at_once at the same
-  time, for work slow enough that the inputs should not wait for each other. Each child's stdout and stderr are captured and
+  per input as a child process, each input handed to a free slot in the order given, at most
+  at_most_at_once at the same time, for work slow enough that the inputs should not wait for each other. Each child's stdout and stderr are captured and
   printed whole, in the order the inputs were given, so one input's lines never mix with another's.
   When this process is stopped, by an exception or by SIGTERM or SIGHUP, no more children are started
   and those still running are sent SIGTERM. The results already in hand are printed at once, each
@@ -139,8 +139,10 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
     running = {}
     stopping = threading.Event()
     killed_by_signal = set()
-    futures = []
+    # Each worker records its own input's result and marks it done, so that a stop at any moment of the
+    # loop that hands out the inputs still finds the result of every input a worker took.
     results = {}
+    done = [threading.Event() for _ in inputs]
 
     def run_child(index, value):
         with running_lock:
@@ -167,15 +169,18 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                     option, value, f"signal {-child.returncode} killed its process", exit_code))
         return exit_code, stdout_bytes, stderr_bytes
 
-    def result_keep_once_ended(index):
-        """Wait for the input to end and keep its result, unless a stop came before it started."""
-        error = futures[index].exception()
-        if error is not None:
+    def run_child_and_record_result(index, value):
+        """Run the input's child and record its result, unless a stop came before it started."""
+        try:
+            result = run_child(index, value)
+            if result is not None:
+                results[index] = result
+        except BaseException as error:
             results[index] = (exit_code_when_input_did_not_finish, b"", _text_bytes(_did_not_finish_line(
-                option, inputs[index], f"its process could not be started or read ({type(error).__name__}: {error})",
+                option, value, f"its process could not be started or read ({type(error).__name__}: {error})",
                 exit_code_when_input_did_not_finish)))
-        elif futures[index].result() is not None:
-            results[index] = futures[index].result()
+        finally:
+            done[index].set()
 
     def result_print(index):
         _, stdout_bytes, stderr_bytes = results[index]
@@ -186,9 +191,9 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
           concurrent.futures.ThreadPoolExecutor(max_workers=at_most_at_once) as executor):
         try:
             for index, value in enumerate(inputs):
-                futures.append(executor.submit(run_child, index, value))
+                executor.submit(run_child_and_record_result, index, value)
             while next_to_print < len(inputs):
-                result_keep_once_ended(next_to_print)
+                done[next_to_print].wait()
                 result_print(next_to_print)
                 next_to_print += 1
         except BaseException as error:
@@ -198,18 +203,15 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                 for child in running.values():
                     child.terminate()
             # Printed before the wait, which a stopped child can make long enough for a SIGKILL to end it.
-            in_hand = [index for index in range(next_to_print, len(futures)) if futures[index].done()]
-            for index in in_hand:
-                result_keep_once_ended(index)
+            in_hand = [index for index in range(next_to_print, len(inputs)) if done[index].is_set()]
             try:
                 for index in in_hand:
                     if index in results:
                         result_print(index)
             finally:
                 executor.shutdown()
-            for index in range(next_to_print, len(futures)):
+            for index in range(next_to_print, len(inputs)):
                 if index not in in_hand:
-                    result_keep_once_ended(index)
                     if index in results:
                         result_print(index)
             not_finished = [inputs[index] for index in sorted(results)

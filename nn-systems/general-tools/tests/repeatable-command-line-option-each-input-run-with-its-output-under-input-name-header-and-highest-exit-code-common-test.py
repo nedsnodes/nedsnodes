@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -352,22 +353,57 @@ plan = json.loads""", 1), encoding="utf-8")
                 "early": child("early", 128 + signal.SIGTERM),
                 "late": [sys.executable, "-c", sleeper, str(late_started)]}, "at_most_at_once": 2})],
             stdout=subprocess.PIPE, stderr=early_err_file, text=True, env=environment, start_new_session=True)
-        early_lines = [parent.stdout.readline() for _ in range(3)]
-        deadline = time.monotonic() + CHILD_WAIT_SECONDS
-        while not late_started.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        os.killpg(parent.pid, signal.SIGTERM)
         try:
-            parent.wait(timeout=CHILD_WAIT_SECONDS)
-        except subprocess.TimeoutExpired:
-            os.killpg(parent.pid, signal.SIGKILL)
-            parent.wait()
+            early_lines = []
+            reader = threading.Thread(target=lambda: early_lines.extend(
+                parent.stdout.readline() for _ in range(3)), daemon=True)
+            reader.start()
+            reader.join(CHILD_WAIT_SECONDS)
+            deadline = time.monotonic() + CHILD_WAIT_SECONDS
+            while not late_started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            os.killpg(parent.pid, signal.SIGTERM)
+            try:
+                parent.wait(timeout=CHILD_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        finally:
+            # The parent has a session of its own, so killing this suite's group would leave it running.
+            if parent.poll() is None:
+                os.killpg(parent.pid, signal.SIGKILL)
+                parent.wait()
         parent.stdout.close()
     err = early_err.read_text(encoding="utf-8")
     check("at once, a stopped parent's stderr names as not finished an input whose child had already ended with "
           "128 plus the stop signal, when the signal goes to the whole process group",
           parent.returncode == 128 + signal.SIGTERM and early_lines[1:] == ["early first\n", "early second\n"]
           and "Did not finish: --item early, --item late. " in err, (parent.returncode, early_lines, err))
+
+    # The stop comes once a has been handed to a worker and has ended, before the loop records anything
+    # more: a ran, so its output is printed, and only b, never handed out, is named as never started.
+    stopped_after_hand_out_program = scratch / "stopped-after-hand-out-parent.py"
+    stopped_after_hand_out_program.write_text(PARENT.replace("plan = json.loads", f"""
+import os, signal, time
+real_submit = many_inputs.concurrent.futures.ThreadPoolExecutor.submit
+def submit(self, function, *arguments, **keywords):
+    future = real_submit(self, function, *arguments, **keywords)
+    future.result()
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep({CHILD_WAIT_SECONDS})
+    return future
+many_inputs.concurrent.futures.ThreadPoolExecutor.submit = submit
+plan = json.loads""", 1), encoding="utf-8")
+    stopped_after_hand_out = subprocess.run(
+        [sys.executable, str(stopped_after_hand_out_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": child("a", 0), "b": child("b", 0)}, "at_most_at_once": 2})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    check("at once, a stop that comes just after an input was handed to a worker still prints that input's "
+          "result, and names as never started only the input not yet handed out",
+          stopped_after_hand_out.returncode == 128 + signal.SIGTERM
+          and stopped_after_hand_out.stdout == f"{header('a')}\na first\na second\n"
+          and "Never started: --item b.\n" in stopped_after_hand_out.stderr
+          and "--item a" not in stopped_after_hand_out.stderr.split("This run was stopped", 1)[1],
+          stopped_after_hand_out)
 
     no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
                              "b": child("b", 0)}, 2)
