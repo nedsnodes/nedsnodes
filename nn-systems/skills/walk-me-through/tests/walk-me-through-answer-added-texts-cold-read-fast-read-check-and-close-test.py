@@ -652,6 +652,37 @@ UNREADABLE_MARK_CASES = (
     ("a mark with no text above a fenced block", "#new\n\n```\nThe page lists\none poem.\n```\n",
      ["- line 5: `#new` has no text after it on its line. The mark's line with its text joined onto it: "
       "#new The page lists one poem."]),
+    ("a start mark with no end mark", "#new_start_3\nThe page lists\none poem.\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item."]),
+    ("an end mark with no start mark", "The page lists\none poem.\n#new_end_3\n",
+     ["- line 7: `#new_end_3` has no `#new_start_3` before it in the item."]),
+    ("an end mark whose number is not its start mark's", "#new_start_3\nThe page lists one poem.\n#new_end_4\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item.",
+      "- line 7: `#new_end_4` has no `#new_start_4` before it in the item."]),
+    ("an end mark of the other kind", "#new_start_3\nThe page lists one poem.\n#new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item.",
+      "- line 7: `#new_if_d_end_3` has no `#new_if_d_start_3` before it in the item."]),
+    ("a number used by two pairs", "#new_start_3\nOne.\n#new_end_3\n\n#new_if_d_start_3\nTwo.\n#new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 9.",
+      "- line 9: `#new_if_d_start_3` uses number 3, which another pair in the walk-document also uses, on line 5."]),
+    ("a number used by two pairs, written with a leading zero in one",
+     "#new_start_3\nOne.\n#new_end_3\n\n#new_start_03\nTwo.\n#new_end_03\n",
+     ["- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 9.",
+      "- line 9: `#new_start_03` uses number 03, which another pair in the walk-document also uses, on line 5."]),
+    ("a pair in a quotation", "> #new_start_3\n> One row.\n> #new_end_3\n",
+     ["- line 5: `#new_start_3` is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` is not alone on its line, so it is not read as a pair mark."]),
+    ("a pair in a list and after a part's opening", "- #new_start_3\n  One row.\n\nPart 1. #new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` is not alone on its line, so it is not read as a pair mark.",
+      "- line 8: `#new_if_d_end_3` is not alone on its line, so it is not read as a pair mark."]),
+    ("a pair with words after its start mark", "#new_start_3 One row.\nTwo rows.\n#new_end_3\n",
+     ["- line 5: `#new_start_3` is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` has no `#new_start_3` before it in the item."]),
+    ("a pair inside fenced code", "```\n#new_start_3\nOne row.\n#new_end_3\n```\n",
+     ["- line 6: `#new_start_3` is inside fenced code, where no pair mark is read.",
+      "- line 8: `#new_end_3` is inside fenced code, where no pair mark is read."]),
+    ("a pair inside another pair", "#new_start_1\nOne.\n#new_start_2\nTwo.\n#new_end_2\n#new_end_1\n",
+     ["- line 7: `#new_start_2` starts inside the pair that `#new_start_1` on line 5 starts."]),
     ("a mark with no text whose text runs on right below it", '#new\n"The page lists\none poem."\n',
      ["- line 5: `#new` has no text after it on its line. The mark's line with its text joined onto it: "
       '#new "The page lists one poem."']),
@@ -731,6 +762,79 @@ def test_a_mark_whose_text_would_not_be_read_whole_is_refused_for_every_answer_t
         result = case.run("check", *flags)
         check(f"check {flags[0]}, which adds no text, records the answer to an item with a mark that has no text",
               result.returncode == 0 and "item 3 of 9: " in case.minutes.read_text(), described(result))
+
+
+def test_a_numbered_pair_marks_every_line_between_its_marks_as_one_text_kept_as_written():
+    body = "#new_start_3\n```\nif a:\n    b\n\nelse:\n    c\n```\n#new_end_3\n\nThe end.\n"
+    case = Case(document=marks_document(body))
+    result = case.run("check")
+    check("a numbered pair is not refused, and the fast read gets every line between its marks, fences, line breaks, "
+          "indents and blank line kept",
+          result.returncode == 0
+          and case.calls.read_text() == "```\nif a:\n    b\n\nelse:\n    c\n```\n", described(result))
+    check("the minutes' excerpt of the paired text stays on one line",
+          all("if a:" not in line or "else:" in line for line in case.minutes.read_text().split("\n")),
+          case.minutes.read_text())
+    case = Case(document=marks_document("#new_if_d_start_1\nOne row.\n\nTwo rows.\n#new_if_d_end_1\n"))
+    result = case.run("check", "--disapproved")
+    check("a `#new_if_d` pair is read on D, its paragraphs kept",
+          result.returncode == 0 and case.calls.read_text() == "One row.\n\nTwo rows.\n", described(result))
+    case = Case(document=marks_document("#new_if_d_start_1\nOne row.\n#new_if_d_end_1\n"))
+    result = case.run("check")
+    check("a `#new_if_d` pair is not read on A", result.returncode == 0 and case.calls.read_text() == "",
+          described(result))
+    case = Case(document=marks_document("#new_start_2\n#new A line inside.\n#new_end_2\n"))
+    result = case.run("check")
+    check("a `#new` line inside a pair is part of the pair's text, not a mark of its own",
+          result.returncode == 0 and case.calls.read_text() == "#new A line inside.\n", described(result))
+    case = Case(document=marks_document("    #new_start_2\n    shown as an example\n    #new_end_2\n"))
+    result = case.run("check")
+    check("pair marks inside indented code are an example, neither read nor refused",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+
+
+def test_a_paired_text_keeps_its_blank_first_and_last_lines():
+    case = Case(document=marks_document("#new_start_2\n\nOne row.\n\n#new_end_2\n"))
+    result = case.run("check")
+    check("a pair's blank first and last lines are part of its text",
+          result.returncode == 0 and case.calls.read_text() == "\nOne row.\n\n", described(result))
+
+
+def test_a_pair_mark_the_user_is_not_shown_or_that_is_a_pair_s_text_is_neither_read_nor_refused():
+    case = Case(document=marks_document("<!--\n> #new_start_3\n\n#new_start_4\n-->\n"))
+    result = case.run("check")
+    check("pair marks in an HTML comment are neither read nor refused",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+    text = "> #new_start_4\n\n```\n#new_end_4\n```\n"
+    case = Case(document=marks_document(f"#new_start_3\n{text}#new_end_3\n"))
+    result = case.run("check")
+    check("a quoted or fenced pair mark inside a pair is part of that pair's text",
+          result.returncode == 0 and case.calls.read_text() == text, described(result))
+
+
+def test_an_end_mark_s_number_is_compared_as_a_whole_number():
+    case = Case(document=marks_document("#new_start_3\nOne row.\n#new_end_03\n"))
+    result = case.run("check")
+    check("an end mark's 03 ends the pair its start mark's 3 started",
+          result.returncode == 0 and case.calls.read_text() == "One row.\n", described(result))
+
+
+def test_a_paired_text_s_fast_read_counts_only_for_its_lines_as_written():
+    document = marks_document("#new_start_2\nif a:\n    b\nc\n#new_end_2\n")
+    for changed, earlier in (("an indent", "if a:\n    b\n    c"), ("a line break", "if a: b\nc"),
+                             ("its first line's indent", "    if a:\n    b\nc")):
+        case = Case(document=document)
+        case.record_holding(earlier)
+        result = case.run("check")
+        check(f"a paired text whose earlier read differs only in {changed} is fast-read again",
+              result.returncode == 0 and "fast read had to be run" in result.stdout
+              and case.calls.read_text() == "if a:\n    b\nc\n", described(result))
+    case = Case(document=document)
+    record = case.record_holding("Words above.\nif a:\n    b\nc\nWords below.")
+    result = case.run("check")
+    check("a record holding a paired text's lines as written counts as done",
+          result.returncode == 0 and f"fast read already done ({record})." in result.stdout
+          and case.calls.read_text() == "", described(result))
 
 
 def test_marks_whose_texts_are_read_whole_are_not_refused():
