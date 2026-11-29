@@ -49,20 +49,27 @@ line's #follow_up link, and it does not stop anyone from marking a pull request 
 review on GitHub's page. Every refusal comes before step 6, so a refusal changes nothing on
 GitHub. A failure of gh, git or python3 is printed with its cause, and exits 1, like a refusal.
 
-SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits.
+SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits. Not handled: a
+signal that arrives while git worktree remove runs stops git with no message, and git worktree
+list may then still name the removed worktree; git worktree prune removes that entry.
 
 Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments;
 143 stopped by SIGTERM, 129 by SIGHUP.
 """
 
 import argparse
+import contextlib
 import importlib.util
 import json
+import os
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SCRIPTS_DIRECTORY = Path(__file__).resolve().parent
@@ -158,22 +165,70 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
+@contextlib.contextmanager
+def stop_signals_held_until_block_ends():
+    """While the block runs, a stop signal that stop_signals would turn into SystemExit is only
+    recorded; the SystemExit is raised when the block ends, so code between starting a process
+    and tracking it cannot be skipped."""
+    received = []
+    held = {number: signal.signal(number, lambda number, _frame: received.append(number))
+            for number in stop_signals.STOP_SIGNALS
+            if signal.getsignal(number) is stop_signals.raise_system_exit_for_stop_signal}
+    try:
+        yield
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
+        if received:
+            stop_signals.raise_system_exit_for_stop_signal(received[0], None)
+
+
+def test_runner_stopped_and_whether_it_had_to_be_killed(process):
+    """SIGTERM the test runner, reading and dropping its output meanwhile, since a runner blocked
+    writing to a full pipe cannot end; SIGKILL it after TEST_RUNNER_STOP_GRACE_SECONDS. Return
+    whether it was killed."""
+    process.terminate()
+    deadline = time.monotonic() + TEST_RUNNER_STOP_GRACE_SECONDS
+    descriptor = process.stdout.fileno()
+    while (left := deadline - time.monotonic()) > 0:
+        readable, _, _ = select.select([descriptor], [], [], left)
+        if readable and not os.read(descriptor, 65536):
+            break
+    try:
+        process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        return False
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        return True
+
+
 def run_passing_on_each_output_line(command, cwd, line_received):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
-    SIGTERM, on which the test runner kills its suites, then, if it is slow to end, SIGKILL."""
-    with subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          text=True) as process:
-        try:
-            for line in process.stdout:
-                line_received(line)
-        except BaseException:
-            process.terminate()
-            try:
-                process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-            raise
+    SIGTERM, on which the test runner kills its suites, then, if it is slow to end, SIGKILL, said
+    on stderr, since the runner may then have left a suite's process group stopped."""
+    process = None
+    try:
+        with stop_signals_held_until_block_ends():
+            process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, text=True)
+        for line in process.stdout:
+            line_received(line)
+        process.wait()
+    except BaseException:
+        if process is not None and test_runner_stopped_and_whether_it_had_to_be_killed(process):
+            sys.stderr.write(
+                MESSAGE_PREFIX + f"the test runner did not end within "
+                f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "
+                "process group it was stopping may be left stopped.\n"
+                "To find one: run ps -eo pid,pgid,stat,args and look for a process whose STAT "
+                f"begins with T and whose ls -l /proc/<pid>/cwd is under {cwd}.\n"
+                "For each one found: run kill -KILL -<its pgid>.\n")
+        raise
+    finally:
+        if process is not None:
+            process.stdout.close()
     return process.returncode
 
 
