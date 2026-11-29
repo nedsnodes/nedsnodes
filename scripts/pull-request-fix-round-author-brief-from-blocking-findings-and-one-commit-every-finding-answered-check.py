@@ -5,6 +5,7 @@ Usage:
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number>
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --check [--answers FILE] [--commit REV] [--confirm-dispatching-agent-checked-new-shared-names]
       [--overview-write-architecture-overview-claim-check-report-directory DIR]
+  scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --abort-merge
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --move-change-to-own-pull-request-cut-new-topic-branch NEW_TOPIC_BRANCH [PATH ...]
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --move-change-to-own-pull-request-finish --title TITLE --body-file FILE
 
@@ -37,9 +38,7 @@ the commissioned reviewer's Blocks it grades or a later review that re-posts its
 The nits are the inline comments of merge-lane-2's own reviews of the round whose body starts with
 NIT_MARK, a re-posted nit counted once; a nit the posting program moved into a review's body is not
 read, since the bodies' text is never parsed for findings. A round with nits but no blocking
-finding is refused as a round with no blocking finding is, so nits alone produce no brief. A round
-whose merge-lane-2 review states **Blocking: 0**, which the posting program writes only for a pull
-request marked ready that conflicts with main, is a round for that conflict alone, with no finding.
+finding is refused as a round with no blocking finding is, so nits alone produce no brief.
 
 A pull request whose description has a #replaces line, read by REPLACES_READER_FILE_NAME, carries over
 the pull requests it replaces, through replacements of replacements. The round's number adds each
@@ -67,16 +66,18 @@ which fetches origin; when it reports a conflict with no answer, or cannot answe
 pull request's branch checked out, or, when there is none, make one with that checkout's
 scripts/agent-seat-worktree-create-with-owner-file.py, so it has an owner file from the start; a failure
 of that program is a failure here, its message passed on. Refuse when a merge is under way in the
-topic-worktree, saying how to finish or abort it. Refuse when the topic-worktree has uncommitted
+topic-worktree: when git diff --name-only --diff-filter=U lists files, naming them and how to resolve or abort
+the merge, else giving the command that commits it. Refuse when the topic-worktree has uncommitted
 changes or untracked files, ignored files apart, or its HEAD is neither the frozen-head nor the round's merge,
 a merge whose first parent is the frozen-head and whose second is on origin/main; when HEAD is that merge, or
 one commit on top of it or of the frozen-head, and the answers file, written after the round's review was submitted,
-has an entry for every finding of a round that has one, the refusal says to finish the round with --check. Refuse too when HEAD is
+has an entry for every finding, the refusal says to finish the round with --check. Refuse too when HEAD is
 the frozen-head and that answers file has an entry for every finding: the refusal says to finish the round
 with --check, or, when the answers describe fixes, whose commit was reset away, to move the answers file
 into the round's kept-copies directory and run this again, so that the brief names that copy; this program
 cannot tell the two apart. When the conflict check reported a conflict and
-HEAD is the frozen-head, start the round's hand-merge: run git merge --no-edit origin/main in the topic-worktree,
+HEAD is the frozen-head, print the steps for replacing the pull request when --abort-merge recorded that frozen-head;
+else start the round's hand-merge: run git merge --no-edit origin/main in the topic-worktree,
 which stops on the conflicts, and fail when git leaves neither a merge nor a conflict. Otherwise write the answers file with a line
 "<n>. " per finding, replacing any file there, and print the brief, after the conflict check's report when it
 reported a conflict:
@@ -99,8 +100,7 @@ one more non-merge commit that changes only nn-architecture-overview pages, sinc
 that changes the code it describes names a commit earlier than the overview edit. When git merge-tree --write-tree
 makes the merge of its two parents with no conflict, the merge's tree must be that tree, since a change made in
 a merge git could make by itself would not show in a review of the fix commit; a merge whose parents conflict
-is the round's hand-merge, its resolution reviewed with the whole pull request. A round with no finding must
-have that merge. The answers file holds one entry per blocking finding
+is the round's hand-merge, its resolution reviewed with the whole pull request. The answers file holds one entry per blocking finding
 and per nit, each starting "<n>. " on its own line; an entry that starts with MOVED_TO_PULL_REQUEST_PREFIX_PATTERN,
 in any case, must go on with MOVED_TO_PULL_REQUEST_PATTERN naming a pull request gh pr view finds, or --check refuses it;
 --check also refuses when, for any file of that pull request's gh pr diff, the file's whole patch reversed
@@ -136,6 +136,10 @@ the agent sends with SendMessage, since a program cannot, naming the suites that
 checked commit; it runs no suite then. When the round has no commit, it first posts the round record,
 unless one already names the round's latest changes-requested review.
 
+With --abort-merge, refuse when no merge is under way in the pull request's topic-worktree; else record the
+commit that worktree is at, the frozen-head, in the pull request's HAND_MERGE_GIVEN_UP_RECORD_FILE_NAME_FORMAT file in the common
+git directory, and abort the merge. The record is written first, so that an abort never goes unrecorded.
+
 --move-change-to-own-pull-request-cut-new-topic-branch and --move-change-to-own-pull-request-finish carry a
 change the round moves out of the pull request to a new topic branch, in the same worktree. The first runs on
 the pull request's branch after the round's commit, with a clean worktree apart from the answers file: it
@@ -154,9 +158,10 @@ the pre-push hook's output: after the success line, or inside the failure report
 The finish step does not judge those lines, so it exits 0 when every step succeeded even if the hook
 skipped a check; the agent reads the printed lines and does what they say.
 
-Exit codes: 0 brief printed, round passes or move step done; 1 the review or the round breaks
+Exit codes: 0 brief or replacement steps printed, round passes, merge aborted or move step done; 1 the review or the round breaks
 a rule, said on stderr; 2 gh, git or the answers file could not be read, the answers file could not be written, the
 kept copies of the answers file could not be listed, the conflict check could not answer, the hand-merge could not start,
+the given-up hand-merge could not be recorded or aborted,
 the new shared names could not be listed, the worktree creator failed, or the suite runner stopped before
 judging every suite, said on stderr.
 """
@@ -164,6 +169,7 @@ judging every suite, said on stderr.
 import argparse
 import datetime
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -207,6 +213,10 @@ _replaces_reader_spec = importlib.util.spec_from_file_location(
     Path(__file__).resolve().with_name(REPLACES_READER_FILE_NAME))
 replaces_reader = importlib.util.module_from_spec(_replaces_reader_spec)
 _replaces_reader_spec.loader.exec_module(replaces_reader)
+_conflict_check_spec = importlib.util.spec_from_file_location(
+    "branch_conflict_check", Path(__file__).resolve().with_name("branch-conflict-check.py"))
+branch_conflict_check = importlib.util.module_from_spec(_conflict_check_spec)
+_conflict_check_spec.loader.exec_module(branch_conflict_check)
 
 MERGE_LANE_2_REVIEWER_LOGIN = "ned-review-merge"
 # Every merge-lane posts as that one account, so only this line, which
@@ -335,14 +345,16 @@ CONFLICT_CHECK_CONFLICT_VERDICT_PREFIX = "VERDICT: CONFLICT"
 CONFLICT_CHECK_NO_ANSWER_PREFIX = "ANSWER: none"
 # The check reads GitHub up to 6 times, 10 seconds apart, after a fetch.
 CONFLICT_CHECK_TIMEOUT_SECONDS = 300
-HAND_MERGE_GIVEN_UP_REPLACE_INSTRUCTION = (
-    "For the author, when the subagent reports that it aborted the merge because it could not make both changes "
-    "work: replace pull request {number} yourself, as the conflict check's report above says after \"replace "
-    "pull request #{number} instead\". The new pull request's #replaces line carries this round's findings into "
-    "its first round. Then tell {merge_lane} with SendMessage that this round stopped on a conflict with main, "
-    "naming the new pull request's link and head, or the comment that closed this one.")
-CONFLICT_ONLY_ROUND_LINE = ("This round has no finding: {merge_lane}'s review requests changes only because the pull "
-                            "request conflicts with main, so the round is step 1's merge alone.")
+CONFLICT_CHECK_ANSWER_PREFIX = "ANSWER: "
+# In the common git directory, which outlives the worktree, and where no file can reach a commit.
+HAND_MERGE_GIVEN_UP_RECORD_FILE_NAME_FORMAT = "fix-round-hand-merge-given-up-pull-request-{number}.txt"
+HAND_MERGE_GIVEN_UP_REPLACE_HEADING = (
+    "No fix-round runs: the round's merge of origin/main was given up at this frozen-head, because both changes "
+    "could not be made to work. Replace pull request {number} instead, in these steps:")
+HAND_MERGE_GIVEN_UP_REPLACE_LAST_STEP = (
+    "The new pull request's #replaces line carries this round's findings into its first round. Then tell "
+    "{merge_lane} with SendMessage that this round stopped on a conflict with main, naming the new pull request's "
+    "link and head, or the comment that closed this one.")
 ADVISOR_FIX_ROUND_NUMBER = 3
 ADVISOR_FIX_ROUND_INSTRUCTION = (
     "This is the pull request's third fix-round, its last before merge-lane-2 brings it to the user: "
@@ -685,8 +697,6 @@ def blocking_findings(number, anchor, reviews, reviewer_login=MERGE_LANE_2_REVIE
     ask = (f"Until {merge_lane} answers, change nothing and push nothing.\n"
            f"Ask {merge_lane} with SendMessage which findings block, naming its changes-requested review, "
            f"{asked_about}")
-    if not findings and any(stated_blocking_count(review, reviewer_login) == 0 for review in reviews):
-        return []
     if not findings:
         total = sum(len(comments) for comments in comments_by_review)
         raise Refused(f"The review {asked_about} requests changes, but none of {whose} "
@@ -738,7 +748,7 @@ def round_facts(number, reviewer_login):
     if not frozen_head:
         raise StepFailed(f"The changes-requested review {anchor.get('html_url')} carries no commit_id")
     merge_lane = read_merge_lane_that_posted_changes_requested_review_from_body(anchor)
-    # blocking_findings refuses a round with no blocking finding unless the round is for a conflict alone.
+    # blocking_findings refuses a round with no blocking finding, so nits are read only beside one.
     findings = blocking_findings(number, anchor, reviews, reviewer_login)
     nits = nit_findings_of_merge_lane_2_reviews_in_round(number, reviews, reviewer_login)
     replaced = replaced_pull_requests(number, url, description)
@@ -802,13 +812,62 @@ def merge_under_way(worktree):
                           timeout=git_output.GIT_TIMEOUT_SECONDS).returncode == 0
 
 
+def conflicted_paths_of_merge_under_way(worktree):
+    """The paths git still holds unmerged; a path resolved but not staged is one of them."""
+    return git_output.nul_separated_fields(git(["-C", str(worktree), "diff", "-z", "--name-only",
+                                                "--diff-filter=U"]))
+
+
+def hand_merge_given_up_record_path(worktree, number):
+    common = git(["-C", str(worktree), "rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+    return Path(common) / HAND_MERGE_GIVEN_UP_RECORD_FILE_NAME_FORMAT.format(number=number)
+
+
+def hand_merge_given_up_at_frozen_head(worktree, number, frozen_head):
+    record = hand_merge_given_up_record_path(worktree, number)
+    try:
+        return record.read_text().strip() == frozen_head
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError) as error:
+        raise StepFailed(f"could not read {record}, which says whether the round's merge of origin/main was given "
+                         f"up: {error}") from None
+
+
+def abort_merge(number, reviewer_login):
+    """Abort the merge under way in the pull request's topic-worktree and record the frozen-head it was given up at."""
+    _url, _head, branch, _description, _author = pull_request(number)
+    worktree = topic_worktree_of_branch(branch)
+    rerun = program_command(number, reviewer_login)
+    if worktree is None or not merge_under_way(worktree):
+        why = (f"its topic-worktree {worktree} has no merge under way" if worktree
+               else f"no worktree of this clone has its branch {branch} checked out")
+        raise Refused(f"There is no merge to abort for pull request {number}: {why}.\n"
+                      "If you are the fix-round subagent, change nothing more and tell the agent that dispatched you "
+                      "what this printed.\n"
+                      "Otherwise run this command, which prints the round's next step:\n"
+                      + (f"cd {shlex.quote(str(worktree))} && {rerun}" if worktree else rerun))
+    frozen_head = git(["-C", str(worktree), "rev-parse", "HEAD"]).strip()
+    record = hand_merge_given_up_record_path(worktree, number)
+    try:
+        record.write_text(frozen_head + "\n")
+    except OSError as error:
+        raise StepFailed(f"could not write {record}, so the merge was not aborted: {error}") from None
+    git(["-C", str(worktree), "merge", "--abort"])
+    print(f"Aborted the merge in {worktree}, which is back at {frozen_head}, and recorded in {record} that the "
+          "round's merge of origin/main was given up there.\n"
+          "If you are the fix-round subagent, stop and tell the agent that dispatched you which file and what you "
+          "could not reconcile, and to run the command below.\n"
+          "Otherwise run this command, and do what it prints:\n"
+          f"cd {shlex.quote(str(worktree))} && {rerun}")
+
+
 def hand_merge_of_origin_main_start(worktree, frozen_head):
     """Merge origin/main into the topic-worktree at the frozen-head; return the paths git left in conflict, [] when
     git made the merge itself."""
     # The conflict check fetched origin, so origin/main is the main it found the conflict with.
     git(["-C", str(worktree), "merge", "--no-edit", "origin/main"], accepted_exit_codes=(0, 1))
-    conflicted = git_output.nul_separated_fields(git(["-C", str(worktree), "diff", "-z", "--name-only",
-                                                      "--diff-filter=U"]))
+    conflicted = conflicted_paths_of_merge_under_way(worktree)
     if conflicted:
         return conflicted
     if round_merge_of_origin_main(worktree, git(["-C", str(worktree), "rev-parse", "HEAD"]).strip(), frozen_head):
@@ -1006,14 +1065,22 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     quoted = shlex.quote(str(worktree))
     rerun = f"cd {quoted} && {program_command(number, reviewer_login)}"
     if merge_under_way(worktree):
-        raise Refused(f"Pull request {number}'s topic-worktree {worktree} has a merge under way, such as the round's "
-                      "merge of origin/main this program started, so the brief cannot start from it.\n"
-                      "If a fix-round subagent is still resolving it, wait for it to finish.\n"
-                      "If the merge's conflicts are resolved, stage each resolved file and commit the merge with this "
-                      "command, then run this again:\n"
-                      f"git -C {quoted} add <each resolved file> && git -C {quoted} commit --no-edit\n"
-                      "Otherwise abort it with this command, then run this again, which starts it afresh:\n"
-                      f"git -C {quoted} merge --abort\n{rerun}")
+        conflicted = conflicted_paths_of_merge_under_way(worktree)
+        said = (f"Pull request {number}'s topic-worktree {worktree} has a merge under way, such as the round's merge "
+                "of origin/main this program started, so the brief cannot start from it.\n")
+        wait = "If a fix-round subagent is still working there, wait for it to finish.\n"
+        if conflicted:
+            raise Refused(said + f"These files are still in conflict: {', '.join(conflicted)}.\n" + wait
+                          + "Otherwise, if both changes can be made to work, resolve each file, changing nothing else in "
+                          "the merge, stage it with the first command, then run the second, which says what comes next:\n"
+                          f"git -C {quoted} add <each resolved file>\n{rerun}\n"
+                          "If both changes cannot be made to work, abort the merge with this command, and do what it "
+                          "says:\n"
+                          f"cd {quoted} && {program_command(number, reviewer_login, '--abort-merge')}")
+        raise Refused(said + "No file is still in conflict.\n" + wait
+                      + "Otherwise commit the merge with the first command, then run the second, whose brief starts "
+                      "from it:\n"
+                      f"git -C {quoted} commit --no-edit\n{rerun}")
     # Ignored files are left out: they never reach a commit. So is the answers file this program writes while it is
     # untracked, which a branch cut before .gitignore named it does not ignore; a staged one is a change, because
     # the next commit would carry it.
@@ -1047,7 +1114,7 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     head = git([*in_worktree, "rev-parse", "HEAD"]).strip()
     answers = worktree / answers_name
     if head == frozen_head:
-        if finding_count and answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at):
+        if answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at):
             kept_copies_directory = (
                 pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
                     worktree, number, round_review_id))
@@ -1070,7 +1137,7 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     parents = git([*in_worktree, "rev-list", "--parents", "-n", "1", head]).split()[1:]
     on_round_start = len(parents) == 1 and (parents[0] == frozen_head
                                             or round_merge_of_origin_main(worktree, parents[0], frozen_head))
-    if ((is_round_merge or on_round_start) and finding_count
+    if ((is_round_merge or on_round_start)
             and answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at)):
         raise Refused(f"Pull request {number}'s topic-worktree {worktree} holds the unpushed commit {head[:12]} on "
                       f"top of the frozen-head {frozen_head[:12]}, and its answers file {answers} answers every "
@@ -1108,9 +1175,8 @@ def step_1_lines(number, reviewer_login, worktree, in_worktree, conflicted, merg
             "else, resolve each conflict so that both changes work, reading what main's side was for as the "
             "conflict check's report above says, and change nothing else in the merge. Then stage each resolved "
             f"file and commit the merge: {in_worktree}git add <each resolved file> && git commit --no-edit",
-            f"   If you cannot make both changes work, run {in_worktree}git merge --abort, which puts the branch "
-            "back at the frozen-head, then stop and tell the agent that dispatched you which file and what you "
-            "could not reconcile: that agent replaces the pull request.",
+            "   If you cannot make both changes work, run this command and do what it says: "
+            f"{in_worktree}{program_command(number, reviewer_login, '--abort-merge')}",
         ]
     if merged:
         return ["1. The round's merge of origin/main is already its first commit; merge nothing else."]
@@ -1151,6 +1217,17 @@ def print_brief(number, reviewer_login):
     merged = git(["-C", str(worktree), "rev-parse", "HEAD"]).strip() != frozen_head
     conflicted = []
     if conflict_report is not None and not merged:
+        if hand_merge_given_up_at_frozen_head(worktree, number, frozen_head):
+            # The report's answer says the fix-round starts the merge, which is given up.
+            before_answer = itertools.takewhile(lambda line: not line.startswith(CONFLICT_CHECK_ANSWER_PREFIX),
+                                                conflict_report)
+            print("\n".join([
+                f"Pull request {url} is not given a fix-round.", f"Frozen-head: {frozen_head}",
+                f"The round's reviews: {review_link}", "", "The conflict check's report:", *before_answer, "",
+                HAND_MERGE_GIVEN_UP_REPLACE_HEADING.format(number=number),
+                *branch_conflict_check.open_pull_request_replacement_step_lines(number),
+                HAND_MERGE_GIVEN_UP_REPLACE_LAST_STEP.format(merge_lane=merge_lane)]))
+            return
         conflicted = hand_merge_of_origin_main_start(worktree, frozen_head)
         merged = not conflicted
     answers_path = worktree / ANSWERS_FILE_NAME_FORMAT.format(number=number)
@@ -1191,8 +1268,6 @@ def print_brief(number, reviewer_login):
         lines += ["", "The conflict check's report:", *conflict_report]
     if fix_round_number == ADVISOR_FIX_ROUND_NUMBER:
         lines += ["", ADVISOR_FIX_ROUND_INSTRUCTION]
-    if not findings and not nits:
-        lines += ["", CONFLICT_ONLY_ROUND_LINE.format(merge_lane=merge_lane)]
     lines += [
         "",
         f"Blocking findings ({len(findings)}), word for word:",
@@ -1213,7 +1288,6 @@ def print_brief(number, reviewer_login):
         AUTHOR_INSTRUCTION_WHEN_FIX_ROUND_SUBAGENT_HANDS_BACK_NEW_SHARED_NAMES_TO_CHECK,
         TOPIC_WORKTREE_CLEANUP_INSTRUCTION.format(worktree=worktree,
                                                   program_command=program_command(number, reviewer_login)),
-        *([HAND_MERGE_GIVEN_UP_REPLACE_INSTRUCTION.format(number=number, merge_lane=merge_lane)] if conflicted else []),
         "",
         f"For the subagent, the rules of the round, in order, run in the pull request's topic-worktree {worktree}, "
         f"on its branch {branch} at the frozen-head: edit only files under it, and start every command you run "
@@ -1721,11 +1795,6 @@ def check_round(number, reviewer_login, answers_path, commit_name,
     refuse_moved_change_still_here(answers, commit, answers_path, merge_lane)
     git(["cat-file", "-e", f"{frozen_head}^{{commit}}"])
     commits = commits_since(frozen_head, commit)
-    if not blocking and not commits:
-        raise Refused(f"The round on {url} has no finding, since {merge_lane}'s review requests changes only for "
-                      "the pull request's conflict with main, and no commit, so it does not clear that conflict.\n"
-                      "Run the brief again, which starts the round's merge of origin/main:\n"
-                      f"{program_command(number, reviewer_login)}")
     fix_range = fix_commit_range(frozen_head, commits, merge_lane)
     merge = commits[0] if commits and len(commits[0][1]) == 2 else None
     refuse_committed_answers_file(frozen_head, commit, merge_lane)
@@ -2010,6 +2079,10 @@ def main(argv=None):
     parser.add_argument("number", type=int, help="the pull request's number")
     parser.add_argument("--check", action="store_true",
                         help="check the round in this checkout instead of printing the brief")
+    parser.add_argument("--abort-merge", action="store_true",
+                        help="abort the merge under way in the pull request's topic-worktree, when both changes cannot "
+                             "be made to work, and record it, so that the next run at that frozen-head prints the steps "
+                             "for replacing the pull request")
     parser.add_argument("--answers",
                         help="with --check: the answers file, one \"<n>. \" entry per finding "
                              "(default: " + ANSWERS_FILE_NAME_FORMAT.format(number="<number>")
@@ -2042,6 +2115,8 @@ def main(argv=None):
                        arguments.move_start[1:])
         elif arguments.move_finish:
             move_finish(arguments.number, arguments.reviewer_login, arguments.title, arguments.body_file)
+        elif arguments.abort_merge:
+            abort_merge(arguments.number, arguments.reviewer_login)
         elif arguments.check:
             check_round(arguments.number, arguments.reviewer_login, arguments.answers,
                         arguments.commit,

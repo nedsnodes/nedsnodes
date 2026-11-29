@@ -16,10 +16,13 @@ brought the commit in. It then says how the conflict is cleared. The open
 pull request of a branch is the one --pull-request names; otherwise `gh pr list`
 is asked about --branch, or, with neither --head nor --branch, about the current
 branch. An open pull request that is a draft has the base merged into its
-branch at once. One marked ready has the base merged in only in its next
-fix-round, which the fix-round program starts, so that no push moves its
-frozen-head under a running review. Either is replaced by a new pull request
-only when the merge cannot make both changes work. A branch with no
+branch at once, and so has one marked ready whose latest merge-lane review of
+its head approves it. One whose latest merge-lane review of its head requests
+changes has the base merged in only as the first commit of the fix-round that
+answers that review, which the fix-round program starts. One marked ready with
+no such review yet has nothing pushed until the review is posted, so that no
+push moves its frozen-head under a running review. Any of them is replaced by a
+new pull request only when the merge cannot make both changes work. A branch with no
 open pull request is rebased onto the base when `git ls-remote` finds it
 missing from --fetch-remote, and has the base merged into it when the remote
 has it. A branch missing from the remote whose commits a remote branch already
@@ -54,6 +57,8 @@ _git_output_spec.loader.exec_module(git_output)
 
 DEFAULT_BASE = "origin/main"
 DEFAULT_FETCH_REMOTE = "origin"
+FIX_ROUND_PROGRAM_FILE_NAME = (
+    "pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py")
 GITHUB_UNKNOWN_READS = 6
 GITHUB_UNKNOWN_SLEEP_SECONDS = 10
 # How many remote branches holding a branch's commits the merge answer names.
@@ -610,25 +615,61 @@ def remote_branches_holding_own_commits(base_hash, head_hash, runner=run):
     return [ref for ref in out.split() if not ref.endswith("/HEAD")]
 
 
-def open_pull_request_draft_state_and_branch(pull_request, runner=run):
-    """Return (whether the open pull request is a draft, its branch, None), or
-    (None, None, why) when gh cannot answer."""
-    status, out = runner(["gh", "pr", "view", str(pull_request), "--json", "isDraft,headRefName"])
+DRAFT, APPROVED, CHANGES_REQUESTED, NO_REVIEW_OF_HEAD_YET = (
+    "draft", "approved", "changes-requested", "no-review-of-head-yet")
+
+
+def open_pull_request_merge_lane_review_state_branch_and_head(pull_request, runner=run):
+    """Return (DRAFT, APPROVED, CHANGES_REQUESTED or NO_REVIEW_OF_HEAD_YET, the
+    open pull request's branch, its head, None), or (None, None, None, why) when
+    gh cannot answer."""
+    status, out = runner(["gh", "pr", "view", str(pull_request), "--json",
+                          "isDraft,headRefName,headRefOid,author,reviews"])
     if status != 0:
-        return None, None, "gh pr view exited %d" % status
+        return None, None, None, "gh pr view exited %d" % status
     try:
         facts = json.loads(out)
-        return bool(facts["isDraft"]), facts["headRefName"], None
+        branch, head = facts["headRefName"], facts["headRefOid"]
+        if facts["isDraft"]:
+            return DRAFT, branch, head, None
+        author = facts["author"]["login"]
+        # Loaded here because the fix-round program loads this one, and only this answer needs it.
+        fix_round_spec = importlib.util.spec_from_file_location(
+            "pull_request_fix_round_program", Path(__file__).resolve().with_name(FIX_ROUND_PROGRAM_FILE_NAME))
+        fix_round = importlib.util.module_from_spec(fix_round_spec)
+        fix_round_spec.loader.exec_module(fix_round)
+        lane = fix_round.MERGE_LANE_2_REVIEWER_LOGIN
+        try:
+            verdicts = [
+                fix_round.merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
+                    review, author, lane)
+                for review in facts["reviews"]
+                if review["author"]["login"] == lane and review["commit"]["oid"] == head]
+        except fix_round.StepFailed:
+            return None, None, None, "GitHub returned a review by %s without a state" % lane
     except (ValueError, KeyError, TypeError):
-        return None, None, "gh pr view printed what this run could not read"
+        return None, None, None, "gh pr view printed what this run could not read"
+    latest = [verdict for verdict in verdicts if verdict][-1:]
+    return ({"APPROVE": APPROVED, "REQUEST_CHANGES": CHANGES_REQUESTED}[latest[0]]
+            if latest else NO_REVIEW_OF_HEAD_YET), branch, head, None
 
 
-def replace_steps(pull_request, base, understand):
+def understand_main_side_lines(base):
+    return [
+        "Read each pull request a MAIN'S SIDE line names to learn what its change "
+        "was for; %s's side is already reviewed, so leave its lines working." % base,
+        "If you cannot tell what %s's change to a file meant, ask the agent-seat "
+        "its MAIN'S SIDE line names, with SendMessage, naming the file and the "
+        "pull request on that line." % base,
+    ]
+
+
+def open_pull_request_replacement_step_lines(pull_request, base=DEFAULT_BASE):
     return [
         "If %s already holds this branch's work, close pull request #%s with a "
         "comment naming the commit or pull request on %s that holds it, and stop."
         % (base, pull_request, base),
-    ] + understand + [
+    ] + understand_main_side_lines(base) + [
         "Cut a new nn-topic-branch from current %s and carry this branch's work "
         "onto it, rewriting this branch's lines so that both changes work." % base,
         "Run python3 scripts/run-all-test-suites.py "
@@ -655,48 +696,58 @@ def give_up_lines(command, base):
 def open_pull_request_lines(pull_request, base, remote, head_hash, understand,
                             caveat=(), runner=run):
     """Return the lines that clear the conflict of an open pull request: a draft's
-    hand-merge now, a ready one's in its next fix-round, a replacement only when
-    the merge cannot make both changes work."""
-    is_draft, pull_request_branch, why = open_pull_request_draft_state_and_branch(
-        pull_request, runner)
-    if is_draft is None:
+    or an approved one's hand-merge now, one with changes requested in its
+    fix-round, one under review after the review."""
+    state, pull_request_branch, pull_request_head_hash, why = (
+        open_pull_request_merge_lane_review_state_branch_and_head(pull_request, runner))
+    if state is None:
         return [
-            "ANSWER: none -- pull request #%s is open, but whether it is a draft "
-            "could not be looked up (%s), so this run cannot say whether %s is "
-            "merged into it now or in its next fix-round." % (pull_request, why, base),
+            "ANSWER: none -- pull request #%s is open, but whether it is a draft, and "
+            "what the merge-lane review of its head says, could not be looked up (%s), "
+            "so this run cannot say when %s is merged into it." % (pull_request, why, base),
             "If gh is logged out or cannot reach GitHub, fix that, then rerun.",
         ]
-    replace = ["If even after asking you cannot make both changes work, replace "
-               "pull request #%s instead:" % pull_request] + replace_steps(
-                   pull_request, base, understand)
-    if not is_draft:
+    short = pull_request_head_hash[:12]
+    if state == CHANGES_REQUESTED:
         return [
-            "ANSWER: merge-main-at-next-fix-round -- pull request #%s is marked ready, so %s is merged "
-            "into it only in its next fix-round, as that round's first commit, so "
-            "that no push moves its frozen-head under a running review."
-            % (pull_request, base),
+            "ANSWER: merge-main-at-next-fix-round -- the latest merge-lane review of pull "
+            "request #%s's head %s requests changes, so %s is merged into it as the first "
+            "commit of the fix-round that answers that review, in one push with the "
+            "round's fix." % (pull_request, short, base),
         ] + list(caveat) + [
             "Push nothing to its branch %s outside that round." % pull_request_branch,
-            "The fix-round program, python3 scripts/pull-request-fix-round-author-"
-            "brief-from-blocking-findings-and-one-commit-every-finding-answered-"
-            "check.py %s, starts that merge once a merge-lane's review of the "
-            "pull request requests changes, which its review does for this "
-            "conflict even when it finds nothing else." % pull_request,
-            "If the pull request is already approved, ask merge-lane-2 with "
-            "SendMessage for a review of its head that requests changes for this "
-            "conflict.",
-        ] + replace
+            "The fix-round program, python3 scripts/%s %s, starts that merge when it is "
+            "run in the pull request's checkout." % (FIX_ROUND_PROGRAM_FILE_NAME, pull_request),
+        ] + understand
+    if state == NO_REVIEW_OF_HEAD_YET:
+        return [
+            "ANSWER: merge-main-after-review -- pull request #%s is marked ready and no "
+            "merge-lane review of its head %s approves it or requests changes yet, so %s "
+            "is merged into it after that review, so that no push moves its frozen-head "
+            "under a running review." % (pull_request, short, base),
+        ] + list(caveat) + [
+            "Push nothing to its branch %s until that review is posted." % pull_request_branch,
+            "When it is, run python3 scripts/branch-conflict-check.py --pull-request %s "
+            "again: its answer then says how %s is merged in." % (pull_request, base),
+        ]
+    reason, push_end = {
+        DRAFT: ("a draft", "then carry on with what you were doing."),
+        APPROVED: ("marked ready and the latest merge-lane review of its head %s approves it"
+                   % short, "in one push, because each push commissions a new review."),
+    }[state]
     return [
-        "ANSWER: merge -- pull request #%s is a draft, so %s is merged into its "
+        "ANSWER: merge -- pull request #%s is %s, so %s is merged into its "
         "branch %s at once; the branch is never rebased or force-pushed."
-        % (pull_request, base, pull_request_branch),
+        % (pull_request, reason, base, pull_request_branch),
     ] + list(caveat) + checked_commit_not_head_worktree_or_git_switch_instruction_lines(
         head_hash, pull_request_branch, runner) + understand + [
         "Run git merge %s, resolving each conflict so that both changes work." % base,
     ] + give_up_lines("merge", base) + [
-        "Push it with git push %s HEAD:%s, without --force, then carry on with "
-        "what you were doing." % (remote, pull_request_branch),
-    ] + replace
+        "Push it with git push %s HEAD:%s, without --force, %s"
+        % (remote, pull_request_branch, push_end),
+        "If even after asking you cannot make both changes work, replace "
+        "pull request #%s instead:" % pull_request,
+    ] + open_pull_request_replacement_step_lines(pull_request, base)
 
 
 def checked_commit_not_head_worktree_or_git_switch_instruction_lines(
@@ -762,13 +813,7 @@ def clearing_lines(pull_request, branch, head, base, remote, head_hash, base_has
                 "cleared." % (branch, why),
                 "If gh is logged out or cannot reach GitHub, fix that, then rerun.",
             ]
-    understand = [
-        "Read each pull request a MAIN'S SIDE line names to learn what its change "
-        "was for; %s's side is already reviewed, so leave its lines working." % base,
-        "If you cannot tell what %s's change to a file meant, ask the agent-seat "
-        "its MAIN'S SIDE line names, with SendMessage, naming the file and the "
-        "pull request on that line." % base,
-    ]
+    understand = understand_main_side_lines(base)
     if pull_request is not False:
         return open_pull_request_lines(pull_request, base, remote, head_hash,
                                        understand, runner=runner)

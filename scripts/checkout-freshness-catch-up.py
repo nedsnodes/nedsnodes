@@ -213,9 +213,8 @@ GIT_IN_PROGRESS_MARKERS = tuple(GIT_IN_PROGRESS_OPERATION_BY_MARKER)
 # itself, so REBASE_ADVICE is what the agent gets only when the hook could
 # not — a dirty tree, or a conflict it aborted. A pushed branch is never
 # moved by anyone but its author, and then only forward.
-# No commit on top can clear a conflict with main, so a pushed branch that
-# conflicts is sent to scripts/branch-conflict-check.py, whose report says
-# how the conflict is cleared.
+# A pushed branch that conflicts with main is sent to
+# scripts/branch-conflict-check.py, whose report says how the conflict is cleared.
 # The runner selects the suites a change can affect, so no agent picks them by hand.
 SELECTIVE_TEST_RUN_COMMAND = (
     "python3 scripts/run-all-test-suites.py "

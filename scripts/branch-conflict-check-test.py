@@ -55,6 +55,27 @@ def case(name, condition):
         print("FAIL  %s" % name)
 
 
+PULL_REQUEST_FACTS_FIELDS = "isDraft,headRefName,headRefOid,author,reviews"
+PULL_REQUEST_HEAD = "d" * 40
+
+
+def lane_review(state, commit=PULL_REQUEST_HEAD, body="", login="ned-review-merge"):
+    return {"author": {"login": login}, "state": state, "body": body,
+            "commit": {"oid": commit}}
+
+
+REQUESTS_CHANGES = lane_review("CHANGES_REQUESTED", body="REQUEST_CHANGES\n")
+APPROVES = lane_review("APPROVED", body="APPROVE\n")
+
+
+def pull_request_facts_answer(reviews=(REQUESTS_CHANGES,), draft=False,
+                              branch="pr-branch", author="ubuntu-claude"):
+    """What `gh pr view` prints for the facts branch-conflict-check.py reads."""
+    return 0, json.dumps({
+        "isDraft": draft, "headRefName": branch, "headRefOid": PULL_REQUEST_HEAD,
+        "author": {"login": author}, "reviews": list(reviews)})
+
+
 def fake_runner(*, resolves=True, base_resolves=None, head_resolves=None,
                 merge_tree_status=0, merge_tree_output="", deleting_log=None,
                 gh_results=None, log=None,
@@ -66,7 +87,7 @@ def fake_runner(*, resolves=True, base_resolves=None, head_resolves=None,
                 holder_refs=(0, ""), open_pull_requests_by_branch=None,
                 checked_out_head=RESOLVED_HEAD, local_branches_at=(0, ""),
                 worktree_list=(0, ""),
-                draft_state=(0, '{"isDraft": false, "headRefName": "pr-branch"}')):
+                pull_request_facts=None):
     """A runner that answers git and gh without touching either.
 
     base_resolves and head_resolves override `resolves` for one side, so a case
@@ -104,8 +125,10 @@ def fake_runner(*, resolves=True, base_resolves=None, head_resolves=None,
 
     checked_out_head is the hash HEAD^{commit} resolves to, the checked head
     by default; local_branches_at answers `git for-each-ref --points-at`, and
-    worktree_list `git worktree list --porcelain`; draft_state answers `gh pr
-    view --json isDraft,headRefName`, by default a pull request marked ready.
+    worktree_list `git worktree list --porcelain`; pull_request_facts
+    answers the `gh pr view` that asks for the draft state, branch, head and
+    reviews, by default a pull request marked ready that a merge-lane's review
+    of its head requests changes on.
     """
     refs = dict(full_refs or {})
     gh_queue = list(gh_results or [])
@@ -165,8 +188,8 @@ def fake_runner(*, resolves=True, base_resolves=None, head_resolves=None,
             branch = command[command.index("--head") + 1]
             return (open_pull_requests_by_branch or {}).get(branch, open_pull_requests)
         if command[:2] == ["gh", "pr"]:
-            if "isDraft,headRefName" in command:
-                return draft_state
+            if PULL_REQUEST_FACTS_FIELDS in command:
+                return pull_request_facts or pull_request_facts_answer()
             if "headRefOid" in command:
                 return gh_head_status, (gh_head or "")
             if "baseRefName" in command:
@@ -547,9 +570,9 @@ status, lines = run(
     fake_runner(merge_tree_status=0, gh_results=[(0, "CONFLICTING")]),
     pull_request=353, reads=3)
 case("the CONFLICT block stays contiguous ahead of GitHub's lines",
-     len(lines) >= 13 and lines[0].startswith("VERDICT: CONFLICT")
-     and lines[11].startswith("Open a new pull request whose description")
-     and lines[12].startswith("GITHUB:"))
+     len(lines) >= 7 and lines[0].startswith("VERDICT: CONFLICT")
+     and lines[5].startswith("If you cannot tell what ")
+     and lines[6].startswith("GITHUB:"))
 
 # A commit git cannot read the subject of -- GitHub's pushed head, never
 # fetched -- is named by its hash alone; the run's verdict is unchanged.
@@ -723,34 +746,55 @@ def replace_steps_lines(number, base="origin/main"):
 
 def fix_round_lines(number, branch="pr-branch", base="origin/main", caveat=()):
     return [
-        "ANSWER: merge-main-at-next-fix-round -- pull request #%s is marked ready, so %s is merged "
-        "into it only in its next fix-round, as that round's first commit, so "
-        "that no push moves its frozen-head under a running review." % (number, base),
+        "ANSWER: merge-main-at-next-fix-round -- the latest merge-lane review of pull "
+        "request #%s's head %s requests changes, so %s is merged into it as the first "
+        "commit of the fix-round that answers that review, in one push with the "
+        "round's fix." % (number, PULL_REQUEST_HEAD[:12], base),
     ] + list(caveat) + [
         "Push nothing to its branch %s outside that round." % branch,
         "The fix-round program, python3 scripts/pull-request-fix-round-author-"
         "brief-from-blocking-findings-and-one-commit-every-finding-answered-"
-        "check.py %s, starts that merge once a merge-lane's review of the pull "
-        "request requests changes, which its review does for this conflict even "
-        "when it finds nothing else." % number,
-        "If the pull request is already approved, ask merge-lane-2 with "
-        "SendMessage for a review of its head that requests changes for this "
-        "conflict.",
-    ] + replace_steps_lines(number, base)
+        "check.py %s, starts that merge when it is run in the pull request's "
+        "checkout." % number,
+    ] + understand_lines(base)
 
 
-def draft_merge_lines(number, branch="pr-branch", base="origin/main", remote="origin",
-                      caveat=()):
+def review_not_posted_lines(number, branch="pr-branch", base="origin/main", caveat=()):
     return [
-        "ANSWER: merge -- pull request #%s is a draft, so %s is merged into its "
+        "ANSWER: merge-main-after-review -- pull request #%s is marked ready and no "
+        "merge-lane review of its head %s approves it or requests changes yet, so %s "
+        "is merged into it after that review, so that no push moves its frozen-head "
+        "under a running review." % (number, PULL_REQUEST_HEAD[:12], base),
+    ] + list(caveat) + [
+        "Push nothing to its branch %s until that review is posted." % branch,
+        "When it is, run python3 scripts/branch-conflict-check.py --pull-request %s "
+        "again: its answer then says how %s is merged in." % (number, base),
+    ]
+
+
+def merge_now_lines(number, why, last, branch="pr-branch", base="origin/main",
+                    remote="origin", caveat=()):
+    return [
+        "ANSWER: merge -- pull request #%s is %s, so %s is merged into its "
         "branch %s at once; the branch is never rebased or force-pushed."
-        % (number, base, branch),
+        % (number, why, base, branch),
     ] + list(caveat) + understand_lines(base) + [
         "Run git merge %s, resolving each conflict so that both changes work." % base,
     ] + give_up_lines("merge", base) + [
-        "Push it with git push %s HEAD:%s, without --force, then carry on with "
-        "what you were doing." % (remote, branch),
+        "Push it with git push %s HEAD:%s, without --force, %s" % (remote, branch, last),
     ] + replace_steps_lines(number, base)
+
+
+def draft_merge_lines(number, branch="pr-branch", **rest):
+    return merge_now_lines(number, "a draft", "then carry on with what you were doing.",
+                           branch, **rest)
+
+
+def approved_merge_lines(number, branch="pr-branch", **rest):
+    return merge_now_lines(
+        number, "marked ready and the latest merge-lane review of its head %s approves it"
+        % PULL_REQUEST_HEAD[:12],
+        "in one push, because each push commissions a new review.", branch, **rest)
 
 
 def give_up_lines(command, base="origin/main"):
@@ -1579,8 +1623,8 @@ with open(os.environ["STUB_GH_LOG"], "a") as log:
 if os.environ.get("STUB_GH_FAIL"):
     sys.exit(1)
 field = sys.argv[sys.argv.index("--json") + 1]
-if field == "isDraft,headRefName":
-    print(os.environ.get("STUB_GH_DRAFT_STATE", '{"isDraft": false, "headRefName": "pr-branch"}'))
+if field == "isDraft,headRefName,headRefOid,author,reviews":
+    print(os.environ["STUB_GH_PULL_REQUEST_FACTS"])
     sys.exit(0)
 by_head = json.loads(os.environ.get("STUB_GH_NUMBER_BY_HEAD", "{}"))
 if "--head" in sys.argv and sys.argv[sys.argv.index("--head") + 1] in by_head:
@@ -1619,6 +1663,7 @@ def run_program(cwd, stub_bin, gh_log, *args, gh=None):
     env = dict(REAL_ENV)
     env["PATH"] = str(stub_bin) + os.pathsep + env.get("PATH", "")
     env["STUB_GH_LOG"] = str(gh_log)
+    env["STUB_GH_PULL_REQUEST_FACTS"] = pull_request_facts_answer()[1]
     for field, value in (gh or {}).items():
         env["STUB_GH_" + field] = value
     gh_log.write_text("")
@@ -2280,7 +2325,7 @@ case("a failed listing of main's commits on a file says so, with the command",
          % (RESOLVED_HEAD[:12], RESOLVED_BASE[:12]) in lines)
 
 for label, answer, want in (
-        ("an open pull request marked ready waits for its fix-round",
+        ("an open pull request whose review requests changes waits for its fix-round",
          (0, '[{"number": 812}]'), fix_round_lines(812)),
         ("no open pull request is rebased", (0, "[]"), rebase_lines())):
     log = []
@@ -2297,27 +2342,59 @@ for label, answer, want in (
 log = []
 status, lines = run_branch(fake_runner(
     merge_tree_status=1, log=log, open_pull_requests=(0, '[{"number": 812}]'),
-    draft_state=(0, '{"isDraft": true, "headRefName": "topic"}')), branch="topic")
+    pull_request_facts=pull_request_facts_answer(draft=True, branch="topic")), branch="topic")
 case("--branch: a draft pull request has main merged in at once and pushed",
      status == CHECK.EXIT_CONFLICT
      and lines[1:] == draft_merge_lines(812, "topic")
-     and ["gh", "pr", "view", "812", "--json", "isDraft,headRefName"] in log)
+     and ["gh", "pr", "view", "812", "--json", PULL_REQUEST_FACTS_FIELDS] in log)
+
+APPROVAL_COMMENT = lane_review("COMMENTED", body="APPROVE\n\nThe review body.")
+for label, answer, want in (
+        ("approved", pull_request_facts_answer([REQUESTS_CHANGES, APPROVES]),
+         approved_merge_lines(812)),
+        ("approved, with a later comment that gives no verdict",
+         pull_request_facts_answer([APPROVES, lane_review("COMMENTED", body="A note.")]),
+         approved_merge_lines(812)),
+        ("approved in a comment, as on a pull request merge-lane-2's account opened",
+         pull_request_facts_answer([APPROVAL_COMMENT], author="ned-review-merge"),
+         approved_merge_lines(812)),
+        ("a comment opening with APPROVE, on a pull request another account opened",
+         pull_request_facts_answer([APPROVAL_COMMENT]), review_not_posted_lines(812)),
+        ("approved, then changes requested on the same head",
+         pull_request_facts_answer([APPROVES, REQUESTS_CHANGES]), fix_round_lines(812)),
+        ("no review", pull_request_facts_answer([]), review_not_posted_lines(812)),
+        ("approved by an account that is not merge-lane-2's",
+         pull_request_facts_answer([lane_review("APPROVED", login="mac-claude")]),
+         review_not_posted_lines(812)),
+        ("approved at an earlier head",
+         pull_request_facts_answer([lane_review("APPROVED", commit="e" * 40)]),
+         review_not_posted_lines(812)),
+        ("a dismissed approval", pull_request_facts_answer([lane_review("DISMISSED")]),
+         review_not_posted_lines(812))):
+    status, lines = run_branch(fake_runner(
+        merge_tree_status=1, open_pull_requests=(0, '[{"number": 812}]'),
+        pull_request_facts=answer), branch="topic")
+    case("--branch, a pull request marked ready: %s" % label,
+         status == CHECK.EXIT_CONFLICT and lines[1:] == want)
 
 for label, answer, why in (
         ("gh fails", (1, ""), "gh pr view exited 1"),
         ("gh prints what is not JSON", (0, "not json"),
          "gh pr view printed what this run could not read"),
         ("gh prints no isDraft", (0, '{"headRefName": "topic"}'),
-         "gh pr view printed what this run could not read")):
+         "gh pr view printed what this run could not read"),
+        ("gh prints a review with no state",
+         pull_request_facts_answer([lane_review("")]),
+         "GitHub returned a review by ned-review-merge without a state")):
     status, lines = run_branch(fake_runner(
         merge_tree_status=1, open_pull_requests=(0, '[{"number": 812}]'),
-        draft_state=answer), branch="topic")
-    case("--branch, whether the pull request is a draft unknown because %s: the "
-         "conflict stands and no answer is given, saying why" % label,
+        pull_request_facts=answer), branch="topic")
+    case("--branch, whether the pull request is a draft or reviewed unknown because %s: "
+         "the conflict stands and no answer is given, saying why" % label,
          status == CHECK.EXIT_CONFLICT and lines[1:] == [
-             "ANSWER: none -- pull request #812 is open, but whether it is a draft "
-             "could not be looked up (%s), so this run cannot say whether "
-             "origin/main is merged into it now or in its next fix-round." % why,
+             "ANSWER: none -- pull request #812 is open, but whether it is a draft, "
+             "and what the merge-lane review of its head says, could not be looked up "
+             "(%s), so this run cannot say when origin/main is merged into it." % why,
              "If gh is logged out or cannot reach GitHub, fix that, then rerun.",
          ])
 
@@ -2430,11 +2507,20 @@ case("pushed history: a holder branch's open pull request gives its fix-round an
 
 status, lines = run_pushed_history(
     open_pull_requests_by_branch={"pr-branch": (0, '[{"number": 905}]')},
-    draft_state=(0, '{"isDraft": true, "headRefName": "pr-branch"}'))
+    pull_request_facts=pull_request_facts_answer(draft=True))
 case("pushed history: a holder branch's draft pull request has main merged in and "
      "pushed to that pull request's branch",
      status == CHECK.EXIT_CONFLICT
      and lines[1:] == draft_merge_lines(
+         905, caveat=pushed_history_caveat("topic", "pr-branch", 905)))
+
+status, lines = run_pushed_history(
+    open_pull_requests_by_branch={"pr-branch": (0, '[{"number": 905}]')},
+    pull_request_facts=pull_request_facts_answer([APPROVES]))
+case("pushed history: a holder branch's approved pull request has main merged in and "
+     "pushed to that pull request's branch, with the caveat",
+     status == CHECK.EXIT_CONFLICT
+     and lines[1:] == approved_merge_lines(
          905, caveat=pushed_history_caveat("topic", "pr-branch", 905)))
 case("pushed history: the holder is the remote branch that has the newest pushed "
      "commit, and origin/HEAD is not asked about",
