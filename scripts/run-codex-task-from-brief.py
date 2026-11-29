@@ -18,7 +18,10 @@ The program an agent uses to hand Codex a task. It always:
     file there during the run, as a brief may tell it to: that file is kept,
     and the final message goes to `<report>.last-message`; either way the
     `report:` line it prints on success names <report>;
-  - stops Codex, and every process Codex started, when the deadline passes;
+  - stops Codex when the deadline passes, and on Linux kills every process
+    that Codex leaves running when it ends, by itself or at the deadline,
+    except as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py
+    says;
   - runs Codex under a permission profile that denies credential files,
     extending `:read-only`, or `:workspace` with `--sandbox workspace-write`,
     and with Codex's memory store off.
@@ -89,6 +92,12 @@ _common_spec = importlib.util.spec_from_file_location(
     / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 PROGRAM = "run-codex-task-from-brief"
 PERMISSION_PROFILE_NAME = "codex-task-no-credentials"
@@ -403,26 +412,27 @@ def main(argv=None) -> int:
         outside_git_checkout=args.outside_git_checkout, web_search=args.web_search,
         resume=args.resume)
     print(f"{PROGRAM}: running Codex in {checkout}; log {run_log}", file=sys.stderr)
-    try:
-        with open(run_log, "w", encoding="utf-8") as log:
-            # Its own process group, so the deadline stops every process Codex started.
-            process = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log,
-                stderr=subprocess.STDOUT, start_new_session=True)
-    except OSError as error:
-        return fail(f"could not start Codex: {error}")
-    try:
-        exit_code = process.wait(timeout=seconds_left)
-    except subprocess.TimeoutExpired:
-        stop_process_group(process)
-        place_final_message(report, last_message)
-        shared = ("The deadline covers every --prefetch-github command and Codex "
-                  "together. " if args.prefetch_github else "")
-        return fail(
-            f"Codex was still running when the run's {args.deadline_minutes:g}-minute "
-            f"deadline passed, and was stopped; its output so far is in {run_log}.\n"
-            f"{shared}If the run needs longer, run it again with a larger "
-            f"--deadline-minutes.")
+    with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(PROGRAM) as environment:
+        try:
+            with open(run_log, "w", encoding="utf-8") as log:
+                # Its own process group, so the deadline stops Codex and what is in its group.
+                process = subprocess.Popen(
+                    command, stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True, env=environment)
+        except OSError as error:
+            return fail(f"could not start Codex: {error}")
+        try:
+            exit_code = process.wait(timeout=seconds_left)
+        except subprocess.TimeoutExpired:
+            stop_process_group(process)
+            place_final_message(report, last_message)
+            shared = ("The deadline covers every --prefetch-github command and Codex "
+                      "together. " if args.prefetch_github else "")
+            return fail(
+                f"Codex was still running when the run's {args.deadline_minutes:g}-minute "
+                f"deadline passed, and was stopped; its output so far is in {run_log}.\n"
+                f"{shared}If the run needs longer, run it again with a larger "
+                f"--deadline-minutes.")
     place_final_message(report, last_message)
     if exit_code != 0:
         return fail(f"Codex exited {exit_code}; its output is in {run_log}.")
@@ -441,4 +451,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_returned_unchanged_or_as_one_when_a_codex_process_left_running_survived_kill(main()))

@@ -481,6 +481,12 @@ _common_spec = importlib.util.spec_from_file_location(
     / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 # The reviewer's permission profile, as it appears in its session.
 CREDENTIAL_DENYING_PERMISSION_PROFILE = "code-review-no-credentials"
@@ -787,11 +793,13 @@ def main(argv=None) -> int:
     try:
         # stderr is captured, not discarded: on failure its tail is the only
         # explanation anyone gets. On success it stays unprinted.
-        completed = subprocess.run(
-            command, cwd=repo, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-            timeout=REVIEW_TIMEOUT_SECONDS, check=False,
-        )
+        with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+                "code-review-codex-cell") as environment:
+            completed = subprocess.run(
+                command, cwd=repo, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                timeout=REVIEW_TIMEOUT_SECONDS, check=False, env=environment,
+            )
     except (OSError, subprocess.TimeoutExpired) as error:
         # A timeout can fire after codex has already written the file, so the
         # unlink belongs here too: every failure path leaves no report, which
@@ -872,4 +880,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_returned_unchanged_or_as_one_when_a_codex_process_left_running_survived_kill(main()))

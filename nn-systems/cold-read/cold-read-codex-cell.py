@@ -162,6 +162,12 @@ _common_spec = importlib.util.spec_from_file_location(
 )
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    common.REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 PROGRAM = "cold-read-codex-cell"
 
@@ -230,20 +236,23 @@ RECOGNISED_FAILURE_TEXTS = (
 
 
 def main() -> int:
-    return common.run_cell(
-        program=PROGRAM, runtime="codex", description=__doc__,
-        model_help="explicit Codex model id; overrides the tier mapping",
-        tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
-        tier_to_effort=TIER_TO_REASONING_EFFORT,
-        invocation_builder=invocation_builder,
-        recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
-        stage_report_outside_checkout=True,
-        child_environment={
-            name: value for name, value in os.environ.items()
-            if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES},
-        pass_cold_read_tier_to_invocation_builder=True,
-    )
+    environment_without_github_tokens = {
+        name: value for name, value in os.environ.items()
+        if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES}
+    with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+            PROGRAM, environment_without_github_tokens) as environment:
+        return common.run_cell(
+            program=PROGRAM, runtime="codex", description=__doc__,
+            model_help="explicit Codex model id; overrides the tier mapping",
+            tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
+            tier_to_effort=TIER_TO_REASONING_EFFORT,
+            invocation_builder=invocation_builder,
+            recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
+            stage_report_outside_checkout=True,
+            child_environment=environment,
+            pass_cold_read_tier_to_invocation_builder=True,
+        )
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_returned_unchanged_or_as_one_when_a_codex_process_left_running_survived_kill(main()))
