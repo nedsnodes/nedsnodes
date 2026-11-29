@@ -558,7 +558,15 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "carries {count} merge commit(s) from main ({commits}). This project brings a branch up to "
     "date by rebasing it onto main, not by merging main into it. If the branch was never pushed, "
     "rebase it onto origin/main. If it was pushed, leave its history and tell the agent-seat "
-    "merge-lane-2, with SendMessage, which merge commits it carries."
+    "merge-lane-2, with SendMessage, which merge commits it carries. If a listed merge is a "
+    "fix-round's merge of origin/main into the frozen-head of the pull request this branch was "
+    "cut from, it belongs to that pull request: leave it, and rebase nothing."
+)
+FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
+    "checkout-freshness: the fix-round frozen-heads record {record} could not be read ({cause}), "
+    "so the merges on {checkout} were not checked for a merge from main; the rest of the check ran. "
+    "Make the file readable again; `ls -l {record}` shows its owner and mode. "
+    "This check runs again at the end of the agent's next turn."
 )
 REWRITTEN_HEAD_TEMPLATE = (
     "[rule checkout-freshness-head-rewrote-pushed-commits-warning] checkout-freshness: {branch}'s HEAD "
@@ -1218,13 +1226,14 @@ def merge_parents_conflict(checkout: Path, first_parent: str, second_parent: str
     return False
 
 
-def merges_from_main(checkout: Path):
+def merges_from_main(checkout: Path, git_dir: Path):
     """Short SHAs of merge commits on this branch whose second parent lies on
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges. Raises GitCommandFailed when git cannot read the checkout's
-    git directory or a merge's second parent, or cannot say whether that parent
+    branch's merges, or when the frozen-heads record in git_dir exists but
+    cannot be read, which is reported to the user. Raises GitCommandFailed when
+    git cannot read a merge's second parent, or cannot say whether that parent
     is on origin/main.
 
     A merge of another nn-topic-branch is not the banned thing, so the second
@@ -1232,7 +1241,11 @@ def merges_from_main(checkout: Path):
     Nor is a fix-round's merge of origin/main into its frozen-head, which the
     fix-round check confirms git made without a conflict: a merge whose first
     parent is a frozen-head the fix-round brief recorded in this checkout's git
-    directory is left out.
+    directory is left out. A merge of that shape whose tree was edited before it
+    was committed is left out too: the fix-round's `--check` rejects it. A
+    branch cut from another pull request's fix-round merge carries that merge
+    without the parent worktree's record, so it is reported, and the warning
+    names that case.
     A branch that carries older catch-up merges is flagged once, which is
     correct: those merges are real and the agent has not been told of them.
 
@@ -1267,8 +1280,13 @@ def merges_from_main(checkout: Path):
     merges = run_git(["rev-list", "--merges", "origin/main..HEAD"], checkout, timeout=30)
     if merges.returncode != 0:
         return None
-    git_directory = run_git_or_raise(["rev-parse", "--absolute-git-dir"], checkout, timeout=15).stdout.strip()
-    fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(Path(git_directory))
+    try:
+        fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(git_dir)
+    except OSError as error:
+        report(FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE.format(
+            record=Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME,
+            cause=error, checkout=checkout))
+        return None
     flagged = []
     for sha in merges.stdout.split():
         second = run_git_or_raise(["rev-parse", "--verify", "--quiet", f"{sha}^2"], checkout,
@@ -1513,7 +1531,7 @@ def catch_up_session_checkout_branch_under_lock(checkout: Path, git_dir: Path, s
     found = {}
     last_found = stamp.get("last_misbehaviour")
     last_found = last_found if isinstance(last_found, dict) else {}
-    merged = merges_from_main(checkout)
+    merged = merges_from_main(checkout, git_dir)
     if merged:
         found["merges_from_main"] = merged
     elif merged is None and "merges_from_main" in last_found:
