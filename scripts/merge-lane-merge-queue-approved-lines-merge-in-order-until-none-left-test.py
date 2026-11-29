@@ -48,6 +48,11 @@ with open(state_file + ".gh-calls", "a") as log:
 for garbled in state.get("gh_garbles", []):
     if " ".join(argv).startswith(garbled):
         print("<html>502</html>"); sys.exit(0)
+for failing in state.get("gh_fails_once", []):
+    marker = state_file + ".failed-once-" + failing.replace("/", "-")
+    if " ".join(argv).startswith(failing) and not os.path.exists(marker):
+        open(marker, "w").close()
+        print("[cut"); sys.stderr.write("HTTP 504: 504 Gateway Timeout\n"); sys.exit(1)
 for failing in state.get("gh_fails", []):
     if " ".join(argv).startswith(failing):
         sys.stderr.write("HTTP 502: bad gateway\n"); sys.exit(1)
@@ -132,7 +137,7 @@ def merge_account_review(head, at):
 class Case:
     def __init__(self, scratch, name, queue_lines, prs, merge_outcomes=None, reviews=None,
                  branches=None, gh_fails=None, gh_garbles=None, gh_queue_appends=None,
-                 high_priority=(), prose_only_heads=None, merge_bases=None):
+                 high_priority=(), prose_only_heads=None, merge_bases=None, gh_fails_once=()):
         self.directory = scratch / name
         self.directory.mkdir()
         self.queue = self.directory / "merge-queue.txt"
@@ -145,7 +150,7 @@ class Case:
             "prs": prs, "merge_outcomes": merge_outcomes or {}, "reviews": reviews or {},
             "branches": branches or {}, "gh_fails": gh_fails or [],
             "gh_garbles": gh_garbles or [], "gh_queue_appends": gh_queue_appends or {},
-            "high_priority": list(high_priority),
+            "high_priority": list(high_priority), "gh_fails_once": list(gh_fails_once),
             "merge_bases": {**{head: "0" * 40 for head in prose_only_heads or ()},
                             **(merge_bases or {})}}))
         self.prose_only_heads = prose_only_heads
@@ -192,6 +197,11 @@ class Case:
 
     def queue_text(self):
         return self.queue.read_text()
+
+    def gh_calls(self, prefix):
+        log = Path(str(self.state) + ".gh-calls")
+        return [line for line in log.read_text().splitlines()
+                if " ".join(json.loads(line)).startswith(prefix)]
 
     def merge_calls(self):
         log = Path(str(self.state) + ".merge-calls")
@@ -690,6 +700,26 @@ def stopping_cases(scratch):
     check("a GitHub read that fails stops the batch, quoting gh's error, and exits 1",
           exit_code == 1 and "gh pr view 10 exited 1: HTTP 502: bad gateway" in (case.stop_text() or ""),
           f"exit {exit_code}\n{case.stop_text()}")
+    check("a GitHub read that fails with HTTP 502 is run once more, and no third time",
+          len(case.gh_calls("pr view 10")) == 2, case.gh_calls("pr view 10"))
+
+    for what, read in (("a pull request's state", "pr view 10"),
+                       ("a pull request's reviews", "api repos/nedsnodes/nedsnodes/pulls/10/reviews"),
+                       ("the high-priority list", "pr list --repo nedsnodes/nedsnodes --label"),
+                       ("a merge base", f"api repos/nedsnodes/nedsnodes/compare/main...{A}")):
+        case = Case(scratch, f"read-fails-once-{what.replace(' ', '-')}", [approved(10, A), approved(11, B)],
+                    {"10": pr(A), "11": pr(B)}, prose_only_heads={A, B}, gh_fails_once=[read])
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        check(f"a read of {what} that fails once with HTTP 504 is run once more, and the batch merges",
+              exit_code == 0 and case.stop_text() is None and len(case.merge_calls()) == 2
+              and "could not be read" not in output and len(case.gh_calls(read)) >= 2,
+              f"exit {exit_code}\n{case.stop_text()}\n{output}")
+    case = Case(scratch, "read-fails-once-base-branch", [approved(10, A)], {"10": pr(A, base="topic")},
+                branches={"topic": [11]}, gh_fails_once=["pr list --repo nedsnodes/nedsnodes --head"])
+    case.run("merge-batch-run-in-queue-order")
+    check("a read of the base branch's pull requests that fails once with HTTP 504 is run once more",
+          case.stop_text() is None and len(
+              case.gh_calls("pr list --repo nedsnodes/nedsnodes --head")) >= 2, case.stop_text())
 
     case = Case(scratch, "github-read-not-json", [approved(10, A)], {"10": pr(A)},
                 gh_garbles=["pr view 10"])
