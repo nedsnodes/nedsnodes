@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import datetime
 import errno
+import fcntl
 import hashlib
 import http.server
 import importlib.util
@@ -7741,10 +7742,10 @@ def test_a_next_item_that_names_the_waiting_item_is_not_ready_whatever_was_judge
         check(f"a next item holding {text.strip()!r} is not ready", not_ready_for(
             result, f"an answer to item 3 of 5 may change it: item 4 of 5 {how}"), described(result))
     case, _ = item_three_shown_case()
-    item_four_changed(case, "It follows item 33 and item 3.1.\n")
+    item_four_changed(case, "It follows item 33, item 3.1 and threefold work.\n")
     prepared = case.run(PREPARE)
-    check("a next item naming items 33 and 3.1 names not item 3", "names item 3 of 5" not in prepared.stdout,
-          described(prepared))
+    check("a next item naming items 33 and 3.1, and a word that holds item 3's title, names not item 3",
+          "names item 3 of 5" not in prepared.stdout, described(prepared))
 
 
 def test_the_prepare_step_refuses_what_the_read_step_refuses_naming_the_walks_own_document():
@@ -7821,6 +7822,171 @@ def test_the_prepare_step_prepares_nothing_when_no_item_comes_after_and_reports_
         status = program.main([PREPARE, *case_paths(case)])
     check("a page the builder refuses is reported with the builder's refusal, with exit 1",
           status == 1 and "a stand-in refusal" in errors.getvalue(), f"status {status}, stderr {errors.getvalue()!r}")
+
+
+SETTLE = "approval-walk-later-item-settled-without-asking-user-record-leaving-waiting-item-waiting"
+ADVISOR = "--advisor-answer-on-settling"
+RECENT_RULING = f"GHI-MD 2118 line 63 ({RECENT_RULING_DATE})"
+
+
+def walk_state(case):
+    return case.minutes.read_text(), walk_document_path(case).read_text()
+
+
+def settle_case(added=""):
+    """An UNNUMBERED_ITEMS_DOCUMENT walk whose item 1 waits, with `## two`, then `## three`, to come, `added` put at
+    the end of `## two`."""
+    return Case(next_to_present="item 1 of 4", document=UNNUMBERED_ITEMS_DOCUMENT.replace(
+        "## three", added + "## three", 1))
+
+
+def judged_to_settle(case, independent="independent"):
+    return judged(case, case.run(PREPARE), "settle", independent)
+
+
+def test_items_settled_ahead_leave_the_waiting_item_waiting_and_its_answer_then_goes_to_the_first_item_not_settled():
+    case = settle_case()
+    for count in (1, 2):
+        judged_to_settle(case)
+        if count == 1:
+            result = case.run(SETTLE, "--already-decided", RECENT_RULING)
+        else:
+            result = case.run(SETTLE, "--moved-on", "overtaken by a merge")
+        check(f"settling ahead item {count} to come records it, and the waiting item goes on waiting",
+              result.returncode == 0 and marker(case) == "#next_to_present item 1 of 4"
+              and "goes on waiting for the user's answer; do not show it again." in result.stdout
+              and f"Then run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} --cwd" in result.stdout
+              and WAITING_ITEM_READ not in result.stdout and not case.left_in_temporary_directory()
+              and str(case.temporary_directory) not in result.stdout, described(result) + case.minutes.read_text())
+    minutes, document = walk_state(case)
+    check("both settled items are numbered before the waiting item, with no line saying the user bumped them",
+          "## Item 2 of 4: two" in document and "## Item 3 of 4: three" in document
+          and document.index("## Item 2 of 4") < document.index("## Item 1 of 4") and "Bumped by the user" not in minutes
+          and "\nSettled while item 1 of 4 waits, with no answer from the user: item 2 of 4; item 1 of 4 goes on waiting "
+              "after it.\n" in minutes
+          and "item 2 of 4: already decided by" in minutes
+          and "item 3 of 4: settled without asking the user, moved on" in minutes, minutes + document)
+    none = case.run(PREPARE)
+    check("the prepare step now prepares the item after both", none.stdout.startswith("item 4 of 4: its cold-read"),
+          described(none))
+    answered_and_closed(case)
+    check("the user's answer is recorded for the item that waited, and the walk goes on to the first item not settled",
+          "item 1 of 4: the user answered approved" in case.minutes.read_text()
+          and marker(case) == "#next_to_present item 4 of 4", case.minutes.read_text())
+
+
+def test_an_item_settled_ahead_by_the_no_answer_table_needs_the_advisor_and_posts_its_ruling():
+    evidence = "#not_asked_touches\n\n"
+    case = settle_case(evidence)
+    document = walk_document_path(case)
+    document.write_text(document.read_text().replace("## two\n", "## two\n").replace(
+        "#case_against weak.\n\nRecommendation: approve.\n\n#not_asked_touches",
+        "#case_against none.\n\nRecommendation: approve.\n\n#not_asked_touches", 1))
+    prepared = case.run(PREPARE)
+    check("the prepare step of a next item rated none prints the command that settles it ahead, and how to judge it",
+          prepared.returncode == 0
+          and f"{SETTLE} --not-asked none {ADVISOR} '<the advisor'\"'\"'s answer>' --cwd" in prepared.stdout
+          and JUDGEMENTS in prepared.stdout and " check --not-asked" not in prepared.stdout, described(prepared))
+    judged(case, prepared, "settle")
+    before = walk_state(case)
+    for flags, said in (((), f"you gave no {ADVISOR}"), ((ADVISOR, "objected"), "you gave objected"),
+                        ((ADVISOR, "call-failed"), "you gave call-failed")):
+        refused = case.run(SETTLE, "--not-asked", "none", *flags)
+        check(f"settling ahead with {flags} is refused, writing nothing",
+              refused.returncode == 1 and said in refused.stderr and walk_state(case) == before, described(refused))
+    environment = dict(os.environ, GH_STAND_IN_PULL_REQUESTS=json.dumps([{"number": 7, "reviews": [
+        {"body": f"#held_on_ruling {WALK_NAME} item 2"}]}]))
+    settled = case.run(SETTLE, "--not-asked", "none", ADVISOR, "no-objection", environment=environment)
+    check("with no objection the item is settled, and the ruling on it is posted",
+          settled.returncode == 0 and "item 2 of 4: settled without asking the user, not asked" in case.minutes.read_text()
+          and marker(case) == "#next_to_present item 1 of 4"
+          and case.gh_comments() == [("7", f"#ruling_given {WALK_NAME} item 2 approved")],
+          described(settled) + repr(case.gh_comments()))
+
+
+def test_a_settling_ahead_that_is_refused_leaves_the_minutes_and_the_walk_document_as_they_were():
+    case = settle_case()
+    case.run(PREPARE)  # Which stamps the first-entered line, as close does.
+    before = walk_state(case)
+    not_judged = case.run(SETTLE, "--already-decided", RECENT_RULING)
+    check("settling ahead an item with no judgements is refused, writing nothing",
+          not_judged.returncode == 1 and "it has no judgements" in not_judged.stderr and walk_state(case) == before,
+          described(not_judged))
+    for show, independent, said in (("show", "independent", "it is judged `show`"),
+                                    ("settle", "depends", "you judged it `depends`")):
+        judged(case, case.run(PREPARE), show, independent)
+        refused = case.run(SETTLE, "--already-decided", RECENT_RULING)
+        check(f"settling ahead an item judged {show} and {independent} is refused, writing nothing",
+              refused.returncode == 1 and said in refused.stderr and walk_state(case) == before, described(refused))
+    judged_to_settle(case)
+    too_old = case.run(SETTLE, "--already-decided", "walk-minutes of 2020-01-02")
+    check("what check refuses is refused, writing nothing, with no scratch directory left",
+          too_old.returncode == 1 and "--already-decided was refused for item 2 of 4" in too_old.stderr
+          and walk_state(case) == before and not case.left_in_temporary_directory(), described(too_old))
+    no_flag = case.run(SETTLE)
+    check("the settling step with no settling flag is refused", no_flag.returncode == 1
+          and "settles an item with one of --not-asked" in no_flag.stderr and walk_state(case) == before,
+          described(no_flag))
+    case.run("check")
+    unclosed = case.run(SETTLE, "--already-decided", RECENT_RULING)
+    check("settling ahead while an answer has no close is refused", unclosed.returncode == 1
+          and "has no close after it" in unclosed.stderr, described(unclosed))
+    case = settle_case("It follows item 1.\n\n")
+    judged_to_settle(case)
+    named = case.run(SETTLE, "--already-decided", RECENT_RULING)
+    check("settling ahead an item that names the waiting item is refused", named.returncode == 1
+          and "item 2 of 4 names item 1 of 4 in its text" in named.stderr, described(named))
+    case = settle_case("#new_start_7\nRow A.\nRow B.\n#new_end_7\n\n")
+    judged_to_settle(case)
+    shutil.rmtree(next(path for path in case.records.iterdir() if "-new-1-" in path.name))
+    unread = case.run(SETTLE, "--already-decided", RECENT_RULING)
+    check("settling ahead an item with a text that has no fast read is refused, running none", unread.returncode == 1
+          and "adds texts that have had no cold-read-fast-read" in unread.stderr, described(unread))
+    recorded = "".join(approved_line(f"item {number} of 5") for number in (1, 2, 3, 4))
+    last = summary_case(next_to_present="item 5 of 5", recorded=recorded, rating="weak.")
+    none = last.run(SETTLE, "--moved-on", "x")
+    check("settling ahead when no item comes after is refused", none.returncode == 1
+          and "no item comes after item 5 of 5" in none.stderr, described(none))
+
+
+def test_a_settling_ahead_whose_walk_files_changed_meanwhile_writes_nothing():
+    case = settle_case()
+    judged_to_settle(case)
+    program = load_program()
+    real_close = program.close
+
+    def close_while_another_writes(arguments):
+        walk_document_path(case).write_text(walk_document_path(case).read_text() + "\nAnother's edit.\n")
+        return real_close(arguments)
+    program.close = close_while_another_writes
+    minutes, errors = case.minutes.read_text(), io.StringIO()
+    with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+        status = program.main([SETTLE, "--already-decided", RECENT_RULING, *case_paths(case), "--gh-program", str(case.gh)])
+    check("a walk-document another process changed during the settling is kept, and nothing is written",
+          status == 1 and "changed while item 2 of 4 was being settled" in errors.getvalue()
+          and case.minutes.read_text() == minutes and "Another's edit." in walk_document_path(case).read_text()
+          and "## two\n" in walk_document_path(case).read_text() and not case.gh_comments(),
+          f"status {status}, stderr {errors.getvalue()!r}")
+
+
+def test_an_answer_waits_for_the_lock_another_step_holds():
+    case = settle_case()
+    descriptor = os.open(case.minutes.parent, os.O_RDONLY)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    waiting = subprocess.Popen([sys.executable, str(PROGRAM), "check", "--user-reply-as-typed", "a", *case_paths(case)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(
+                                   os.environ, STAND_IN_CALLS=str(case.calls), TMPDIR=str(case.temporary_directory),
+                                   STAND_IN_ARGUMENTS=str(case.fast_read_arguments), STAND_IN_RECORDS=str(case.records)))
+    try:
+        waiting.wait(timeout=4)
+        blocked = False
+    except subprocess.TimeoutExpired:
+        blocked = True
+    held = "the user answered" not in case.minutes.read_text()
+    os.close(descriptor)
+    check("check waits while another step holds the walk's lock, and records the answer once it is given up",
+          blocked and held and waiting.wait(timeout=60) == 0 and "the user answered" in case.minutes.read_text(),
+          f"blocked {blocked}, held {held}, minutes {case.minutes.read_text()!r}")
 
 
 def test_a_read_ahead_counts_for_the_item_it_read_and_never_for_an_item_that_takes_its_expected_number():
