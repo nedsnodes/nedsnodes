@@ -203,8 +203,6 @@ This section names the steps that need judgment, as `CLAUDE.md` requires. Everyt
 
 Each writer and each reviewing agent starts as a fresh-agent and stays the same agent for later rounds on that document, up to the loop's limit, as design-to-main's rule that an agent lives through its design version already says (`docs/design-to-main/design-to-main-state-machine.system.design.md`, §1, user-ruled 2026-09-11); the writer's limit is item 12's. A writer revises its own text from the cold-read reports. A cold-read-cell is not such a reviewing agent: the cold-read program starts fresh cold-read-cells each round, as the glossary's cold-read-cell is a fresh-agent. A pull request's fix-round is one forked subagent from its first step to its push, which the author dispatches as `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py` prints. The state-runner, not the writer, counts cold-read rounds, and after the second round the document moves on whatever that read reports (item 12).
 
-The state-runner withholds the Agent tool from a writer it launches, so that the writer cannot hand its reports to a fresh-agent.
-
 ## 8. Plain step lists stay in one prompt
 
 The test the user approved in item 8 compared one prompt listing every step with one `claude -p` turn per step in the same agent-session. It used plain steps and three test runs of each way at each length (report: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/MD-skills/nodes-design/prose-vs-session-turns-test-2026-11-22/report.md`):
