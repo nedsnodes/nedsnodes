@@ -891,7 +891,7 @@ def run_model_chain(
                 # No cause line, so the reader names exit-1: start_error's class, agent-binary-missing,
                 # would tell the user to repair an agent-binary that is not broken.
                 failed_attempts.append(f"{model}(run-slot-not-taken)")
-                print(f"{program}: {model} was not started: its run slot could not be taken: {error}",
+                print(f"{program}: {model} was not started: its slot among the runs allowed at once could not be taken: {error}",
                       file=sys.stderr)
                 continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.

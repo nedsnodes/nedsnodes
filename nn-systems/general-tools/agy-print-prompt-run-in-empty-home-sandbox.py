@@ -53,9 +53,11 @@ is only as
 tight as the cold reads' own agy runs. On macOS the working directory is a fresh empty
 temporary directory, removed afterwards.
 
-On Linux agy starts once it has one of ned-box's agy run slots, which
-agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py holds; this
-program waits while all are taken, which counts toward any limit its caller sets.
+On Linux agy starts once this program has taken one of ned-box's 12 agy run slots, which
+limit how many agy runs go on at once:
+nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+says how. This program waits while all are taken, with no time limit, and the wait counts
+toward any limit its caller sets.
 
 Exit codes, and where each comes from:
 - 2: argument parsing, on any argument error, such as a missing --model or
@@ -67,7 +69,8 @@ Exit codes, and where each comes from:
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
   make, and a code of sandbox-exec's own choosing on macOS.
 The same code can come from more than one place: a 1 can mean a program
-missing from PATH, a bwrap failure or a failure inside agy, a 2 can come from
+missing from PATH, an agy run slot that could not be taken, a bwrap failure or a
+failure inside agy, a 2 can come from
 agy as well as from argument parsing, and no code from bwrap or sandbox-exec
 can be told from the same code from agy. Only stderr tells them apart.
 Nothing is retried.
@@ -151,7 +154,7 @@ def main() -> int:
         try:
             slot.take()
         except OSError as error:
-            print(f"{PROGRAM}: refused: its run slot could not be taken, so agy was not run: {error}",
+            print(f"{PROGRAM}: refused: its agy run slot, one of those that limit how many agy runs go on at once, could not be taken, so agy was not run: {error}",
                   file=sys.stderr)
             return 1
         try:
