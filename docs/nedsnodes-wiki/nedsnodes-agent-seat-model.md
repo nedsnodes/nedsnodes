@@ -23,7 +23,7 @@ The user's reasoning, which this model serves:
 
 The agent-seats that exist are the directories under `~/agents` on either machine, except a guide-agent's, such as `~/agents/ghi-guide-agent`; an agent-seat's seat-brief, the `CLAUDE.local.md` in its directory, says what it owns. The user chooses which of them run.
 
-An agent-seat name is one word. It is an address typed to reach an agent, not a search key, so the multi-part naming rule in `CLAUDE.md` does not apply to it.
+An agent-seat name is one word. It is an address typed to reach an agent, not a search key, so the multi-part naming rule of `docs/nedsnodes-wiki/nedsnodes-how-to-choose-a-name-for-files-code-and-glossary-terms.md` does not apply to it.
 
 ## Pausing and retiring an agent-seat
 
@@ -36,7 +36,7 @@ They are different, and confusing them loses work.
 1. **Stop the handoff-supervisor first.** A running agent-seat writes a fresh handoff each time reincarnate-seat replaces its session, so archiving while its handoff-supervisor is alive only clears the file until the next one. Exit the session and confirm no handoff-supervisor process remains for the agent-seat.
 2. **Archive the handoff.** Move it to `~/.claude/handoffs/retired/<seat>-handoff-YYYY-MM-DD.md`, creating the directory if needed; if that name exists, append `-2`, `-3` before `.md`; never move onto an existing archive.
 3. **Archive the seat-brief.** Copy `~/agents/<seat>/CLAUDE.local.md` to `~/.claude/handoffs/retired/<seat>-seat-brief-YYYY-MM-DD.md`, under the same naming rule as the handoff. Git does not track the seat-brief, so the next step deletes it from the agent-home; the log-store keeps the transcript mirror's last copy.
-4. **Release the worktree and the branch.** On the agent-seat's machine, `git -C ~/Projects/nedsnodes worktree remove ~/agents/<seat>` (not `rm` — the worktree stays registered otherwise, and `git worktree prune` is then needed), and then delete the branch, `git -C ~/Projects/nedsnodes branch -d <seat>`, since removing a worktree leaves its branch behind. An agent-seat launched but never used may have an empty directory and no worktree at all; `rmdir` is correct there.
+4. **Release the worktree.** On the agent-seat's machine, `git -C ~/Projects/nedsnodes worktree remove ~/agents/<seat>` (not `rm` — the worktree stays registered otherwise, and `git worktree prune` is then needed). The agent-home rests on a detached HEAD, as the section What separate branches do and do not protect says, so removing its worktree leaves no branch behind. An agent-seat launched but never used may have an empty directory and no worktree at all; `rmdir` is correct there.
 
 ## Launching an agent-seat
 

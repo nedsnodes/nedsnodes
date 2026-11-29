@@ -32,6 +32,11 @@ the subagents' own records (isSidechain), and harness-injected pseudo-prompts wi
 short agent acknowledgements that answer them — none of which the successor
 needs and all of which are large.
 
+The conversation-tail carries a User turn, at the place in the dialog where the
+user typed them, for messages the user queued that the agent never read before
+the session was stopped, as
+claude_code_session_transcript_queued_user_messages_never_read_by_agent says; the complete dialog does not carry it.
+
 Kept as a third voice, Subagent: for each subagent the session dispatched,
 what it was asked and what it reported, never its own records. These subagent
 turns have the voice "subagent" even when the session's agent wrote them, as
@@ -76,6 +81,7 @@ import importlib.util
 import json
 import re
 import sys
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,19 +94,33 @@ MAXIMUM_RECORD_BYTES = 4 * 1024 * 1024
 MINIMUM_DIALOG_WORDS = 1000
 
 
-# Do not include <bash-input>: those commands are user-typed.
-# Typed slash commands with arguments must be recovered before checking these injected prefixes.
-INJECTED_TEXT_PREFIXES = (
-    "<task-notification>",
-    "<command-message>",
-    "<command-name>",
+# Openings of records Claude Code writes as context around a delivery rather than as one. Not <bash-input>, a
+# command the user typed, nor a slash command's or task notification's record, each of which delivers a queued text.
+CONTEXT_RECORD_TEXT_OPENINGS = (
+    "Base directory for this skill:",
+    "<local-command-caveat>",
     "<local-command-stdout>",
     "<local-command-stderr>",
     "<bash-stdout>",
     "<bash-stderr>",
     "<system-reminder>",
-    "[Request interrupted",
 )
+
+# Typed slash commands with arguments must be recovered before checking these injected prefixes.
+INJECTED_TEXT_PREFIXES = CONTEXT_RECORD_TEXT_OPENINGS + (
+    "<task-notification>",
+    "<command-message>",
+    "<command-name>",
+)
+
+# The two notices Claude Code writes when the user presses Escape. Only a message that is wholly one is a
+# notice: a prompt the user typed that opens with one, pasted, is his.
+INTERRUPT_NOTICE_PATTERN = re.compile(r"\[Request interrupted by user( for tool use)?\]")
+
+
+def text_is_whole_interrupt_notice(text):
+    """Whether the text, stripped, is exactly one of Claude Code's interrupt notices."""
+    return bool(INTERRUPT_NOTICE_PATTERN.fullmatch(text.strip()))
 
 # Short post-notification replies are acknowledgements; longer reactions may contain substantive analysis.
 MAXIMUM_ACKNOWLEDGEMENT_WORDS = 60
@@ -152,12 +172,14 @@ def find_transcript_path(session_id: str, working_directory: Path) -> Path:
 
 
 def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
-                      include_subagent_tasks_and_reports=False):
+                      include_subagent_tasks_and_reports=False, *, unread_reply_lines=()):
     """Return (turns, skip_counts), counting malformed and oversized records as skipped.
 
-    Each turn holds its voice, its text and its record's timestamp ("" when the record has none).
+    Each turn holds its voice, its text and its record's timestamp ("" when the record has none); a user or
+    agent turn also holds its record's transcript line index.
     With drop_acknowledgements False, every agent message is kept, a short one after a
     notification included, so a reader attributing a user's reply sees the message it followed.
+    An unread reply keeps the preceding assistant turn at its original transcript line.
     With include_subagent_tasks_and_reports True, the turns also carry each subagent's tasks and reports,
     in voice SUBAGENT_VOICE, with the keys SubagentTracker documents. A task is the session's agent's
     words but has that voice too, so a caller collecting the "assistant" voice will not see it.
@@ -176,6 +198,7 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
         "injected": 0, "acknowledgement": 0, "resent_after_interrupt": 0,
     }
     following_injected_record = False
+    acknowledgements = set()
     # The harness re-sends queued user text after an interrupt; deduplicate only across that interrupt without intervening dialog.
     carried_queued_text = None
     interrupted_since_queued = False
@@ -214,10 +237,12 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
                 following_injected_record = False
         elif turn["voice"] == "user":
             turn["timestamp"] = record.get("timestamp") or ""
-            if turn["text"].startswith(INJECTED_TEXT_PREFIXES):
+            turn["line_index"] = index
+            interrupt_notice = text_is_whole_interrupt_notice(turn["text"])
+            if interrupt_notice or turn["text"].startswith(INJECTED_TEXT_PREFIXES):
                 skip_counts["injected"] += 1
                 following_injected_record = True
-                if turn["text"].startswith("[Request interrupted"):
+                if interrupt_notice:
                     interrupted_since_queued = True
             elif interrupted_since_queued and turn["text"] == carried_queued_text:
                 skip_counts["resent_after_interrupt"] += 1
@@ -231,13 +256,14 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
                 interrupted_since_queued = False
         else:
             turn["timestamp"] = record.get("timestamp") or ""
+            turn["line_index"] = index
             # Once the tracker fails, no record can show it carried a report, so a short reply may answer one: keep it.
             if (drop_acknowledgements and following_injected_record and tracker_failure is None
                     and len(turn["text"].split()) <= MAXIMUM_ACKNOWLEDGEMENT_WORDS):
-                skip_counts["acknowledgement"] += 1
+                acknowledgements.add(index)
             else:
-                turns.append(turn)
                 carried_queued_text = None
+            turns.append(turn)
             following_injected_record = False
 
         if tracker is not None:
@@ -255,6 +281,16 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
             if carried_subagent_report:
                 following_injected_record = False
 
+    if acknowledgements:
+        if unread_reply_lines:
+            assistant_lines = [turn["line_index"] for turn in turns if turn["voice"] == "assistant"]
+            for line in unread_reply_lines:
+                position = bisect_left(assistant_lines, line)
+                if position:
+                    acknowledgements.discard(assistant_lines[position - 1])
+        skip_counts["acknowledgement"] = len(acknowledgements)
+        turns = [turn for turn in turns
+                 if turn["voice"] != "assistant" or turn["line_index"] not in acknowledgements]
     if tracker_failure is not None:
         turns.append(tracker_failure)
     return turns, skip_counts
@@ -372,6 +408,202 @@ def typed_slash_command(text: str, record):
     return f"{command_name} {words.group(1).strip()}"
 
 
+CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION = (
+    "Queued before the handoff and never read by your predecessor, whose turns below were written without it; "
+    "treat each message of this turn as a reply to the dialog above it."
+)
+CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT = (
+    "Queued before the handoff and never read by your predecessor, whose turns below were written without it; "
+    "treat it as a reply to the dialog that came before every turn in this file, which is in {where_that_dialog_is}."
+)
+QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS = ("<task-notification", "<cross-session-message", "<agent-message")
+PEER_MESSAGE_TAG_OPENINGS = ("<cross-session-message", "<agent-message")
+DELIVERED_PEER_MESSAGE_FIRST_LINE = "Another Claude session sent a message:"
+QUEUE_REMOVE_REASON_ABSORBED_MID_TURN = "absorbed_mid_turn"
+
+
+def texts_shown_to_agent(record) -> list:
+    """Return each form in which a record shows the agent queued text: a prompt, its typed slash command or shell command, or an absorbed attachment."""
+    if not isinstance(record, dict) or record.get("isSidechain"):
+        return []
+    if record.get("type") == "attachment":
+        attachment = record.get("attachment")
+        if isinstance(attachment, dict) and attachment.get("type") == "queued_command":
+            prompt = attachment.get("prompt")
+            return [prompt.strip()] if isinstance(prompt, str) else []
+        return []
+    if record.get("type") != "user":
+        return []
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        text = content.strip()
+        shell_command = re.fullmatch(r"<bash-input>(.*)</bash-input>", text, re.S)
+        return [text, typed_slash_command(text, record) or "", shell_command.group(1).strip() if shell_command else ""]
+    return [joined_text_blocks(content).strip()]
+
+
+class QueuedCommandAttachmentShownForms(list):
+    """The shown texts of a queued_command attachment, the one record type that delivers an absorbed removal."""
+
+
+def shown_text_is_queued_text(shown: str, queued: str) -> bool:
+    """Match exactly, so that `A` is not read in any text containing it; a peer message may carry the harness's wrapper."""
+    if shown == queued:
+        return True
+    return (text_opens_with_tag(queued, PEER_MESSAGE_TAG_OPENINGS)
+            and f"{shown}\n".startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n{queued}\n"))
+
+
+def first_pending_position_shown(pending: list, shown_forms: list):
+    for position, queued in enumerate(pending):
+        if any(shown_text_is_queued_text(shown, queued) for shown in shown_forms):
+            return position
+    return None
+
+
+def queue_events_of_transcript(transcript_path: Path) -> list:
+    """Return queue operations as dicts with their line index, each record's shown texts as a list, and one None per run of agent records."""
+    events = []
+    with transcript_path.open("rb") as handle:
+        for line_index, raw_line in enumerate(handle):
+            if len(raw_line) > MAXIMUM_RECORD_BYTES:
+                continue
+            try:
+                record = json.loads(raw_line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not isinstance(record, dict) or record.get("isSidechain"):
+                continue
+            if record.get("type") == "queue-operation":
+                events.append({**{key: record.get(key) for key in ("operation", "content", "reason")},
+                               "line_index": line_index})
+            elif record.get("type") == "assistant":
+                if events and events[-1] is not None:
+                    events.append(None)
+            else:
+                shown_forms = [text for text in texts_shown_to_agent(record) if text]
+                if shown_forms:
+                    events.append(QueuedCommandAttachmentShownForms(shown_forms)
+                                  if record.get("type") == "attachment" else shown_forms)
+    return events
+
+
+def claim_delivery_record(events: list, operation_index: int, claimed: set, queued_texts: list, record_type: type = list):
+    """Claim the first unclaimed record of record_type before the next agent record that shows a queued text; return that text's position."""
+    for position, queued in enumerate(queued_texts):
+        for index in range(operation_index + 1, len(events)):
+            event = events[index]
+            if event is None:
+                break
+            if isinstance(event, record_type) and index not in claimed and first_pending_position_shown([queued], event) is not None:
+                claimed.add(index)
+                return position
+    return None
+
+
+def queued_text_sender_kind(text: str) -> str:
+    """Return who sent a queued text, or the record delivering one: a peer, a background task, or the user."""
+    peer_first_line = f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n"
+    if text.startswith(peer_first_line):
+        text = text[len(peer_first_line):]
+    if text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
+        return "peer"
+    if text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS):
+        return "task-notification"
+    return "user"
+
+
+def oldest_position_from_sender_of_first_delivery_record(events: list, operation_index: int, claimed: set, pending: list):
+    """For a dequeue whose delivery shows no queued text, claim the first unclaimed user record before the next agent record
+    that delivers a message, and return the oldest pending position from its sender; with no such record, the oldest position.
+
+    Claude Code delivers some messages in another form than it queued them, such as a peer message without its hop-chain
+    attribute or a slash command without arguments, but never from another sender, so a stale message from another sender
+    is not taken in their place. A record of context Claude Code adds, such as a skill's base directory, delivers nothing,
+    and a record showing a message enqueued after this dequeue delivers that later message, so neither is claimed.
+    """
+    enqueued_later = []
+    for index in range(operation_index + 1, len(events)):
+        event = events[index]
+        if event is None:
+            break
+        if isinstance(event, dict):
+            if event["operation"] == "enqueue" and isinstance(event["content"], str):
+                enqueued_later.append(event["content"].strip())
+            continue
+        if type(event) is not list or index in claimed:
+            continue
+        if event[0].startswith(CONTEXT_RECORD_TEXT_OPENINGS) or first_pending_position_shown(enqueued_later, event) is not None:
+            continue
+        claimed.add(index)
+        sender = queued_text_sender_kind(event[0])
+        return next((position for position, queued in enumerate(pending) if queued_text_sender_kind(queued) == sender), None)
+    return 0
+
+
+def claude_code_session_transcript_queued_user_messages_never_read_by_agent(transcript_path: Path) -> list:
+    """Return, in the order typed, the text of each message unread_queued_user_messages_with_enqueue_lines returns."""
+    return [message["text"] for message in unread_queued_user_messages_with_enqueue_lines(transcript_path)]
+
+
+def unread_queued_user_messages_with_enqueue_lines(transcript_path: Path) -> list:
+    """Return, in the order typed, the user's queued messages that no later record shows the agent reading.
+
+    A queue-operation "enqueue" adds a message; "remove" takes the first with its content away; "popAll"
+    returns every message to the input box; "dequeue", which names no content, takes the message that a
+    user record before the next agent record shows, or else the oldest from that record's sender, or, when no
+    record follows before the next agent record, the oldest. A queued_command attachment delivers
+    an absorbed remove. The record that delivers either removes no second copy; any other record showing a
+    message removes one copy. Not handled: when Claude Code sends an absorbed message again after an
+    interruption, that second record removes an equal message still pending, which is then not returned.
+    Messages from another sender's known tag are left out. Each is a dict of its text and its enqueue's
+    transcript line index, which keeps its place among the dialog turns.
+    """
+    events = queue_events_of_transcript(transcript_path)
+    pending = []
+    enqueue_lines = []
+    claimed = set()
+    for index, event in enumerate(events):
+        if event is None:
+            continue
+        if isinstance(event, list):
+            if index not in claimed:
+                position = first_pending_position_shown(pending, event)
+                if position is not None:
+                    del pending[position], enqueue_lines[position]
+            continue
+        operation = event["operation"]
+        content = event["content"].strip() if isinstance(event["content"], str) else ""
+        if operation == "enqueue" and content:
+            pending.append(content)
+            enqueue_lines.append(event["line_index"])
+        elif operation == "remove" and content in pending:
+            position = pending.index(content)
+            del pending[position], enqueue_lines[position]
+            if event["reason"] == QUEUE_REMOVE_REASON_ABSORBED_MID_TURN:
+                claim_delivery_record(events, index, claimed, [content], QueuedCommandAttachmentShownForms)
+        elif operation == "popAll":
+            pending, enqueue_lines = [], []
+        elif operation == "dequeue" and pending:
+            position = claim_delivery_record(events, index, claimed, pending)
+            if position is None:
+                position = oldest_position_from_sender_of_first_delivery_record(events, index, claimed, pending)
+            if position is not None:
+                del pending[position], enqueue_lines[position]
+    return [{"text": text, "enqueue_line": line} for text, line in zip(pending, enqueue_lines)
+            if not text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS)]
+
+
+def text_opens_with_tag(text: str, tag_openings: tuple) -> bool:
+    """Require the tag name to end, so that a user's `<agent-message-id> ...` is not taken for an `<agent-message`."""
+    for opening in tag_openings:
+        if text.startswith(opening):
+            after_name = text[len(opening):]
+            if after_name[:1] == ">" or after_name[:1].isspace() or after_name.startswith("/>"):
+                return True
+    return False
+
+
 def first_line_of(text: str) -> str:
     return text.splitlines()[0].strip() if text.splitlines() else ""
 
@@ -389,11 +621,12 @@ def subagent_turn_count(turns) -> int:
     return sum(1 for turn in turns if turn["voice"] == SUBAGENT_VOICE) - len(turns_left_out_notes(turns))
 
 
-def select_tail_clearing_floor(turns, minimum_words: int = MINIMUM_DIALOG_WORDS):
+def select_tail_clearing_floor(turns, minimum_words: int = MINIMUM_DIALOG_WORDS, keep_short_final_agent_turns: bool = False):
     """Return (selected_turns, start_index) for a tail clearing the word floor at a user prompt."""
-    # Short final assistant turns may be fragments cut off by the retiring session's termination.
+    # Short final assistant turns may be fragments cut off by the retiring session's termination,
+    # but an unread reply may answer one, such as `A` to a short approval question.
     end = len(turns)
-    while (end > 0 and turns[end - 1]["voice"] == "assistant"
+    while (not keep_short_final_agent_turns and end > 0 and turns[end - 1]["voice"] == "assistant"
            and len(turns[end - 1]["text"].split()) <= MAXIMUM_ACKNOWLEDGEMENT_WORDS):
         end -= 1
     if end == 0:
@@ -451,6 +684,7 @@ class ExtractionReport:
     skip_counts: dict
     companion_path: Path = None
     left_out_notes: list = field(default_factory=list)
+    queued_user_messages_never_read_by_agent: list = field(default_factory=list)
 
 
 def render_pointers(report: ExtractionReport) -> list:
@@ -577,13 +811,34 @@ def render_extraction(turns, report: ExtractionReport) -> str:
 
     lines += ["", "---", ""]
 
-    for turn in turns:
+    unread = list(report.queued_user_messages_never_read_by_agent)
+    before_tail_introduction = CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT.format(
+        where_that_dialog_is=f"the complete dialog, {report.companion_path}" if report.companion_path
+        else f"the full transcript, {report.transcript_path}")
+    for position, turn in enumerate(turns):
+        typed_before_turn = [message for message in unread if message["enqueue_line"] < turn.get("line_index", -1)]
+        lines += rendered_unread_queued_messages(
+            typed_before_turn,
+            before_tail_introduction if position == 0
+            else CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION)
+        unread = unread[len(typed_before_turn):]
         lines += render_turn(turn)
+    lines += rendered_unread_queued_messages(unread)
 
     lines += ["---", "", "Need more than this?"]
     lines += render_pointers(report)
     lines.append("")
     return "\n".join(lines)
+
+
+def rendered_unread_queued_messages(
+        messages: list, introduction: str = CONVERSATION_TAIL_QUEUED_USER_MESSAGES_NEVER_READ_BY_AGENT_INTRODUCTION) -> list:
+    if not messages:
+        return []
+    lines = ["## User", "", introduction, ""]
+    for message in messages:
+        lines += [message["text"], ""]
+    return lines
 
 
 def render_companion(turns, report: ExtractionReport) -> str:
@@ -628,7 +883,11 @@ def complete_dialog_lines_with_turn_timestamps(transcript_path: Path):
     whose record has none. left_out_notes holds the text of each note saying the subagent tracker failed,
     so the lines lack every subagent turn; it is empty when the dialog is whole.
     """
-    turns, report = complete_dialog_turns_and_report(transcript_path)
+    return dialog_lines_with_turn_timestamps(*complete_dialog_turns_and_report(transcript_path))
+
+
+def dialog_lines_with_turn_timestamps(turns, report):
+    """Pair the rendered dialog lines with their source turns and return any tracker notes."""
     lines = render_companion(turns, report).split("\n")
     stamps = []
     for turn in turns:
@@ -683,7 +942,10 @@ def main(argv=None) -> int:
     session_id = arguments.session_id or transcript_path.stem
 
     try:
-        turns, skip_counts = read_dialog_turns(transcript_path, include_subagent_tasks_and_reports=True)
+        queued_user_messages = unread_queued_user_messages_with_enqueue_lines(transcript_path)
+        turns, skip_counts = read_dialog_turns(
+            transcript_path, include_subagent_tasks_and_reports=True,
+            unread_reply_lines=tuple(message["enqueue_line"] for message in queued_user_messages))
         dialog = [turn for turn in turns if turn["voice"] != SUBAGENT_VOICE]
         if not dialog:
             raise TranscriptProblem(
@@ -709,7 +971,8 @@ def main(argv=None) -> int:
             selected = dialog[start_index:]
             boundary_note = f"final {len(selected)} turns (explicit turn count)"
         else:
-            selected, start_index = select_tail_clearing_floor(dialog, arguments.minimum_words)
+            selected, start_index = select_tail_clearing_floor(
+                dialog, arguments.minimum_words, keep_short_final_agent_turns=bool(queued_user_messages))
             boundary_note = (
                 f"the tail of the conversation clearing {arguments.minimum_words} words, "
                 f"opening at the user prompt on turn {start_index + 1}"
@@ -730,6 +993,7 @@ def main(argv=None) -> int:
         total_turns=len(dialog),
         skip_counts=skip_counts,
         left_out_notes=turns_left_out_notes(turns),
+        queued_user_messages_never_read_by_agent=queued_user_messages,
     )
 
     for line in render_extraction_diagnostics(selected, report):

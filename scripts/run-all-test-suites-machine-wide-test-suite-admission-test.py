@@ -10,6 +10,7 @@ Run: python3 scripts/run-all-test-suites-machine-wide-test-suite-admission-test.
 import contextlib
 import fcntl
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -139,6 +140,29 @@ with tempfile.TemporaryDirectory() as scratch_name:
             check(f"the run says what its suite waits for at {label}",
                   said and ("CPU" in said[0] if cpu >= runner.TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW
                               else "memory" in said[0]), said)
+
+    # --- A merge-lane after-merge test run skips the CPU rule alone ----------------
+    for cpu, available, admitted_expected, label in (
+            (100.0, 40 * GB, True, "CPU at 100%"),
+            (100.0, 10 * GB, False, "CPU at 100% and available memory at 10 GB"),
+            (10.0, 2 * GB, False, "available memory below 10 GB")):
+        directory = scratch / f"merge-lane-after-merge-{cpu}-{available}"
+        readings = Readings(cpu, available)
+        said = []
+        clock = Clock()
+        admission = runner.MachineWideTestSuiteAdmission(
+            directory, readings, said.append, clock=clock.clock, sleep=clock.sleep,
+            machine_clock=clock.clock, cpu_rule_skipped=True)
+
+        def give_room(readings=readings):
+            readings.cpu, readings.available = 10.0, 40 * GB
+
+        clock.on_sleep = give_room
+        with admission.admitted("a-test.py") as waited:
+            pass
+        check(f"for a merge-lane after-merge test run, admission "
+              f"{'starts' if admitted_expected else 'holds back'} a suite at {label}",
+              (waited == 0) == admitted_expected, (waited, said))
 
     # --- The thresholds, read through the machine readings from a stubbed psutil -----
     class PsutilReadingCpuAndMemory:
@@ -487,7 +511,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
 
     # --- Start times on a clock every run shares, which never steps back -----------
     check("start times are read on the monotonic clock, which every process on Linux shares",
-          runner.MachineWideTestSuiteAdmission.__init__.__defaults__[-1] is time.monotonic)
+          inspect.signature(runner.MachineWideTestSuiteAdmission).parameters["machine_clock"].default
+          is time.monotonic)
     directory = scratch / "clock-stepped-back"
     admission, clock = admission_in(directory, Readings())
     directory.mkdir(exist_ok=True)
@@ -753,6 +778,26 @@ with tempfile.TemporaryDirectory() as scratch_name:
           and "-" not in runner.TEST_SUITE_CGROUP_SLICE
           and 0 < runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT < 100, runner.TEST_SUITE_CGROUP_SLICE)
 
+    ran = []
+    merge_lane_slice = runner.TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS
+    why = runner.why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(
+        which=lambda name: f"/usr/bin/{name}",
+        runner=lambda command, *a, **k: ran.append(list(command)) or Succeeded(),
+        cgroup_slice=merge_lane_slice,
+        cpu_weight=runner.TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT)
+    check("for a merge-lane after-merge test run, the check sets the CPU weight of that run's "
+          "slice, and starts its trial scope there",
+          why is None and len(ran) == 2
+          and ran[0] == ["systemctl", "--user", "set-property", "--runtime", merge_lane_slice,
+                         "CPUWeight=100"]
+          and f"--slice={merge_lane_slice}" in ran[1], (why, ran))
+    check("the merge-lane after-merge test runs' slice also sits directly under the user's "
+          "systemd, at a CPU weight above the other suites' slice",
+          merge_lane_slice.endswith(".slice") and "-" not in merge_lane_slice
+          and merge_lane_slice != runner.TEST_SUITE_CGROUP_SLICE
+          and runner.TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT
+          > runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT, merge_lane_slice)
+
     check("the cgroup counters give the suite's CPU seconds and peak memory",
           runner.cpu_seconds_and_peak_memory_from_suite_cgroup_statistics(
               "usage_usec 2500000\nuser_usec 2000000\nsystem_usec 500000\n"
@@ -912,7 +957,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
           and all(case["seconds"] == case["ended"] - case["began"] for case in cases)
           and cases[1]["seconds"] >= 0.35, cases)
     check("the suite's output still reaches its log whole",
-          "a detail line" in result["log"].read_text(), result["log"].read_text())
+          "a detail line" in result["log"].read_text() and result["output_complete"] is True,
+          (result["output_complete"], result["log"].read_text()))
 
     leaver = repository / "leaves-a-writer-test.py"
     leaver.write_text(
@@ -935,7 +981,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
     check("a process the suite leaves holding its output open does not hold up the run, "
           "and the result says so",
           writer_state and not writer_state.startswith("Z")
-          and leaver_result["output_note"] is not None and leaver_result["exit"] == 0,
+          and leaver_result["output_note"] is not None and leaver_result["exit"] == 0
+          and leaver_result["output_complete"] is False,
           (writer_state, leaver_result))
 
     # A log that cannot be written while the suite runs, such as on a full disk.
@@ -1096,9 +1143,11 @@ with tempfile.TemporaryDirectory() as scratch_name:
     # --- A suite with a process killed at its memory ceiling fails, whatever it exits ---
     # A stand-in for the cgroup scope: it runs the suite, then writes the counters a scope
     # with one process killed at its ceiling gives.
-    def scope_that_killed_one_process(statistics_descriptor, in_bwrap, memory_ceiling_bytes):
+    def scope_that_killed_one_process(statistics_descriptor, in_bwrap, memory_ceiling_bytes,
+                                      cgroup_slice):
         ceilings.append(memory_ceiling_bytes)
-        real_scopes.append(real_prefix(statistics_descriptor, in_bwrap, memory_ceiling_bytes))
+        real_scopes.append(real_prefix(statistics_descriptor, in_bwrap, memory_ceiling_bytes,
+                                       cgroup_slice))
         return ("bash", "-c", '"$@"; status=$?; printf "usage_usec 1000000\\nmemory.peak 5\\n'
                 f'oom_kill 1\\n" >&{statistics_descriptor}; exit $status', "scope")
 
@@ -1390,10 +1439,11 @@ with tempfile.TemporaryDirectory() as scratch_name:
                     "reads": {path: "0" * 40 for path in paths}}
 
         def kept_and_left_out(recording, files_only_strace_saw=None,
-                              differ=("scripts/tested.py",)):
+                              differs=(("scripts/tested.py",),)):
             selection = [("outside-test.py", True, "it reads scripts/tested.py, which differs")]
             return runner.selective_test_run_selection_without_no_sandbox_suites(
-                selection, applies=True, differ={path: "M" for path in differ},
+                selection, applies=True,
+                differs=[{path: "M" for path in differ} for differ in differs],
                 recordings={"outside-test.py": recording},
                 files_only_strace_saw_by_suite={"outside-test.py": files_only_strace_saw})
 
@@ -1416,6 +1466,28 @@ with tempfile.TemporaryDirectory() as scratch_name:
                  format=runner.RECORDED_INPUTS_FORMAT_VERSION - 1))
         check("a no-sandbox suite whose recording is of an older format, whose reads may mean "
               "something else, is left out", kept == [] and len(left_out) == 1, (kept, left_out))
+        kept, left_out = kept_and_left_out(
+            recording_reading("scripts/tested.py", "scripts/other.py"),
+            differs=(("scripts/tested.py",), ("scripts/other.py",)))
+        check("given two comparisons, a no-sandbox suite is judged by the first, and names the "
+              "file that comparison found",
+              left_out == [] and len(kept) == 1
+              and "reads scripts/tested.py, which differs" in kept[0][2],
+              (kept, left_out))
+        kept, left_out = kept_and_left_out(
+            recording_reading("scripts/tested.py"),
+            differs=(("scripts/tested.py",), ("scripts/unread.py",)))
+        check("given two comparisons, a no-sandbox suite stays when the first finds a file it "
+              "read that differs, though the second, a head test run's commit holding the same "
+              "change, finds none",
+              left_out == [] and len(kept) == 1, (kept, left_out))
+        kept, left_out = kept_and_left_out(
+            recording_reading("scripts/tested.py"),
+            differs=(("scripts/unread.py",), ("scripts/tested.py",)))
+        check("given two comparisons, a no-sandbox suite is left out when the first finds no "
+              "file it read that differs",
+              kept == [] and [suite for suite, _ in left_out] == ["outside-test.py"],
+              (kept, left_out))
 
         code, printed = left_out_run("named", "--only-suites-whose-recorded-inputs-changed-since",
                                      "HEAD", "--only-suites-named", "outside-test.py")
@@ -1666,26 +1738,112 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and "PASS a-test.py" not in printed and "Traceback" not in printed,
               (code, printed[-800:]))
 
-        class AdmissionBusyForTwelveSeconds(runner.MachineWideTestSuiteAdmission):
+        class RunClockMovedOnlyByAdmissionWaits:
+            """The runner's time module, its monotonic clock moved only by admission's sleeps,
+            so the real time a loaded machine takes outside the wait, which has no bound,
+            never counts toward the run time limit."""
+
+            def __init__(self):
+                self.now = time.monotonic()
+
+            def monotonic(self):
+                return self.now
+
+            def admission_sleep(self, seconds):
+                # Really slept, so the run loop checks the limit many times during the wait.
+                time.sleep(seconds)
+                self.now += seconds
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+        run_clock = RunClockMovedOnlyByAdmissionWaits()
+
+        class AdmissionBusyForThreeSeconds(runner.MachineWideTestSuiteAdmission):
             busy_until = None
 
+            def __init__(self, *arguments, **options):
+                super().__init__(*arguments, clock=run_clock.monotonic,
+                                 sleep=run_clock.admission_sleep, **options)
+
             def why_not_now(self):
-                if AdmissionBusyForTwelveSeconds.busy_until is None:
-                    AdmissionBusyForTwelveSeconds.busy_until = time.monotonic() + 12
-                if time.monotonic() < AdmissionBusyForTwelveSeconds.busy_until:
+                if AdmissionBusyForThreeSeconds.busy_until is None:
+                    AdmissionBusyForThreeSeconds.busy_until = run_clock.now + 3
+                if run_clock.now < AdmissionBusyForThreeSeconds.busy_until:
                     return "the machine is busy in this test"
                 return super().why_not_now()
 
-        code, printed, seconds = main_given(
+        def suite_passes_on_a_slow_machine(*arguments, **options):
+            time.sleep(3)
+            return suite_passes(*arguments, **options)
+
+        run_clock_started = run_clock.now
+        code, printed, _ = main_given(
             "admission-wait-not-counted", run_repository,
-            "--run-time-limit-seconds-not-counting-admission-waits", "10",
-            run_one_suite=suite_passes, MachineWideTestSuiteAdmission=AdmissionBusyForTwelveSeconds,
+            "--run-time-limit-seconds-not-counting-admission-waits", "2",
+            run_one_suite=suite_passes_on_a_slow_machine,
+            MachineWideTestSuiteAdmission=AdmissionBusyForThreeSeconds, time=run_clock,
             **as_if_bwrap)
-        check("a run whose suite waits 12 s for admission is not stopped by a run time limit of "
-              "10 s, which does not count that wait",
-              code == runner.EXIT_ALL_PASSED and seconds >= 12
+        check("a run whose suite waits 3 s for admission is not stopped by a run time limit of "
+              "2 s, which does not count that wait, even when the suite then takes 3 s of real "
+              "time on a slow machine",
+              code == runner.EXIT_ALL_PASSED and run_clock.now - run_clock_started >= 3
               and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
-              not in printed, (code, seconds, printed[-800:]))
+              not in printed, (code, run_clock.now - run_clock_started, printed[-800:]))
+
+        slices_given = []
+
+        def suite_passes_noting_its_slice(*arguments, **options):
+            slices_given.append(options.get("cgroup_slice"))
+            return suite_passes(*arguments, **options)
+
+        slice_weights_set = []
+
+        def cgroup_scopes_available(cgroup_slice, cpu_weight):
+            slice_weights_set.append((cgroup_slice, cpu_weight))
+            return None
+
+        real_suites_run_at_once = runner.suites_run_at_once
+        admission_decides_given = []
+
+        def suites_run_at_once_noting_admission_decides(*arguments, admission_decides=False):
+            admission_decides_given.append(admission_decides)
+            return real_suites_run_at_once(*arguments, admission_decides=admission_decides)
+
+        code, printed, _ = main_given(
+            "merge-lane-after-merge-cpu-busy", run_repository, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight",
+            run_one_suite=suite_passes_noting_its_slice,
+            suites_run_at_once=suites_run_at_once_noting_admission_decides,
+            why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none=cgroup_scopes_available,
+            **{**as_if_bwrap, "TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW": 0,
+               "TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS": 1})
+        merge_lane_slice = runner.TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS
+        check("with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, a suite starts while the machine's CPU "
+              "is over admission's threshold, in the merge-lane after-merge test runs' slice at "
+              "its CPU weight, and the run says so",
+              code == runner.EXIT_ALL_PASSED and slices_given == [merge_lane_slice]
+              and slice_weights_set == [(merge_lane_slice, 100)]
+              and "whatever the machine's CPU use, as a merge-lane after-merge test run" in printed
+              and f"in {merge_lane_slice} at CPU weight 100" in printed, (code, slices_given, printed[-800:]))
+        check("with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, "
+              "a run without -j starts at most one suite per core, not admission's ceiling of "
+              "suites, since no CPU rule holds the rest back",
+              admission_decides_given == [False]
+              and real_suites_run_at_once(None, 144, 16) == 16, admission_decides_given)
+
+        slices_given.clear()
+        slice_weights_set.clear()
+        code, printed, _ = main_given(
+            "no-merge-lane-flag-cpu-free", run_repository,
+            run_one_suite=suite_passes_noting_its_slice,
+            why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none=cgroup_scopes_available,
+            **as_if_bwrap)
+        check("without --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, a suite runs in the suites' slice at its "
+              "CPU weight",
+              code == runner.EXIT_ALL_PASSED and slices_given == [runner.TEST_SUITE_CGROUP_SLICE]
+              and slice_weights_set == [(runner.TEST_SUITE_CGROUP_SLICE,
+                                         runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT)],
+              (code, slices_given, slice_weights_set, printed[-800:]))
 
         def suite_passes_after_two_seconds(*arguments, **options):
             time.sleep(2)
