@@ -10,8 +10,6 @@ store that cannot be read is a failure, not an empty task list.
 Not handled, for the store copied from the other machine:
 - A task list that is a symlink there is reported and not read, because tar
   sends the link alone.
-- A task file that is a symlink there, or a second hard link to another task
-  file, is dropped without a word, and its task list counts as read.
 - An OSError while unpacking or listing the copied store ends the run with a
   traceback, and neither machine's task lists are shown."""
 
@@ -244,9 +242,22 @@ def unpack_task_store_members(archive, store, machine):
                 f"Read it on {machine} itself if it is a task list you "
                 f"want.")
             continue
-        if not member.isfile() or len(parts) != 2:
+        if len(parts) != 2:
             continue
-        extracted = archive.extractfile(member)
+        if not (member.isfile() or member.islnk()):
+            if is_task_file_name(parts[1]):
+                # tar sends a symlinked task file as the link alone, without the task behind it.
+                problems.append(
+                    f"{member.name} in {machine}'s task store is not a plain "
+                    f"file (it may be a symlink), so it was not read.\n"
+                    f"Read it on {machine} itself if the task you want is "
+                    f"in it.")
+            continue
+        try:
+            # A second hard link arrives as a link member; extractfile() reads the file it links to.
+            extracted = archive.extractfile(member)
+        except KeyError:
+            extracted = None
         if extracted is None:
             problems.append(
                 f"{member.name} on {machine} could not be read out of "
@@ -342,6 +353,11 @@ def sort_key(task):
     return (0, int(identifier)) if identifier.isdigit() else (1, identifier)
 
 
+def is_task_file_name(name):
+    """Return whether a file of that name in a task list holds a task."""
+    return name.endswith(".json")
+
+
 def read_tasks(directory):
     """Return (tasks_in_id_order, names of what could not be read) for one list.
 
@@ -350,7 +366,7 @@ def read_tasks(directory):
     tasks, unreadable = [], []
     try:
         # Path.glob() yields nothing, and does not raise, for a directory it cannot list.
-        paths = sorted(path for path in directory.iterdir() if path.name.endswith(".json"))
+        paths = sorted(path for path in directory.iterdir() if is_task_file_name(path.name))
     except OSError:
         return tasks, [directory.name]
     for path in paths:

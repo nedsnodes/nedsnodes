@@ -1171,6 +1171,56 @@ for option in ("--seats", "--every-task-list"):
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
 
+# tar sends a second hard link as a link member and a symlink as the link alone,
+# so a copied task list kept only its plain task files and said nothing.
+def a_tar_with_a_linked_task_file(link_type, link_name, target):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(directory_member("."))
+        archive.addfile(directory_member(f"./{BOX_LIST}"))
+        payload = json.dumps(task(1, "Plain task")).encode("utf-8")
+        info = tarfile.TarInfo(f"./{BOX_LIST}/1.json")
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+        link = tarfile.TarInfo(f"./{BOX_LIST}/{link_name}")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    return buffer.getvalue()
+
+
+for option in ("--seats", "--every-task-list"):
+    for label, link_type, link_name, target, total, named, code in (
+            ("a second hard link to a task file", tarfile.LNKTYPE, "2.json",
+             f"./{BOX_LIST}/1.json", 2, None,
+             reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
+            ("a symlinked task file", tarfile.SYMTYPE, "2.json",
+             "/elsewhere/2.json", 1, "in ned-box's task store is not a plain file",
+             reader.EXIT_SOMETHING_COULD_NOT_BE_READ),
+            ("a symlink whose name is not a task file's", tarfile.SYMTYPE,
+             "notes", "/elsewhere/notes", 1, None,
+             reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
+            ("a hard link to a file the archive does not hold", tarfile.LNKTYPE,
+             "2.json", f"./{BOX_LIST}/gone.json", 1,
+             "on ned-box could not be read out of the archive",
+             reader.EXIT_SOMETHING_COULD_NOT_BE_READ)):
+        with tempfile.TemporaryDirectory() as root:
+            store = build_store(root, {})
+            with pretending_the_host_is("Edwards-MacBook-Air.local"):
+                linked_out, linked_message, linked_code = run_and_code(
+                    [option, "--store", str(store), "--machine", "ned-box"],
+                    runner=a_runner_returning(stdout=a_tar_with_a_linked_task_file(
+                        link_type, link_name, target)))
+        said = linked_out + linked_message
+        counted = (f"{total} total" in linked_out if option == "--seats"
+                   else f"{total} of {total} task(s)" in linked_out)
+        notice = (f"./{BOX_LIST}/{link_name} {named}" in said if named
+                  else f"./{BOX_LIST}/{link_name}" not in said)
+        check(f"{option} reads a copied task list holding {label} as the "
+              f"other machine has it",
+              linked_code == code and counted and notice,
+              (linked_code, linked_out, linked_message))
+
 # --- nothing is written outside the directory this run made ----------------
 
 with tempfile.TemporaryDirectory() as root:
