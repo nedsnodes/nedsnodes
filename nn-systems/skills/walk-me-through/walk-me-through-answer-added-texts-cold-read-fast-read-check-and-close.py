@@ -439,8 +439,9 @@ unread. A read the step runs itself that fails prints its FAILED line, says not
 to present the item yet and how to run the step again, and exits 1.
 
 For every waiting item, the step prints the user's rule for rating a case
-against, CASE_AGAINST_ONE_TIME_WORK_RULE, and tells the agent to re-rate a
-`#case_against` line that does not follow it and run the step again.
+against, CASE_AGAINST_ONE_TIME_WORK_RULE, with the two more cases he named,
+CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE, and tells the agent to re-rate a
+`#case_against` line that does not follow either and run the step again.
 For a waiting item that asks a decision, the step then prints the rows of the
 no-answer table the item could settle by, each offered only at the ratings of
 the case against that its row of the table allows: each row
@@ -895,8 +896,8 @@ NO_ANSWER_CASES = (
                  "instruction-file guard protects", None, NOT_ASKED_FLAG),
     # Walk-minutes already written hold the cost label, so its text stays as it is.
     NoAnswerCase("weak-cost-only", "case against weak, cost only",
-                 "an item of none of these kinds whose case against is rated weak and names only cost, such as code "
-                 "to write or time spent",
+                 "an item of none of these kinds whose case against is rated weak and names only cost, such as a "
+                 "check at every added task that costs a little each time",
                  (NOT_ASKED_RATED_WEAK,), (TOUCHES,), (no_kind_problems,),
                  "a touches line, which may be empty; no touched Markdown file is one the instruction-file guard "
                  "protects", NOT_ASKED_COST_GROUND, NOT_ASKED_FLAG),
@@ -932,10 +933,10 @@ NOT_ASKED_GROUNDS = {case.value: case.ground for case in NO_ANSWER_CASES if case
 NOT_ASKED_KIND_RANGE = f"{NOT_ASKED_KINDS[0]} to {NOT_ASKED_KINDS[-1]}"
 NO_ANSWER_TABLE_RULES = (
     "An item needs no answer from the user, and is not shown, when its change and its case against fit a row below.",
-    f"Kinds {NOT_ASKED_KIND_RANGE} need a case against rated none, or rated weak and naming only cost, such as code to "
-    "write or time spent, or only that the change alters text the user approved word for word on an earlier date; the "
-    "item says which kind, with its evidence. Whether the instruction-file guard protects the file, and how long the "
-    "text is, do not matter for these kinds.",
+    f"Kinds {NOT_ASKED_KIND_RANGE} need a case against rated none, or rated weak and naming only cost, such as a check "
+    "at every added task that costs a little each time, or only that the change alters text the user approved word "
+    "for word on an earlier date; the item says which kind, with its evidence. Whether the instruction-file guard "
+    "protects the file, and how long the text is, do not matter for these kinds.",
     "An item that recommends dropping a proposed check, test, guard, refusal or hook needs no answer, whatever its "
     "case against's rating, when a search of the last 30 days, of every place the problem would leave a trace, found "
     "no case of it.",
@@ -3799,10 +3800,14 @@ def answer_is_already_decided(answered):
 CASE_AGAINST_ONE_TIME_WORK_RULE = (
     "A case against that names only one-time work, time, cost, effort or other one-time changes rates none; one that "
     "also names a cost that recurs, or a risk, is rated by that cost or risk alone.")
-CASE_AGAINST_ONE_TIME_WORK_RULE_LINES = (
-    "The user's rule for rating a case against, which decides whether {item} is shown to him:",
+CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE = (
+    "More typing for an agent, and text that has to change, are not reasons either: a case against that names only "
+    "them rates none.")
+CASE_AGAINST_RATING_RULES_LINES = (
+    "The user's rules for rating a case against, which decide whether {item} is shown to him:",
     CASE_AGAINST_ONE_TIME_WORK_RULE,
-    "If {item}'s `#case_against` line in {document} does not follow this rule, re-rate that line, then run "
+    CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE,
+    "If {item}'s `#case_against` line in {document} does not follow these rules, re-rate that line, then run "
     "`{read_command}` again.",
 )
 NO_ANSWER_ROWS_HEADING = ("Rows of the no-answer table {item} could settle by; if a row's meaning fits {item}, do "
@@ -4201,7 +4206,7 @@ def waiting_item_read(arguments, sub_step_of=None):
         print(not_started)
     # Printed after the step's first line, which names the report, and before the closing lines the agent acts on.
     no_answer_rows = [line.format(item=item, document=document, read_command=command_reading_again)
-                      for line in CASE_AGAINST_ONE_TIME_WORK_RULE_LINES] + no_answer_rows_for_waiting_item_lines(
+                      for line in CASE_AGAINST_RATING_RULES_LINES] + no_answer_rows_for_waiting_item_lines(
         walk_finder, top, minutes, value, numbers, total, parser, named, item)
     not_shown = rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, total, parser, named)
     if not_shown is not None:
