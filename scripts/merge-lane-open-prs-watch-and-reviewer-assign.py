@@ -1232,23 +1232,19 @@ def merge_batch_start_inputs(queue_file, waiting, pull_requests):
     return [str(queue_file), inputs]
 
 
-def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
-                                        pull_requests, token):
-    """Run the merge queue program's merge-batch-start --quiet when the merge queue file holds
-    a waiting line and what the batch decides that line by has changed since the last batch
-    started, or a merge batch left its in-progress file, and return the exit status. Nothing
-    waiting, nothing changed, a merge batch already running and a stop file all print nothing
-    and write no task, so merge-lane-2 hears only of a failure. Not handled: a line held and
-    released between two polls, which no poll sees held; and a merge batches directory whose
-    permissions deny the lookup of its in-progress file, which Python 3.14 then takes as
-    absent, while Python 3.13 raises PermissionError."""
+def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
+    """Return (failure, queue, waiting, inputs): failure is the subject and detail to report,
+    or None. Inputs other than those the last merge batch started for take that start out of
+    state, so the poll's own state write forgets it, and inputs that come back after a poll
+    saw others, as when a hold clears, start a batch again. Not handled: a line held and
+    released between two polls, which no poll sees held."""
     try:
         queue = merge_queue_program_module()
     except Exception as error:
-        return failure_reported(task_list_directory, "the merge queue program cannot be loaded",
-                                f"{MERGE_QUEUE_PROGRAM}: {type(error).__name__}: {error}. No merge "
-                                f"batch starts until it loads; the poll and the review assignment "
-                                f"still ran.")
+        return (("the merge queue program cannot be loaded",
+                 f"{MERGE_QUEUE_PROGRAM}: {type(error).__name__}: {error}. No merge "
+                 f"batch starts until it loads; the poll and the review assignment "
+                 f"still ran."), None, None, None)
     if arguments.merge_queue_file is None:
         arguments.merge_queue_file = queue.DEFAULT_MERGE_QUEUE_FILE
     try:
@@ -1256,20 +1252,26 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
         waiting = runner.waiting(runner.queue_lines())
     except (queue.Stop, OSError, ValueError) as error:
-        return failure_reported(task_list_directory, "the merge queue file cannot be read",
-                                f"{arguments.merge_queue_file}: {error}. No merge batch starts "
-                                f"until it can be read; repair it, and the next run starts one.")
+        return (("the merge queue file cannot be read",
+                 f"{arguments.merge_queue_file}: {error}. No merge batch starts "
+                 f"until it can be read; repair it, and the next run starts one."), None, None, None)
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
+    if state.get("merge_batch_started_for") != inputs:
+        state.pop("merge_batch_started_for", None)
+    return None, queue, waiting, inputs
+
+
+def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
+                                        queue, waiting, inputs, token):
+    """Run the merge queue program's merge-batch-start --quiet when a line waits and no merge
+    batch has started for inputs, or a merge batch left its in-progress file, and return the
+    exit status. Nothing waiting, nothing changed, a merge batch already running and a stop
+    file all print nothing and write no task, so merge-lane-2 hears only of a failure. Not
+    handled: a merge batches directory whose permissions deny the lookup of its in-progress
+    file, which Python 3.14 then takes as absent, while Python 3.13 raises PermissionError."""
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
                    / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
     started_for_these_inputs = state.get("merge_batch_started_for") == inputs
-    # Inputs that come back after a poll saw others, as when a hold clears, must start a batch again.
-    if not started_for_these_inputs and state.pop("merge_batch_started_for", None) is not None:
-        try:
-            poll_state_write(state_path, state)
-        except OSError as error:
-            return failure_reported(task_list_directory, "it could not forget the last merge batch start",
-                                    f"{state_path}: {error}. No merge batch starts until it can.")
     # A batch that died after its last waiting line merged leaves only its in-progress file;
     # merge-batch-start is what reports DIED MID-MERGE for it.
     if not in_progress and (not waiting or started_for_these_inputs):
@@ -1370,6 +1372,9 @@ def poll_once(arguments, assignments_file, options_in_use):
                 state["pull_requests"] = {
                     number: {"head_sha": seen["head_sha"], "is_draft": seen["is_draft"]}
                     for number, seen in pull_requests_by_number(pull_requests).items()}
+                if merge_queue_in_use:
+                    merge_queue_failure, *merge_queue_read = merge_queue_read_and_last_start_forgotten(
+                        arguments, state, pull_requests)
             else:
                 state["failed_polls"] += 1
             # The event is on disk before the state forgets it, so a crash repeats an event at worst.
@@ -1391,11 +1396,13 @@ def poll_once(arguments, assignments_file, options_in_use):
                                     f"{events_path} reach a later events task."
                                     f"{no_merge_batch_starts}")
         # A batch reads GitHub too, so a run whose poll failed leaves the start to the next.
-        merge_batch_status = (merge_batch_started_when_lines_wait(
-            arguments, task_list_directory, state, state_path, pull_requests, token)
-            if merge_queue_in_use and reason is None else 0)
         if reason is None:
-            return merge_batch_status
+            if not merge_queue_in_use:
+                return 0
+            if merge_queue_failure is not None:
+                return failure_reported(task_list_directory, *merge_queue_failure)
+            return merge_batch_started_when_lines_wait(
+                arguments, task_list_directory, state, state_path, *merge_queue_read, token)
         snippet = one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)
         if state["failed_polls"] == WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK:
             return failure_reported(
