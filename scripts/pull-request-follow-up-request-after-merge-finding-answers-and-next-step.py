@@ -56,15 +56,20 @@ lister lists names the worktree adds beside origin/main, leaving out the topic b
 checked, and fail when git cannot list them, since the subagent cannot start the naming fresh-agent and must
 hand the names to the agent that dispatched it before the push; it waits until the topic branch holds a commit,
 because the agent harness removes a worktree with no change when its subagent ends; then git push -u origin <branch>, where <branch> is the recorded topic branch the worktree has
-checked out, and whose pre-push hook runs the test suites; gh pr create against main; record the pull request's link against each
+checked out, whose pre-push hook runs no test suites; gh pr create --draft against main; READY_FOR_REVIEW_MARK_PROGRAM,
+the worktree's own copy, run on the pull request, which runs the test suites and marks it ready for review only
+when they pass; record the pull request's link against each
 finding in FINDING_ANSWERS_FILE_NAME_FORMAT; then remove FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME, so the
 next topic branch's pull request cannot take this one's title and description. A gh pr create that fails, other than
 by gh not starting, is tried once more, and a second try that passes is printed as a notice; when a try refuses
-because a pull request for the branch is already open, as after a first try that opened it but failed, or after
+because a pull request for the branch is already open, as after a first try that opened it but failed, after a
+READY_FOR_REVIEW_MARK_PROGRAM run that refused, or after
 the turn-end hook opened it as a draft with a placeholder description, gh pr edit gives that pull request the title
-and description gh pr create was given, gh pr ready marks it ready for review when gh pr view says it is a draft, and
-only then is its link recorded and the file removed, so a failure of either leaves both for the same command run
-again; when gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
+and description gh pr create was given before READY_FOR_REVIEW_MARK_PROGRAM runs on it. Only once
+READY_FOR_REVIEW_MARK_PROGRAM exits 0 is the link recorded and the file removed, so a failure of gh pr edit, or a
+refusal or failure of READY_FOR_REVIEW_MARK_PROGRAM, leaves both for the same command run again, which finds the
+draft open; READY_FOR_REVIEW_MARK_PROGRAM can wait up to an hour for the machine's test lock, so open-pull-request
+is run as a background command. When gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
 recorded. A push that fails is not tried again. What a push that succeeds prints on stderr, such as the pre-push
 hook saying it let the push through without one of its checks, is printed on stderr. The description gh pr create
 gets ends with the line "#follow_up_request pull request <number>", unless a line of it already is that line, so
@@ -188,6 +193,8 @@ PUSH_ITSELF_SECONDS = 120
 FETCH_TIMEOUT_SECONDS = 300
 # gh pr create's words, when a pull request for the head branch is already open, before its link.
 PULL_REQUEST_ALREADY_OPEN_WORDS = "already exists"
+# Run from the worktree, so it tests the worktree's own scripts, as it says it does.
+READY_FOR_REVIEW_MARK_PROGRAM = "scripts/pull-request-ready-for-review-mark-after-description-defect-line-and-test-suites-check.py"
 GH_PR_CREATE_OUTCOME_OPENED = "Opened"
 GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN = "Found already open"
 START_ARGUMENTS = "start-topic-branch <topic-branch> --finding-numbers <n>[,<n>...]"
@@ -640,14 +647,14 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         print(f"git push -u origin {branch} succeeded, and printed:\n{push_warnings.rstrip()}", file=sys.stderr)
     body = build_pull_request_description_ending_with_follow_up_request_line(description, number)
     output, opened = gh_pr_create_tried_twice(
-        ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body])
+        ["pr", "create", "--draft", "--base", "main", "--head", branch, "--title", title, "--body", body])
     links = PULL_REQUEST_LINK_PATTERN.findall(output)
     if not links:
         links = [link_gh_pr_list_finds(number, branch, output)]
     link = links[-1]
     if opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
-        set_title_and_description_and_mark_ready_of_pull_request_found_already_open(link, title, body,
-                                                                                    description_file)
+        set_title_and_description_of_pull_request_found_already_open(link, title, body, description_file)
+    mark_ready_for_review_after_its_test_suites_pass(worktree, link, description_file)
     for finding in findings:
         answers[str(finding)] = {"link": link, "branch": branch}
     record["answers"] = answers
@@ -696,21 +703,35 @@ def gh_pr_create_tried_twice(arguments):
         return output, opened
 
 
-def set_title_and_description_and_mark_ready_of_pull_request_found_already_open(link, title, body, description_file):
-    """Leave the pull request gh pr create found already open as a fresh gh pr create leaves one: with this title and
-    description, and ready for review."""
+def set_title_and_description_of_pull_request_found_already_open(link, title, body, description_file):
+    """Give the pull request gh pr create found already open the title and description a fresh gh pr create gives."""
     try:
         gh(["pr", "edit", link, "--title", title, "--body", body])
-        is_draft = gh(["pr", "view", link, "--json", "isDraft", "--jq", ".isDraft"]).strip()
-        if is_draft not in ("true", "false"):
-            raise StepFailed(f"gh pr view --json isDraft printed {is_draft!r}, not true or false")
-        if is_draft == "true":
-            gh(["pr", "ready", link])
     except StepFailed as failure:
-        raise StepFailed(f"gh pr create found pull request {link} already open, and making its title and description "
-                         f"the ones in {description_file} and marking it ready for review failed: {failure}; "
-                         "the file is kept and no link was recorded, so the same open-pull-request command run "
-                         "again tries both again") from None
+        raise StepFailed(f"gh pr create found pull request {link} already open, and giving it the title and "
+                         f"description in {description_file} failed: {failure}; the file is kept and no link was "
+                         "recorded, so the same open-pull-request command run again tries again") from None
+
+
+def mark_ready_for_review_after_its_test_suites_pass(worktree, link, description_file):
+    """Run READY_FOR_REVIEW_MARK_PROGRAM on the draft pull request at link; what it prints is shown only when it
+    refuses or fails, since the line open-pull-request prints next says the pull request was opened."""
+    pull_request_number = link.rstrip("/").rsplit("/", 1)[-1]
+    try:
+        completed = subprocess.run([sys.executable, READY_FOR_REVIEW_MARK_PROGRAM, pull_request_number],
+                                   cwd=worktree, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    except OSError as error:
+        raise StepFailed(f"{READY_FOR_REVIEW_MARK_PROGRAM} could not start for draft pull request {link}: {error}; "
+                         f"{description_file} is kept and no link was recorded") from None
+    if completed.returncode != 0:
+        raise StepFailed(
+            f"{READY_FOR_REVIEW_MARK_PROGRAM} {pull_request_number} exited {completed.returncode}, so draft pull "
+            f"request {link} is not marked ready for review, {description_file} is kept and no link was recorded. "
+            f"Its output:\n{(completed.stdout + completed.stderr).strip() or 'it printed nothing'}",
+            "Do what that output says, such as fixing a failing test suite and committing the fix, then run the "
+            "same open-pull-request command again, which finds the draft open and runs the check again.\n"
+            "If the output names a cause you cannot fix, tell the user, quoting it; if you are a subagent, tell the "
+            "agent that dispatched you instead.") from None
 
 
 def link_gh_pr_list_finds(number, branch, create_output):
@@ -872,7 +893,8 @@ def next_step(number):
               f"Write {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: "
               f"{TITLE_AND_DESCRIPTION_FORM}.\n"
               f"{DO_NOT_COMMIT_LINE}\n"
-              f"Then run: {command(number, 'open-pull-request')}")
+              f"Then run, as a background command, because it runs the test suites and can wait up to an hour "
+              f"for the machine's test lock: {command(number, 'open-pull-request')}")
         return
     unanswered = [index for index in range(1, request.finding_count + 1) if str(index) not in answers]
     decisions = record.get("user_rulings", {})
