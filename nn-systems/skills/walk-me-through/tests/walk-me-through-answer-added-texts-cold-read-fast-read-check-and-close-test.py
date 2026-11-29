@@ -1355,8 +1355,9 @@ def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_se
 ONE_TIME_WORK_RULE = ("A case against that names only one-time work, time, cost, effort or other one-time changes "
                       "rates none; one that also names a cost that recurs, or a risk, is rated by that cost or risk "
                       "alone.")
-MORE_TYPING_OR_TEXT_CHANGE_RULE = ("More typing for an agent, and text that has to change, are not reasons either: a "
-                                   "case against that names only them rates none.")
+MORE_TYPING_OR_TEXT_CHANGE_RULE = ("More typing for an agent, and text that has to change, are not reasons either: "
+                                   "rate the case against by what else it names, and none when it names nothing "
+                                   "else.")
 
 
 def test_the_waiting_item_read_step_prints_the_rating_rules_for_an_item_rated_weak_and_one_rated_none():

@@ -3801,8 +3801,8 @@ CASE_AGAINST_ONE_TIME_WORK_RULE = (
     "A case against that names only one-time work, time, cost, effort or other one-time changes rates none; one that "
     "also names a cost that recurs, or a risk, is rated by that cost or risk alone.")
 CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE = (
-    "More typing for an agent, and text that has to change, are not reasons either: a case against that names only "
-    "them rates none.")
+    "More typing for an agent, and text that has to change, are not reasons either: rate the case against by what else "
+    "it names, and none when it names nothing else.")
 CASE_AGAINST_RATING_RULES_LINES = (
     "The user's rules for rating a case against, which decide whether {item} is shown to him:",
     CASE_AGAINST_ONE_TIME_WORK_RULE,
