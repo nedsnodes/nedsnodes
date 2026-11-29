@@ -10,10 +10,10 @@ store that cannot be read is a failure, not an empty task list.
 Not handled, for the store copied from the other machine:
 - A task list that is a symlink there is reported and not read, because tar
   sends the link alone.
-- A task file that is a symlink there is dropped without a word, and its task
-  list counts as read.
-- An OSError while listing the copied store ends the run with a traceback, and
-  neither machine's task lists are shown."""
+- A task file that is a symlink there, or a second hard link to another task
+  file, is dropped without a word, and its task list counts as read.
+- An OSError while unpacking or listing the copied store ends the run with a
+  traceback, and neither machine's task lists are shown."""
 
 import argparse
 import importlib.util

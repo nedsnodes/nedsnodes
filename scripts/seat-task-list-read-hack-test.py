@@ -792,8 +792,8 @@ with tempfile.TemporaryDirectory() as root:
           and "Machines read: mac, ned-box (this machine)." in box_out,
           box_out)
     check("on ned-box, a clean read of both machines prints no "
-          "read-in-full warning heading",
-          "Read in full, but with a warning:" not in box_out, box_out)
+          "warning heading",
+          "Warnings:" not in box_out, box_out)
     check("on ned-box, a clean read of both machines exits zero",
           box_code == reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ
           and box_message == "", f"{box_code!r} {box_message!r}")
@@ -1167,6 +1167,7 @@ for option in ("--seats", "--every-task-list"):
               f"only as a link, and fails",
               link_code == 1 and "nedsnodes-linked-tasks in ned-box's task "
               "store, ~/.claude/tasks, is neither" in link_message
+              and "No task lists on the machines read: none." in link_message
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
 
