@@ -987,6 +987,16 @@ def main() -> int:
         check("a detached launch reports the tmux error when it cannot create the session",
               result.returncode == 1 and "cannot create test socket" in result.stderr
               and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
+        sandbox = MacLaunchSandbox(root / "no-attach-tmux-option-fails")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; echo "unknown option: copy-command" >&2; exit 1;; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch whose session starts but whose tmux option fails exits 0 and says so",
+              result.returncode == 0 and "unknown option: copy-command" in result.stderr
+              and "was started, but tmux failed to set one of its options" in result.stderr,
+              (result.returncode, result.stdout, result.stderr))
         # A running seat's launch is not a start, so it must not be refused as one.
         sandbox = MacLaunchSandbox(root / "no-attach-running-seat-missing-github-token-file")
         sandbox.github_token_check_runs_the_real_supervisor()

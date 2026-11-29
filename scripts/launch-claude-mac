@@ -533,4 +533,8 @@ python3 "$SUPERVISOR" --agent "$AGENT_NAME" --agent-seat-github-token-file-reada
 # `kill -STOP`. The pane still closes with the supervisor's exit status.
 tmux -L "$SEAT_TMUX_SOCKET" new-session -d -s "$AGENT_NAME" -c "$AGENT_DIRECTORY" "$SUPERVISOR_COMMAND; exit \$?" \; \
         set-option -g set-titles on \; set-option -g set-titles-string "$SEAT_WINDOW_TITLE_FORMAT" \; \
-        set-option -g mouse on \; set-option -s copy-command pbcopy || exit 1
+        set-option -g mouse on \; set-option -s copy-command pbcopy || {
+    # tmux starts the pane before it sets the options, so a refused option leaves the seat running.
+    tmux -L "$SEAT_TMUX_SOCKET" has-session -t "=$AGENT_NAME" 2>/dev/null || exit 1
+    echo "launch-claude-mac: the tmux session $AGENT_NAME was started, but tmux failed to set one of its options, for the reason printed above" >&2
+}
