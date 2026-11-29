@@ -289,13 +289,15 @@ the same K and M. The line naming the next item gives that counted M,
 whatever M the walk-document's headings give.
 
 COPIED USER MESSAGES, as the walk finder's docstring defines them. CHECK refuses
-an A, AO or Aa answer, or answers to parts with any part approved, writing
-nothing, while a message copied about the item has `open` as its newest
-outcome. CLOSE refuses, writing nothing, when it
+an A, AO, Aa, O2 or O3 answer, or answers to parts with any part approved,
+writing nothing, while a message copied about the item has as its newest
+outcome `open`, or `changed` while the item's text is unchanged. A message
+copied under an item's number is also about its sub-steps. CLOSE refuses,
+writing nothing, when it
 would write `none, closed` while a copied message has no valid outcome, and
-when it would write `<accepted>` for an item, a held item included, while a
-message copied about that item has `open`, or `changed` while the item's text
-is unchanged; it finds both by running itself on a scratch copy of the walk's
+when it would write `<accepted>` for an item, a held item and an item settled
+without asking the user included, while such a message is about that item.
+CLOSE finds both by running itself on a scratch copy of the walk's
 two files, which it does only while a copied message has no outcome or `open`. Each refusal
 names the messages and gives the commands that record their outcomes, and the
 same command then succeeds.
@@ -5101,21 +5103,23 @@ def bump(arguments):
 def copied_message_entries(walk_finder, copied, outcomes, minutes):
     """The refusal's lines for copied, [(id, time, item, words, whether `changed` is not valid yet)]."""
     return "\n".join(line for *message, unchanged in copied
-                     for line in walk_finder.copied_user_message_entry_and_outcome_commands_lines_build(
+                     for line in walk_finder.approval_walk_refusal_message_lines_for_one_copied_user_message_with_outcome_commands_build(
                          minutes, outcomes, *message, COPIED_MESSAGE_UNCHANGED_NOTE if unchanged else ""))
 
 
 def answer_approves_the_item(answered):
-    """Whether answered, the answer as the walk-minutes write it, is A, AO, Aa or holds an approved part; O2, O3 and an
-    item settled unasked do not count."""
-    return answered == APPROVED or (PART_IN_ANSWER.match(answered) is not None
-                                    and any(word == APPROVED for _, word in PART_IN_ANSWER.findall(answered)))
+    """Whether answered, the answer as the walk-minutes write it, is A, AO, Aa, O2, O3 or holds an approved part; an
+    item settled unasked does not count."""
+    return (answered in (APPROVED, *(f"{APPROVED} option {number}" for number in OPTION_NUMBERS))
+            or (PART_IN_ANSWER.match(answered) is not None
+                and any(word == APPROVED for _, word in PART_IN_ANSWER.findall(answered))))
 
 
 def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, item, parser):
     """Return copied_message_entries' tuples for each message about item, a running count, whose newest outcome is
     `open`, or `changed` while the item's text still has its baseline digest. A message is about item when the two
-    share a number, whatever `of M` each gives, unless each resolves to a different walk-document heading."""
+    share a number, or item's is a sub-step of the message's, whatever `of M` each gives, unless the message resolves to
+    a heading that is neither item's nor one item's is a sub-step under."""
     minutes_text = minutes.read_text(encoding="utf-8")
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     # With no walk-document the caller's next step reports that failure.
@@ -5132,8 +5136,20 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
         except walk_finder.UnusableRange:
             return None
 
+    def number_and_numbers_it_is_a_sub_step_of(number):
+        pieces = number.split(".")
+        return [".".join(pieces[:length]) for length in range(len(pieces), 0, -1)]
+
     numbers, total = walk_finder.parse_items(item)
+    item_and_parent_numbers = {wider for number in numbers for wider in number_and_numbers_it_is_a_sub_step_of(number)}
     item_headings = headings_named(item, numbers, total)
+    if item_headings is not None:
+        # A number two headings name, such as 3 in `3 of 9` and `3 of 12`, is the parent only where it last stands
+        # above the sub-step.
+        for heading in list(item_headings):
+            above = units[:units.index(heading)]
+            for wider in {wider for number in heading[0] for wider in number_and_numbers_it_is_a_sub_step_of(number)[1:]}:
+                item_headings += [unit for unit in above if wider in unit[0]][-1:]
     found = []
     for match, outcome in walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
             minutes_text, parser):
@@ -5145,7 +5161,7 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
         except walk_finder.UnusableRange as problem:
             raise Failure(f"nothing written: the copied message line with id {match['id']} names `{match['item']}`, "
                           f"which {problem}. Correct that line's item in the walk-minutes, then run this command again.")
-        if not set(copied_numbers) & set(numbers):
+        if not set(copied_numbers) & item_and_parent_numbers:
             continue
         copied_headings = headings_named(match["item"], copied_numbers, copied_total)
         if item_headings is None or copied_headings is None or any(unit in item_headings for unit in copied_headings):

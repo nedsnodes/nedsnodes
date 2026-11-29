@@ -147,7 +147,7 @@ def run(stdin_text, environment):
     notes = answer_notes(missing, minutes_text, walk_finder, parser)
     lines = [NO_OUTCOME_REFUSAL_OPENING_LINE.format(minutes=minutes, count=len(missing))]
     for copied_id, time, item, words, unchanged in missing:
-        lines += walk_finder.copied_user_message_entry_and_outcome_commands_lines_build(
+        lines += walk_finder.approval_walk_refusal_message_lines_for_one_copied_user_message_with_outcome_commands_build(
             minutes, ("changed", "no change", "open"), copied_id, time, item, words,
             notes.get(copied_id, "") + (UNCHANGED_NOTE if unchanged else ""))
     lines += [line.format(document=document) for line in WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OUTCOME_LINES]

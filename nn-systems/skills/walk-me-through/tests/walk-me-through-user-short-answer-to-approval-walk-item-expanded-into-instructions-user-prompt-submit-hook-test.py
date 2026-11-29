@@ -2689,22 +2689,45 @@ def test_settled_line_unreadable_transcript_falls_back_to_the_prompts_opening():
     result = case.run("take the other option", transcript_path=transcript)
     lines = context_lines(result)
     check("a reply with an unreadable transcript names the failure, does not say the user wrote it, and exits 0",
-          result.returncode == 0 and len(lines) == 3 and lines[0].startswith(OWN_WORDS_RULE_OPENING)
-          and "his reply is in his own words" not in lines[0] and str(transcript) in lines[1]
-          and "could not tell who wrote this prompt" in lines[1] and "UnicodeDecodeError" in lines[1]
-          and lines[2] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
+          result.returncode == 0 and len(lines) == 7 and lines[4].startswith(OWN_WORDS_RULE_OPENING)
+          and "his reply is in his own words" not in lines[4] and str(transcript) in lines[5]
+          and "could not tell who wrote this prompt" in lines[5] and "UnicodeDecodeError" in lines[5]
+          and lines[6] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
+    minutes = case.walk / f"{WALK_NAME}-minutes.md"
+    check("it first says the prompt was not copied and why, what to do when he did not type it, and the line to add when "
+          "he did",
+          lines[0].startswith("The hook did not copy this prompt into the open approval-walk's walk-minutes, because it "
+                              f"could not read the transcript {transcript}, ")
+          and "UnicodeDecodeError" in lines[0]
+          and lines[1] == ("If another agent-session, a background task or a program sent this prompt, add nothing to the "
+                           "walk-minutes for it.")
+          and lines[2].startswith("If the user typed this prompt, add this line as the last line of the walk-minutes "
+                                  f"{minutes}, word for word")
+          and lines[3].startswith("#user_message_copied ") and lines[3].endswith("in his words: `take the other option`"),
+          lines)
+    walk_finder = HOOK_MODULE.load_walk_finder()
+    parser = walk_finder.markdown_parser()
+    added = minutes.read_text() + lines[3] + "\n"
+    check("the line it gives is read as a copied message with no outcome once added",
+          len(walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+              added, case.walk / f"{WALK_NAME}.md", parser)) == 1, added)
+    no_walk = Case()
+    check("with no approval-walk open, an unreadable transcript adds nothing about copying",
+          "did not copy" not in no_walk.run("take the other option", transcript_path=transcript).stdout)
     (case.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 4 of 9\n\xff\xfe")
     result = case.run("take the other option", transcript_path=transcript)
     lines = context_lines(result)
     check("with the walk state and the transcript both unreadable, the reply names both failures, and both make the "
           "last line, the settled line, depend on them",
-          result.returncode == 0 and len(lines) == 3 and "reading the approval-walk state failed" in lines[0]
-          and "If an item is waiting, the last line applies" in lines[0] and "next line" not in lines[0]
-          and "could not tell who wrote this prompt" in lines[1] and "the last line does not apply" in lines[1]
-          and lines[2] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
+          result.returncode == 0 and len(lines) == 5 and lines[0].startswith("The hook did not copy this prompt")
+          and lines[1].startswith("If another agent-session, a background task or a program sent this prompt, add nothing")
+          and "reading the approval-walk state failed" in lines[2]
+          and "If an item is waiting, the last line applies" in lines[2] and "next line" not in lines[2]
+          and "could not tell who wrote this prompt" in lines[3] and "the last line does not apply" in lines[3]
+          and lines[4] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
     check("the failed-read opening says a paused approval-walk has no item waiting",
-          "unless an `#approval_walk_paused` line follows that line, which means no item is waiting" in lines[0],
-          lines[0])
+          "unless an `#approval_walk_paused` line follows that line, which means no item is waiting" in lines[2],
+          lines[2])
     result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
     check("a task notice with an unreadable transcript prints nothing",
           result.returncode == 0 and result.stdout == "", f"stdout {result.stdout!r}")

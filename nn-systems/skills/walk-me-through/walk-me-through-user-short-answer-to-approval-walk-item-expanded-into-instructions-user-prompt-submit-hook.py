@@ -71,7 +71,8 @@ anything else, the hook appends each prompt the user typed, as
 prompt_typed_by_user_and_transcript_read_error decides, in an agent-session
 he attends, to the walk-minutes, in the forms WALK_FINDER_FILE's docstring
 gives under COPIED USER MESSAGES, as a paragraph of its own. A prompt whose
-author an unreadable transcript hides is not copied. A bare answer
+author an unreadable transcript hides is not copied; unless it is a short
+answer or a bump, the text says so and gives the line to add if he typed it. A bare answer
 needs no outcome from the agent: a single, all or numbered answer,
 though it may name a number no item has, a `bump`
 naming an item not yet shown, or a navigation word alone. An answer with a
@@ -368,6 +369,14 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_M
     "If your write to that file fails, tell the user: \"Your last message is not in the walk-minutes, because <the "
     "error your write reported>.\" A subagent gives that sentence to the agent that dispatched it instead.",
 )
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES = (
+    "The hook did not copy this prompt into the open approval-walk's walk-minutes, because it could not read the "
+    "transcript {path}, which says whether the user typed the prompt: {error}. If he typed it, a change he asks for in "
+    "it could be lost at a session-handoff.",
+    "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it.")
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE = (
+    "If the user typed this prompt, add this line as the last line of the walk-minutes {minutes}, word for word, so that "
+    "a successor and a fresh-agent rewriting the item find his words:\n{line}")
 ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
@@ -1295,13 +1304,19 @@ def user_message_copied_to_walk_minutes(payload):
     says; return the lines the context adds: none, or, when the copy fails, what to do."""
     prompt = payload.get("prompt") or ""
     minutes = line = None
+    author_unknown_lines = []
     try:
         if not prompt.strip() or agent_session_unattended():
             return []
         typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
-        # The unknown-author message for a short answer says nothing is recorded in the walk-minutes.
-        if not typed or transcript_error is not None:
+        # A short answer or bump gets the unknown-author message, which says nothing is recorded in the walk-minutes.
+        if not typed or (transcript_error is not None
+                         and (parsed_answer(prompt) is not None or BUMP.match(prompt.strip()))):
             return []
+        if transcript_error is not None:
+            author_unknown_lines = [
+                text.format(path=payload.get("transcript_path"), error=repr(transcript_error))
+                for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES]
         top = load_module_by_path(
             "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common",
             WALK_MINUTES_CHECKOUT_LOOKUP_FILE).top_directory_of_git_checkout_holding_walk_minutes_file_or_none(
@@ -1318,12 +1333,16 @@ def user_message_copied_to_walk_minutes(payload):
         line = walk_finder.approval_walk_minutes_user_message_copied_line_build(
             minutes.read_text(encoding="utf-8"), value, document, prompt, datetime.datetime.now(datetime.timezone.utc),
             parser, needs_no_outcome=bare_answer_or_navigation_word(prompt, walk_finder, top, minutes, value, parser))
+        if author_unknown_lines:
+            return [*author_unknown_lines,
+                    WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE.format(
+                        minutes=minutes, line=line)]
         walk_finder.append_to_minutes(minutes, [line], paragraph_of_its_own=True)
     except Exception as error:  # noqa: BLE001 - every failure to copy is reported to the agent
         if line is not None:
             return [text.format(minutes=minutes, error=repr(error), line=line)
                     for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES]
-        return [text.format(error=error) for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES]
+        return author_unknown_lines + [text.format(error=error) for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES]
     return []
 
 

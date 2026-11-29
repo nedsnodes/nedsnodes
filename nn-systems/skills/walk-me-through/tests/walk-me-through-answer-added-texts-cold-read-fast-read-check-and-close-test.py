@@ -8821,8 +8821,9 @@ def test_close_that_ends_the_walk_passes_with_only_a_needs_no_outcome_line_or_a_
 
 def test_check_refuses_each_approval_while_a_message_about_the_item_is_open_and_passes_after_the_outcome():
     for flags in ((), ("--obvious",), ("--after-advisor",), ("--part-answer", "1=A", "--part-answer", "2=D"),
-                  ("--part-answer", "1=AO")):
-        case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
+                  ("--part-answer", "1=AO"), ("--option", "2"), ("--option", "3")):
+        case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK.replace(
+            "Text one.", "Text one.\n\nOption 2: other text.\n\nOption 3: more text."))
         minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
         minutes = case.minutes.read_text()
         refused = case.run("check", *flags)
@@ -8848,10 +8849,8 @@ def test_check_refuses_each_approval_while_a_message_about_the_item_is_open_and_
               described(recorded) + described(again))
 
 
-def test_check_does_not_refuse_d_z_options_moved_on_or_a_part_answer_of_all_d_while_a_message_is_open():
+def test_check_does_not_refuse_d_z_moved_on_or_a_part_answer_of_all_d_while_a_message_is_open():
     for flags, document in ((("--disapproved",), COPIED_MESSAGE_WALK), (("--deferred",), COPIED_MESSAGE_WALK),
-                            (("--option", "2"), COPIED_MESSAGE_WALK.replace("Text one.", "Option 2: other text.")),
-                            (("--option", "3"), COPIED_MESSAGE_WALK.replace("Text one.", "Option 3: other text.")),
                             (("--moved-on-no-decision",), COPIED_MESSAGE_WALK_ASKING_NO_DECISION),
                             (("--moved-on", "the user moved on"), COPIED_MESSAGE_WALK),
                             (("--part-answer", "1=D"), COPIED_MESSAGE_WALK)):
@@ -8886,13 +8885,68 @@ def test_check_reads_only_the_newest_outcome_of_messages_about_the_item():
           described(result))
 
 
-def test_check_does_not_count_a_message_about_a_sub_step_or_its_parent_as_about_the_item():
-    for waiting, copied in (("item 1 of 2", "item 1.1 of 2"), ("item 1.1 of 2", "item 1 of 2")):
+def test_check_counts_a_message_about_an_item_as_about_its_sub_steps_and_not_the_other_way_round():
+    for waiting, copied, refused in (("item 1 of 2", "item 1.1 of 2", False), ("item 1.1 of 2", "item 1 of 2", True),
+                                     ("item 1.1 of 2", "item 1 of 7", True), ("item 2 of 2", "item 1 of 2", False)):
         case = Case(next_to_present=waiting, document=COPIED_MESSAGE_WALK_WITH_SUB_STEP)
         minutes_appended(case, copied_message_line(1, copied), "#user_message_outcome 1 open")
         result = case.run("check")
-        check(f"approving {waiting} is not refused by an open message about {copied}",
-              result.returncode == 0, described(result))
+        check(f"approving {waiting} is {'' if refused else 'not '}refused by an open message about {copied}",
+              result.returncode == (1 if refused else 0)
+              and ("- id 1, " + copied in result.stderr) == refused, described(result))
+    two_hierarchies = ("# A walk\n\n## Item 1 of 2: one\n\nText.\n\n### Item 1.1 of 2: part\n\nText.\n\n"
+                       "Recommendation: do it.\n\n## Item 1 of 9: another one\n\nText.\n\nRecommendation: do it.\n")
+    for copied, refused in (("item 1 of 2", True), ("item 1 of 9", False)):
+        case = Case(next_to_present="item 1.1 of 2", document=two_hierarchies)
+        minutes_appended(case, copied_message_line(1, copied), "#user_message_outcome 1 open")
+        result = case.run("check")
+        check(f"with two items 1, approving item 1.1 of 2 is {'' if refused else 'not '}refused by an open message about "
+              f"{copied}", result.returncode == (1 if refused else 0), described(result))
+
+
+def test_close_refuses_a_sub_step_whose_parents_message_became_open_after_check():
+    case = Case(next_to_present="item 1.1 of 2", document=COPIED_MESSAGE_WALK_WITH_SUB_STEP)
+    case.run("check")
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close refuses the sub-step over its parent's open message, writing nothing",
+          refused.returncode == 1 and "- id 1, item 1 of 2" in refused.stderr and case.minutes.read_text() == minutes,
+          described(refused))
+
+
+def test_close_refuses_an_item_settled_without_asking_over_an_open_message_and_closes_after_the_outcome():
+    case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
+    minutes_appended(case, "#item_page item 1 of 2 https://claude.ai/artifact/example",
+                     copied_message_line(1, "item 1 of 2", "put the page in the handbook instead"),
+                     "#user_message_outcome 1 open")
+    checked = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close refuses an item already decided over an open message, so a change he asked for in it is not dropped",
+          checked.returncode == 0 and refused.returncode == 1
+          and "- id 1, item 1 of 2, at 2026-11-23T17:38:04Z: `put the page in the handbook instead`" in refused.stderr
+          and case.minutes.read_text() == minutes and "\nitem 1 of 2: already decided" not in minutes,
+          described(checked) + described(refused))
+    recorded = run_printed_outcome_command(refused, "no change")
+    closed = case.run("close")
+    check("that close records the item after the printed command", recorded.returncode == 0 and closed.returncode == 0
+          and "\nitem 1 of 2: already decided" in case.minutes.read_text(), described(closed))
+
+
+def test_close_refuses_a_held_approval_over_an_open_message_whatever_releases_it():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nText one.\n\nRecommendation: do it.\n\n"
+                + unshown_item("the change a finding raised", FIX_NEXT_LINE))
+    for flags in ((), ("--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})")):
+        case = Case(next_to_present="item 1 of 2", document=document)
+        case.run("check")
+        case.run("close", "--hold-answer-until-new-item-answered")
+        minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+        released = case.run("check", *flags)
+        refused = case.run("close")
+        check(f"close refuses the held approval that `check {' '.join(flags)}` releases",
+              released.returncode == 0 and refused.returncode == 1 and "- id 1, item 1 of 2" in refused.stderr,
+              described(released) + described(refused))
 
 
 def test_close_with_a_copied_message_and_no_checked_answer_prints_the_ordinary_failure_with_the_real_path():
@@ -8936,7 +8990,10 @@ def test_close_refuses_an_approval_whose_message_became_open_after_check_and_pas
     after_advisor = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
     after_advisor.run("check", "--after-advisor")
     minutes_appended(after_advisor, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
-    for name, case, item in (("the last item", last_item, "item 2 of 2"), ("an earlier item", earlier_item, "item 1 of 2"),
+    option = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK.replace("Text one.", "Option 2: other text."))
+    option.run("check", "--option", "2")
+    minutes_appended(option, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    for name, case, item in (("an O2 answer", option, "item 1 of 2"), ("the last item", last_item, "item 2 of 2"), ("an earlier item", earlier_item, "item 1 of 2"),
                              ("a part answer", parts, "item 1 of 2"), ("an AO answer", obvious, "item 1 of 2"),
                              ("an Aa answer", after_advisor, "item 1 of 2")):
         minutes, document = case.minutes.read_text(), walk_document(case)

@@ -1074,7 +1074,7 @@ def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, do
             f"{count[0]} baseline {baseline}, in his words: {text_wrapped_as_markdown_code_span(message)}")
 
 
-def copied_user_message_entry_and_outcome_commands_lines_build(minutes, outcomes, copied_id, time_copied, item, words, notes):
+def approval_walk_refusal_message_lines_for_one_copied_user_message_with_outcome_commands_build(minutes, outcomes, copied_id, time_copied, item, words, notes):
     """A refusal's lines for one copied message: its entry, ending with notes, then one printf command per outcome in
     outcomes."""
     return [f"- id {copied_id}, {item}, at {time_copied}: {words[:COPIED_USER_MESSAGE_WORDS_SHOWN_LIMIT]}{notes}",
