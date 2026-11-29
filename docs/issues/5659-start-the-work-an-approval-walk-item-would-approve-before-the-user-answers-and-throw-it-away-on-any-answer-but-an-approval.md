@@ -16,7 +16,7 @@ The walk-document and walk-minutes are on ned-box, under `/home/nedlern/agents/f
 
 ## The user's words
 
-On 2026-11-28 at 20:56Z, as items 2.2 and 2.3 and the walk-minutes hold them:
+On 2026-11-28 at 20:56Z, as item 2.3 and the walk-minutes hold them:
 
 "I guess, I don't know if these other GHIs cover it, but I'm interested in what I would call speculative calculation, or if there's a word for it in computer science, speculative execution, that I can assume I'm going to say an A and then do some stuff, do all sorts of stuff, assuming I'm going to say an A. And then if I don't say an A, I'll have to undo that stuff and do whatever else. But I think I say A like 80% of the time, so that speculative execution might be pretty cool, and then things would really zip along. Anyway, back to you. I'll wait to see what you and your advisor, if you bring one in, thinks."
 
