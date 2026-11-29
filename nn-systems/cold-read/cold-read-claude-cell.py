@@ -39,6 +39,7 @@ it up with no change here.
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import sys
@@ -82,7 +83,8 @@ DISALLOWED_TOOLS = "Bash,Monitor"
 # A cell reads as a reader new to the project: CLAUDE.md, the glossaries and the text, and nothing of the
 # agent-seat that launched it. The local setting source carries the agent-seat's CLAUDE.local.md; user,project
 # still loads CLAUDE.md. --tools leaves out the definitions of every tool the cell may not call.
-CONTEXT_LIMITING_FLAGS = ("--setting-sources", "user,project", "--disable-slash-commands", "--tools", ALLOWED_TOOLS)
+def context_limiting_flags(allowed_tools: str) -> tuple:
+    return ("--setting-sources", "user,project", "--disable-slash-commands", "--tools", allowed_tools)
 
 
 def claude_cell_environment_copy_without_claude_code_task_list_id(environment) -> dict:
@@ -118,12 +120,16 @@ def cold_read_cell_launcher_own_command_line_options_adder(parser):
     )
 
 
-def invocation_builder(effort: str, parsed_arguments=None):
-    """Return a callback yielding model argv and prompt input for the shared runner."""
-    settings = (
+def claude_code_session_settings(parsed_arguments) -> dict:
+    return (
         {**SETTINGS, **PROMPT_CACHE_FIVE_MINUTE_TTL_SETTINGS}
         if parsed_arguments is not None and parsed_arguments.prompt_cache_five_minute_ttl
         else SETTINGS)
+
+
+def invocation_builder(effort: str, parsed_arguments=None):
+    """Return a callback yielding model argv and prompt input for the shared runner."""
+    settings = claude_code_session_settings(parsed_arguments)
     # Pass the prompt on stdin: variadic --allowedTools can swallow a trailing positional argument.
     def build_invocation(model: str, prompt: str):
         # dontAsk: a tool call ALLOWED_TOOLS does not allow is refused, with no one to ask.
@@ -135,10 +141,55 @@ def invocation_builder(effort: str, parsed_arguments=None):
             "--output-format", "text",
             "--allowedTools", ALLOWED_TOOLS,
             "--disallowedTools", DISALLOWED_TOOLS,
-            *CONTEXT_LIMITING_FLAGS,
+            *context_limiting_flags(ALLOWED_TOOLS),
         ]
         return command, prompt
     return build_invocation
+
+
+# A JSON-answer cell's reviewer writes no file: its answer is the structured output.
+STRUCTURED_ANSWER_ALLOWED_TOOLS = "Read,Grep,Glob,WebFetch"
+
+
+def cold_read_cell_structured_answer_invocation_builder(
+        effort: str, schema_path: pathlib.Path, answer_file: pathlib.Path, parsed_arguments=None):
+    """Return a callback yielding argv and prompt input that ask claude for an answer to schema_path."""
+    del answer_file  # claude prints its answer on stdout
+    schema_text = schema_path.read_text(encoding="utf-8")
+    settings = claude_code_session_settings(parsed_arguments)
+
+    def build_invocation(model: str, prompt: str):
+        command = [
+            *command_line_prefix.claude_code_headless_run_command_line_prefix_build(
+                "dontAsk", caller_claude_code_session_settings=settings),
+            "--model", model,
+            "--effort", effort,
+            "--output-format", "json",
+            "--json-schema", schema_text,
+            "--allowedTools", STRUCTURED_ANSWER_ALLOWED_TOOLS,
+            "--disallowedTools", DISALLOWED_TOOLS,
+            *context_limiting_flags(STRUCTURED_ANSWER_ALLOWED_TOOLS),
+        ]
+        return command, prompt
+    return build_invocation
+
+
+def structured_answer_from_run(completed, answer_file: pathlib.Path):
+    """Return claude's structured_output; raise ColdReadCellStructuredAnswerMissingOrRejectedError when the run has none."""
+    del answer_file
+    try:
+        output = json.loads(completed.stdout or "")
+    except ValueError:
+        output = None
+    if not isinstance(output, dict):
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
+            "claude printed no JSON result object on stdout")
+    # claude leaves structured_output out after a refusal or a max_tokens stop.
+    if output.get("is_error") is not False or output.get("structured_output") is None:
+        raise common.ColdReadCellStructuredAnswerMissingOrRejectedError(
+            f"claude's result has no answer (is_error {output.get('is_error')!r}, "
+            f"subtype {output.get('subtype')!r}, stop_reason {output.get('stop_reason')!r})")
+    return output["structured_output"]
 
 
 RECOGNISED_FAILURE_TEXTS = (
@@ -154,6 +205,8 @@ def main() -> int:
         tier_to_effort=TIER_TO_REASONING_EFFORT,
         invocation_builder=invocation_builder,
         recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
+        structured_answer_support=common.ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(
+            cold_read_cell_structured_answer_invocation_builder, structured_answer_from_run),
         cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         child_environment=claude_cell_environment_copy_without_claude_code_task_list_id(os.environ),
     )
