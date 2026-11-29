@@ -14,7 +14,7 @@ What it shows:
   read; the stop is treated as in force, and no agent-seat is coordinating, so
   every push and merge is refused.
 - Log-store unreachable, as on a Mac whose mount of ned-box is gone, or not
-  read within READ_DEADLINE_SECONDS, as when that mount hangs: "emergency-stop
+  read within the reader's READ_DEADLINE_SECONDS, as when that mount hangs: "emergency-stop
   state unknown" once per agent-session, and work continues.
 - Lifted: a note saying so and that held-back work resumes, once per
   agent-session for each stop file.
@@ -58,8 +58,6 @@ shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
 _shell_reader_spec.loader.exec_module(shell_reader)
 
 MAX_FILE_CHARACTERS = 4000
-# Under Claude Code's 30-second hook timeout, so a hung mount gives the state-unknown note, not a killed hook.
-READ_DEADLINE_SECONDS = 5
 NOTE_RECORD_DIRECTORY_NAME = "nedschorus-emergency-stop-hook-notes"
 SESSION_ID_SAFE_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 GIT_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -207,11 +205,7 @@ def refusal_output(reason):
                                               "permissionDecisionReason": reason}}, ensure_ascii=False)
 
 
-def read_state_within_deadline(folder):
-    return common.read_state_within_deadline(folder, READ_DEADLINE_SECONDS)
-
-
-def output_for(payload, environment, read_state=read_state_within_deadline):
+def output_for(payload, environment, read_state=common.read_state_within_deadline):
     event = payload.get("hook_event_name") or "UserPromptSubmit"
     state = read_state(common.emergency_stop_folder(environment))
     record_path = note_record_path(payload.get("session_id"))

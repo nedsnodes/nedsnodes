@@ -39,7 +39,7 @@ A push that succeeds gets a line too when the pre-push hook printed something be
 output, which it does only when it could not check the branch, and when it was made while an
 emergency stop, as nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py
 reads it, is in force and names another agent-seat as its coordinating one, or while the stop
-state could not be read in the hook's time left.
+state could not be read within the reader's READ_DEADLINE_SECONDS.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -157,14 +157,13 @@ def pre_push_hook_words(push_stderr):
     return single_line("\n".join(words))
 
 
-def emergency_stop_state_read_and_push_line_note_build(agent_seat, deadline):
+def emergency_stop_state_read_and_push_line_note_build(agent_seat):
     """What each push's line says about the emergency stop, or None when no stop needs saying:
     a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
-    stop file, which counts as in force, or a stop state that could not be read in the hook's
-    time left. The read is bounded because a hung ned-box mount on the Mac would otherwise use up
-    the hook's budget and stop every push."""
-    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder(),
-                                                      seconds_left(deadline))
+    stop file, which counts as in force, or a stop state that could not be read.
+    The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
+    up the hook's budget and stop every push."""
+    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
         return f"while the emergency-stop state is unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (
@@ -302,7 +301,7 @@ def run(stdin_text, environment, default_directory, started=None):
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
                         f"seconds, so no branch was pushed; the next turn end tries again.")
         to_push = []
-    stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat, deadline) if to_push else None
+    stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat) if to_push else None
     for index, (worktree, branch) in enumerate(to_push):
         try:
             branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note)

@@ -377,20 +377,27 @@ class StopHookTest(unittest.TestCase):
                 self.assertEqual(git(self.origin, "rev-parse", "topic-a"),
                                  git(self.root / "topic-a", "rev-parse", "HEAD"))
 
-    def test_hung_emergency_stop_read_gives_up_within_the_hooks_time_left_as_state_unknown(self):
+    def test_hung_emergency_stop_read_leaves_time_to_push_and_the_line_says_the_state_is_unknown(self):
+        self.worktree("topic-a")
         released = threading.Event()
+        self.addCleanup(released.set)
 
         def hung_read(folder):
-            released.wait(30)
+            released.wait(60)
             return hook.emergency_stop.NoStop(folder)
 
-        started = time.monotonic()
-        with mock.patch.object(hook.emergency_stop, "read_state", hung_read):
-            note = hook.emergency_stop_state_read_and_push_line_note_build(SEAT, time.monotonic() + 0.3)
-        waited = time.monotonic() - started
-        released.set()
-        self.assertLess(waited, 5)
-        self.assertIn("while the emergency-stop state is unknown, because reading", note)
+        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 0.3):
+            stdout = self.run_hook_in_process_with_seconds_left(20)
+        self.assertTrue(self.on_origin("topic-a"))
+        context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn("while the emergency-stop state is unknown, because reading", context)
+
+    def test_emergency_stop_read_deadline_fits_between_the_hooks_budget_and_claude_codes_timeout(self):
+        self.assertGreater(hook.emergency_stop.READ_DEADLINE_SECONDS, 0)
+        self.assertLess(hook.PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS
+                        + hook.emergency_stop.READ_DEADLINE_SECONDS, 180)
 
     def test_push_made_while_the_emergency_stop_state_is_unknown_is_made_and_reported(self):
         self.worktree("topic-a")
