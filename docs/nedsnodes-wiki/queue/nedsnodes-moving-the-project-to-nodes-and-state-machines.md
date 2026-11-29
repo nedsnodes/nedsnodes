@@ -221,7 +221,7 @@ Every program that starts `claude -p` passes `--strict-mcp-config` through the s
 
 The user asked to log "the beginning and end of each state", what is passed in and out, and time and tokens, modelled on agent-session JSONL files. Item 4 asks for an append-only record of each state-machine-run. This design makes them one file, a JSONL file per state-machine-run, which is both the state the state-runner resumes from and the log for analysis.
 
-Each line is one event: `state-machine-run-started`, `state-machine-node-started`, `state-machine-node-ended`, `state-machine-user-question-asked`, `state-machine-user-question-answered` or `state-machine-run-ended`. A `state-machine-node-ended` line carries the state-node, output state, exit code, duration, tokens, a hash and path of the input and output, and for a `cpc-node` state-node its agent-session id and JSONL path. Each state-machine-run's record is one JSONL file in the log-store on ned-box; a state-machine-run on the Mac waits while ned-box cannot be reached.
+Each line is one event: `state-machine-run-started`, `state-machine-node-started`, `state-machine-node-ended`, `state-machine-user-question-asked`, `state-machine-user-question-answered` or `state-machine-run-ended`. A `state-machine-node-ended` line carries the state-node, output state, exit code, duration, tokens, a hash and path of the input and output, and for a `cpc-node` state-node its agent-session id and JSONL path. Each state-machine-run's record is one JSONL file in the log-store on ned-box; a state-machine-run on the Mac waits while ned-box cannot be reached. GHI 2505's store can read these files, and they stay as the log.
 
 ## 10. First use: background work across a session-handoff
 
@@ -293,6 +293,7 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - The output state the state-runner takes when a state-node's JSON names a missing or unlisted output state, fails the receiving state-node's input schema, or disagrees with the exit code, and how output sent to an end state is checked.
 - How `next` tells a state-node that crashed from one still working, such as a state-node within its limit, a state-node holding `running`, an open `user` window or a parallel branch's sibling, and the limit on reruns of an idempotent state-node that crashes each time.
 - How a state-node reports progress on stderr, in what form, how long a silence counts as "gone silent", and which output a stopped state-node's record keeps.
+- Which of GHI 2505's store and the JSONL record is the source of truth for an approval-walk's state once both exist.
 - A loop counter's scope, and whether it resets when an outer loop enters its loop again.
 - How a `state-machine` state-node's input reaches its child's first state-node, how the child's `end:` names become the parent's output states, and how a `state-machine` or `parallel` state-node's limit relates to the limits inside it.
 - What a state-node receives after a state-node that ended in a state the state-runner took itself, how `input` names one occurrence of a state-node the run visited twice, and how one input schema covers several senders.
