@@ -1266,8 +1266,10 @@ WALK_FIRST_ENTERED_TAG = "#approval_walk_item_first_entered"
 WALK_CATEGORY_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_CATEGORY_TAG))
 # Words joined by single underscores, so the closing `_` or `__` of underscore emphasis is not read into the tag.
 WALK_CATEGORY_TAGS_IN_LINE = re.compile(re.escape(WALK_CATEGORY_TAG) + r"(?:[^\W_]+(?:_[^\W_]+)*)?")
+# One colon or space ends the tag, so a title's own leading colons, as in `::before example`, are kept, as the
+# heading's are.
 WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_TAG) + MARKER_END
-                                + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
+                                + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
@@ -4536,10 +4538,11 @@ def heading_title(walk_finder, line):
     heading = walk_finder.approval_walk_item_heading_with_deferred_note_removed(line).replace("`", "")
     parts = UNNUMBERED_HEADING_PARTS.match(heading)
     title = parts[2] if parts else heading.lstrip("#")
-    # At most one separator, and a dash only when a space or emphasis follows it, so a title such as `--help` keeps
-    # its own leading hyphens, as the waits-on line naming it does.
+    # At most one separator, and an ASCII hyphen only when a space or emphasis follows it, so a title such as
+    # `--help` keeps its own leading hyphens, as the waits-on line naming it does; no title starts with an en or em
+    # dash, so one is a separator even against the title.
     title = re.sub(r"^[*_\s]*items?\s+[\d.]+(?:\s*(?:,|&|\band\b|\bto\b|-|–)\s*[\d.]+)*\s+of\s+\d+\b"
-                   r"[*_\s]*(?:[:.]|[-–—](?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
+                   r"[*_\s]*(?:[:.–—]|-(?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
     return squeezed(title.strip(" *_")).lower()
 
 

@@ -7806,6 +7806,31 @@ def test_an_item_can_wait_on_a_numbered_item_whose_title_starts_with_hyphens():
               "hyphens kept", title == "--help", repr(title))
 
 
+def test_an_en_or_em_dash_against_a_title_after_its_count_is_a_separator():
+    program = load_program()
+    finder = program.load_walk_finder()
+    for heading in ("## Item 2 of 9\u2014Fix the wording", "## Item 2 of 9\u2013Fix the wording"):
+        title = program.heading_title(finder, heading)
+        check(f"`{heading}` has the title `fix the wording`, the dash against it taken as the separator",
+              title == "fix the wording", repr(title))
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        "## Item 2 of 9\u2014Fix the wording\n\n#case_against none.\n\nRecommendation: approve.\n\n",
+        unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now",
+                     "#approval_walk_item_waits_on Fix the wording")))
+    shown = titles_shown_in_turn(case)
+    check("a waits-on line naming a numbered item whose count an em dash joins to its title finds that item",
+          shown[-2:] == ["the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
+
+
+def test_an_item_can_wait_on_an_item_whose_title_starts_with_colons():
+    for waits_on in ("#approval_walk_item_waits_on ::before example", "#approval_walk_item_waits_on: ::before example"):
+        case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+            unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now", waits_on),
+            unshown_item("::before example", f"{CATEGORY_TAG}fix_next")))
+        shown = titles_shown_in_turn(case)
+        check(f"`{waits_on}` keeps the title's own leading colons, as the heading does, and finds that item",
+              shown == ["::before example", "the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
+
 def test_a_category_tag_in_underscore_emphasis_is_read_without_the_closing_underscores():
     for tag in (f"_{CATEGORY_TAG}must_fix_now_", f"__{CATEGORY_TAG}must_fix_now__"):
         case = Case(next_to_present="item 1 of 9", document=ordered_walk(
