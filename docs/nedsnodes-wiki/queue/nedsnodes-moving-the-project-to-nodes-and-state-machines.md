@@ -151,7 +151,7 @@ The state-runner validates each state-node's output against the input schema of 
 
 **Parallel work.** The user described this as "Lua-like cooperative multi-threading". A `parallel` state-node starts its branches as child processes. No state-runner process waits at the join: `next` records the branches and returns, and a later `next` collects those that finished. A timeout on each branch catches a process that dies or never returns. The state-node ends in `all-succeeded`, `some-failed` or `timed-out`. For example, a cold-read-full-run would start its cold-read-cells this way. A state-machine-run that waits is resumed by the work it waits on: each process the state-runner starts runs inside the state-runner's process wrapper, which stops it at its time limit, records its result and calls `next`, `next` sends the agent-seat's interactive agent one message when the next state-node needs it, a `user` state-node is resumed when the agent hands the state-runner the user's reply, and no scheduled job polls state-machine-runs (user-ruling of 2026-11-24). How a state-machine treats a failed or late branch of its parallel state-node, such as whether five of seven cold-read reports are enough, is decided when that state-machine is designed, not by one rule for every parallel state-node.
 
-**Handoff.** The handoff-system lists an agent-seat's unfinished state-machine-runs for its successor, which continues each one with `next` (item 4).
+**Handoff and restart.** When an agent-seat's agent-session starts, after a session-handoff or a restart, code calls `next` on each of that agent-seat's unfinished state-machine-runs and lists them for the agent-session.
 
 ### 5.1 Choosing the JSON Schema library
 
