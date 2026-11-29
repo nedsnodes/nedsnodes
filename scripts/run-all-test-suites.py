@@ -5494,9 +5494,10 @@ def main(argv=None, platform=None):
                 f"{TEST_SUITE_ADMISSION_AVAILABLE_MEMORY_BYTES_ABOVE / 10**9:g} GB, at most "
                 f"{TEST_SUITE_ADMISSION_STARTS_PER_SECOND} starts a second and "
                 f"{TEST_SUITE_ADMISSION_SUITES_RUNNING_AT_ONCE_CEILING} suites at once on this "
-                f"machine, at nice {TEST_SUITE_NICE_INCREMENT} in {cgroup_slice} at CPU "
-                f"weight {cgroup_slice_cpu_weight}; readings every "
-                f"{MACHINE_READINGS_INTERVAL_SECONDS} s in "
+                f"machine, at nice {TEST_SUITE_NICE_INCREMENT}"
+                + (f" in {cgroup_slice} at CPU weight {cgroup_slice_cpu_weight}"
+                   if cgroup_unavailable_because is None else "")
+                + f"; readings every {MACHINE_READINGS_INTERVAL_SECONDS} s in "
                 f"{log_dir / MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME}")
             if cgroup_unavailable_because is not None:
                 report.line(f"suites run without a cgroup scope each, so their CPU seconds "
