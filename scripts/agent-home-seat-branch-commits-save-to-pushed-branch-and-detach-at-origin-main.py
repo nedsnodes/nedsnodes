@@ -33,7 +33,10 @@ For each agent-home, in order:
      a marker written before a failed detach stays, and refuses commits on that branch until
      the rerun moves the agent-home. A tracked file whose uncommitted change the move did not
      keep, as when git restores an unstaged deletion of a file origin/main changed, is named in
-     the agent-home's line, and the agent-home counts as not cleanly moved.
+     the agent-home's line, and the agent-home counts as not cleanly moved. What decides is that
+     `git status` listed the file as changed before the move and no longer does, so a change
+     origin/main also made, such as a local deletion of a file main deletes, is named too,
+     though nothing was lost.
 It deletes nothing: the seat-branch, any other branch the agent-home was on, and every untracked
 or ignored file stay. It prints one line per agent-home. The line names the branch step 2
 pushed, if any, and a branch other than the seat-branch that the agent-home was on, when that
@@ -55,6 +58,7 @@ be listed.
 import argparse
 import datetime
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -76,19 +80,19 @@ class GitStepFailed(Exception):
 def git(directory: Path, *arguments, accepted=(0,)) -> subprocess.CompletedProcess:
     try:
         result = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True,
-                                text=True, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS)
+                                stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GitStepFailed(f"git {' '.join(arguments)} in {directory} could not start or timed out: "
                             f"{error}")
     if result.returncode not in accepted:
         raise GitStepFailed(f"git {' '.join(arguments)} in {directory} exited "
                             f"{result.returncode}: "
-                            f"{result.stderr.strip() or 'git printed nothing on stderr'}")
+                            f"{result.stderr.decode(errors='backslashreplace').strip() or 'git printed nothing on stderr'}")
     return result
 
 
 def output(directory: Path, *arguments, accepted=(0,)) -> str:
-    return git(directory, *arguments, accepted=accepted).stdout.strip()
+    return os.fsdecode(git(directory, *arguments, accepted=accepted).stdout).strip()
 
 
 def ref_exists(directory: Path, ref: str) -> bool:
@@ -105,7 +109,7 @@ def current_branch(directory: Path) -> str:
 def is_checkout(directory: Path) -> bool:
     # rev-parse exits 128 outside a git checkout; git raises GitStepFailed when it cannot run.
     top = git(directory, "rev-parse", "--show-toplevel", accepted=(0, 128))
-    return top.returncode == 0 and Path(top.stdout.strip()).resolve() == directory.resolve()
+    return top.returncode == 0 and Path(os.fsdecode(top.stdout).strip()).resolve() == directory.resolve()
 
 
 def list_agent_homes(agents_root: Path, agent_seat_names) -> list:
@@ -152,14 +156,25 @@ def save_seat_branch(home: Path, seat: str, today: datetime.date) -> str:
             f"pushed to origin as {saved}")
 
 
-def reasons_to_leave(home: Path) -> list:
+def status_entries(home: Path) -> list:
+    """`git status`'s entries as bytes, unstripped: two status letters, a space and the path."""
+    # Renames off, because a rename's entry is followed by a second, bare path.
+    listing = git(home, "status", "--porcelain=v1", "-z", "--no-renames",
+                  "--untracked-files=normal").stdout
+    return [entry for entry in listing.split(b"\0") if entry]
+
+
+def changed_tracked_paths(entries: list) -> set:
+    return {entry[3:] for entry in entries if not entry.startswith(b"??")}
+
+
+def reasons_to_leave(home: Path, changes: list) -> list:
     reasons = []
     git_directory = Path(output(home, "rev-parse", "--absolute-git-dir"))
     marker = freshness.in_progress_marker(git_directory)
     if marker is not None:
         reasons.append(f"a {freshness.in_progress_operation(git_directory, marker)} is in progress")
     branch = current_branch(home)
-    changes = output(home, "status", "--porcelain", "--untracked-files=normal").splitlines()
     # On a branch, a change belongs to that branch's work; a detached HEAD carries no branch.
     if branch and changes:
         reasons.append(f"git status lists {len(changes)} uncommitted change(s), untracked files "
@@ -170,17 +185,6 @@ def reasons_to_leave(home: Path) -> list:
         if on_no_branch:
             reasons.append(f"its detached HEAD holds {on_no_branch} commit(s) no branch holds")
     return reasons
-
-
-def working_copy(home: Path, path: str):
-    """The file's bytes, or None when it is absent."""
-    return (home / path).read_bytes() if (home / path).is_file() else None
-
-
-def uncommitted_tracked_file_contents(home: Path) -> dict:
-    """Each tracked file whose working copy differs from HEAD, mapped to its working copy."""
-    paths = output(home, "diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0")
-    return {path: working_copy(home, path) for path in paths if path}
 
 
 def other_branch_note(home: Path, seat: str) -> str:
@@ -204,11 +208,11 @@ def move_agent_home(home: Path, today: datetime.date):
     except GitStepFailed as error:
         return False, f"{home}: left as it was, because saving its seat-branch failed: {error}"
     try:
-        reasons = reasons_to_leave(home)
+        before = status_entries(home)
+        reasons = reasons_to_leave(home, before)
         if reasons:
             return False, f"{home}: left as it was, because {'; '.join(reasons)}; {saved}"
         note = other_branch_note(home, seat)
-        before = uncommitted_tracked_file_contents(home)
         marker = Path(output(home, "rev-parse", "--absolute-git-dir")) / AGENT_HOME_MARKER_NAME
         marker.touch()
     except (GitStepFailed, OSError) as error:
@@ -218,15 +222,15 @@ def move_agent_home(home: Path, today: datetime.date):
     except GitStepFailed as error:
         return False, f"{home}: marked as an agent-home but not moved: {error}; {saved}"
     try:
-        lost = sorted(path for path, contents in before.items()
-                      if working_copy(home, path) != contents)
-    except OSError as error:
+        lost = sorted(changed_tracked_paths(before) - changed_tracked_paths(status_entries(home)))
+    except GitStepFailed as error:
         return False, (f"{home}: now detached at origin/main and marked as an agent-home, but "
                        f"whether the move kept its uncommitted changes could not be read: {error}; "
                        f"{saved}{note}")
     if lost:
+        names = ", ".join(path.decode(errors="backslashreplace") for path in lost)
         return False, (f"{home}: now detached at origin/main and marked as an agent-home, but the "
-                       f"move lost the uncommitted change to {', '.join(lost)}; redo it if it was "
+                       f"move lost the uncommitted change to {names}; redo it if it was "
                        f"wanted; {saved}{note}")
     return True, f"{home}: now detached at origin/main and marked as an agent-home; {saved}{note}"
 

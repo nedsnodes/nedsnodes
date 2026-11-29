@@ -313,25 +313,24 @@ def main() -> int:
         omicron = fleet.seat_home("omicron", own_commits=0, recorded=True)
         fleet.git(omicron, "checkout", "--quiet", "--detach")
         (omicron / "base.txt").write_text("changed, not committed\n")
-        real_working_copy = module.working_copy
-        reads = []
+        real_git = module.git
+        status_reads = []
 
-        def working_copy_unreadable_after_the_move(home, path):
-            reads.append(path)
-            if len(reads) > 1:
-                raise PermissionError(13, "Permission denied", str(home / path))
-            return real_working_copy(home, path)
-        module.working_copy = working_copy_unreadable_after_the_move
+        def git_whose_status_fails_after_the_move(directory, *arguments, **options):
+            if arguments[:1] == ("status",):
+                status_reads.append(arguments)
+                if len(status_reads) > 1:
+                    raise module.GitStepFailed("git status failed in the test")
+            return real_git(directory, *arguments, **options)
+        module.git = git_whose_status_fails_after_the_move
         try:
             moved, line = module.move_agent_home(omicron, today)
         finally:
-            module.working_copy = real_working_copy
-        check("a change that cannot be read after the move counts the agent-home as not cleanly "
-              "moved and says why",
-              not moved and "whether the move kept its uncommitted changes could not be read" in line
-              and "Permission denied" in line, line)
-
-        real_git = module.git
+            module.git = real_git
+        check("when git status fails after the move, the agent-home counts as not cleanly moved "
+              "and its line says why",
+              not moved and "whether the move kept its uncommitted changes could not be read: "
+              "git status failed in the test" in line and fleet.is_moved_and_marked(omicron), line)
 
         def git_whose_checkout_fails(directory, *arguments, **options):
             if arguments[:1] == ("checkout",):
@@ -362,6 +361,52 @@ def main() -> int:
               "seat-branch",
               not moved and "not moved:" in line and "No such file" in line
               and fleet.git(eta, "symbolic-ref", "--short", "HEAD") == "eta", line)
+
+        # The move undoes each of these uncommitted deletions, and keeps a retargeted symlink.
+        fleet.git(fleet.clone, "switch", "--quiet", "main")
+        fleet.git(fleet.clone, "pull", "--quiet", "--ff-only", "origin", "main")
+        (fleet.clone / "target-directory").mkdir()
+        fleet.commit(fleet.clone, "target-directory/inside.txt", "A directory to link to")
+        fleet.commit(fleet.clone, "pointed-at.txt", "A file a retargeted link points at")
+        for name in ("to-dangling", "to-directory", "kept-retargeted"):
+            (fleet.clone / name).symlink_to("base.txt")
+        for name in (" leading-space.txt", "becomes-dangling-link"):
+            (fleet.clone / name).write_text("a regular file\n")
+        fleet.git(fleet.clone, "add", "--all")
+        fleet.git(fleet.clone, "commit", "--quiet", "-m", "Files and links to delete")
+        fleet.git(fleet.clone, "push", "--quiet", "origin", "main")
+        deletions = (
+            ("pi", " leading-space.txt", "a path that begins with a space"),
+            ("rho", "to-dangling", "a symlink main retargets to a dangling path"),
+            ("sigma", "to-directory", "a symlink main retargets to a directory"),
+            ("tau", "becomes-dangling-link", "a file main replaces with a dangling symlink"))
+        homes = {}
+        for seat, path, _ in deletions:
+            homes[seat] = fleet.seat_home(seat, own_commits=0, recorded=True)
+            fleet.git(homes[seat], "checkout", "--quiet", "--detach")
+            (homes[seat] / path).unlink()
+        upsilon = fleet.seat_home("upsilon", own_commits=0, recorded=True)
+        fleet.git(upsilon, "checkout", "--quiet", "--detach")
+        (upsilon / "kept-retargeted").unlink()
+        (upsilon / "kept-retargeted").symlink_to("pointed-at.txt")
+        for name, target in (("to-dangling", "nowhere"), ("to-directory", "target-directory"),
+                             ("becomes-dangling-link", "nowhere")):
+            (fleet.clone / name).unlink()
+            (fleet.clone / name).symlink_to(target)
+        (fleet.clone / " leading-space.txt").write_text("main changes it\n")
+        (fleet.clone / "pointed-at.txt").write_text("main changes it\n")
+        fleet.git(fleet.clone, "commit", "--quiet", "--all", "-m", "Main changes them")
+        fleet.git(fleet.clone, "push", "--quiet", "origin", "main")
+        for seat, path, kind in deletions:
+            moved, line = module.move_agent_home(homes[seat], today)
+            check(f"an uncommitted deletion the move undoes is named, and the agent-home counts as "
+                  f"not cleanly moved: {kind}",
+                  not moved and fleet.is_moved_and_marked(homes[seat])
+                  and f"lost the uncommitted change to {path};" in line, line)
+        moved, line = module.move_agent_home(upsilon, today)
+        check("a retargeted symlink the move keeps is not named as lost when main changes the file "
+              "it points to",
+              moved and os.readlink(upsilon / "kept-retargeted") == "pointed-at.txt", line)
 
         # An ignored directory at a path main newly tracks: without --no-overwrite-ignore,
         # git checkout replaces its file with main's, and the only copy is lost.
