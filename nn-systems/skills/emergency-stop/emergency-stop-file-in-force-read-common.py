@@ -29,6 +29,7 @@ for a programming error."""
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,3 +116,27 @@ def read_state(folder):
     if final.startswith(LIFT_LINE_PREFIX):
         return Lifted(newest, final)
     return InForce(newest, text)
+
+
+def read_state_within_deadline(folder, deadline_seconds, reader=None):
+    """read_state(folder), or FolderUnreachable when it has not returned within deadline_seconds.
+
+    An error the read raises is raised here, so the caller reports it as its own failure."""
+    reader = reader or read_state
+    outcome = {}
+
+    def read():
+        try:
+            outcome["state"] = reader(folder)
+        except BaseException as error:
+            outcome["error"] = error
+
+    # A daemon thread, because a read blocked on a hung mount cannot be interrupted, and must not hold the exit.
+    worker = threading.Thread(target=read, daemon=True)
+    worker.start()
+    worker.join(max(deadline_seconds, 0))
+    if "error" in outcome:
+        raise outcome["error"]
+    if "state" in outcome:
+        return outcome["state"]
+    return FolderUnreachable(folder, f"reading {folder} took longer than {deadline_seconds:g} seconds")

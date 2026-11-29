@@ -1465,7 +1465,8 @@ def catch_up_session_checkout(checkout: Path, interval_seconds: int) -> None:
          merged main into itself is 0 behind, which is exactly where a
          drift-first design would return early. A turn whose wait runs out,
          because the turn-end push hook holds the lock, runs neither the
-         detectors nor the rest; the next turn runs them. What they
+         detectors nor the rest; the next turn whose wait succeeds runs
+         them. What they
          find is told to the AGENT, with what to do about it. Routine drift is
          not reported to the user at all.
       2. Drift is counted. If none, every "already said" key is cleared.

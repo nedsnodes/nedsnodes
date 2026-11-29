@@ -44,7 +44,6 @@ import os
 import re
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -208,28 +207,8 @@ def refusal_output(reason):
                                               "permissionDecisionReason": reason}}, ensure_ascii=False)
 
 
-def read_state_within_deadline(folder, deadline_seconds=READ_DEADLINE_SECONDS, reader=None):
-    """common.read_state(folder), or FolderUnreachable when it has not returned within deadline_seconds.
-
-    An error the read raises is raised here, so main() reports the hook as failed."""
-    reader = reader or common.read_state
-    outcome = {}
-
-    def read():
-        try:
-            outcome["state"] = reader(folder)
-        except BaseException as error:
-            outcome["error"] = error
-
-    # A daemon thread, because a read blocked on a hung mount cannot be interrupted, and must not hold the exit.
-    worker = threading.Thread(target=read, daemon=True)
-    worker.start()
-    worker.join(deadline_seconds)
-    if "error" in outcome:
-        raise outcome["error"]
-    if "state" in outcome:
-        return outcome["state"]
-    return common.FolderUnreachable(folder, f"reading {folder} took longer than {deadline_seconds} seconds")
+def read_state_within_deadline(folder):
+    return common.read_state_within_deadline(folder, READ_DEADLINE_SECONDS)
 
 
 def output_for(payload, environment, read_state=read_state_within_deadline):

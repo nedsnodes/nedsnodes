@@ -180,10 +180,10 @@ def main():
             return hook.common.NoStop(_folder)
 
         started = time.monotonic()
-        state = hook.read_state_within_deadline(folder, deadline_seconds=0.5, reader=hung_read)
+        state = hook.common.read_state_within_deadline(folder, 0.5, hung_read)
         waited = time.monotonic() - started
         hung = decoded(hook.output_for(payload(session=hung_session), environment,
-                                       read_state=lambda f: hook.read_state_within_deadline(f, 0.5, hung_read)))
+                                       read_state=lambda f: hook.common.read_state_within_deadline(f, 0.5, hung_read)))
         released.set()
         check("hung folder read: given up at the deadline, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
@@ -197,7 +197,7 @@ def main():
             raise RuntimeError("injected")
 
         try:
-            hook.read_state_within_deadline(folder, reader=failing_read)
+            hook.common.read_state_within_deadline(folder, hook.READ_DEADLINE_SECONDS, failing_read)
             raised = None
         except RuntimeError as error:
             raised = error

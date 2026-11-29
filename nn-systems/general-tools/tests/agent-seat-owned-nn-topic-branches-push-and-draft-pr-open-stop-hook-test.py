@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -375,6 +376,29 @@ class StopHookTest(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                 self.assertEqual(git(self.origin, "rev-parse", "topic-a"),
                                  git(self.root / "topic-a", "rev-parse", "HEAD"))
+
+    def test_hung_emergency_stop_read_gives_up_within_the_hooks_time_left_as_state_unknown(self):
+        released = threading.Event()
+
+        def hung_read(folder):
+            released.wait(30)
+            return hook.emergency_stop.NoStop(folder)
+
+        started = time.monotonic()
+        with mock.patch.object(hook.emergency_stop, "read_state", hung_read):
+            note = hook.emergency_stop_state_read_and_push_line_note_build(SEAT, time.monotonic() + 0.3)
+        waited = time.monotonic() - started
+        released.set()
+        self.assertLess(waited, 5)
+        self.assertIn("while the emergency-stop state is unknown, because reading", note)
+
+    def test_push_made_while_the_emergency_stop_state_is_unknown_is_made_and_reported(self):
+        self.worktree("topic-a")
+        unreachable = self.root / "no-log-store" / "emergency-stop"
+        context = self.context(self.run_hook(NEDSNODES_EMERGENCY_STOP_FOLDER=str(unreachable)))
+        self.assertIn("branch topic-a: pushed from", context)
+        self.assertIn("while the emergency-stop state is unknown, because", context)
+        self.assertTrue(self.on_origin("topic-a"))
 
     def test_unreadable_owner_file_is_reported_and_its_branch_not_pushed(self):
         path = self.worktree("topic-a", owner_seat=None)

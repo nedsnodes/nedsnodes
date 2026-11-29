@@ -38,7 +38,8 @@ because the branch then has no commit origin lacks; its failure line gives the c
 A push that succeeds gets a line too when the pre-push hook printed something before git's own
 output, which it does only when it could not check the branch, and when it was made while an
 emergency stop, as nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py
-reads it, is in force and names another agent-seat as its coordinating one.
+reads it, is in force and names another agent-seat as its coordinating one, or while the stop
+state could not be read in the hook's time left.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -156,15 +157,21 @@ def pre_push_hook_words(push_stderr):
     return single_line("\n".join(words))
 
 
-def stop_in_force_naming_another_coordinator(agent_seat):
-    """The in-force emergency-stop file's path when it does not name agent_seat as its
-    coordinating agent-seat, else None. An unreadable stop file counts as in force."""
-    state = emergency_stop.read_state(emergency_stop.emergency_stop_folder())
-    if isinstance(state, emergency_stop.Unreadable):
-        return state.path
-    if isinstance(state, emergency_stop.InForce) and \
-            emergency_stop.coordinating_agent_seat(state.text) != agent_seat:
-        return state.path
+def emergency_stop_state_read_and_push_line_note_build(agent_seat, deadline):
+    """What each push's line says about the emergency stop, or None when no stop needs saying:
+    a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
+    stop file, which counts as in force, or a stop state that could not be read in the hook's
+    time left. The read is bounded because a hung ned-box mount on the Mac would otherwise use up
+    the hook's budget and stop every push."""
+    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder(),
+                                                      seconds_left(deadline))
+    if isinstance(state, emergency_stop.FolderUnreachable):
+        return f"while the emergency-stop state is unknown, because {state.error}"
+    if isinstance(state, emergency_stop.Unreadable) or (
+            isinstance(state, emergency_stop.InForce)
+            and emergency_stop.coordinating_agent_seat(state.text) != agent_seat):
+        return (f"while the emergency stop in {state.path} is in force, and this agent-seat is not "
+                f"its coordinating agent-seat")
     return None
 
 
@@ -210,7 +217,7 @@ def agent_seat_owned_nn_topic_branches_with_commits_origin_lacks(clone_directory
     return owned
 
 
-def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_file):
+def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
     asked = run_command(["gh", "pr", "list", "--head", branch, "--state", "open",
                          "--json", "number,isDraft"], worktree, deadline)
     try:
@@ -248,10 +255,8 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_file):
     if unchecked:
         failures.append(f"branch {branch}: pushed from {worktree}, but the pre-push hook did not "
                         f"fully check it, as it said: {unchecked}")
-    if stop_file is not None:
-        failures.append(f"branch {branch}: pushed from {worktree} while the emergency stop in "
-                        f"{stop_file} is in force, and this agent-seat is not its coordinating "
-                        f"agent-seat")
+    if stop_note is not None:
+        failures.append(f"branch {branch}: pushed from {worktree} {stop_note}")
     if open_pull_requests:
         return
     create = ["gh", "pr", "create", "--draft", "--base", MAIN_BRANCH, "--head", branch,
@@ -297,10 +302,10 @@ def run(stdin_text, environment, default_directory, started=None):
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
                         f"seconds, so no branch was pushed; the next turn end tries again.")
         to_push = []
-    stop_file = stop_in_force_naming_another_coordinator(agent_seat) if to_push else None
+    stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat, deadline) if to_push else None
     for index, (worktree, branch) in enumerate(to_push):
         try:
-            branch_push_and_draft_open(worktree, branch, failures, deadline, stop_file)
+            branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note)
         except OutOfTime as error:
             not_tried = [later_branch for _, later_branch in to_push[index + 1:]]
             if not error.reported:
