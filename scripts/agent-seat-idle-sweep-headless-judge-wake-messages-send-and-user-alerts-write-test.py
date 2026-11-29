@@ -471,7 +471,8 @@ class Machine:
                 idle_sweep_program.main, [str(PROGRAM), *arguments], environment)
         runner = ["-c", runner_source] if runner_source else []
         completed = subprocess.run([sys.executable, *runner, str(PROGRAM), *arguments], text=True,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, check=False)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, check=False,
+                                   timeout=120)
         return completed.returncode, completed.stdout
 
 
