@@ -7,12 +7,16 @@ Prints one line per case and exits non-zero if any case fails.
 Fixture transcripts are written to a temporary directory; no real session is read.
 """
 
+import contextlib
+import errno
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 SEARCH_SCRIPT = Path(__file__).with_name("search-user-messages-in-transcripts.py")
 
@@ -373,6 +377,81 @@ with tempfile.TemporaryDirectory() as directory:
               run.returncode == 2 and str(unreadable) in run.stderr, run.stderr)
     finally:
         unreadable.chmod(0o700)
+    unreadable.chmod(0)
+    readable = write_transcript(directory, [typed("needle")], name="kept.jsonl")
+    try:
+        listed = search(directory, "--list-seats")
+        found = search(directory, "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+    check("--list-seats names a project directory it could not list and still lists the readable ones",
+          listed.returncode == 2 and str(unreadable) in listed.stderr and readable.parent.name in listed.stdout,
+          (listed.returncode, listed.stdout, listed.stderr))
+    check("a search names a project directory it could not list and still searches the readable ones",
+          found.returncode == 2 and str(unreadable) in found.stderr and "USER: needle" in found.stdout,
+          (found.returncode, found.stdout, found.stderr))
+    unreadable.chmod(0)
+    (unreadable.parent / "looping").symlink_to("looping")
+    try:
+        looped = search(directory, "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable.parent / "looping").unlink()
+    check("a search names a project entry that is a symlink loop and still searches the readable ones",
+          looped.returncode == 2 and "looping" in looped.stderr and "USER: needle" in looped.stdout,
+          (looped.returncode, looped.stdout, looped.stderr))
+    (unreadable / "unexaminable.jsonl").write_text("")
+    unreadable.chmod(0o400)
+    vanished = readable.parent / "a-vanished.jsonl"
+    vanished.symlink_to("gone")
+    try:
+        recent = search(directory, "--since-hours", "1", "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable / "unexaminable.jsonl").unlink()
+        vanished.unlink()
+    check("--since-hours names a directory listed but not searchable and a transcript gone since the listing, and still searches the rest",
+          recent.returncode == 2 and str(unreadable) in recent.stderr and "a-vanished.jsonl" in recent.stderr
+          and "USER: needle" in recent.stdout, (recent.returncode, recent.stdout, recent.stderr))
+    second_project = Path(directory) / "second-project"
+    second_project.mkdir()
+    (second_project / "also-kept.jsonl").write_text("")
+    # Two projects whose listing succeeds, so reading times between listings shows whatever order scandir gives.
+    third_project = Path(directory) / "third-project"
+    third_project.mkdir()
+    (third_project / "kept-too.jsonl").write_text("")
+    real_scandir = os.scandir
+    real_getmtime = os.path.getmtime
+    calls = []
+
+    def failing_after(entries):
+        yield from entries
+        raise OSError(errno.EIO, "listing failed partway", str(second_project))
+
+    @contextlib.contextmanager
+    def scandir_failing_partway_in_second_project(path):
+        calls.append("listing")
+        with real_scandir(path) as entries:
+            yield failing_after(entries) if os.fspath(path) == str(second_project) else entries
+
+    def recorded_getmtime(path):
+        calls.append("time")
+        return real_getmtime(path)
+
+    listing_errors = []
+    with mock.patch.object(os, "scandir", scandir_failing_partway_in_second_project), \
+            mock.patch.object(os.path, "getmtime", recorded_getmtime):
+        kept = search_module.transcripts(directory, [], 1, listing_errors)
+    check("a project directory whose listing fails partway keeps the transcripts it gave and is named",
+          str(second_project / "also-kept.jsonl") in kept and str(readable) in kept
+          and [error.filename for error in listing_errors] == [str(second_project)], (kept, listing_errors))
+    check("--since-hours reads each transcript's time only after every project directory is listed",
+          "time" in calls and "listing" not in calls[calls.index("time"):], calls)
+    (second_project / "also-kept.jsonl").unlink()
+    second_project.rmdir()
+    (third_project / "kept-too.jsonl").unlink()
+    third_project.rmdir()
+    readable.unlink()
     write_transcript(directory, [typed("the alpha plan"), agent("ok")], name="one.jsonl")
     write_transcript(directory, [typed("alpha then beta"), agent("ok")], name="two.jsonl")
     write_transcript(directory, [typed("nothing here"), agent("ok")], name="three.jsonl")

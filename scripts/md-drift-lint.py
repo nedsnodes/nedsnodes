@@ -259,7 +259,7 @@ def check_dates(line: str):
             yield f"impossible date {match.group(0)}"
 
 
-def read_text_for_check(path: Path, unchecked, *, skip_binary=False):
+def read_text_or_record_file_as_could_not_be_checked(path: Path, unchecked, *, skip_binary=False):
     """Read a UTF-8 source, recording a failed read once per path when a collector is given."""
     try:
         if skip_binary:
@@ -275,7 +275,7 @@ def read_text_for_check(path: Path, unchecked, *, skip_binary=False):
         return None
 
 
-def report_unchecked_files(unchecked):
+def files_that_could_not_be_checked_and_reasons_print(unchecked):
     for path, reason in unchecked.items():
         print(f"Could not check {path}: {reason}", file=sys.stderr)
 
@@ -300,7 +300,7 @@ def check_backtick_paths(line: str, md_path: Path, repo_root: Path, unchecked):
             first = words[1]
         script = resolve(first, md_path, repo_root) if first.endswith(".py") else None
         if script is not None:
-            source = read_text_for_check(script, unchecked)
+            source = read_text_or_record_file_as_could_not_be_checked(script, unchecked)
             if source is None:
                 continue
             for flag in FLAG_TOKEN.findall(token):
@@ -373,7 +373,7 @@ def check_code_numbers_in_sentence(sentence: str, md_path: Path, repo_root: Path
     ]
     if len(sources) != 1:
         return
-    source = read_text_for_check(sources[0], unchecked)
+    source = read_text_or_record_file_as_could_not_be_checked(sources[0], unchecked)
     if source is None:
         return
     source_numbers = {canonical_number(token) for token in NUMBER_ONLY.findall(source)}
@@ -420,7 +420,7 @@ def registered_hook_commands(repo_root: Path, unchecked):
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
         return {}
-    text = read_text_for_check(settings, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(settings, unchecked)
     if text is None:
         return None
     events = json.loads(text).get("hooks", {})
@@ -469,7 +469,7 @@ def check_overview_lock_and_environment_variable_sources(line: str, md_path: Pat
     components = files_named_in_backticks(line, md_path, repo_root)
     if not components:
         return
-    sources = [read_text_for_check(component, unchecked) for component in components]
+    sources = [read_text_or_record_file_as_could_not_be_checked(component, unchecked) for component in components]
     if None in sources:
         return
     for claim in claims:
@@ -598,7 +598,7 @@ def architecture_overview_unnamed_programs(path: Path, repo_root: Path, unchecke
     if system is None:
         return []
     system_directory = repo_root / "nn-systems" / system
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return []
     unnamed = []
@@ -649,7 +649,7 @@ def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=Fals
     which queries GitHub, run only when architecture_overview_checks is true."""
     if in_frozen_measured_data(path, repo_root):
         return
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return
     lines = text.splitlines()
@@ -678,7 +678,7 @@ def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=Fals
 
 
 def lint_json(path: Path, unchecked=None):
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return
     collisions = []
@@ -732,7 +732,7 @@ def main(argv=None) -> int:
     for note in notes:
         print(note)
     if unchecked:
-        report_unchecked_files(unchecked)
+        files_that_could_not_be_checked_and_reasons_print(unchecked)
         return 2
     return 1 if findings else 0
 

@@ -299,7 +299,9 @@ counter_path = pathlib.Path(os.environ["COLD_READ_CLAUDE_CELL_TEST_STUB_COUNTER_
 launches = (int(counter_path.read_text()) if counter_path.is_file() else 0) + 1
 counter_path.write_text(str(launches))
 if "pid_file" in plan:
-    pathlib.Path(plan["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file = pathlib.Path(plan["pid_file"] + ".partial")
+    partial_pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file.replace(plan["pid_file"])
 if "dump_prompt" in plan:
     pathlib.Path(plan["dump_prompt"]).write_text(prompt, encoding="utf-8")
 if "dump_settings" in plan:
@@ -418,6 +420,29 @@ def build_scratch_repository(scratch):
     other_document.write_text("# A design\n\nOne committed line.\n", encoding="utf-8")
     return scratch_repository_fixture.commit_seeded_cold_read_scratch_repository(
         repository)
+
+
+def shorten_question_4_time_limit_once_stub_runs(repository, seconds, stub_pid_file):
+    """Set the scratch read's Question 4 time limit to `seconds`, and have its
+    timer stop the cell only once the stub has written `stub_pid_file` or the
+    launcher has ended, because on a loaded machine the limit can pass before
+    the stub starts, and then there is no model for the case to see killed.
+    The timer gives up that wait after 60 s."""
+    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
+    text = copied_fast_read.read_text(encoding="utf-8")
+    for old, new in (
+            ("COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
+             f"COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = {seconds}\n"),
+            ("    if process.poll() is None:\n        stopped_at_time_limit.set()\n",
+             "    for _ in range(1200):\n"
+             f"        if process.poll() is not None or os.path.exists({str(stub_pid_file)!r}):\n"
+             "            break\n"
+             "        stopped_at_time_limit.wait(0.05)\n"
+             "    if process.poll() is None:\n        stopped_at_time_limit.set()\n")):
+        if text.count(old) != 1:
+            raise AssertionError(f"cold-read-fast-read.py holds {text.count(old)} copies, not 1, of {old!r}")
+        text = text.replace(old, new)
+    copied_fast_read.write_text(text, encoding="utf-8")
 
 
 def run_fast_read(repository, stub_directory, plan, expected_report, target_argument,
@@ -1313,15 +1338,10 @@ with tempfile.TemporaryDirectory() as scratch:
           f"section={question_4_part!r}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 5\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     hanging_stub_pid_file = scratch / "hanging-question-4-stub.pid"
     hanging_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 5, hanging_stub_pid_file)
     hanging_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: questions 1 to 3\n"}},
@@ -1367,15 +1387,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # waits for a file that this case writes only once the hanging Question 4
     # stub has died, or after 15 s if it never does.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     slow_read_stub_pid_file = scratch / "slow-questions-1-to-3-question-4-stub.pid"
     slow_read_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, slow_read_stub_pid_file)
     question_4_stopped_file = scratch / "question-4-stub-stopped-while-questions-1-to-3-ran"
     question_4_stopped_file.unlink(missing_ok=True)
     question_4_died_while_questions_1_to_3_ran = []
@@ -1486,7 +1501,8 @@ with tempfile.TemporaryDirectory() as scratch:
     abandoned_stub_pid_file.unlink(missing_ok=True)
     abandoned_read_started_at = time.monotonic()
     result = run_fast_read(
-        repository, stubs, {"*": {"fail_first_attempts": 99}},
+        repository, stubs, {"*": {"wait_for_file": str(abandoned_stub_pid_file),
+                                  "fail_first_attempts": 99}},
         suggestions, walk_draft_relative, counter,
         question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER,
                          "pid_file": str(abandoned_stub_pid_file)},
@@ -1513,15 +1529,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # Questions 1 to 3 fail only after the time limit has stopped the Question
     # 4 cell, which leaves the cell's exit code set though no section took it.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     reaped_stub_pid_file = scratch / "reaped-question-4-stub.pid"
     reaped_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, reaped_stub_pid_file)
     questions_1_to_3_released_file = scratch / "questions-1-to-3-released-to-fail"
     questions_1_to_3_released_file.unlink(missing_ok=True)
     question_4_died_before_questions_1_to_3_failed = []

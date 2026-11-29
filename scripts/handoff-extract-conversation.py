@@ -125,6 +125,9 @@ def text_is_whole_interrupt_notice(text):
 # Short post-notification replies are acknowledgements; longer reactions may contain substantive analysis.
 MAXIMUM_ACKNOWLEDGEMENT_WORDS = 60
 
+# handoff-supervisor.py shows the user only the dialog after this.
+CONVERSATION_TAIL_HEADER_END = "\n\n---\n\n"
+
 SUBAGENT_VOICE = "subagent"
 SUBAGENT_TRACKER_MODULE_FILE_NAME = "handoff-extract-conversation-subagent-tracker-hack.py"
 # The kind of the one turn that says the subagent turns were left out; it is not a subagent turn.
@@ -503,10 +506,7 @@ def claim_delivery_record(events: list, operation_index: int, claimed: set, queu
 
 def queued_text_sender_kind(text: str) -> str:
     """Return who sent a queued text, or the record delivering one: a peer, a background task, or the user."""
-    peer_first_line = f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n"
-    if text.startswith(peer_first_line):
-        text = text[len(peer_first_line):]
-    if text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
+    if text.startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n") or text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
         return "peer"
     if text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS):
         return "task-notification"
@@ -594,12 +594,17 @@ def unread_queued_user_messages_with_enqueue_lines(transcript_path: Path) -> lis
             if not text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS)]
 
 
+SELF_CLOSING_TAG_END_ALONE = re.compile(r"/>\s*\Z")
+
+
 def text_opens_with_tag(text: str, tag_openings: tuple) -> bool:
-    """Require the tag name to end, so that a user's `<agent-message-id> ...` is not taken for an `<agent-message`."""
+    """Require the tag name to end, so that a user's `<agent-message-id> ...` is not taken for an `<agent-message`,
+    and a self-closing tag to stand alone, so that a reply such as `<task-notification/> is the empty form` is kept."""
     for opening in tag_openings:
         if text.startswith(opening):
-            after_name = text[len(opening):]
-            if after_name[:1] == ">" or after_name[:1].isspace() or after_name.startswith("/>"):
+            name_end = len(opening)
+            after_name = text[name_end:name_end + 1]
+            if after_name == ">" or after_name.isspace() or SELF_CLOSING_TAG_END_ALONE.match(text, name_end):
                 return True
     return False
 
@@ -808,9 +813,10 @@ def render_extraction(turns, report: ExtractionReport) -> str:
         )
     # The tail holds no subagent turn, so a tracker-failure note is carried here, where the successor reads it.
     lines += [note["text"] for note in report.left_out_notes]
+    lines += render_pointers(report)
+    header = "\n".join(lines)
 
-    lines += ["", "---", ""]
-
+    lines = []
     unread = list(report.queued_user_messages_never_read_by_agent)
     before_tail_introduction = CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT.format(
         where_that_dialog_is=f"the complete dialog, {report.companion_path}" if report.companion_path
@@ -825,10 +831,7 @@ def render_extraction(turns, report: ExtractionReport) -> str:
         lines += render_turn(turn)
     lines += rendered_unread_queued_messages(unread)
 
-    lines += ["---", "", "Need more than this?"]
-    lines += render_pointers(report)
-    lines.append("")
-    return "\n".join(lines)
+    return header + CONVERSATION_TAIL_HEADER_END + "\n".join(lines)
 
 
 def rendered_unread_queued_messages(

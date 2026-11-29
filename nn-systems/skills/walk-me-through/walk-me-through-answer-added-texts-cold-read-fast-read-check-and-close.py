@@ -7,7 +7,8 @@ walk-minutes and set their `#next_to_present` line to the next item, without
 waiting for those reads; or record the waiting item as settled without
 showing it to him.
 
-Usage, from the agent-session's checkout:
+Usage, from the agent-session's checkout, each command run as
+`python3 nn-systems/skills/walk-me-through/<the program's file name> ...`:
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check
       [--obvious | --after-advisor | --disapproved | --deferred | --option N
        | --part-answer N=ANSWER ... | --moved-on-no-decision
@@ -43,7 +44,8 @@ which adds the `#new` texts as A does; D when it decides the item against its
 recommendation, for its alternative, which adds the `#new_if_d` texts as D does
 and is recorded as disapproved; any other value after USER_RULING is refused,
 writing nothing, and so is --already-decided given twice; --now-over-later-already-decided, the
-same with the now-over-later ruling as its citation; and --moved-on for an item the walk
+same with the now-over-later ruling as its citation and no answer after it, since that ruling
+decides as the item recommends; and --moved-on for an item the walk
 leaves with no decision, REASON saying why, which changes nothing. While the
 walk-minutes' last answer, for any item and of any kind, has no close after it,
 as when the advisor objected to a settling and the item is shown after all,
@@ -63,7 +65,8 @@ shown, numbering it and moving it to stand right before the waiting item in the
 walk-document, so that close comes back to the waiting item once ITEM is
 answered, or decided through its last sub-step, unless the waiting item is the
 summary item, is decided or deferred twice, or is gone from the walk-document;
-and it writes the minutes' `#next_to_present` line. It refuses, writing
+and it writes the minutes' `#next_to_present` line, after a bump line that
+holds the user's reply when --user-reply-as-typed gives it. It refuses, writing
 nothing, an ITEM no item heading has, and one already shown, which is every
 numbered item, decided or not; and it refuses, writing nothing, while close
 has not yet recorded the last answer check wrote, since close would then take
@@ -72,7 +75,9 @@ that answer as the answer to ITEM too.
 item that asks for no decision, such as a summary item: it needs no
 `#case_against` line, runs no fast read, and close records the item as `<moved on, no
 decision>`. It is refused, writing nothing, for an item that has a recommendation as
-the short-answer hook reads it: text after its last "Recommendation:", outside
+the short-answer hook,
+walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py
+beside this program, reads it: text after its last "Recommendation:", outside
 fenced or indented code and HTML comments, because that item asks for a decision.
 It is refused too, writing nothing, when the item has no such recommendation but
 does have one once a `<!--` inside an HTML tag opens no comment, as when the
@@ -175,15 +180,16 @@ what this docstring says of --already-decided holds for it. It is for an item wh
 only choice is whether to build something now or later and which recommends
 now, and APPROVAL-WALK-WAITING-ITEM-COLD-READ-FAST-READ, below, says so in the
 line that tells the agent to present the item. Before it writes anything, it
-refuses an item that holds a `Part N.` paragraph, as the walk-me-through
-UserPromptSubmit hook's part_starts finds one, a line opening `Option N`, or
+refuses an item that holds a `Part N.` paragraph, as the short-answer hook's
+part_starts finds one, a line opening `Option N`, or
 a `#new_if_d` mark, since each of those is a choice the user makes, and
 lists each such line by its line number in the walk-document.
 
 The open approval-walk and its waiting items are found with
 walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py,
-beside this program and loaded by path, the module the walk-me-through Stop
-hook uses too, so the
+beside this program and loaded by path, the module the Stop hook
+walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py,
+beside it, uses too, so the
 `#next_to_present` line and the walk-document's item headings are read exactly
 as that hook reads them. When the checkout's docs/walk/ holds more than one
 approval-walk that is open or paused, every step refuses, writing nothing,
@@ -388,8 +394,8 @@ waits; a close that ends the walk first prints the commands that post it.
 
 WALK ORDER. The unnumbered items, the summary item left out, are the items
 not yet shown, and only they are sorted; a numbered item keeps its number and
-its place. They come together, where the first of them comes on the round
-above, or just before the summary item or a once-deferred item when one of
+its place. They come together, where the first of them comes in the round
+CLOSE walks, as its paragraph above says, or just before the summary item or a once-deferred item when one of
 those comes sooner, in this order: an item after every item it waits on;
 otherwise by category, the four of section 2 of
 docs/nedsnodes-wiki/queue/nedsnodes-goals-and-philosophy-founding-statement-and-agent-working-principles.md
@@ -529,7 +535,7 @@ malformed, naming the line to correct, rather than to add, and the command to
 run after correcting it. A row whose check cannot run is reported and not
 offered.
 
-The step, in both forms, reads no item and does not say to present it when
+The step, with or without --after-fixes-reread-only-when-facts-change, reads no item and does not say to present it when
 the waiting item is one item that asks a decision, a line holding
 "Recommendation:", and its first `#case_against` line rates the case against
 none, since the no-answer table settles such an item without showing
@@ -573,7 +579,7 @@ and exits 1. When the report or its outcomes file cannot be read, the step
 says so, with what to do, such as deleting that read's `<key>-outcome.json` so
 that the step reads the item again when the record is gone, and exits 1. The
 step exits 0 only when it hands the
-item over. CHECK's reads of the texts an answer adds need no outcomes, and it
+item over, or says, as above, that an item rated none is not to be shown. CHECK's reads of the texts an answer adds need no outcomes, and it
 prints no such command.
 
 USER'S EARLIER WORDS. For an item that is to be shown, the step then runs
@@ -604,11 +610,11 @@ the item that a read wrote its report for, oldest first, goes below the item's
 live version, after the versions kept there already and before the next item,
 under `#### Withdrawn version <n> of item <N>`, n one more than the Withdrawn
 headings there that name the item, and the step prints a line for each. A text
-is the item's when it was read under the item's number, whatever M; a read
-ahead of an unnumbered item is the item's once a read step uses it for the
-item, as its text stands, and until then whatever number close expected to
-give it, only when its title, the heading's text after the running count, is
-the item's title and no other item's. A read outcome written before outcomes
+is the item's when it was read under the item's number, whatever M, as a read
+ahead is once a read step has used it for the item. A read ahead no read step
+has used yet, whatever number close expected to give its item, is the item's
+only when its title, the heading's text after the running count, is the
+item's title and no other item's. A read outcome written before outcomes
 said whether their number was expected counts as such a read ahead. A text is
 kept from its first line that is not blank, its indentation and all, so an
 indented code block stays code. A text is left out when, without its
@@ -630,7 +636,7 @@ that moves a text unchanged is no revision, are compared with those the step
 saw last, and each change counts one; the count and the last texts are kept in
 `item-<whole number>-proposed-text-revisions.json` in the directory below. A
 step that sees no `#new` text counts nothing and keeps the last texts. When the
-count reaches 3 and the waiting item, or sub-step, holds a `#new` text, the step
+count is 3 or more and the waiting item, or sub-step, holds a `#new` text, the step
 reads nothing and hands nothing over: it prints that the item's proposed text
 has been revised three times and a brief for a fresh-agent, built from the
 walk-minutes lines that hold the user's words and name the item, one of its
@@ -645,7 +651,8 @@ run it again with --approval-walk-item-fresh-agent-rewrite-file naming that
 file, and exits 1. A run with that flag refuses, writing nothing, a file that
 cannot be read, is empty, or holds a Markdown heading or an
 `#approval_walk_item_` line, a waiting item whose heading names other items
-too, and a result in which the walk-document would hold other items, or the
+too, and a result in which the walk-document's items would no longer be the
+same items, or the
 withdrawn version's heading would not read as a heading, as an unclosed code
 fence in the file makes it; otherwise, in one write, it puts the file's text in
 place of the waiting item's text below its heading, a setext heading's
@@ -1367,8 +1374,10 @@ WALK_FIRST_ENTERED_TAG = "#approval_walk_item_first_entered"
 WALK_CATEGORY_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_CATEGORY_TAG))
 # Words joined by single underscores, so the closing `_` or `__` of underscore emphasis is not read into the tag.
 WALK_CATEGORY_TAGS_IN_LINE = re.compile(re.escape(WALK_CATEGORY_TAG) + r"(?:[^\W_]+(?:_[^\W_]+)*)?")
+# One colon or space ends the tag, so a title's own leading colons, as in `::before example`, are kept, as the
+# heading's are.
 WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_TAG) + MARKER_END
-                                + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
+                                + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
@@ -5088,10 +5097,11 @@ def heading_title(walk_finder, line):
     heading = walk_finder.approval_walk_item_heading_with_deferred_note_removed(line).replace("`", "")
     parts = UNNUMBERED_HEADING_PARTS.match(heading)
     title = parts[2] if parts else heading.lstrip("#")
-    # At most one separator, and a dash only when a space or emphasis follows it, so a title such as `--help` keeps
-    # its own leading hyphens, as the waits-on line naming it does.
+    # At most one separator, and an ASCII hyphen only when a space or emphasis follows it, so a title such as
+    # `--help` keeps its own leading hyphens, as the waits-on line naming it does; no title starts with an en or em
+    # dash, so one is a separator even against the title.
     title = re.sub(r"^[*_\s]*items?\s+[\d.]+(?:\s*(?:,|&|\band\b|\bto\b|-|–)\s*[\d.]+)*\s+of\s+\d+\b"
-                   r"[*_\s]*(?:[:.]|[-–—](?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
+                   r"[*_\s]*(?:[:.–—]|-(?=[\s*_]))?[*_\s]*", "", title, flags=re.I)
     return squeezed(title.strip(" *_")).lower()
 
 

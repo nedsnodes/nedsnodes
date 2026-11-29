@@ -230,6 +230,11 @@ def check(case_name, condition, detail=""):
         failures.append(case_name)
 
 
+class WaitingItemReadExitedOtherThanExpected(Exception):
+    """A waiting-item read's wrong exit, already counted as a failed check; raised so that the case does not go on to
+    parse output the read never printed."""
+
+
 class Case:
     """One case's own checkout, walk files, record directories and stand-in."""
 
@@ -312,9 +317,9 @@ class Case:
             stdout_closed=False, keep_printed_overrides=False, expected_exit=0):
         """Run the program; a check gets `--user-reply-as-typed reply` unless reply is None or the flags
         hold --not-asked or a reply of their own. Unless told not to, wait for the reads ahead it started.
-        A waiting-item read that exits other than expected_exit fails a check here, so that no case can pass on a
-        read that failed before printing what the case looks for; a case that means to see a refusal passes its
-        exit status.
+        A waiting-item read that exits other than expected_exit fails a check here and ends the case, so that no case
+        can pass on a read that failed before printing what the case looks for; a case that means to see a refusal
+        passes its exit status.
         The program runs as agent-session agent_session_id, or with none set when it is None. With stdout_closed,
         its stdout is a pipe whose reading end is closed, and the result's stdout is empty.
         The test doubles' path overrides, which every printed command repeats, are taken out of its output unless
@@ -334,6 +339,8 @@ class Case:
                   described(result))
         if wait_for_reads_ahead:
             self.wait_for_reads_ahead()
+        if step == WAITING_ITEM_READ_STEP_NAME and result.returncode != expected_exit:
+            raise WaitingItemReadExitedOtherThanExpected
         return result
 
     def run_only(self, step, *flags, mode, counts_log, fast_read_program, environment, ignored_signal, reply,
@@ -1504,12 +1511,18 @@ def test_the_waiting_item_read_step_searches_a_title_that_opens_with_a_dash():
 
 
 def test_the_waiting_item_read_step_saves_no_title_search_when_writing_it_out_fails():
-    """Run with PYTHONUNBUFFERED unset, so that the write to the closed pipe fails when Python flushes stdout at
-    exit, which ends the read with Python's exit status 120 whatever the suite's own environment holds; unbuffered,
-    the write fails at the print and the read exits 1."""
+    """Give the read step a stdout buffer larger than it can fill, so that the print succeeds and the step's own
+    flush before saving is what fails, whatever PYTHONUNBUFFERED and the lengths of the paths printed. The
+    unwritten output fails again when Python flushes stdout at exit, which ends the read with Python's exit status
+    120. Unbuffered, the print itself would fail, and the case would pass with that flush gone."""
     case, _ = case_with_a_session_dialog_naming_the_item_title()
-    buffered = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, stdout_closed=True, environment=buffered, expected_exit=120)
+    planted = case.root / "planted-modules"
+    planted.mkdir()
+    # Python imports sitecustomize at startup, before the program's own code.
+    (planted / "sitecustomize.py").write_text(
+        "import sys\nsys.stdout = open(1, 'w', buffering=1 << 20, closefd=False)\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, stdout_closed=True, expected_exit=120,
+                      environment=dict(os.environ, PYTHONPATH=str(planted)))
     check("when stdout is a pipe nobody reads, the read step saves no title search, since none of it was printed",
           "BrokenPipeError" in result.stderr
           and not title_search_cache_file(case).exists(), described(result))
@@ -6965,16 +6978,23 @@ def no_answer_rows_printed(result):
                                           or "needs correcting" in line or "could not be checked" in line)]
 
 
-def test_a_waiting_item_read_that_exits_other_than_expected_fails_a_check():
+def test_a_waiting_item_read_that_exits_other_than_expected_fails_a_check_and_ends_only_its_own_case():
     case = Case(document=marks_document("cold-read-research is offline.\n#not_asked_touches\n"))
     for expected_exit, failed_checks in ((0, 1), (1, 0), (None, 1)):
+        went_on = []
+
+        def reading_case():
+            went_on.append(case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=expected_exit).returncode)
+
         before = len(failures)
         with contextlib.redirect_stdout(io.StringIO()):
-            result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=expected_exit)
+            run_cases([reading_case, lambda: went_on.append("next case")])
         caught = failures[before:]
         del failures[before:]
-        check(f"a read refused for its status claim, exit {result.returncode}, run expecting exit {expected_exit}, "
-              f"fails {failed_checks} check(s)", result.returncode == 1 and len(caught) == failed_checks, caught)
+        check(f"a read refused for its status claim, exit 1, run expecting exit {expected_exit}, fails "
+              f"{failed_checks} check(s), and the next case still runs",
+              len(caught) == failed_checks and went_on == ([1] if not failed_checks else []) + ["next case"],
+              f"failed checks {caught}, went on {went_on}")
 
 
 def test_help_prints_every_row_of_the_no_answer_table():
@@ -7496,8 +7516,7 @@ def test_a_fix_that_touches_no_fact_is_not_read_again():
     case, result = after_fixes_case(ITEM_3_HEADING, ITEM_3_HEADING + "\nThis item, e.g. this one, asks little.\n")
     check(f"{AFTER_FIXES} after a wording fix runs no read and says to present the item, or to settle it as now "
           "over later",
-          result.returncode == 0
-          and without_kept_lines(result.stdout).startswith(
+          without_kept_lines(result.stdout).startswith(
               "item 3 of 5: no new cold-read-fast-read: your changes since its last one (")
           and result.stdout.rstrip("\n").split("\n")[-2:] == [
               "Present item 3 of 5, unless its only choice is whether to build something now or later and it "
@@ -8348,6 +8367,31 @@ def test_an_item_can_wait_on_a_numbered_item_whose_title_starts_with_hyphens():
         check(f"`{heading}` has the title `--help`, the separator after its count taken out and the title's own "
               "hyphens kept", title == "--help", repr(title))
 
+
+def test_an_en_or_em_dash_against_a_title_after_its_count_is_a_separator():
+    program = load_program()
+    finder = program.load_walk_finder()
+    for heading in ("## Item 2 of 9\u2014Fix the wording", "## Item 2 of 9\u2013Fix the wording"):
+        title = program.heading_title(finder, heading)
+        check(f"`{heading}` has the title `fix the wording`, the dash against it taken as the separator",
+              title == "fix the wording", repr(title))
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        "## Item 2 of 9\u2014Fix the wording\n\n#case_against none.\n\nRecommendation: approve.\n\n",
+        unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now",
+                     "#approval_walk_item_waits_on Fix the wording")))
+    shown = titles_shown_in_turn(case)
+    check("a waits-on line naming a numbered item whose count an em dash joins to its title finds that item",
+          shown[-2:] == ["the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
+
+
+def test_an_item_can_wait_on_an_item_whose_title_starts_with_colons():
+    for waits_on in ("#approval_walk_item_waits_on ::before example", "#approval_walk_item_waits_on: ::before example"):
+        case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+            unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now", waits_on),
+            unshown_item("::before example", f"{CATEGORY_TAG}fix_next")))
+        shown = titles_shown_in_turn(case)
+        check(f"`{waits_on}` keeps the title's own leading colons, as the heading does, and finds that item",
+              shown == ["::before example", "the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
 
 def test_a_category_tag_in_underscore_emphasis_is_read_without_the_closing_underscores():
     for tag in (f"_{CATEGORY_TAG}must_fix_now_", f"__{CATEGORY_TAG}must_fix_now__"):
@@ -10503,12 +10547,20 @@ def test_an_earlier_text_whose_source_matches_a_kept_version_is_not_kept_again()
           "again", "Withdrawn version 2" not in after, after)
 
 
+def run_cases(functions):
+    """Run each case; a waiting-item read's unexpected exit, a failed check by then, ends only its own case."""
+    for function in functions:
+        try:
+            function()
+        except WaitingItemReadExitedOtherThanExpected:
+            pass
+
+
 def main():
     signal.signal(signal.SIGTERM, stopped_by_sigterm)
     try:
-        for name, function in sorted(globals().items()):
-            if name.startswith("test_") and callable(function):
-                function()
+        run_cases([function for name, function in sorted(globals().items())
+                   if name.startswith("test_") and callable(function)])
     finally:
         shutil.rmtree(SUITE_ROOT, ignore_errors=True)
     if failures:
