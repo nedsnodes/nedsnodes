@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Find the open approval-walk and its waiting items: the walk-minutes' last
 `#next_to_present` line, and the units of the walk-document that hold the
-items it names. The walk-me-through hooks, the check program and the
-threshold-hook load this module by path, so all read the walk files the same
-way.
+items it names. The walk-me-through hooks and the check program load this
+module by path, so all read the walk files the same way.
 
 THE OPEN APPROVAL-WALK. The walk-me-through skill keeps a `#next_to_present`
 line in each walk's docs/walk/<name>-minutes.md. The marker is found anywhere
