@@ -516,7 +516,25 @@ def texts_read(case):
 
 BACKGROUND = "fast read started in the background ("
 BACKGROUND_LINE = ('The fast read of each text above whose status line says "fast read started in the background" runs '
-                   "on after this step ends: the answer takes effect at close, without waiting for it.")
+                   "on after this step ends: close records the answer and names the next item without waiting for it, but "
+                   "the work the answer approves waits until every such read is done.")
+WORK_WAITS = ("its work waits for the fast reads of the texts the change adds, which run in the background.")
+WORK_WAITS_LINE = ("item 3 of 9's answer is recorded in the minutes, but its change may not be made yet: it waits for "
+                   "the fast reads of the texts it adds, which run in the background, until this program says that "
+                   "item 3 of 9's work may start.")
+
+
+def work_may_start(result, item="item 3 of 9"):
+    """Whether result's stdout says item's work may start."""
+    return f"Every text {item}'s answer adds has had its fast read, so {item}'s work may start" in result.stdout
+
+
+def work_waits(result, running, failed, item="item 3 of 9"):
+    """Whether result's stdout says item's work waits, for this many reads running and failed, and not that it may
+    start."""
+    return (f"{item}'s work waits for the background fast reads of the texts its answer adds: {running} still "
+            f"running, {failed} failed." in result.stdout and not work_may_start(result, item)
+            and "start it as the walk-me-through skill's sentence on ready work says" not in result.stdout)
 
 
 def test_missing_fast_reads_are_run_and_reported():
@@ -2883,6 +2901,8 @@ NEXT_MESSAGE_LINES_HEADER = "Your next message must include these lines, as they
 def test_an_answer_that_takes_effect_prints_no_fast_read_lines():
     for flags in ((), ("--obvious",), ("--disapproved",)):
         case = Case()
+        for number, text in enumerate((NEW_TEXTS + NEW_IF_D_TEXT).splitlines()):
+            case.record_holding(text, name=f"{WALK_NAME}-item-3-of-9-2026-10-15-{number}")
         checked = case.run("check", *flags)
         closed = case.run("close")
         check(f"close after check {' '.join(flags) or 'with no flag'} prints neither the fast-read lines check "
@@ -2890,6 +2910,7 @@ def test_an_answer_that_takes_effect_prints_no_fast_read_lines():
               checked.returncode == 0 and "fast read" in checked.stdout and closed.returncode == 0
               and closed.stdout.split("\n")[0] == ("item 3 of 9's answer is recorded in the minutes, and its change "
                                                    "may now be made.")
+              and "start it as the walk-me-through skill's sentence on ready work says" in closed.stdout
               and "fast read" not in closed.stdout and NEXT_MESSAGE_LINES_HEADER not in closed.stdout,
               described(checked) + described(closed))
 
@@ -4341,8 +4362,7 @@ def test_answers_to_items_shown_together_are_recorded_as_the_refusal_says():
               f"in the order {[number for number, _ in order]}",
               refused.returncode == 1 and all(result.returncode == 0 for result in results)
               and "item 5 of 9: disapproved; every text the change adds has had a fast read. <rejected>" in text
-              and "item 6 of 9: approved; it takes effect now, while the fast reads of the texts the change adds run in "
-                  "the background. <accepted>" in text,
+              and f"item 6 of 9: approved; {WORK_WAITS} <accepted>" in text,
               described(results[-1]))
 
 
@@ -4403,18 +4423,21 @@ def test_a_failed_background_read_is_handed_over_with_the_command_that_reads_the
     case, checked, closed = answered_and_handed_over("failed", "--obvious")
     line = handed_over_line(closed)
     command = printed_command_with(closed, "--without-question-4")
-    copy = next(path for path in case.answer_reads().glob("*.md")
-                if path.read_text() == "The page lists one poem per job an agent does.\n")
-    check("a check whose background read fails still records the answer, and close records it as taking effect",
+    copy = case.answer_reads() / f"{WALK_NAME}-item-3-of-9-new-1-read-again.md"
+    check("a check whose background read fails still records the answer, and close records that its work waits",
           checked.returncode == 0 and closed.returncode == 0
           and "item 3 of 9: the user answered approved #approved_obvious" in case.minutes.read_text()
-          and "item 3 of 9: approved; it takes effect now, while the fast reads of the texts the "
-              "change adds run in the background. <accepted>" in case.minutes.read_text(),
+          and f"item 3 of 9: approved; {WORK_WAITS} <accepted>" in case.minutes.read_text()
+          and work_waits(closed, 0, 2) and WORK_WAITS_LINE in closed.stdout
+          and "its work may start" not in case.minutes.read_text(),
           described(checked) + case.minutes.read_text())
     check("close hands over the failed read with its FAILED line and the command that reads its text again",
           line.endswith("it failed, so that text has had no fast read: FAILED: the stand-in cold-read-cell failed "
                         "twice")
-          and "The answer stands in the walk-minutes. Run `" in closed.stdout
+          and "item 3 of 9's work waits: a read that failed does not let it start." in closed.stdout
+          and "Add an item to the walk-document, shown next, that tells the user of the failure above" in closed.stdout
+          and "Read each report named above." not in closed.stdout
+          and copy.read_text() == "The page lists one poem per job an agent does.\n"
           and shlex.split(command)[-3:] == ["--target", str(copy), "--without-question-4"],
           described(closed))
     check("the walk-minutes record the failed read in a line that opens with no item",
@@ -4451,7 +4474,7 @@ def test_a_background_read_whose_worker_ended_without_an_outcome_is_handed_over_
           checked.returncode == 0 and closed.returncode == 0
           and "its worker ended without writing an outcome, so that text has had no fast read; its output is in "
               f"{case.answer_reads()}" in handed_over_line(closed)
-          and "The answer stands in the walk-minutes. Run `" in closed.stdout, described(closed))
+          and work_waits(closed, 0, 2), described(closed))
 
 
 def test_a_background_read_whose_record_was_not_shipped_is_handed_over_with_the_ship_command():
@@ -4483,10 +4506,12 @@ def test_each_background_read_is_handed_over_once_and_a_running_one_only_once_it
     document.write_text(document.read_text().replace("## Item 2 of 5: two\n", "## Item 2 of 5: two\n\n#new \"Text two.\"\n"))
     case.run("check", mode="slow", wait_for_reads_ahead=False)
     closed = case.run("close", wait_for_reads_ahead=False)
-    check("close hands over no background read still running, and records the answer as taking effect at once",
+    check("close hands over no background read still running, and records that the answer's work waits",
           closed.returncode == 0 and "Background cold-read-fast-read" not in closed.stdout
-          and "item 2 of 5: approved; it takes effect now, while the fast reads" in case.minutes.read_text(),
+          and marker(case) == "#next_to_present item 3 of 5" and work_waits(closed, 1, 0, "item 2 of 5")
+          and f"item 2 of 5: approved; {WORK_WAITS} <accepted>" in case.minutes.read_text(),
           described(closed))
+
     case.wait_for_reads_ahead()
     read = case.run(WAITING_ITEM_READ)
     lines = read.stdout.split("\n")
@@ -4494,12 +4519,16 @@ def test_each_background_read_is_handed_over_once_and_a_running_one_only_once_it
           "item over",
           read.returncode == 0
           and lines[0].startswith("Background cold-read-fast-read of item 2 of 5's `#new` text 1, ")
-          and "If a finding would change what the user approved, " in read.stdout
+          and "If a finding would change what the user approved, do not start that work; " in read.stdout
+          and work_may_start(read, "item 2 of 5")
+          and "start it as the walk-me-through skill's sentence on ready work says" in read.stdout
+          and "\nBackground cold-read-fast-reads of item 2 of 5's added texts: all done; its work may start.\n"
+          in case.minutes.read_text()
           and "\nitem 3 of 5: its cold-read-fast-read, of its text as it stands, " in read.stdout,
           described(read))
     again = case.run(WAITING_ITEM_READ)
-    check("a read handed over once is not handed over again",
-          again.returncode == 0 and "Background cold-read-fast-read" not in again.stdout
+    check("a read handed over once is not handed over again, nor is its answer's work said to start again",
+          again.returncode == 0 and not work_may_start(again, "item 2 of 5") and "Background cold-read-fast-read" not in again.stdout
           and case.minutes.read_text().count("Background cold-read-fast-read of item 2 of 5's") == 1,
           described(again))
 
@@ -4528,9 +4557,9 @@ def test_the_lines_close_writes_for_an_answer_whose_reads_run_in_the_background_
     program = load_program()
     walk_finder = program.load_walk_finder()
     lines = "".join(line + "\n" for line in (
-        program.CLOSE_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES.format(item="item 2 of 5", answered="approved",
+        program.CLOSE_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES.format(item="item 2 of 5", answered="approved",
                                                                      outcome="<accepted>"),
-        program.CLOSE_PARTS_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES.format(
+        program.CLOSE_PARTS_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES.format(
             item="item 3 of 5", parts="part 1 approved <accepted>, part 2 disapproved <rejected>")))
     decided, _ = program.minutes_record(walk_finder, "# Minutes\n\n" + lines, walk_finder.markdown_parser())
     words, _ = program.minutes_ruling_words(walk_finder, "# Minutes\n\n" + lines, walk_finder.markdown_parser())
@@ -4540,18 +4569,166 @@ def test_the_lines_close_writes_for_an_answer_whose_reads_run_in_the_background_
           f"decided {decided}, words {words}")
 
 
-def test_the_close_that_ends_the_walk_waits_for_the_background_reads_and_hands_them_over():
+def last_item_with_a_text_case():
     recorded = "".join(approved_line(f"item {number} of 5") for number in (1, 2, 3, 4))
     case = summary_case(next_to_present="item 5 of 5", recorded=recorded, rating="weak.")
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace("The walk in short.", "#new \"The last text.\"\n\nThe walk in "
                                                      "short.\n\nRecommendation: close the walk."))
+    return case
+
+
+def test_the_close_that_ends_the_walk_waits_for_the_background_reads_and_hands_them_over_before_it_records():
+    case = last_item_with_a_text_case()
     case.run("check", mode="slow", wait_for_reads_ahead=False)
-    closed = case.run("close", wait_for_reads_ahead=False)
-    check("the close that writes `none, closed` waits for the background read still running and hands it over",
+    stopped = case.run("close", wait_for_reads_ahead=False)
+    minutes = case.minutes.read_text()
+    check("the close that would write `none, closed` waits for the background read still running, hands it over, and "
+          "leaves the answer unrecorded and the walk open",
+          stopped.returncode == 1 and "none, closed" not in minutes
+          and "Background cold-read-fast-read of item 5 of 5's `#new` text 1, " in stopped.stdout
+          and "Background cold-read-fast-read of item 5 of 5's `#new` text 1: done, " in minutes
+          and "Nothing is recorded for item 5 of 5 yet: this close would end the walk" in stopped.stdout
+          and "give the close step of item 5 of 5's answer the flag `--hold-answer-until-new-item-answered`"
+          in stopped.stdout and "\nitem 5 of 5: approved;" not in minutes
+          and not work_may_start(stopped, "item 5 of 5"), described(stopped) + minutes)
+    closed = case.run("close")
+    check("the next close records the answer, ends the walk and says the work may start",
           closed.returncode == 0 and marker(case) == "#next_to_present none, closed"
-          and "Background cold-read-fast-read of item 5 of 5's `#new` text 1, " in closed.stdout
-          and "Background cold-read-fast-read of item 5 of 5's `#new` text 1: done, " in case.minutes.read_text(),
+          and work_may_start(closed, "item 5 of 5"), described(closed) + case.minutes.read_text())
+
+
+def test_a_walk_that_ends_while_a_failed_read_holds_back_work_says_that_the_work_may_not_start():
+    case = last_item_with_a_text_case()
+    case.run("check", mode="failed")
+    stopped = case.run("close")
+    closed = case.run("close")
+    check("after its failed read was handed over, the close that ends the walk says the work still waits, and that no "
+          "later run says it may start",
+          stopped.returncode == 1 and closed.returncode == 0 and marker(case) == "#next_to_present none, closed"
+          and work_waits(closed, 0, 1, "item 5 of 5")
+          and "The walk is closed, so no later run of this program says that item 5 of 5's work may start"
+          in closed.stdout, described(stopped) + described(closed))
+
+
+def test_work_waits_until_the_last_of_an_answers_reads_is_done():
+    case = Case()
+    case.run("check")
+    key = load_program().text_key("Each row names the mistake it prevents.")
+    outcome, started = case.answer_reads() / f"{key}-outcome.json", case.answer_reads() / f"{key}-started.json"
+    written, worker = outcome.read_text(), started.read_text()
+    outcome.unlink()
+    started.write_text(json.dumps(dict(json.loads(worker), pid=os.getpid())))  # As while its worker still runs.
+    closed = case.run("close", wait_for_reads_ahead=False)
+    check("with one of two reads done, close hands that one over, names the next item, and says the work waits",
+          closed.returncode == 0 and handed_over_line(closed) and not handed_over_line(closed, number=2)
+          and work_waits(closed, 1, 0) and marker(case) == f"#next_to_present item 4 of {WALK_DOCUMENT_COUNTED_M}",
+          described(closed))
+    outcome.write_text(written)
+    started.write_text(worker)
+    read = case.run(WAITING_ITEM_READ)
+    check("the next step, once the other read is done, hands it over and says the work may start",
+          handed_over_line(read, number=2) and not handed_over_line(read) and work_may_start(read), described(read))
+
+
+def test_a_failed_read_goes_on_holding_back_the_work_until_its_text_is_read_again():
+    case, _, closed = answered_and_handed_over("failed")
+    # Records that hold the text, as of an item quoting it, but are not the second read's.
+    for number, text in enumerate(NEW_TEXTS.splitlines()):
+        case.record_holding(text, name=f"{WALK_NAME}-item-4-of-9-2026-10-15-{number}")
+    later = case.run(WAITING_ITEM_READ)
+    commands = [command for command in printed_program_commands(later) if "-read-again.md" in command]
+    check("a later step hands the failed reads over no more, says the work still waits, and gives each read's command",
+          not handed_over_line(later) and work_waits(later, 0, 2) and len(commands) == 2
+          and "The fast read of item 3 of 9's `#new` text 2 failed: once the user has approved the item on that failure"
+          in later.stdout, described(later))
+    subprocess.run(["bash", "-c", commands[0]], cwd=case.root, capture_output=True, text=True, env=dict(
+        os.environ, STAND_IN_MODE="failed", STAND_IN_CALLS=str(case.calls),
+        STAND_IN_ARGUMENTS=str(case.fast_read_arguments), STAND_IN_RECORDS=str(case.records)))
+    check("a second read that fails too leaves the work waiting", work_waits(case.run(WAITING_ITEM_READ), 0, 2))
+    for waiting, command in ((1, commands[0]), (0, commands[1])):
+        subprocess.run(["bash", "-c", command], check=True, cwd=case.root, capture_output=True, env=dict(
+            os.environ, STAND_IN_MODE="", STAND_IN_CALLS=str(case.calls),
+            STAND_IN_ARGUMENTS=str(case.fast_read_arguments), STAND_IN_RECORDS=str(case.records)))
+        read = case.run(WAITING_ITEM_READ)
+        line = handed_over_line(read, number=2 - waiting)
+        check(f"a text read again after its read failed is handed over with its report, and the work "
+              f"{'waits for the other' if waiting else 'may start'}",
+              "it failed, and that text has now been read again: the report is " in line
+              and line.endswith("cold-read-fast-read.md.") and "Read each report named above." in read.stdout
+              and (work_waits(read, 0, 1) if waiting else work_may_start(read)), described(read))
+
+
+def test_work_whose_reads_ended_while_no_agent_session_ran_is_handed_over_to_the_one_that_resumes():
+    case = Case()
+    case.run("check", mode="slow", wait_for_reads_ahead=False)
+    case.run("close", wait_for_reads_ahead=False)
+    case.wait_for_reads_ahead()
+    resumed = case.run(WAITING_ITEM_READ, agent_session_id=None)
+    check("a step another agent-session runs hands over both reads and says the work may start",
+          handed_over_line(resumed) and handed_over_line(resumed, number=2) and work_may_start(resumed),
+          described(resumed))
+    for marker_file in case.answer_reads().glob("*-handed-over.json"):
+        marker_file.unlink()  # As a step stopped after it wrote the minutes and before it marked the reads.
+    again = case.run(WAITING_ITEM_READ)
+    check("after a step stopped before it marked its reads handed over, the next hands them over again",
+          handed_over_line(again) and handed_over_line(again, number=2), described(again))
+
+
+def test_a_read_check_was_stopped_before_starting_holds_back_the_work():
+    case = Case()
+    case.run("check")
+    for path in case.answer_reads().iterdir():
+        if path.suffix != ".md":
+            path.unlink()  # As a check stopped between its minutes lines and the reads leaves the directory.
+    closed = case.run("close")
+    check("close hands over a read that was never started as one that has not been done, with the command that reads "
+          "the text, and the work waits",
+          closed.returncode == 0 and handed_over_line(closed).endswith(
+              "check was stopped before it started the read, so that text has had no fast read.")
+          and "-item-3-of-9-new-1-read-again.md" in closed.stdout and work_waits(closed, 0, 2), described(closed))
+
+
+def test_an_answer_whose_work_waits_is_closed_as_any_other():
+    case = Case()
+    case.run("check")
+    case.run("close")
+    again = case.run("close")
+    check("a second close of an answer whose work waits is refused, as already recorded",
+          again.returncode == 1 and "is already recorded by an earlier close" in again.stderr, described(again))
+    parts = Case()
+    parts.run("check", "--part-answer", "1=A", "--part-answer", "2=A", mode="failed")
+    closed = parts.run("close")
+    check("answers to parts record that their work waits, and a failed read does not let it start",
+          closed.returncode == 0 and work_waits(closed, 0, 2)
+          and "; their work waits for the fast reads of the texts the change adds, which run in the background.\n"
+          in parts.minutes.read_text(), described(closed) + parts.minutes.read_text())
+
+
+def test_a_read_that_ends_before_close_is_handed_over_with_how_to_hold_the_answer():
+    case = Case()
+    case.run("check")
+    again = case.run("check")
+    check("check that hands over a read of the answer it records says how to hold that answer for a finding that "
+          "changes what the item decides",
+          "If a finding would change what item 3 of 9 decides, write that change as a new item right after item 3 of 9"
+          in again.stdout and "the flag `--hold-answer-until-new-item-answered`" in again.stdout
+          and "If a finding would change what the user approved" not in again.stdout, described(again))
+
+
+def test_a_held_answers_work_waits_for_its_reads_until_the_new_item_decides_it():
+    case = Case(document=WALK_DOCUMENT.replace("## Item 4 of 9", "## a finding's point\n\n#approval_walk_item_in_category_must_fix_now\n\n#case_against weak.\n\n"
+                                               "Recommendation: change it.\n\n## Item 4 of 9"))
+    case.run("check", mode="failed")
+    held = case.run("close", "--hold-answer-until-new-item-answered")
+    check("a held answer's work is neither released nor said to wait for its reads",
+          held.returncode == 0 and not work_may_start(held) and "work waits" not in held.stdout, described(held))
+    case.run("check")
+    closed = case.run("close")
+    check("once the new item decides it, the held answer's work waits for its failed reads",
+          closed.returncode == 0 and "whose answer was held for" in closed.stdout and not work_may_start(closed)
+          and "item 3 of 9's work waits for the background fast reads of the texts its answer adds: 0 still running, 2 "
+              "failed." in closed.stdout,
           described(closed) + case.minutes.read_text())
 
 
@@ -4942,8 +5119,7 @@ def test_each_kind_with_its_evidence_settles_without_the_user_and_close_records_
         check(f"close records the settled kind {kind} item as accepted, with not asked and its kind, and moves on",
               closed.returncode == 0
               and re.search(rf"\nitem {kind} of 7: not asked, kind {kind}; (?:every text the change adds has had a "
-                            r"fast read|it takes effect now, while the fast reads of the texts the change adds run in "
-                            r"the background)\. <accepted>\n", case.minutes.read_text()) is not None
+                            rf"fast read\.|{re.escape(WORK_WAITS)}) <accepted>\n", case.minutes.read_text()) is not None
               and int(re.search(r"#next_to_present item (\d+) of 7$", case.minutes.read_text().rstrip())[1]) > kind,
               described(closed))
     case = not_asked_case("item 1 of 7")
@@ -5829,8 +6005,11 @@ def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown()
           and f"\nitem 3 of 9: already decided by `walk x's minutes, item 3 ({RECENT_RULING_DATE})`; the walk does not come back to "
               "it. <accepted>\n" in case.minutes.read_text()
           and lines[:2] == ["item 3 of 9 is recorded in the minutes as settled without being shown to the user.",
-                            "Its change may now be made."]
-          and not any("fast read" in line for line in lines)
+                            "Its change may not be made yet: it waits for the fast reads of the texts it adds, which "
+                            "run in the background, until this program says that item 3 of 9's work may start."]
+          and "\nBackground cold-read-fast-reads of item 3 of 9's added texts: running; its work waits for them.\n"
+          in case.minutes.read_text()
+          and work_may_start(closed)
           and marker(case) == f"#next_to_present item 4 of {WALK_DOCUMENT_COUNTED_M}",
           described(closed) + case.minutes.read_text())
 
@@ -5852,8 +6031,10 @@ def test_an_item_an_earlier_ruling_decides_against_its_recommendation_is_recorde
           and "\nitem 3 of 9: already decided by `walk x's minutes, item 3 (2026-10-20)`; the walk does not come back "
               "to it. <rejected>\n" in case.minutes.read_text()
           and lines[:2] == ["item 3 of 9 is recorded in the minutes as settled without being shown to the user.",
-                            "It is recorded as disapproved: the change its alternative describes may now be made, "
-                            "and the change its recommendation describes may not."]
+                            "It is recorded as disapproved: the change its recommendation describes may not be made, "
+                            "and the change its alternative describes waits for the fast reads of the texts it adds, "
+                            "which run in the background, until this program says that item 3 of 9's work may start."]
+          and work_may_start(closed)
           and marker(case) == f"#next_to_present item 4 of {WALK_DOCUMENT_COUNTED_M}",
           described(closed) + case.minutes.read_text())
 
@@ -6542,6 +6723,7 @@ def test_a_marker_in_text_check_writes_is_not_read_as_the_walks_marker():
     for text in ("Close the walk with #next_to_present none.", "Write `#approval_walk_paused` " + "x" * 60):
         case = Case(document=marks_document(f'#new "{text}"\n'))
         checked = case.run("check")
+        case.run("close")  # Which hands the read over before the close that ends the walk.
         closed = case.run("close")
         check(f"the start of the `#new` text {text[:30]!r} in a status line is not read as the walk's marker",
               checked.returncode == 0 and closed.returncode == 0
@@ -8438,7 +8620,7 @@ def test_close_reads_an_answer_line_whose_time_is_the_old_local_form_or_the_utc_
         closed = case.run("close")
         check(f"close reads an answer line whose time is written ({when})",
               closed.returncode == 0 and f"({when})" in case.minutes.read_text()
-              and "\nitem 3 of 9: approved; it takes effect now, while the fast reads" in case.minutes.read_text(),
+              and f"\nitem 3 of 9: approved; {WORK_WAITS}" in case.minutes.read_text(),
               described(closed) + case.minutes.read_text())
 
 

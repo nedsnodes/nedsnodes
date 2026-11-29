@@ -252,16 +252,29 @@ the agent each such read that has ended and was not handed over before, oldest
 first: its report, or the FAILED line of a read that failed, or the log of a
 worker that ended without writing an outcome, with the cold-read-fast-read.py
 command that reads the text again; then what to do with the findings: apply a
-finding that changes only how a text reads to the walk-document and to the
-work the answer started, and take a finding that would change what the user
-approved back to him as the walk-me-through skill says for an answer close
-has already recorded. The step that hands a read over writes one line for it
+finding that changes only how a text reads to the walk-document before the
+work starts, and take a finding that would change what the user approved back
+to him as a new item: for an answer close has not recorded yet, with
+--hold-answer-until-new-item-answered, and otherwise as the walk-me-through
+skill says for an answer close has already recorded. The step that hands a
+read over writes one line for it
 into the walk-minutes, `Background cold-read-fast-read of <item>'s `<mark>`
 text <number>: done, <report>.` or `...: failed, <the FAILED line>.`, the
 line for a worker that ended without an outcome giving the sentence that
 says so in place of a FAILED line, and marks the read handed over, so that
-each is handed over once. A read that fails is not run again by
-the program. A fast read that names its report and exits 1 only because its
+each is handed over once. The work of an answer with such reads waits for
+them: CLOSE records the answer as it would, names the next item at once, and
+says the work waits; the step that hands over the last of the answer's reads,
+all of them done, says the work may start and writes `Background
+cold-read-fast-reads of <item>'s added texts: all done; its work may start.`
+into the walk-minutes; every step before that says the work waits, and for how
+many reads. What waits is read from the walk-minutes alone, so a step run by a
+later agent-session finds it. A read that fails, or that check was stopped
+before starting, is not run again by the program and does not let the work
+start: its hand-over tells the agent to take it to the user as an item, with
+the command that reads the text again, from a copy of the text named for that
+second read; the step after that run finds its record, hands its report over,
+and counts the text as read. A fast read that names its report and exits 1 only because its
 record did not reach the log-store, as a `record: FAILED` or `record: REFUSED`
 line on its stderr says, counts as done; such a line, and one saying the
 target changed during the read, are added to the line that hands the read over, and an unshipped
@@ -269,9 +282,11 @@ record is printed with the command that ships it, after the rest of the
 step's output in CHECK and CLOSE and before it in the read step, with exit 2
 when the step would have exited 0. CHECK prints its hand-over before its close
 line, CLOSE before the line naming the read step, and the read step before
-its own output. A CLOSE that writes `none, closed` first waits for each such
-read still running, for as long as its worker's process lives, since no later
-step would hand it over.
+its own output. A CLOSE that would write `none, closed` first waits for each
+such read still running, for as long as its worker's process lives, since no
+later step would hand it over; when it then hands any over, it records nothing
+else and exits 1, so that the walk is still open for an item they call for, and
+the next CLOSE records the answer.
 
 Each run of CHECK, CLOSE and the waiting-item step first saves the open
 walk's walk-document, as it stands, to `walk-document-copies/<walk name>/` in
@@ -282,8 +297,8 @@ with exit 2 if the step would have exited 0; the step itself still runs.
 
 CLOSE reads the last answer line CHECK wrote. When the `#next_to_present` line
 still names that line's items, it records the answer: that it took effect,
-saying, when a status line says a text's read was started in the background,
-that it takes effect while those reads run, or,
+or, when a status line says a text's read was started in the background,
+that its work waits for those reads, or,
 for answers to parts, a single line for the item naming each part's outcome,
 or, for --moved-on-no-decision, that the user moved on from an item asking
 no decision, or, for a deferral, that the item moves to just before the summary item, the item
@@ -1074,6 +1089,9 @@ STATUS_ALREADY_DONE = "`{mark}` text {number}, \"{excerpt}\": fast read already 
 STATUS_STARTED_IN_BACKGROUND_WORDS = "fast read started in the background"
 STATUS_STARTED_IN_BACKGROUND = ("`{mark}` text {number}, \"{excerpt}\": " + STATUS_STARTED_IN_BACKGROUND_WORDS
                                 + " ({copy}).")
+STATUS_STARTED_IN_BACKGROUND_LINE = re.compile(
+    r"^- `(?P<mark>[^`]+)` text (?P<number>\d+), .*: " + STATUS_STARTED_IN_BACKGROUND_WORDS
+    + r" \(.*?(?P<key>[0-9a-f]{64})\.md\)\.$")
 STATUS_FAST_READ_NOTE = " The fast read also said: {note}"
 # The fast read reports these on stderr after writing its report; an unshipped record also makes it exit 1.
 FAST_READ_RECORD_NOT_SHIPPED_MARKERS = ("cold-read-fast-read: record: FAILED",
@@ -1082,9 +1100,10 @@ FAST_READ_NOTE_MARKERS = FAST_READ_RECORD_NOT_SHIPPED_MARKERS + ("#cold_read_tar
 HOLD_ANSWER_FLAG = "--hold-answer-until-new-item-answered"
 CHECK_BACKGROUND_LINES = (
     "The fast read of each text above whose status line says \"fast read started in the background\" runs on "
-    "after this step ends: the answer takes effect at close, without waiting for it.",
+    "after this step ends: close records the answer and names the next item without waiting for it, but the work "
+    "the answer approves waits until every such read is done.",
     "Each later run of this program's check, close and read steps hands you each such read's report once it is "
-    "written, with what to do with its findings, and records in the walk-minutes that it did.",
+    "written, with what to do with its findings, and says when that work may start.",
 )
 CHECK_CLOSE_LINE = "Then run `{command}` and do what it prints."
 BUMP_NOT_FOUND = (
@@ -1167,11 +1186,11 @@ CHECK_MOVED_ON_SHOWN_MINUTES = ("{item}: " + CHECK_MOVED_ON_SHOWN_PREFIX + " {an
                                 "which makes no change.")
 CLOSE_TOOK_EFFECT_MINUTES = "{item}: {answered}; every text the change adds has had a fast read. {outcome}"
 CLOSE_PARTS_TOOK_EFFECT_MINUTES = "{item}: {parts}; every text the change adds has had a fast read."
-CLOSE_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES = (
-    "{item}: {answered}; it takes effect now, while the fast reads of the texts the change adds run in the "
+CLOSE_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES = (
+    "{item}: {answered}; its work waits for the fast reads of the texts the change adds, which run in the "
     "background. {outcome}")
-CLOSE_PARTS_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES = (
-    "{item}: {parts}; they take effect now, while the fast reads of the texts the change adds run in the background.")
+CLOSE_PARTS_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES = (
+    "{item}: {parts}; their work waits for the fast reads of the texts the change adds, which run in the background.")
 CLOSE_DEFERRED_MINUTES = "{item}: deferred; it moves to just before the summary item. <open>"
 # No fast-read clause in these two: the one-time conversion of older walk-minutes writes them too, with no fast read.
 CLOSE_ALREADY_DECIDED_MINUTES = "{item}: already decided by {ruling}; the walk does not come back to it. {outcome}"
@@ -1219,10 +1238,15 @@ CLOSE_HELD_MINUTES = "{item}: answer held: {new_item}, raised by a fast-read fin
 CLOSE_RECORD_TEMPLATES = (CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_DEFERRED_MINUTES,
                           CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES, CLOSE_MOVED_ON_NO_DECISION_MINUTES,
                           CLOSE_DEFERRED_AGAIN_MINUTES, CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_MINUTES,
-                          CLOSE_HELD_MINUTES)
+                          CLOSE_HELD_MINUTES, CLOSE_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES,
+                          CLOSE_PARTS_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES)
 HELD_ANSWER_LINE = re.compile(r"^(items?\s[^:]*): answer held: (items?\s.+?), raised by a fast-read finding", re.I)
 CLOSE_TOOK_EFFECT_LINES = (
     "{item}'s answer is recorded in the minutes, and its change may now be made.",
+)
+CLOSE_WORK_WAITS_LINES = (
+    "{item}'s answer is recorded in the minutes, but its change may not be made yet: it waits for the fast reads of "
+    "the texts it adds, which run in the background, until this program says that {item}'s work may start.",
 )
 CLOSE_DEFERRED_LINES = (
     "{item} is deferred, and the minutes record it; it comes back just before the summary item.",
@@ -1296,8 +1320,8 @@ def after_the_items_pattern(template):
 
 DECIDING_LINES = tuple(after_the_items_pattern(template) for template in (
     CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES,
-    CLOSE_MOVED_ON_NO_DECISION_MINUTES, CLOSE_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES,
-    CLOSE_PARTS_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES))
+    CLOSE_MOVED_ON_NO_DECISION_MINUTES, CLOSE_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES,
+    CLOSE_PARTS_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES))
 # The `#ruling_given` word of each of DECIDING_LINES; None where the line's outcome tag gives it.
 DECIDING_LINE_WORDS = (None, "part_answers", None, "moved_on", "moved_on", None, "part_answers")
 DEFERRING_LINES = tuple(after_the_items_pattern(template)
@@ -1600,6 +1624,13 @@ CLOSE_NOT_SHOWN_LINES = (
 CLOSE_ALREADY_DECIDED_CHANGE = "Its change may now be made."
 CLOSE_ALREADY_DECIDED_AGAINST_CHANGE = ("It is recorded as disapproved: the change its alternative describes may now "
                                         "be made, and the change its recommendation describes may not.")
+CLOSE_ALREADY_DECIDED_CHANGE_WAITS = (
+    "Its change may not be made yet: it waits for the fast reads of the texts it adds, which run in the background, "
+    "until this program says that {item}'s work may start.")
+CLOSE_ALREADY_DECIDED_AGAINST_CHANGE_WAITS = (
+    "It is recorded as disapproved: the change its recommendation describes may not be made, and the change its "
+    "alternative describes waits for the fast reads of the texts it adds, which run in the background, until this "
+    "program says that {item}'s work may start.")
 # Both line formats are agreed with merge-lane-2, whose hold command writes the first into its review and whose
 # pull request intake reads the second; change neither without changing those programs.
 HELD_ON_RULING_LINE = "#held_on_ruling {walk} item {number}"
@@ -1811,25 +1842,57 @@ ANSWER_READ_FAILED = ("Background cold-read-fast-read of {item}'s `{mark}` text 
 ANSWER_READ_ENDED = ("Background cold-read-fast-read of {item}'s `{mark}` text {number}, \"{excerpt}\", which the "
                      "user's answer added: its worker ended without writing an outcome, so that text has had no fast "
                      "read; its output is in {log}.")
-ANSWER_READ_RUN_AGAIN = (
-    "The answer stands in the walk-minutes. Run `{command}` once, and handle the report it names as the last lines "
-    "of this hand-over say for a finding.",
-    "If that run prints a line opening FAILED again, or ends without naming a report, tell the user the line it "
-    "printed, that the text his answer approved has had no fast read, and ask whether to undo the work his answer "
-    "started, recommending that you run the read again later and keep the work; a subagent asks the agent that "
+ANSWER_READ_NEVER_STARTED = (
+    "Background cold-read-fast-read of {item}'s `{mark}` text {number}, \"{excerpt}\", which the user's answer added: "
+    "check was stopped before it started the read, so that text has had no fast read.")
+ANSWER_READ_DONE_AGAIN = (
+    "Background cold-read-fast-read of {item}'s `{mark}` text {number}, \"{excerpt}\", which the user's answer added: "
+    "it failed, and that text has now been read again: the report is {report}.")
+ANSWER_READ_FAILED_LINES = (
+    "{item}'s work waits: a read that failed does not let it start.",
+    "Add an item to the walk-document, shown next, that tells the user of the failure above and recommends running "
+    "`{command}`, because a background step that fails comes back to him as an item; a subagent asks the agent that "
     "dispatched it.",
+    "When he has approved that item, run the command; the next check, close or read step finds the report it wrote, "
+    "hands it over, and says whether {item}'s work may start.",
+    "If that run prints a line opening FAILED, or names no report, {item}'s work goes on waiting: tell him so in "
+    "another item.",
 )
 ANSWER_READ_FINDINGS_LINES = (
     "Read each report named above.",
     "If a finding does not hold, leave it.",
-    "If a finding holds and changes only how a text reads, apply it to that text in "
-    "the walk-document {document} and wherever the work the answer started uses the text, telling the subagent or "
-    "agent-seat doing that work.",
-    "If a finding would change what the user approved, do what the walk-me-through skill says for an item revised "
-    "after the close step recorded its answer: stop the work that answer started that is still running, and add the "
-    "changed recommendation as a new item, shown next, naming the item, the answer it replaces, what that work has "
-    "already done, and each item answered since whose answer builds on the approved text.",
+    "If a finding holds and changes only how a text reads, apply it to that text in the walk-document {document} "
+    "before the work its answer approves starts, and use the revised text in that work.",
 )
+ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER = (
+    "If a finding would change what the user approved, do not start that work; do what the walk-me-through skill says "
+    "for an item revised after the close step recorded its answer: add the changed recommendation as a new item, "
+    "shown next, naming the item, the answer it replaces, and each item answered since whose answer builds on the "
+    "approved text.")
+ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER = (
+    "If a finding would change what {item} decides, write that change as a new item right after {item} in the "
+    "walk-document, headed `## <the point>` with no number, and give the close step of {item}'s answer the flag `"
+    + HOLD_ANSWER_FLAG + "`: it numbers the new item, holds {item}'s answer until the user answers it, and says when "
+    "to present it.")
+# These two open with no item, so no parser of the walk-minutes takes them for an answer.
+ANSWER_WORK_WAITS_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: running; its work waits for them."
+ANSWER_WORK_MAY_START_MINUTES = "Background cold-read-fast-reads of {item}'s added texts: all done; its work may start."
+ANSWER_WORK_MAY_START_LINES = (
+    "Every text {item}'s answer adds has had its fast read, so {item}'s work may start once you have handled each "
+    "finding of those reads as its hand-over said, unless a finding became a new item the user has not answered yet.",
+)
+ANSWER_WORK_WAITS = ("{item}'s work waits for the background fast reads of the texts its answer adds: {running} still "
+                     "running, {failed} failed.")
+ANSWER_WORK_WAITS_FAILED_READ = (
+    "The fast read of {item}'s `{mark}` text {number} failed: once the user has approved the item on that failure, "
+    "run `{command}`, if it has not been run since.")
+ANSWER_WORK_WAITS_AT_WALK_END = (
+    "The walk is closed, so no later run of this program says that {item}'s work may start: start it only when the "
+    "commands above have named a report for each text whose read failed and you have handled their findings.")
+CLOSE_BEFORE_WALK_ENDS = (
+    "Nothing is recorded for {item} yet: this close would end the walk, and what the lines above hand over may need "
+    "a new item, which a closed walk cannot show.\n"
+    "Do what they say, then run `{command}`, which records the answer.")
 ANSWER_READ_MINUTES = "Background cold-read-fast-read of {item}'s `{mark}` text {number}: {outcome}."
 ANSWER_READ_MINUTES_DONE = "done, {report}"
 ANSWER_READ_MINUTES_FAILED = "failed, {failed}"
@@ -3043,9 +3106,12 @@ def check(arguments):
             continue
         had_to_be_run += 1
         background.append((mark, number, text, walk_fast_read_name(walk_name, item, mark, number)))
+        copy = answer_reads_directory(walk_finder, minutes) / f"{text_key(text)}.md"
+        # Before the minutes name it, so a check stopped before the read starts leaves the text to be read.
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_text(text + "\n", encoding="utf-8")
         statuses.append(STATUS_STARTED_IN_BACKGROUND.format(
-            mark=mark, number=number, excerpt=excerpt(walk_finder, text),
-            copy=answer_reads_directory(walk_finder, minutes) / f"{text_key(text)}.md"))
+            mark=mark, number=number, excerpt=excerpt(walk_finder, text), copy=copy))
     if not texts:
         statuses.append(NO_PROPOSED_TEXT)
     now = datetime.datetime.now().astimezone()
@@ -3071,8 +3137,8 @@ def check(arguments):
             output.append(NOT_ASKED_WEAK_JUDGEMENT_LINE.format(item=item))
         if arguments.not_asked == DROPPED_PROPOSAL_VALUE:
             output.append(NOT_ASKED_DROPPED_PROPOSAL_JUDGEMENT_LINE.format(item=item))
-    handed_over, not_shipped = answer_added_text_background_reads_handed_over(walk_finder, minutes, document,
-                                                                              arguments.fast_read_program)
+    handed_over, not_shipped, _ = answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser,
+                                                                                 arguments)
     output += handed_over
     problems += not_shipped
     output.append(CHECK_CLOSE_LINE.format(command=step_command_with_cwd(top, "close")))
@@ -3310,51 +3376,134 @@ def answer_reads_directory(walk_finder, minutes):
     return minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ANSWER_READS_DIRECTORY_SUFFIX)
 
 
-def answer_added_text_background_reads_handed_over(walk_finder, minutes, document, fast_read_program, wait=False):
-    """Return (the lines that hand the agent each background read of a text an answer added that has ended and was
-    not handed over before, the lines saying which of those reads' records were not shipped), and record each in the
-    walk-minutes and with its handed-over file, so that each is handed over once. With wait, wait first for each read
-    still running, as the close that ends the walk does, since no later step runs to hand it over."""
-    reads = answer_reads_directory(walk_finder, minutes)
-    lines, not_shipped, recorded = [], [], []
-    started = sorted(reads.glob("*-started.json"), key=lambda path: path.stat().st_mtime) if reads.is_dir() else []
-    for path in started:
-        key = path.name[:-len("-started.json")]
-        if (reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}").is_file():
-            continue
-        while wait and read_outcome(reads, key) is None and worker_alive(reads, key):
-            time.sleep(READ_POLL_SECONDS)
-        outcome = read_outcome(reads, key)
-        if outcome is None and worker_alive(reads, key):
-            continue
-        read = json.loads(path.read_text(encoding="utf-8"))
-        text = (reads / f"{key}.md").read_text(encoding="utf-8").rstrip("\n")
-        named = dict(item=read["item"], mark=read["mark"], number=read["number"], excerpt=excerpt(walk_finder, text))
-        if outcome and outcome["status"] == READ_DONE:
-            lines.append(ANSWER_READ_DONE.format(**named, report=outcome["report"], notes="".join(
-                STATUS_FAST_READ_NOTE.format(note=note) for note in outcome["notes"])))
-            record = Path(outcome["report"]).parent
-            not_shipped += [line.format(**named, note=note, record=record, ship_command=shlex.join(
-                ["python3", str(RECORD_SHIPPER_FILE), str(record)]))
-                for note in outcome["notes"] if note.startswith(FAST_READ_RECORD_NOT_SHIPPED_MARKERS)
-                for line in RECORDS_NOT_SHIPPED]
-            said = ANSWER_READ_MINUTES_DONE.format(report=outcome["report"])
+def answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser):
+    """Return [(item, {text key: (mark, number)})], oldest first, of each answer close recorded whose status lines say
+    a text's read was started in the background and that no ANSWER_WORK_MAY_START_MINUTES line has released since.
+    It reads the walk-minutes alone, so an agent-session that takes the walk over finds the same answers."""
+    answers, item = {}, None
+    for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser):
+        match, status = ANSWER_LINE.match(line), STATUS_STARTED_IN_BACKGROUND_LINE.match(line)
+        if match:
+            item = match["item"]
+            answers.pop(item, None)
+            answers[item] = {"reads": {}, "closed": False}
+        elif status and item:
+            answers[item]["reads"][status["key"]] = (status["mark"], int(status["number"]))
         else:
-            failed = outcome["failed"] if outcome else None
-            lines.append(ANSWER_READ_FAILED.format(**named, failed=failed) if outcome
-                         else ANSWER_READ_ENDED.format(**named, log=reads / f"{key}.log"))
-            again = shlex.join(["python3", str(fast_read_program), "--target", str(reads / f"{key}.md"),
-                                FAST_READ_WITHOUT_QUESTION_4_OPTION])
-            lines += [line.format(command=again) for line in ANSWER_READ_RUN_AGAIN]
-            said = ANSWER_READ_MINUTES_FAILED.format(failed=walk_finder.text_wrapped_as_markdown_code_span(
-                failed or ANSWER_READ_ENDED.format(**named, log=reads / f"{key}.log")))
-        recorded.append(ANSWER_READ_MINUTES.format(item=read["item"], mark=read["mark"], number=read["number"],
-                                                   outcome=said))
-        write_json(reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}", {"handed_over": time.time()})
+            for each, answer in list(answers.items()):
+                if line.rstrip() == ANSWER_WORK_MAY_START_MINUTES.format(item=each):
+                    answer["reads"] = {}
+                elif not HELD_ANSWER_LINE.match(line) and close_record_line(each, line):
+                    answer["closed"] = True
+    return [(item, answer["reads"]) for item, answer in answers.items() if answer["closed"] and answer["reads"]]
+
+
+def answer_read_again_target(reads, walk_name, item, mark, number):
+    """The file a failed background read's text is read again from. No other read has its name, so only that read's
+    record, and not that of an item quoting the text, shows that the text was read again."""
+    return reads / f"{walk_fast_read_name(walk_name, item, mark, number)}-read-again.md"
+
+
+def answer_read_again_command(reads, walk_name, item, mark, number, fast_read_program):
+    return shlex.join(["python3", str(fast_read_program), "--target",
+                       str(answer_read_again_target(reads, walk_name, item, mark, number)),
+                       FAST_READ_WITHOUT_QUESTION_4_OPTION])
+
+
+def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser, arguments, wait=False):
+    """Return (the lines that hand the agent each background read of a text an answer added that has ended and was
+    not handed over before, then say of each closed answer with such reads whether its work may start; the lines
+    saying which of those reads' records were not shipped; whether any read was handed over). Record in the
+    walk-minutes each read handed over and each answer whose work may start, so that each is said once. With wait,
+    wait first for each read still running, as the close that ends the walk does, since no later step runs to hand
+    it over."""
+    reads = answer_reads_directory(walk_finder, minutes)
+    walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
+    document = minutes.with_name(f"{walk_name}.md")
+    waiting = answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)
+    unclosed = unclosed_last_answer(walk_finder, minutes, parser)
+    named = {}
+    for path in sorted(reads.glob("*-started.json"), key=lambda path: path.stat().st_mtime) if reads.is_dir() else []:
+        read = json.loads(path.read_text(encoding="utf-8"))
+        named[path.name[:-len("-started.json")]] = read["item"], read["mark"], read["number"]
+    for item, texts in waiting:
+        for key, (mark, number) in texts.items():
+            named.setdefault(key, (item, mark, number))
+    lines, not_shipped, recorded, handed_over, states, read_items = [], [], [], {}, {}, set()
+    for key, (item, mark, number) in named.items():
+        marker = reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}"
+        states[key] = json.loads(marker.read_text(encoding="utf-8"))["status"] if marker.is_file() else None
+        if states[key] == READ_DONE:
+            continue
+        text = (reads / f"{key}.md").read_text(encoding="utf-8").rstrip("\n")
+        words = dict(item=item, mark=mark, number=number, excerpt=excerpt(walk_finder, text))
+        again = answer_read_again_target(reads, walk_name, item, mark, number)
+        if states[key] == READ_FAILED:
+            record = fast_read_record_holding(text, arguments.cold_read_records or [
+                directory for directory in (top / RECORDS_DIRECTORY_NAME, reachable_log_store_records()[0])
+                if directory], again.stem)
+            if record is None:
+                continue
+            record_names = load_module("cold_read_record_names", RECORD_NAMES_FILE)
+            report = record_names.cold_read_record_file_path_prefixed_name_else_name_before_prefix(
+                record, record_names.COLD_READ_FAST_READ_REPORT_FILE_NAME)
+            lines.append(ANSWER_READ_DONE_AGAIN.format(**words, report=report))
+            status, said = READ_DONE, ANSWER_READ_MINUTES_DONE.format(report=report)
+        else:
+            while wait and read_outcome(reads, key) is None and worker_alive(reads, key):
+                time.sleep(READ_POLL_SECONDS)
+            alive = worker_alive(reads, key)
+            # After the worker is seen to have ended, since a worker writes its outcome before it ends.
+            outcome = read_outcome(reads, key)
+            if outcome is None and alive:
+                continue
+            if outcome and outcome["status"] == READ_DONE:
+                lines.append(ANSWER_READ_DONE.format(**words, report=outcome["report"], notes="".join(
+                    STATUS_FAST_READ_NOTE.format(note=note) for note in outcome["notes"])))
+                record = Path(outcome["report"]).parent
+                not_shipped += [line.format(**words, note=note, record=record, ship_command=shlex.join(
+                    ["python3", str(RECORD_SHIPPER_FILE), str(record)]))
+                    for note in outcome["notes"] if note.startswith(FAST_READ_RECORD_NOT_SHIPPED_MARKERS)
+                    for line in RECORDS_NOT_SHIPPED]
+                status, said = READ_DONE, ANSWER_READ_MINUTES_DONE.format(report=outcome["report"])
+            else:
+                failed = (ANSWER_READ_FAILED.format(**words, failed=outcome["failed"]) if outcome
+                          else ANSWER_READ_ENDED.format(**words, log=reads / f"{key}.log")
+                          if (reads / f"{key}-started.json").is_file() else ANSWER_READ_NEVER_STARTED.format(**words))
+                again.write_text(text + "\n", encoding="utf-8")
+                lines += [failed] + [line.format(item=item, command=answer_read_again_command(
+                    reads, walk_name, item, mark, number, arguments.fast_read_program))
+                    for line in ANSWER_READ_FAILED_LINES]
+                status, said = READ_FAILED, ANSWER_READ_MINUTES_FAILED.format(
+                    failed=walk_finder.text_wrapped_as_markdown_code_span(outcome["failed"] if outcome else failed))
+        if status == READ_DONE:
+            read_items.add(item)
+        states[key] = handed_over[key] = status
+        recorded.append(ANSWER_READ_MINUTES.format(item=item, mark=mark, number=number, outcome=said))
+    if read_items:
+        lines += [line.format(document=document) for line in ANSWER_READ_FINDINGS_LINES]
+        if unclosed and unclosed["item"] in read_items:
+            lines.append(ANSWER_READ_FINDING_CHANGES_UNCLOSED_ANSWER.format(item=unclosed["item"]))
+        if read_items - ({unclosed["item"]} if unclosed else set()):
+            lines.append(ANSWER_READ_FINDING_CHANGES_CLOSED_ANSWER)
+    for item, texts in waiting:
+        failed = [key for key in texts if states[key] == READ_FAILED]
+        running = [key for key in texts if states[key] is None]
+        if not failed and not running:
+            recorded.append(ANSWER_WORK_MAY_START_MINUTES.format(item=item))
+            lines += [line.format(item=item) for line in ANSWER_WORK_MAY_START_LINES + CLOSE_TOOK_EFFECT_NEXT]
+            continue
+        lines.append(ANSWER_WORK_WAITS.format(item=item, running=len(running), failed=len(failed)))
+        lines += [ANSWER_WORK_WAITS_FAILED_READ.format(
+            item=item, mark=texts[key][0], number=texts[key][1],
+            command=answer_read_again_command(reads, walk_name, *named[key], arguments.fast_read_program))
+            for key in failed if key not in handed_over]
+    # The minutes first: a step stopped between the two hands the reads over again, rather than never.
     if recorded:
         append_to_minutes(minutes, recorded)
-        lines += [line.format(document=document) for line in ANSWER_READ_FINDINGS_LINES]
-    return lines, not_shipped
+    for key, status in handed_over.items():
+        write_json(reads / f"{key}{ANSWER_READ_HANDED_OVER_SUFFIX}", {"status": status})
+    return lines, not_shipped, bool(handed_over)
 
 
 def tracked_names(top):
@@ -4343,10 +4492,8 @@ def waiting_item_read_after_background_reads_handed_over(arguments):
     """The read step, after the lines that hand over each background read of a text an answer added that has ended:
     exit 2 when the step would exit 0 but such a read's record was not shipped."""
     walk_finder = load_walk_finder()
-    _, minutes, _, _ = the_open_walk(walk_finder, arguments.cwd)
-    lines, not_shipped = answer_added_text_background_reads_handed_over(
-        walk_finder, minutes, minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md"),
-        arguments.fast_read_program)
+    top, minutes, _, parser = the_open_walk(walk_finder, arguments.cwd)
+    lines, not_shipped, _ = answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser, arguments)
     if lines or not_shipped:
         print("\n".join(lines + not_shipped))
     exit_code = waiting_item_read(arguments)
@@ -5484,9 +5631,19 @@ def close(arguments):
         return 0
     count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers, total,
                                                                 parser, "close", top)
+    in_background = any(STATUS_STARTED_IN_BACKGROUND_WORDS in status for status in statuses)
+    # Before the answer is recorded, so that the walk is still open for an item the reads call for.
+    if not next_item(walk_finder, minutes, parser, order, summary, answered_numbers, waiting_numbers, placing,
+                     decided_now=answered_numbers):
+        lines, not_shipped, handed_over = answer_added_text_background_reads_handed_over(
+            walk_finder, top, minutes, parser, arguments, wait=True)
+        if handed_over:
+            print("\n".join(lines + not_shipped + [CLOSE_BEFORE_WALK_ENDS.format(
+                item=item, command=step_command_with_cwd(top, "close"))]))
+            return 1
     # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
     # they stay waiting, so the walk shows them to the user.
-    held_outcome = None
+    held_outcome, work_waits = None, []
     if answered == MOVED_ON:
         recorded, word = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item), RULING_GIVEN_MOVED_ON
         output = [line.format(item=item) for line in CLOSE_MOVED_ON_LINES]
@@ -5519,22 +5676,27 @@ def close(arguments):
         against = ruled_answer.startswith(DISAPPROVED)
         held_outcome = OUTCOMES[DISAPPROVED if against else APPROVED]
         recorded = CLOSE_ALREADY_DECIDED_MINUTES.format(item=item, ruling=ruling, outcome=held_outcome)
-        change = CLOSE_ALREADY_DECIDED_AGAINST_CHANGE if against else CLOSE_ALREADY_DECIDED_CHANGE
-        output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [change]
-                  + list(CLOSE_TOOK_EFFECT_NEXT))
+        output = [line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES]
+        if in_background:
+            work_waits = [ANSWER_WORK_WAITS_MINUTES.format(item=item)]
+            output.append((CLOSE_ALREADY_DECIDED_AGAINST_CHANGE_WAITS if against
+                           else CLOSE_ALREADY_DECIDED_CHANGE_WAITS).format(item=item))
+        else:
+            output += [CLOSE_ALREADY_DECIDED_AGAINST_CHANGE if against else CLOSE_ALREADY_DECIDED_CHANGE,
+                       *CLOSE_TOOK_EFFECT_NEXT]
     else:
         parts = PART_IN_ANSWER.findall(answered)
-        in_background = any(STATUS_STARTED_IN_BACKGROUND_WORDS in status for status in statuses)
         if parts:
-            recorded = (CLOSE_PARTS_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES if in_background
+            recorded = (CLOSE_PARTS_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES if in_background
                         else CLOSE_PARTS_TOOK_EFFECT_MINUTES).format(item=item, parts=", ".join(
                 f"part {number} {word} {OUTCOMES[word]}" for number, word in parts))
             word = RULING_GIVEN_PART_ANSWERS
         else:
             held_outcome = OUTCOMES[DISAPPROVED if answered == DISAPPROVED else APPROVED]
-            recorded = (CLOSE_TOOK_EFFECT_READS_IN_BACKGROUND_MINUTES if in_background
+            recorded = (CLOSE_WORK_WAITS_FOR_BACKGROUND_READS_MINUTES if in_background
                         else CLOSE_TOOK_EFFECT_MINUTES).format(item=item, answered=answered, outcome=held_outcome)
-        output = [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT)
+        output = ([line.format(item=item) for line in CLOSE_WORK_WAITS_LINES] if in_background
+                  else [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT))
     if answered != DEFERRED:
         deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted=False)
     before = minutes.read_text(encoding="utf-8")
@@ -5543,7 +5705,7 @@ def close(arguments):
             walk_finder, units or [], before, parser))
     inferred_before = items_decided_through_sub_steps(order, minutes_ruling_words(walk_finder, before, parser)[0],
                                                       sub_steps_of, held_answers_unresolved(walk_finder, before, parser))
-    append_to_minutes(minutes, [recorded])
+    append_to_minutes(minutes, [recorded] + work_waits)
     word = RULING_GIVEN_WORDS[held_outcome] if held_outcome else word
     rulings = [(number, word) for number in answered_numbers]
     # A held answer is released by its new item's own answer, or by the last of its sub-steps, at this close or,
@@ -5590,11 +5752,13 @@ def close(arguments):
                 walk_finder, units, minutes.read_text(encoding="utf-8"), parser), numbers[0])
         shown_total = unit[1] if unit is not None and unit[1] is not None else count
     named = items_named(numbers, shown_total)
-    # Before the `#next_to_present` line, which stays the minutes' last line. The close that ends the walk waits for
-    # the reads still running, since no later step would hand them over.
-    handed_over, not_shipped = answer_added_text_background_reads_handed_over(
-        walk_finder, minutes, minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md"),
-        arguments.fast_read_program, wait=not numbers)
+    # Before the `#next_to_present` line, which stays the minutes' last line. A close that ends the walk only because
+    # it also decides an item held for this one is the one that still has reads to wait for here.
+    handed_over, not_shipped, _ = answer_added_text_background_reads_handed_over(walk_finder, top, minutes, parser,
+                                                                                 arguments, wait=not numbers)
+    if not numbers:
+        handed_over += [ANSWER_WORK_WAITS_AT_WALK_END.format(item=each) for each, _ in
+                        answers_whose_work_waits_for_background_reads(walk_finder, minutes, parser)]
     append_to_minutes(minutes, [NEXT_MARKER_LINE.format(value=named if numbers else CLOSED_MARKER_VALUE)])
     if numbers:
         not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, shown_total,
