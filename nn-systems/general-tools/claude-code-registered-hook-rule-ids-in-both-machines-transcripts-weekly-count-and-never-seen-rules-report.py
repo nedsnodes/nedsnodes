@@ -145,7 +145,7 @@ RULE_ID_BYTES = b"[rule "
 HINT_RATING_HASHTAG_BYTE_STRINGS_SEARCHED_IN_TRANSCRIPT_PRESCAN = (b"#hint_relevant#", b"#hint_not_relevant#")
 HOOK_RULE_FIRING_RELEVANCE_RATING_REQUEST_TO_AGENT_RULE_ID = "hook-rule-firing-relevance-rating-request-to-agent"
 # The question the rating hook writes, once per rule per agent-session, into its message.
-HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE = ("Rate `[rule {rule_id}]` in your reply with `#hint_relevant# {rule_id}: <reason>` or "
+HOOK_RULE_HINT_RATING_QUESTION_TO_AGENT_TEXT_TEMPLATE = ("Rate `[rule {rule_id}]` in your reply, on a line of its own, with `#hint_relevant# {rule_id}: <reason>` or "
                             "`#hint_not_relevant# {rule_id}: <reason>`")
 # Claude Code writes each transcript record as compact JSON, with no space after a colon.
 ASSISTANT_RECORD_TYPE_BYTE_STRING_SEARCHED_IN_TRANSCRIPT_LINE_PRESCAN = b'"type":"assistant"'
