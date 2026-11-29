@@ -439,6 +439,8 @@ def run_refusal_cases(root):
     check("an unreadable alert given alone gets no command to run again, and is told to the user while its file "
           "exists", "Run again" not in result.stderr
           and "still exists, it holds no readable alert: tell the user its path" in result.stderr, result.stderr)
+    check("an unreadable alert's refusal names reboot-test's agent-session as the one an alert naming none is offered "
+          "again in", "(reboot-test's, when the alert names none)" in result.stderr, result.stderr)
 
     checkout, home = walk_checkout(root, "missing-among-others")
     claimed_alert(home, "alert-a", "first")

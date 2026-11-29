@@ -38,8 +38,9 @@ AGENT_SEAT_NAME_PATTERN = _agent_seat_name.AGENT_SEAT_NAME_PATTERN
 
 USER_ALERTS_RELATIVE_TO_HOME = Path(".local") / "state" / "nedsnodes" / "user-alerts"
 CLAIM_LIMIT_SECONDS = 30 * 60
-# An agent-seat the user seldom types in, so an approval-walk there holds only these alerts and is easy to spot.
-USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE = "merge-lane-1"
+# The agent-home name, which the handoff-supervisor gives its agent-session and a claim is matched against; the
+# name the user calls the agent-seat by, maintenance-master, would match none.
+USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE = "reboot-test"
 AGENTS_RELATIVE_TO_HOME = Path("agents")
 USER_ALERT_LINE = re.compile(r"#user_alert#?\s+(\S+)")
 # Walk-minutes on ned-box, relative to the home directory: closed ones in the log-store, open ones under
