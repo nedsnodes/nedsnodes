@@ -3,7 +3,7 @@
 
 Each case runs the program as a subprocess on a scratch walk-document, except three that load modules: the
 missing-parser case, which makes the program's parser module raise, the `#item_page` reader case, and the
-whole_item_links case. Prints one line per case and exits non-zero if any case fails.
+walk_item_page_previous_next_chain_links_in_number_order case. Prints one line per case and exits non-zero if any case fails.
 """
 import importlib.util
 import shlex
@@ -522,7 +522,8 @@ def run_page_link_cases(scratch):
         "#item_page item 4.1 of 9 https://claude.ai/artifact/Item4\n"
         "#item_page item 5 of 9 publish failed: the Artifact tool timed out\n", encoding="utf-8")
     result, page = built(scratch, "6")
-    check("a first page gets a Previous link to the newest page of the whole item before, past a failed publish's line",
+    check("a first page gets a Previous link to the newest page of the item before, past a failed publish's line and "
+          "past sub-step 4.1, whose line records its item's page",
           result.returncode == 0 and page_links(page)
           == '<nav class="pages"><a href="https://claude.ai/artifact/Item4">Previous: item 4</a></nav>', page_links(page))
     check("the Previous link sits above the item's heading", page.find("<nav") < page.find("<h1>"), page)
@@ -546,8 +547,22 @@ def run_page_link_cases(scratch):
     result, page = built(scratch, "3")
     check("the first item with a page gets no Previous link, and the printout says no item before has one",
           result.returncode == 0 and page_links(page) == '<nav class="pages"><a href="https://claude.ai/artifact/Item4">'
-          'Next: item 4</a></nav>' and "The page has no Previous link: no whole item numbered below 3 has an "
-          "`#item_page` line with a link" in result.stdout and "python3 " not in result.stdout, result)
+          'Next: item 4</a></nav>' and "The page has no Previous link: no item or sub-step numbered below 3 that a "
+          "heading of the walk-document names has an `#item_page` line with a page of its own" in result.stdout, result)
+    commands = [line for line in result.stdout.split("\n") if line.startswith("python3 ")]
+    check("a first page built after the page of the item numbered after it prints the command that rebuilds that "
+          "later page, and no other, so the later page's Previous link stops skipping this one",
+          len(commands) == 1 and f" 4 {scratch / 'item-4-version-3.html'} --version 3" in commands[0]
+          and "Item 4's page, https://claude.ai/artifact/Item4, was published before this one, so its Previous link "
+          "skips this page" in result.stdout
+          and "to https://claude.ai/artifact/Item4, so that item 4's page links back to this one" in result.stdout,
+          result.stdout)
+    with minutes.open("a", encoding="utf-8") as appended:
+        appended.write("#item_page item 3 of 9 https://claude.ai/artifact/Item3New\n")
+    rebuilt = subprocess.run(shlex.split(commands[0]), capture_output=True, text=True) if commands else None
+    page = (scratch / "item-4-version-3.html").read_text(encoding="utf-8") if rebuilt and rebuilt.returncode == 0 else ""
+    check("that printed command, run once this page's line is recorded, gives the later page a Previous link to it",
+          '<a href="https://claude.ai/artifact/Item3New">Previous: item 3</a>' in page_links(page), (rebuilt, page))
     minutes.write_text("#item_page item 3 of 9 https://claude.ai/artifact/Item3\n", encoding="utf-8")
     result, page = built(scratch, "5")
     check("one line that states no version is version 1, so the next version is 2",
@@ -556,29 +571,65 @@ def run_page_link_cases(scratch):
                        "#item_page item 3 of 9 https://claude.ai/artifact/Item3 (version 4, count 9)\n"
                        "#item_page item 4.1 of 9 https://claude.ai/artifact/SubStep41\n", encoding="utf-8")
     result, page = built(scratch, "5")
-    check("a sub-step's line is not its item's page: item 5's Previous link skips 4.1 and opens item 3's page",
-          '<a href="https://claude.ai/artifact/Item3">Previous: item 3</a>' in page_links(page)
-          and "SubStep41" not in page, page_links(page))
+    check("a sub-step with a page of its own is in the chain: item 5's Previous link opens 4.1's page",
+          '<a href="https://claude.ai/artifact/SubStep41">Previous: item 4.1</a>' in page_links(page), page_links(page))
+    result, page = built(scratch, "4")
     check("a version a line states counts when it is higher than the lines recorded: two lines, the second version 4, "
           "make the next version 5", f"{scratch / 'item-3-version-5.html'} --version 5" in result.stdout, result.stdout)
     with minutes.open("a", encoding="utf-8") as appended:
         appended.write("#item_page item 3 of 9 https://claude.ai/artifact/Item3\n")
-    result, page = built(scratch, "5")
+    result, page = built(scratch, "4")
     check("a line that states no version, after one stating version 4, is version 5, so the next version is 6, "
           "though the lines number three", f"{scratch / 'item-3-version-6.html'} --version 6" in result.stdout,
           result.stdout)
     with minutes.open("a", encoding="utf-8") as appended:
         appended.write("#item_page item 3 of 9 https://claude.ai/artifact/Item3 (fixes the typo version 1 had)\n"
                        "#item_page item 3 of 9 https://claude.ai/artifact/Item3\n")
-    result, page = built(scratch, "5")
+    result, page = built(scratch, "4")
     check("a line stating a version lower than the count so far does not count down: after version 5 it is 6, a bare "
           "line then 7, so the next version is 8", f"{scratch / 'item-3-version-8.html'} --version 8" in result.stdout,
           result.stdout)
     result, page = built(scratch, "4.1")
-    check("a sub-step's own page links to the item before its item",
+    check("a sub-step's own page links to the page before it, here item 3's, as its item 4 has none",
           '<a href="https://claude.ai/artifact/Item3">Previous: item 3</a>' in page_links(page), page_links(page))
-    check("a sub-step's first page prints no command to rebuild the item before, whose Next link opens whole items only",
-          "has no Next link" not in result.stdout and "python3 " not in result.stdout, result.stdout)
+    check("a sub-step's first page prints the command that rebuilds the page before it, so that page links to it",
+          "Item 3's page, https://claude.ai/artifact/Item3, has no Next link" in result.stdout
+          and f" 3 {scratch / 'item-3-version-8.html'} --version 8" in result.stdout, result.stdout)
+    sub_steps = WALK_DOCUMENT.replace("## Items 5 and 6 of 9", "### Item 4.2 of 9: a second default\n\nOn.\n\n"
+                                      "### Item 4.3 of 9: a third default\n\nOn.\n\n"
+                                      "### Item 4.10 of 9: a tenth default\n\nOn.\n\n## Items 5 and 6 of 9")
+    minutes.write_text("#item_page item 4 of 9 https://claude.ai/artifact/Item4\n"
+                       "#item_page item 4.10 of 9 https://claude.ai/artifact/SubStep410\n"
+                       "#item_page item 4.2 of 9 https://claude.ai/artifact/SubStep42\n"
+                       "#item_page item 4.3 of 9 https://claude.ai/artifact/Item4\n"
+                       "#item_page item 5 of 9 https://claude.ai/artifact/Item5\n", encoding="utf-8")
+    result, page = built(scratch, "4.1", "--version", "2", document=sub_steps)
+    check("a sub-step's page links its item and the next page in number order, 4.2 before 4.10",
+          page_links(page) == '<nav class="pages"><a href="https://claude.ai/artifact/Item4">Previous: item 4</a> '
+          '<a href="https://claude.ai/artifact/SubStep42">Next: item 4.2</a></nav>', page_links(page))
+    result, page = built(scratch, "5", "--version", "2", document=sub_steps)
+    check("item 5's Previous link opens the last sub-step page before it in number order, 4.10, "
+          "and 4.3, whose line records item 4's page, stays out",
+          '<a href="https://claude.ai/artifact/SubStep410">Previous: item 4.10</a>' in page_links(page), page_links(page))
+    withdrawn = sub_steps.replace("### Item 4.10 of 9", "### Withdrawn: Item 4.10 of 9")
+    result, page = built(scratch, "5", "--version", "2", document=withdrawn)
+    check("a sub-step whose heading is marked Withdrawn leaves the chain, so item 5's Previous link opens "
+          "4.2's page, not the withdrawn 4.10's",
+          '<a href="https://claude.ai/artifact/SubStep42">Previous: item 4.2</a>' in page_links(page), page_links(page))
+    result, page = built(scratch, "4.3", "--version", "2", document=sub_steps)
+    check("republishing a sub-step whose newest line records its item's page is refused, naming the item to build, "
+          "so the item's page is not replaced by one whose Previous link opens itself",
+          result.returncode == 1 and page == "" and "item 4.3's newest `#item_page` line" in result.stderr
+          and "the page of item 4" in result.stderr and "run this program with 4 in place of 4.3" in result.stderr,
+          result)
+    minutes.write_text("#item_page item 4 of 9 https://claude.ai/artifact/Item4\n"
+                       "#item_page item 4.1 of 9 https://claude.ai/artifact/Item4\n"
+                       "#item_page item 4 of 9 https://claude.ai/artifact/Item4New\n", encoding="utf-8")
+    result, page = built(scratch, "5")
+    check("a sub-step that recorded its item's page stays out of the chain after the item gets a new page, so item "
+          "5's Previous link opens item 4's new page, not the superseded one",
+          page_links(page) == '<nav class="pages"><a href="https://claude.ai/artifact/Item4New">Previous: item 4</a>'
+          '</nav>' and "Item 4's page, https://claude.ai/artifact/Item4New" in result.stdout, (page_links(page), result))
     result, page = built(scratch, "x")
     check("an item number no heading can name is refused with exit 1 when walk-minutes exist, not a crash",
           result.returncode == 1 and "has no heading for item x" in result.stderr and page == "", result)
@@ -607,7 +658,7 @@ def run_item_page_line_reader_cases():
                     ("63", walk_finder.ITEM_PAGE_PUBLISH_FAILED, None)], lines)
 
 
-def run_whole_item_links_case():
+def run_walk_item_page_previous_next_chain_links_in_number_order_case():
     specification = importlib.util.spec_from_file_location("item_page_builder", PROGRAM)
     builder = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(builder)
@@ -619,11 +670,13 @@ def run_whole_item_links_case():
         "#item_page item 3 of 9 publish failed: the Artifact tool timed out\n"
         "#item_page item 5 of 9 www.example.com/item5\n"
         "#item_page item 5.1 of 9 https://claude.ai/artifact/SubStep51\n"
+        "#item_page item 5.2 of 9 www.example.com/item5\n"
         "#item_page item 7 of 9 publish failed: the Artifact tool timed out\n", parser_module.markdown_parser())
-    links = builder.whole_item_links(lines, walk_finder)
-    check("whole_item_links keeps every whole item's link, one sorting above `publish failed` included, "
-          "and drops failed publishes and sub-steps",
-          links == {2: "https://claude.ai/artifact/Item2", 5: "www.example.com/item5"}, links)
+    links = builder.walk_item_page_previous_next_chain_links_in_number_order(lines, walk_finder, {"2", "3", "5", "5.1", "5.2", "7"})
+    check("walk_item_page_previous_next_chain_links_in_number_order keeps each page of its own, one sorting above `publish failed` included, "
+          "and drops failed publishes and a sub-step whose line records its item's page",
+          links == [("2", "https://claude.ai/artifact/Item2"), ("5", "www.example.com/item5"),
+                    ("5.1", "https://claude.ai/artifact/SubStep51")], links)
 
 
 with tempfile.TemporaryDirectory() as temporary_directory:
@@ -636,7 +689,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     run_parser_missing_case(scratch)
     run_page_link_cases(scratch)
     run_item_page_line_reader_cases()
-    run_whole_item_links_case()
+    run_walk_item_page_previous_next_chain_links_in_number_order_case()
 
 if failures:
     print(f"\n{len(failures)} case(s) failed")

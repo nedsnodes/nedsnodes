@@ -715,7 +715,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def parsed_override(override):
         """The override's text, or None where no tomllib can parse it."""
         if tomllib is None:
-            print("SKIP  a TOML parse of the override: no tomllib before Python 3.11")
+            print("SKIP  [this machine cannot run it] a TOML parse of the override: no tomllib before Python 3.11")
             return None
         try:
             return tomllib.loads(override)["developer_instructions"]

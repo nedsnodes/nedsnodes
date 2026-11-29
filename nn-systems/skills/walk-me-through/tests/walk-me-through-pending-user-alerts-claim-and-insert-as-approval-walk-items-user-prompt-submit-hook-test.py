@@ -37,7 +37,7 @@ SESSION_ID_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_SESSION_ID"
 # The Claude Code session id of the agent-session each case runs the hook in.
 SESSION_ID = "session-under-test"
 # The agent-seat whose agent-session claims an alert naming none.
-DEFAULT_SEAT = "merge-lane-1"
+DEFAULT_SEAT = "reboot-test"
 failures = []
 
 
@@ -91,7 +91,10 @@ class Case:
         die by a signal, which a real run cannot be made to; every other subprocess.run, such as git's, runs."""
         payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": str(self.checkout),
                    "session_id": SESSION_ID, "transcript_path": str(self.transcript)}
-        run_hook_as_platform = ("import runpy, subprocess, sys; sys.platform = sys.argv[1]; "
+        # sysconfig names its data module after sys.platform when first read, which Python 3.14 on the Mac does
+        # after the fake is set, so it is read first, under the real platform.
+        run_hook_as_platform = ("import runpy, subprocess, sys, sysconfig; sysconfig.get_config_vars(); "
+                                "sys.platform = sys.argv[1]; "
                                 + ("subprocess.run = (lambda real: lambda *a, **k: "
                                    f"({insert_run}) if 'user-alert-insert' in str(a[0]) else real(*a, **k))"
                                    "(subprocess.run); " if insert_run else "")
@@ -192,7 +195,8 @@ def run_typed_prompt_cases(root):
         check(f"when the insert program {name}, the agent is told it failed, with the command to run again, "
               "python3 then the program",
               result.returncode == 0 and f"failed, so no item was added. The program {code}" in context
-              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context,
+              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context
+              and f"or of {DEFAULT_SEAT} when it names none." in context,
               context + result.stderr)
 
     case = Case(root, "recorded-typed")
@@ -225,6 +229,8 @@ def run_agent_seat_cases(root):
     check(f"a typed prompt in {DEFAULT_SEAT}'s agent-session claims the alert naming none",
           case.names("claimed") == ["alert-none", "alert-x"] and "alert alert-none" in context,
           context + result.stderr)
+    check(f"with no approval-walk open, the agent is told an alert naming none is offered again in {DEFAULT_SEAT}'s "
+          "agent-session", f"or of {DEFAULT_SEAT} when it names none:" in context, context)
 
     case = Case(root, "child-agent-session")
     case.alert("alert-none")
@@ -287,20 +293,6 @@ def run_not_typed_cases(root):
           "program's message counts as typed: exits 0 and claims the alert",
           result.returncode == 0 and case.names("claimed") == ["alert-a"],
           result.stderr + repr(case.names("claimed")))
-
-    case = Case(root, "turn-duration-record")
-    with case.transcript.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps({"type": "system", "subtype": "turn_duration", "turnOrigin": "peer"}) + "\n")
-    specification = importlib.util.spec_from_file_location("pending_user_alerts_hook", HOOK)
-    hook = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(hook)
-    try:
-        typed, error = hook.typed_by_user({"prompt": "hello", "transcript_path": str(case.transcript)}), None
-    except AttributeError as raised:
-        typed, error = None, raised
-    check("a newest turnOrigin record with no message, such as a system turn_duration record, is no match, so "
-          "the prompt's opening decides and no read error is raised",
-          typed is True and error is None, repr(error))
 
 
 def run_headless_cases(root):

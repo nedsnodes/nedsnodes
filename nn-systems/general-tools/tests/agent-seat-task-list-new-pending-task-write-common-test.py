@@ -125,9 +125,11 @@ with tempfile.TemporaryDirectory() as scratch:
         raised = error
     finally:
         task_list.os.link = real_link
-    check("a task file that cannot be linked into place raises, and leaves no partial file and "
-          "no high-water mark", raised is not None and list(refused.iterdir()) == [],
-          sorted(path.name for path in refused.iterdir()))
+    check("a task file that cannot be linked into place raises, not as a task that stands on the "
+          "list, and leaves no partial file and no high-water mark",
+          raised is not None and not isinstance(
+              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          and list(refused.iterdir()) == [], sorted(path.name for path in refused.iterdir()))
 
     # A second writer runs whole between the first writer's partial write and its rename.
     together = root / "together"
@@ -166,6 +168,121 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a high-water mark that cannot be replaced raises OSError and leaves no partial file",
           raised is not None and sorted(path.name for path in unwritable_mark.iterdir())
           == [".highwatermark"], (raised, sorted(path.name for path in unwritable_mark.iterdir())))
+
+    linked_then_failed = root / "linked-then-failed"
+    linked_then_failed.mkdir()
+    (linked_then_failed / ".highwatermark").mkdir()
+    try:
+        write(linked_then_failed, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    check("a writer that fails after linking the task raises the linked-then-failed error, an "
+          "OSError carrying the task's id, with the task file in place and no partial file left",
+          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          and raised.task_id == 1 and "task #1 stands on the list" in str(raised)
+          and json.loads((linked_then_failed / "1.json").read_text())["subject"] == "subject"
+          and not list(linked_then_failed.glob("*.partial")),
+          (raised, sorted(path.name for path in linked_then_failed.iterdir())))
+
+    unlink_failed = root / "unlink-failed"
+    unlink_failed.mkdir()
+    real_unlink = Path.unlink
+
+    def unlink_refused(path, missing_ok=False):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    Path.unlink = unlink_refused
+    try:
+        write(unlink_failed, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        Path.unlink = real_unlink
+    check("a writer that links the task, then cannot remove its partial file, raises the "
+          "linked-then-failed error, carrying the id of the task on the list",
+          getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
+          and json.loads((unlink_failed / "1.json").read_text())["subject"] == "subject",
+          (raised, sorted(path.name for path in unlink_failed.iterdir())))
+
+    # The writer's docstring names this case as not handled.
+    updated = root / "updated"
+    updated.mkdir()
+
+    def task_updated_then_mark_write_failed(list_directory, value):
+        task_path = Path(list_directory) / f"{value}.json"
+        task = json.loads(task_path.read_text())
+        task["status"] = "in_progress"
+        new_path = Path(list_directory) / "update.partial"
+        new_path.write_text(json.dumps(task))
+        new_path.replace(task_path)
+        raise OSError("disk full")
+
+    real_mark_write = task_list.agent_seat_task_list_high_water_mark_write
+    task_list.agent_seat_task_list_high_water_mark_write = task_updated_then_mark_write_failed
+    try:
+        write(updated, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose task is updated by a replaced file after the link, then fails, raises "
+          "the plain OSError, and the updated task stays on the list",
+          type(raised) is OSError and str(raised) == "disk full"
+          and json.loads((updated / "1.json").read_text())["status"] == "in_progress",
+          (raised, sorted(path.name for path in updated.iterdir())))
+
+    # The list is replaced by an empty one between the link and the high-water mark write.
+    replaced = root / "replaced"
+    replaced.mkdir()
+    real_mark_write = task_list.agent_seat_task_list_high_water_mark_write
+
+    def list_replaced_then_mark_write_failed(list_directory, value):
+        Path(list_directory).rename(root / "replaced-moved-away")
+        Path(list_directory).mkdir()
+        raise OSError("the list was replaced")
+
+    task_list.agent_seat_task_list_high_water_mark_write = list_replaced_then_mark_write_failed
+    try:
+        write(replaced, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose list is replaced after the link, then fails, raises a plain OSError, "
+          "not the error that says the task stands on the list",
+          raised is not None and not isinstance(
+              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          and list(replaced.iterdir()) == [], (raised, sorted(path.name for path in replaced.iterdir())))
+
+    # The replacement list already holds an unrelated task with the id just linked.
+    replaced_holding_id = root / "replaced-holding-id"
+    replaced_holding_id.mkdir()
+
+    def list_replaced_by_one_holding_the_id_then_mark_write_failed(list_directory, value):
+        Path(list_directory).rename(root / "replaced-holding-id-moved-away")
+        Path(list_directory).mkdir()
+        (Path(list_directory) / f"{value}.json").write_text(
+            json.dumps({"id": str(value), "subject": "An unrelated task"}))
+        raise OSError("the list was replaced")
+
+    task_list.agent_seat_task_list_high_water_mark_write = (
+        list_replaced_by_one_holding_the_id_then_mark_write_failed)
+    try:
+        write(replaced_holding_id, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose list is replaced after the link by one already holding that id, then "
+          "fails, raises a plain OSError, not the error that says the task stands on the list",
+          raised is not None and not isinstance(
+              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed),
+          (raised, sorted(path.name for path in replaced_holding_id.iterdir())))
 
 if failures:
     print(f"\n{failures} case(s) failed")

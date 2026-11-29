@@ -26,8 +26,10 @@ logins, recover reports from chat, retry models, or verify report content.
 
 agy runs on its own Google login, never on a Gemini API key: the launcher
 removes GEMINI_API_KEY from agy's environment, because a key is billed per
-call. It also removes GH_TOKEN and GITHUB_TOKEN, so agy gets no GitHub token from its caller;
-how gh behaves inside the macOS sandbox is said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py. When agy has no login, its "Authentication required." message is in
+call. It also removes GH_TOKEN and GITHUB_TOKEN, and leaves GH_ENTERPRISE_TOKEN
+and GITHUB_ENTERPRISE_TOKEN in place; how gh behaves inside the macOS sandbox is
+said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+When agy has no login, its "Authentication required." message is in
 the log.
 
 Runs `agy models` inside the same sandbox before starting the task, refusing
@@ -79,7 +81,7 @@ def _parser():
     parser.add_argument("--effort")
     parser.add_argument("--writable-root", action="append", default=[])
     parser.add_argument("--network", action="store_true")
-    parser.add_argument("--deadline-minutes", type=float, default=60)
+    parser.add_argument("--deadline-minutes", type=codex_task.deadline_minutes_argparse_type_refuse_nonpositive_or_nonfinite, default=60)
     parser.add_argument("--run-log")
     return parser
 
@@ -99,8 +101,6 @@ def _run(command, checkout, log, deadline, environment):
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
-    if not math.isfinite(args.deadline_minutes) or args.deadline_minutes <= 0:
-        parser.error("--deadline-minutes must be finite and greater than zero")
     if args.writable_root and args.sandbox != "workspace-write":
         parser.error("--writable-root requires --sandbox workspace-write")
     checkout = pathlib.Path(args.checkout).resolve()

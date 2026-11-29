@@ -85,16 +85,24 @@ its review is any other account's, or the merge account's posted after
 reviewed-since: the 722 case at the approval and the pytorch case at drisspg's
 review hold that.
 
-The mutation section reruns named cases against a mutated COPY of the gate in a
-scratch directory, one mutation per fix, and requires each to go red. The file
-under test is never modified, so no revert can discard uncommitted work. Each
-mutation asserts that its replacement text was found. An unmutated copy is run
-after all mutations as the control. Each copy has a copy of the description
-reader, pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py, beside
-it, because the gate runs the reader from its own directory; the reader's
+Every case runs once, before the mutations, against an unmutated COPY of the
+gate in a scratch directory, made as each mutated copy is made, so a case that
+goes red on a mutated copy went red because of the mutation and not because the
+copy lacks a file the gate needs. The mutation section then reruns named cases
+against a mutated copy, one mutation per fix, and requires each to go red. The
+file under test is never modified, so no revert can discard uncommitted work.
+Each mutation asserts that its replacement text was found. After the mutations,
+case A1, everything in order, runs against the real scripts/merge-gate.sh, so
+the gate is shown to pass where it is installed, not only as a copy. Each copy
+has a copy of the description reader,
+pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py,
+beside it, because the gate runs the reader from its own directory; the reader's
 patterns are mutation-checked by the reader's own test.
 
 F7, UNSTABLE on the merge-state allow-list, has no case by the user's ruling.
+
+THE RERUN CASES. The gate runs a read that fails with HTTP 502 or 504 once more.
+A route's "first_call_fails_after_printing" makes the stand-in fail the read's first try.
 
 THE DESCRIPTION CASES. The gate refuses a pull request whose description has no
 line beginning "#root_cause", "#root_cause_not_fixed" or "#no_defect_fixed", or
@@ -150,6 +158,7 @@ FAILED_SUITES_RECORD_PROGRAM = Path(__file__).with_name("merge-lane-failed-after
 VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH = Path(__file__).resolve().with_name("merge-gate-approval-or-changes-request-review-has-review-posting-program-marks-check.py")
 GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py")
 GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+GH_READ_COMMAND_PROGRAM = Path("nn-systems/general-tools/gh-read-command-run-once-more-on-http-502-or-504.py")
 REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
 FIXTURES = Path(__file__).with_name("merge-gate-test-captured-github-responses")
 BASH = shutil.which("bash")
@@ -211,7 +220,8 @@ stand_in_failed 97 "unarranged gh call:$call"
 
 def gh_stand_in(routes, case_dir):
     """The gh stand-in for one case: each route's stdout in a file of the case's own, sent
-    with the real cat, its short stderr written by bash itself, then its exit status."""
+    with the real cat, its short stderr written by bash itself, then its exit status. A
+    route's "first_call_fails_after_printing", (stdout, stderr), replaces its first answer, with exit 1."""
     cat = shlex.quote(shutil.which("cat"))
     arms = []
     for number, (key, route) in enumerate(routes.items()):
@@ -219,7 +229,14 @@ def gh_stand_in(routes, case_dir):
         stdout_file.write_bytes(route["stdout"].encode("utf-8", "surrogateescape"))
         stderr = route.get("stderr", "")
         sent = shlex.quote(str(stdout_file))
-        arms.append(f"  {shlex.quote(key)}) {cat} {sent}"
+        first_call = ""
+        if "first_call_fails_after_printing" in route:
+            first_stdout, first_stderr = route["first_call_fails_after_printing"]
+            called = shlex.quote(str(case_dir / f"route-{number}-called"))
+            first_call = (f"if [ ! -e {called} ]; then : >{called}"
+                          f" || stand_in_failed 95 {shlex.quote(f'could not record the first call of {key}')};"
+                          f" printf %s {shlex.quote(first_stdout)}; printf %s {shlex.quote(first_stderr)} >&2; exit 1; fi; ")
+        arms.append(f"  {shlex.quote(key)}) {first_call}{cat} {sent}"
                     + f" || stand_in_failed 98 {shlex.quote(f'could not send {stdout_file}')};"
                     + (f" printf %s {shlex.quote(stderr)} >&2;" if stderr else "")
                     + f" exit {int(route.get('exit', 0))} ;;")
@@ -422,8 +439,9 @@ def gate_copy(text):
     shutil.copyfile(NO_SANDBOX_SUITES_PROGRAM, directory / NO_SANDBOX_SUITES_PROGRAM.name)
     shutil.copyfile(FAILED_SUITES_RECORD_PROGRAM, directory / FAILED_SUITES_RECORD_PROGRAM.name)
     (top / GIT_REDIRECTING_ENVIRONMENT_COMMON).parent.mkdir(parents=True)
-    for common in (GIT_REDIRECTING_ENVIRONMENT_COMMON, GIT_MACHINE_READABLE_OUTPUT_COMMON, REPOSITORY_NAMES_COMMON):
-        shutil.copyfile(Path(__file__).resolve().parent.parent / common, top / common)
+    for program in (GIT_REDIRECTING_ENVIRONMENT_COMMON, GIT_MACHINE_READABLE_OUTPUT_COMMON, REPOSITORY_NAMES_COMMON,
+                    GH_READ_COMMAND_PROGRAM):
+        shutil.copyfile(Path(__file__).resolve().parent.parent / program, top / program)
     # A link, not a copy: the check loads the posting program and its modules from its own resolved directory.
     (directory / VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH.name).symlink_to(VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH)
     copy = directory / "merge-gate.sh"
@@ -1380,6 +1398,54 @@ def case_e9_issue_channel_fails_after_its_first_page(gate):
         "just above this line.\n")
 
 
+# Each in the form that gh command prints it.
+GH_API_GATEWAY_ERROR = "gh: Gateway Timeout (HTTP 504)\n"
+GH_PR_VIEW_GATEWAY_ERROR = "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)\n"
+GH_API_UNAUTHORIZED_ERROR = "gh: Bad credentials (HTTP 401)\n"
+
+
+def case_every_read_failing_once_with_a_gateway_error_is_run_once_more(gate):
+    pin, routes = pr_636_request_routes(as_posted(PR_636_REVIEWS, 5285938045),
+                                        review_comments_routes(POSTED_REQUEST_COMMENTS))
+    description = json.loads(captured("nedschorus-nedschorus-1363-pr-view-body.json").read_text())
+    description["body"] += f"\n\n{NOT_FIXED_WITH_FOLLOW_UP}"
+    routes["body"] = {"stdout_file": str(scratch_file("-body.json", json.dumps(description)))}
+    routes.update(link_route("open issue"))
+    reads = ["state", "body", *(key for key in routes if key.startswith("link ")),
+             *(f"{channel}:paginated" for channel in ("reviews", "review-comments", "inline", "issue"))]
+    for key in reads:
+        # Put before the second try's output, this page cut off partway is not JSON.
+        routes[key] = {**routes[key], "first_call_fails_after_printing": (
+            '[{"id": 1, "body": "cut', GH_PR_VIEW_GATEWAY_ERROR if key in ("state", "body") else GH_API_GATEWAY_ERROR)}
+    run = run_gate(gate, "636", pin["commit_id"], review(PR_636_REVIEWS, 5285938045)["submitted_at"], routes)
+    calls = [call["argv"] for call in run.calls]
+    return (passed_pinned_to(run, "636", pin["commit_id"]) and len(reads) == 7
+            and calls[::2] == calls[1::2] and len(calls) == 14), run.summary()
+
+
+def inline_channel_always_failing(gate, error):
+    """Return the gate's run with the inline channel read failing with error on every try, whether it could not
+    run, and the number of tries."""
+    routes = base_routes()
+    routes["inline:paginated"] = {"stdout_file": str(scratch_file("-channel.json", "[]")), "exit": 1, "stderr": error}
+    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    could_not_run = could_not_run_after_gh(
+        run, BASE_PR, f"{error}GATE COULD NOT RUN: could not read the inline comments of pull request {BASE_PR}; "
+        "any error gh printed is just above this line.\n", f"\n{RERUN_ONCE_GH}\n")
+    tries = sum(call["argv"][1].endswith("/comments") and "/pulls/" in call["argv"][1] for call in run.calls)
+    return run, could_not_run, tries
+
+
+def case_a_read_failing_twice_with_a_gateway_error_could_not_run(gate):
+    run, could_not_run, tries = inline_channel_always_failing(gate, GH_API_GATEWAY_ERROR)
+    return could_not_run and tries == 2 and run.stderr.count("HTTP 504") == 1, run.summary()
+
+
+def case_a_read_failing_with_another_error_is_not_run_again(gate):
+    run, could_not_run, tries = inline_channel_always_failing(gate, GH_API_UNAUTHORIZED_ERROR)
+    return could_not_run and tries == 1, run.summary()
+
+
 def case_fa_chain_line_passes_a_pass(gate):
     run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
                    wrapper=CHAIN_GATE_LINE)
@@ -2119,6 +2185,11 @@ CASES = [
      case_e9_inline_channel_fails_after_its_first_page),
     ("E9 the issue comment channel failing after its first page could not run",
      case_e9_issue_channel_fails_after_its_first_page),
+    ("RERUN every read that fails once with HTTP 502 or 504 is run once more, and the first try's output is not in the "
+     "result", case_every_read_failing_once_with_a_gateway_error_is_run_once_more),
+    ("RERUN a read that fails twice with HTTP 504 could not run, with gh's error",
+     case_a_read_failing_twice_with_a_gateway_error_could_not_run),
+    ("RERUN a read that fails with HTTP 401 is not run again", case_a_read_failing_with_another_error_is_not_run_again),
     ("F-a the chain's gate line exits 0 on a pass", case_fa_chain_line_passes_a_pass),
     ("F-a the chain's gate line stops on a refusal", case_fa_chain_line_stops_on_a_refusal),
     ("F-a the chain's gate line stops when the gate could not run",
@@ -2322,6 +2393,12 @@ MUTATIONS = [
     ("the pinned approval counted as new activity",
      [("select(.id != $approval_id and ", "select(")],
      [case_lane_662_since_taken_before_its_own_approval]),
+    *((f"`{read}` run only once", [(f"$(gh_read {read}", f"$(gh {read}")],
+       [case_every_read_failing_once_with_a_gateway_error_is_run_once_more])
+      for read in ('api "repos/$REPO/pulls/$PR/reviews" --paginate', 'api "repos/$REPO/pulls/$PR/comments"',
+                   'api "repos/$REPO/issues/$PR/comments"', 'api "repos/$REPO/pulls/$PR/reviews/$verdict_review_id/comments"',
+                   'api "repos/$link_repo/issues/$link_number"', 'pr view "$PR" --repo "$REPO" --json headRefOid',
+                   'pr view "$PR" --repo "$REPO" --json body')),
     ("without the inline comment channel's read check",
      [('[ $? -eq 0 ] || cannot "could not read the inline comments',
        ': || cannot "could not read the inline comments')],
@@ -2546,16 +2623,16 @@ def main():
     check_run_gate_fails_a_run_whose_stand_in_failed()
     check("the CLEAN spelling came from a capture", CLEAN == "CLEAN", f"read {CLEAN!r}")
     open_before = open_file_descriptor_count()
-    first = run_cases(GATE, "")
+    unmutated = run_cases(gate_copy(GATE.read_text()), "unmutated copy: ")
     run_mutations()
-    # The control: an unmutated copy, run after every mutation.
-    control_gate = gate_copy(GATE.read_text())
-    control = run_cases(control_gate, "control after mutations: ")
+    real_gate_name = f"real merge-gate.sh: {case_name_of(case_a1_pass_control)}"
+    real_gate_ok, real_gate_detail = case_a1_pass_control(GATE)
+    check(real_gate_name, real_gate_ok, real_gate_detail)
     open_after = open_file_descriptor_count()
     check("no file descriptor is left open by the cases and mutations",
           open_after == open_before, f"{open_before} open before them, {open_after} after")
-    print(f"\n{first} of {len(CASES)} cases passed; the unmutated control after the "
-          f"mutations passed {control} of {len(CASES)}")
+    print(f"\n{unmutated} of {len(CASES)} cases passed on the unmutated copy; case A1 "
+          f"{'passed' if real_gate_ok else 'failed'} on the real merge-gate.sh")
     shutil.rmtree(scratch, ignore_errors=True)
     if failures:
         print(f"\n{len(failures)} check(s) failed:")

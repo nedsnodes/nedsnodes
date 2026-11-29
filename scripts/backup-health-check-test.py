@@ -124,6 +124,20 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           result.stdout)
     check("STALLED carries the age", "5h00m" in result.stdout, result.stdout)
 
+    build_layout(root, log_age_seconds=None, snapshot_age_seconds=1800)
+    log_path = root / "log"
+    log_path.rmdir()
+    log_path.write_text("not a directory\n", encoding="utf-8")
+    for status_line in (False, True):
+        result = run_check(root, mounted=True, status_line=status_line)
+        check(f"a log directory that cannot be listed reports an incomplete check (status line={status_line})",
+              result.returncode == 2 and "BACKUP UNCHECKED" in result.stdout
+              and "BACKUP STALLED" not in result.stdout, result.stdout)
+        if not status_line:
+            check("the incomplete report identifies the run-log directory",
+                  str(log_path) in result.stdout, result.stdout)
+    log_path.unlink()
+
     # Running but not producing: fresh log, stale snapshot.
     build_layout(root, log_age_seconds=300, snapshot_age_seconds=10 * 3600)
     result = run_check(root, mounted=True)
@@ -147,12 +161,52 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     check("an on-demand snapshot tagged hourly does count", result.stdout.strip() == "",
           result.stdout)
 
+    for metadata in ("{", '{"created":"yesterday","tags":"hourly"}', None):
+        for newer in (True, False):
+            _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+            entry = snapshots / ("2026-08-15_12-00-01" if newer else "2026-08-13_12-00-01")
+            entry.mkdir()
+            metadata_path = entry / "info.json"
+            metadata_path.write_text(metadata or "{}", encoding="utf-8")
+            if metadata is None:
+                metadata_path.chmod(0)
+            for status_line in (True, False):
+                result = run_check(root, mounted=True, status_line=status_line)
+                check(f"unreadable metadata {metadata!r}, newer={newer}, status_line={status_line}",
+                      result.returncode == (2 if newer else 0)
+                      and (entry.name in result.stdout) == newer, result.stdout)
+
+    _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+    for status_line in (True, False):
+        snapshots.chmod(0)
+        try:
+            result = run_check(root, mounted=True, status_line=status_line)
+        finally:
+            # The next build_layout cannot clear a directory left unlistable.
+            snapshots.chmod(0o755)
+        check(f"an unlistable snapshot directory is UNCHECKED, status_line={status_line}",
+              result.returncode == 2 and f"BACKUP UNCHECKED {snapshots.name}" in result.stdout,
+              f"exit {result.returncode}: {result.stdout}{result.stderr}")
+
+    # Timeshift writes info.json last, so a newest entry without one is still being written.
+    _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+    (snapshots / "2026-08-15_12-00-01" / "localhost").mkdir(parents=True)
+    for status_line in (True, False):
+        result = run_check(root, mounted=True, status_line=status_line)
+        check(f"a newest snapshot still being written is skipped, status_line={status_line}",
+              result.returncode == 0 and "UNCHECKED" not in result.stdout, result.stdout)
+
     # Nothing has ever run here.
     build_layout(root, log_age_seconds=None, snapshot_age_seconds=None)
     result = run_check(root, mounted=True)
     check("a machine that never ran Timeshift is reported", "BACKUP STALLED" in result.stdout,
           result.stdout)
     check("never-run says 'never' rather than an age", "never" in result.stdout, result.stdout)
+    (root / "log").rmdir()
+    result = run_check(root, mounted=True)
+    check("an absent run-log directory is still treated as never run",
+          result.returncode == 1 and "BACKUP STALLED never" in result.stdout, result.stdout)
+
 
 # Age formatting is the part the user reads under stress, so pin it directly.
 # Loaded by path because the script's filename is hyphenated and not importable.

@@ -13,8 +13,10 @@ that no process outside its own namespace is visible.
 Run: python3 scripts/run-all-test-suites-signal-sandbox-test.py   (exit 0 = all passed)
 """
 
+import ast
 import contextlib
 import importlib.util
+import io
 import os
 import pathlib
 import signal
@@ -26,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 # Before anything runs git, so the scratch repository is built where this suite says.
 _git_environment_fixture_spec = importlib.util.spec_from_file_location(
@@ -1493,6 +1496,23 @@ def run_as_if_on_a_mac(script, stub_directory):
     return completed.returncode, completed.stdout + completed.stderr, lines
 
 
+# run-all-test-suites-test.py cannot run as if on a Mac, so its skip helper is called by itself,
+# taken from the file's source because importing the file runs its cases.
+_runner_test_source = (SCRIPTS_DIR / "run-all-test-suites-test.py").read_text(encoding="utf-8")
+_skip_helper_definition = [node for node in ast.parse(_runner_test_source).body
+                           if isinstance(node, ast.FunctionDef)
+                           and node.name == "linux_only_cases_run_here"]
+_skip_helper_names = {"sys": types.SimpleNamespace(platform="darwin")}
+exec(compile(ast.Module(body=_skip_helper_definition, type_ignores=[]),
+             "run-all-test-suites-test.py", "exec"), _skip_helper_names)
+_skip_helper_output = io.StringIO()
+with contextlib.redirect_stdout(_skip_helper_output):
+    _cases_run_on_a_mac = _skip_helper_names["linux_only_cases_run_here"]("some cases")
+check("run-all-test-suites-test.py marks its Linux-only cases on the simulated Mac",
+      _cases_run_on_a_mac is False
+      and runner.SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN.match(_skip_helper_output.getvalue()),
+      (_cases_run_on_a_mac, _skip_helper_output.getvalue()))
+
 if linux_only_cases_run_here("the run of the runner's test files as if on a Mac"):
     with tempfile.TemporaryDirectory() as stub_name:
         stub_directory = pathlib.Path(stub_name)
@@ -1521,6 +1541,12 @@ if linux_only_cases_run_here("the run of the runner's test files as if on a Mac"
               (output, lines))
         for name in RUNNER_TEST_FILES_RUN_AS_IF_ON_A_MAC:
             code, output, lines = run_as_if_on_a_mac(SCRIPTS_DIR / name, stub_directory)
+            if name == "run-suite-in-signal-sandbox-test.py":
+                platform_skips = [line for line in output.splitlines()
+                                  if line.startswith("SKIP") and line.endswith("bwrap and /proc exist only on Linux")]
+                check(f"{name} marks its Linux-only cases on the simulated Mac",
+                      bool(platform_skips) and all(runner.SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN.match(line)
+                                                   for line in platform_skips), platform_skips)
             failed = [line for line in output.splitlines()
                       if line.startswith("FAIL") or line.startswith("Traceback")]
             check(f"run as if on a Mac, {name} passes, and none of its cases reads /proc or "
