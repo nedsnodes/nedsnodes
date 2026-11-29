@@ -4,6 +4,10 @@ issue: "[The review-posting program sends the findings record a Codex finding's 
 
 # The review-posting program sends the findings record a Codex finding's first entry, so a row can record that main does not have a defect when another entry says it does
 
+## Outcome
+
+Fixed by PR [Review posting: earlier Codex grades are read and kept whole, and the entry saying main has it is sent](https://github.com/nedsnodes/nedsnodes/pull/5507), merged on 2026-11-29 UTC as merge commit 3e5fceacb, with both parts of the Next action. Its `codex_finding_entry_saying_main_has_it` returns a finding's first entry that answers `#defect_already_on_main` yes, and `findings_record_match` and `findings_record_add` both send that entry. The case "when one report's entry answers #defect_already_on_main no and a later one yes, match and add are both sent the entry that answers yes" in `scripts/merge-lane-pull-request-reviewer-review-post-and-read-back-test.py` passed on main `62d6cf4f4c94` on 2026-11-29. The sections below describe the program as it was before that pull request, and nothing in them remains to be done.
+
 ## What is wrong
 
 The review-posting program, `scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py`, gathers the Codex findings on the commit it reviews in `codex_findings_on_commit`. When two Codex reports on that commit share a finding id, it keeps both reports' texts of that finding as entries in one list, ordered by the sorted paths of the Codex run record files.
