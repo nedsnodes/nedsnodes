@@ -178,8 +178,8 @@ These go to the user in the approval-walk on this design.
 - GHI [Approval-walk item page publisher copying linked files into the page as timestamped copies, so short repository and log-store paths open on the iPad](https://github.com/nedsnodes/nedsnodes/issues/2168): the page publisher whose copies of linked files would be pushed beside the page.
 - GHI [Switch the agent-seats to another Claude account when the current account reaches its weekly usage limit](https://github.com/nedsnodes/nedsnodes/issues/1201): the account switches that no longer break item pages.
 - GHI [Approve obvious approval-walk items automatically, by criteria drawn from the user's tracked obvious approvals, after the advisor checks each one](https://github.com/nedsnodes/nedsnodes/issues/1809): decides a walk item by criteria, not by a page answer.
-- GHI [A small service on ned-box keeps one record of every agent-seat on both machines](https://github.com/nedsnodes/nedsnodes/issues/972): a service on ned-box whose store could hold the push program's records.
-- GHI [Warn an agent when its reply names a document for the user without a link he can open on his Mac](https://github.com/nedsnodes/nedsnodes/issues/1213): a host address is such a link.
+- GHI [A small HTTP service with SQLite on ned-box keeps one record of every agent-seat on both machines](https://github.com/nedsnodes/nedsnodes/issues/972): a service on ned-box whose store could hold the push program's records.
+- GHI [Warn an agent when its reply names a document for the user without a link the user can open on his Mac](https://github.com/nedsnodes/nedsnodes/issues/1213): a host address is such a link.
 - GHI 1186's trial page of 2026-10-12, [Question Page Trial](https://claude.ai/artifact/6dLHXaM8yPxEe1Uc2HH3PY).
 - Search receipt: ghi-guide-agent on 2026-11-28, open and closed GHIs, asked about answerable item pages and a password-protected public host: GHIs 2175, 2168, 1186, 2390, 1213, 972 and 1809 are related, "No open issue covers hosting pages on a password-protected public web host", and no closed GHI matches.
 
