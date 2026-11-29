@@ -72,9 +72,7 @@ def machine_shown(machine):
 
 
 def task_list_directories(store):
-    """Return the store's task list directories; raises OSError when a child cannot be stat'd."""
-    if not store.is_dir():
-        return []
+    """Return the store's task list directories; raises OSError when the store cannot be listed or a child cannot be stat'd."""
     # Path.is_dir() returns False on a failed stat, which would read as an empty store.
     return sorted(path for path in store.iterdir() if stat.S_ISDIR(path.stat().st_mode))
 
@@ -244,6 +242,15 @@ def unpack_task_store_members(archive, store, machine):
             continue
         if member.isdir() and len(parts) == 1:
             (store / parts[0]).mkdir(exist_ok=True)
+            continue
+        if len(parts) == 1 and not member.isfile():
+            # tar sends a symlinked task list as the link alone, without the tasks behind it.
+            problems.append(
+                f"{member.name} in {machine}'s task store is neither a "
+                f"directory nor a plain file, such as a symlink, so it was "
+                f"not read.\n"
+                f"Read it on {machine} itself if it is a task list you "
+                f"want.")
             continue
         if not member.isfile() or len(parts) != 2:
             continue
