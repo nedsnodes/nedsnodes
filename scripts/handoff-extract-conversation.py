@@ -124,6 +124,9 @@ def text_is_whole_interrupt_notice(text):
 # Short post-notification replies are acknowledgements; longer reactions may contain substantive analysis.
 MAXIMUM_ACKNOWLEDGEMENT_WORDS = 60
 
+# handoff-supervisor.py shows the user only the dialog after this.
+CONVERSATION_TAIL_HEADER_END = "\n\n---\n\n"
+
 SUBAGENT_VOICE = "subagent"
 SUBAGENT_TRACKER_MODULE_FILE_NAME = "handoff-extract-conversation-subagent-tracker-hack.py"
 # The kind of the one turn that says the subagent turns were left out; it is not a subagent turn.
@@ -795,9 +798,9 @@ def render_extraction(turns, report: ExtractionReport) -> str:
     # The tail holds no subagent turn, so a tracker-failure note is carried here, where the successor reads it.
     lines += [note["text"] for note in report.left_out_notes]
     lines += render_pointers(report)
+    header = "\n".join(lines)
 
-    lines += ["", "---", ""]
-
+    lines = []
     unread = list(report.queued_user_messages_never_read_by_agent)
     before_tail_introduction = CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT.format(
         where_that_dialog_is=f"the complete dialog, {report.companion_path}" if report.companion_path
@@ -812,7 +815,7 @@ def render_extraction(turns, report: ExtractionReport) -> str:
         lines += render_turn(turn)
     lines += rendered_unread_queued_messages(unread)
 
-    return "\n".join(lines)
+    return header + CONVERSATION_TAIL_HEADER_END + "\n".join(lines)
 
 
 def rendered_unread_queued_messages(
