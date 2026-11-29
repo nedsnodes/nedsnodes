@@ -1499,7 +1499,7 @@ def test_the_waiting_item_read_step_offers_no_settling_while_an_earlier_items_se
 
 def test_the_waiting_item_read_step_names_and_reads_the_first_undecided_numbered_sub_step_of_the_item_named():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
@@ -1870,7 +1870,7 @@ def test_a_sub_step_count_another_heading_already_holds_is_refused_with_nothing_
 
 def test_the_waiting_item_read_step_leaves_the_walk_minutes_as_they_were_when_the_sub_step_it_moves_to_is_refused():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
