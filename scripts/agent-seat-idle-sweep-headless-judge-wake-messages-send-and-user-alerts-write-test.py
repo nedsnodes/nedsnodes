@@ -14,6 +14,7 @@ fixes the time with --now.
 """
 
 import atexit
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -165,6 +166,7 @@ DONE_TURN = [user("go"), assistant("Done."), turn_end()]
 OWNER_TASKS = "nedsnodes-reboot-test-tasks"
 DELIVERY_TASK_SUBJECT = "Idle sweep: a message it sent is missing from the agent-seat's transcript"
 HEADLESS_FAILED_TASK_SUBJECT = "Idle sweep: a headless agent-session failed"
+AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT = "Idle sweep: an agent-seat has no running agent-session"
 
 
 def socket_path(seat):
@@ -2601,6 +2603,31 @@ machine = reached(send_to("alpha")["to"], unreadable_records_first)
 check("session records that cannot be read are skipped, and the agent-seat's is found",
       counted(machine), machine.events())
 
+@contextlib.contextmanager
+def handoff_supervisor_running(machine, seat):
+    """A process ps shows as the agent-seat's handoff-supervisor, holding its lock."""
+    program = machine.home / "handoff-supervisor.py"
+    program.write_text("import time\ntime.sleep(600)\n")
+    process = subprocess.Popen([sys.executable, str(program), "--agent", seat])
+    (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
+    try:
+        yield
+    finally:
+        process.kill()
+        process.wait()
+
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+code, _ = machine.run(0)
+check("no running agent-session and no handoff-supervisor running: logged only, exit 0",
+      code == 0 and not machine.claude_calls() and not machine.alerts() and not machine.owner_tasks()
+      and ["no supervisor is watching" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True],
+      (code, machine.events(), machine.owner_tasks(), machine.alerts()))
+
 for case, breaks in (
         ("no session record", lambda machine: (
             machine.home / ".claude" / "sessions" / "alpha.json").unlink()),
@@ -2611,14 +2638,31 @@ for case, breaks in (
     machine.handoff_put_off()
     breaks(machine)
     machine.script(sent_ok())
-    code, _ = machine.run(0)
-    check(f"{case} has the id the supervisor launched last: no sender is started, and a "
-          "user-alert, exit 1",
+    with handoff_supervisor_running(machine, "alpha"):
+        code, _ = machine.run(0)
+    tasks = machine.owner_tasks()
+    check(f"{case} has the id the running supervisor launched last: no sender is started, and a task for "
+          "reboot-test naming the agent-seat, the session id and the log, no user-alert, exit 1",
           code == 1 and not machine.claude_calls() and not machine.events("message_sent")
           and [event["session_id"] for event in machine.events("agent_seat_entry_not_found")]
-          == ["s-1"] and [alert["title"] for alert in machine.alerts()]
-          == ["The idle sweep found no running agent-session of alpha"],
-          (code, machine.claude_calls(), machine.events(), machine.alerts()))
+          == ["s-1"] and not machine.alerts()
+          and [task["subject"] for task in tasks] == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT]
+          and all(text in tasks[0]["description"]
+                  for text in ("alpha", "s-1", str(machine.log), "launched_session_id")),
+          (code, machine.claude_calls(), machine.events(), machine.alerts(), tasks))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+machine.owner_task_list.rmdir()
+with handoff_supervisor_running(machine, "alpha"):
+    code, _ = machine.run(0)
+alerts = machine.alerts()
+check("no running agent-session and the task cannot be written: one user-alert quoting the task, exit 1",
+      code == 1 and len(alerts) == 1 and "could not give reboot-test a task" in alerts[0]["title"]
+      and AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT in json.dumps(alerts[0])
+      and len(machine.events("agent_seat_entry_not_found")) == 1, (code, alerts))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -2630,8 +2674,9 @@ machine.script(sent_ok())
 code, _ = machine.run(1)
 calls = machine.claude_calls()
 check("an account notice for an agent-seat with no running agent-session goes to the others only, "
-      "and that agent-seat is alerted",
-      code == 1 and len(calls) == 1 and "beta" not in calls[0]["prompt"].split("----------")[0]
+      "and one that is down is neither alerted nor a task",
+      code == 0 and not machine.alerts() and not machine.owner_tasks()
+      and len(calls) == 1 and "beta" not in calls[0]["prompt"].split("----------")[0]
       and [event["agent_seat"] for event in machine.events("message_sent")] == ["alpha"]
       and [event["agent_seat"] for event in machine.events("agent_seat_entry_not_found")]
       == ["beta"], (code, calls, machine.events()))
@@ -2644,7 +2689,7 @@ machine.account("account-2")
 machine.script(sent_ok())
 code, _ = machine.run(1)
 check("an account notice when no agent-seat has a running agent-session: no sender is started",
-      code == 1 and not machine.claude_calls() and not machine.events("message_sent")
+      code == 0 and not machine.claude_calls() and not machine.events("message_sent")
       and len(machine.events("agent_seat_entry_not_found")) == 1, (code, machine.events()))
 
 # A session-handoff lands after the sweep read the verdict and before the account check.

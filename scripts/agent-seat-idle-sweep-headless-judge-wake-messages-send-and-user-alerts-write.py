@@ -75,7 +75,8 @@ directory. A sender is allowed only SendMessage, ListAgents and ToolSearch; the 
 judges get no tool and send nothing. Code finds the ListAgents ref of the agent-session each
 agent-seat's handoff-supervisor launched last, from Claude Code's session records, and tells
 the sender to write only to the entry with that ref, whatever its name or tmux session; an
-agent-seat with no running agent-session of that id is sent nothing, and is a user-alert. Each
+agent-seat with no running agent-session of that id is sent nothing, and is a failure only when
+its handoff-supervisor runs: an agent-seat that is down is the agent-crash-watcher's. Each
 answers JSON through --json-schema, and code reads a sender's SendMessage calls from its
 stream-json output and checks each against that ref and the text code wrote. Each is stopped after
 5 minutes.
@@ -103,8 +104,8 @@ and never escalated.
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat
 tells the user only when the fix needs a change to a guarded system or it cannot find the cause.
-The user gets a user-alert when that task cannot be written, and when an agent-seat has no
-running agent-session of the id its handoff-supervisor launched last. The failures are: a sender
+The user gets a user-alert when that task cannot be written. The failures are: an agent-seat whose
+handoff-supervisor runs but that has no running agent-session of the id it launched last; a sender
 that sends a text other than the one code wrote, whose text is logged as a
 sent_text_differs_from_code_text event, and which step 4's delivery check then looks for; a
 headless agent-session that fails, is stopped, answers JSON code cannot use, or sends to the
@@ -182,6 +183,7 @@ PULL_REQUEST_EVENTS_WAKE_TEXT = ("Task {task_id} on your task list holds new pul
 PROGRAM_PATH_IN_REPOSITORY = f"scripts/{Path(__file__).name}"
 HEADLESS_FAILED_TASK_SUBJECT = "Idle sweep: a headless agent-session failed"
 SENT_TEXT_DIFFERS_TASK_SUBJECT = "Idle sweep: a headless sender sent a text other than the one code wrote"
+AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT = "Idle sweep: an agent-seat has no running agent-session"
 OWNING_AGENT_SEAT_TASK_LAST_LINES = (
     "Tell the user only if the fix needs a change to a guarded system, or if you cannot find the "
     "cause.\nMark this task completed when the cause is fixed; the idle sweep opens a new task at "
@@ -1074,20 +1076,28 @@ class Sweep:
 
     def entry_not_found(self, seat, purpose, session_id):
         """No running agent-session has the id seat's handoff-supervisor launched last, so no
-        sender is started: the agent-seat's entry cannot be told from any other."""
-        self.failed = True
+        sender is started: the agent-seat's entry cannot be told from any other. With no
+        handoff-supervisor running, the agent-seat is down, which the agent-crash-watcher handles,
+        so it is only logged."""
         state_path = verdicts_print.supervisor.supervisor_state_path(self.paths.handoff_directory,
                                                                      seat)
+        liveness, explanation = verdicts_print.supervisor.supervisor_liveness_or_cannot_tell(state_path)
         self.record({"event": "agent_seat_entry_not_found", "agent_seat": seat, "purpose": purpose,
-                     "session_id": session_id})
-        self.alert(f"entry-not-found:{seat}:{session_id}:{self.now.date()}",
-                   f"The idle sweep found no running agent-session of {seat}",
-                   f"The idle sweep was to {purpose} for the agent-seat {seat}, but no running "
-                   f"agent-session in ~/{SESSION_RECORDS_DIRECTORY_UNDER_HOME} has the session id "
-                   f"{session_id}, which its handoff-supervisor launched last, so nothing was sent.",
-                   f"An agent on ned-box can check whether {seat}'s claude is running, and compare "
-                   f"the sessionId in its ~/{SESSION_RECORDS_DIRECTORY_UNDER_HOME}/<pid>.json with "
-                   f"launched_session_id in {state_path}.")
+                     "session_id": session_id, "handoff_supervisor": explanation})
+        if liveness == verdicts_print.supervisor.SUPERVISOR_LIVENESS_NOT_WATCHING:
+            return
+        self.failed = True
+        self.owning_agent_seat_task(
+            AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT,
+            f"The idle sweep, {PROGRAM_PATH_IN_REPOSITORY}, was to {purpose} for the agent-seat {seat}, "
+            f"but no agent-session record in ~/{SESSION_RECORDS_DIRECTORY_UNDER_HOME} holds both the "
+            f"session id {session_id}, which {seat}'s handoff-supervisor launched last, and a "
+            f"messagingSocketPath, so nothing was sent. The handoff-supervisor: {explanation}.\n"
+            "Each such time is an agent_seat_entry_not_found event in the idle sweep's log, "
+            f"{self.log.path}.\n"
+            f"Compare the records in ~/{SESSION_RECORDS_DIRECTORY_UNDER_HOME} with launched_session_id "
+            f"in {state_path}, find why none matches, and fix the cause.\n"
+            + OWNING_AGENT_SEAT_TASK_LAST_LINES)
 
     def sent_texts_differ(self, outcome, refs, text, step):
         """Log each text a sender sent in place of code's, and give OWNING_AGENT_SEAT a task to
