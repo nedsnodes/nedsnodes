@@ -1036,7 +1036,7 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
     print(f"the failed suites record, {path}, was left as it was: pull request "
           f"{arguments.pull_request} merged into {base_branch!r}, not main, and the failed "
           f"suites record holds main's failures alone. A failed test of this run is main's "
-          f"failure when the failed suites record holds it and {base_branch!r} holds the main "
+          f"failure when the failed suites record holds it and {base_branch!r} holds the "
           f"earliest main commit known to fail it; the last line this program prints says whether any "
           f"failed test needs action.")
     if not any(line.startswith(runner.FAILED_SUITE_LINE_PREFIX) for line in lines):
