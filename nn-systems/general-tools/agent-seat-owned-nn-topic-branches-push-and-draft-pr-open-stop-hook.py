@@ -36,7 +36,8 @@ A draft that fails to open after its push succeeded is not tried again at the ne
 because the branch then has no commit origin lacks; its failure line gives the command to run.
 
 A push that succeeds gets a line too when it printed a line opening "pre-push: ", as a push that
-succeeds does only when the pre-push hook could not check the branch, and when an emergency stop, as
+succeeds does only when the pre-push hook could not check the branch, when git printed that it ignored
+the pre-push hook because its file is not executable, and when an emergency stop, as
 nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py reads it just before
 that push, was in force and named another agent-seat as its coordinating one, or its state could
 not be read within the reader's READ_DEADLINE_SECONDS.
@@ -158,14 +159,15 @@ def command_error(result):
 
 def pre_push_hook_words(push_stderr):
     """What a push printed before git's report of it, when the pre-push hook said there that it could
-    not check the branch; else "". Git's report starts with "remote:" or "To "; git can print other
-    lines before it, and an error can come before the pre-push hook's message."""
+    not check the branch, or git that it ignored the hook; else "". Git's report starts with "remote:" or
+    "To "; git can print other lines before it, and an error can come before the pre-push hook's message."""
     words = []
     for line in push_stderr.splitlines():
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
-    if not any(line.startswith(pre_push_hook_program.MESSAGE_PREFIX) for line in words):
+    if not any(line.startswith(pre_push_hook_program.MESSAGE_PREFIX)
+               or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
         return ""
     return single_line("\n".join(words))
 

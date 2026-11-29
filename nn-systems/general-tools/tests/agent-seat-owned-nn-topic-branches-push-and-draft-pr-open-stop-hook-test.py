@@ -451,6 +451,18 @@ class StopHookTest(unittest.TestCase):
         [create] = self.created()
         self.assertEqual(create[create.index("--title") + 1], "rebased work on topic-a")
 
+    def test_push_git_ignored_the_pre_push_hook_of_is_reported(self):
+        self.worktree("topic-a")
+        hooks = self.root / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "pre-push").chmod(0o644)
+        git(self.clone, "config", "core.hooksPath", str(hooks))
+        context = self.context(self.run_hook())
+        self.assertTrue(self.on_origin("topic-a"))
+        self.assertIn(f"pre-push hook did not fully check it; the push printed: hint: The '{hooks}/pre-push' "
+                      "hook was ignored because it's not set as executable.", context)
+
     def test_git_words_of_a_push_are_not_taken_for_the_pre_push_hooks(self):
         for push_stderr in ("Everything up-to-date\n",
                             "warning: not sending a push certificate since the receiving end does not support "
