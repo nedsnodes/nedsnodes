@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the file-name list of ned-box's newest Timeshift snapshot, which a bare-name backup search reads.
+"""Write the file-name list of ned-box's newest Timeshift snapshot; a bare-name backup search reads the newest list.
 
 Usage:
   scripts/timeshift-newest-snapshot-file-name-list-write.py [--snapshot-root DIR] [--list-directory DIR]
@@ -9,10 +9,12 @@ complete snapshot under the snapshot root: the newest one holding Timeshift's
 info.json, which Timeshift writes only once the snapshot is finished. When the list directory already holds that
 snapshot's list, it does nothing. Otherwise it runs `find` over the
 directories scripts/find-deleted-path-across-backups.py searches by bare name,
-inside that snapshot, and writes every path, one per line, gzip-compressed, to
-<list directory>/<snapshot name>.paths.gz. The list is written to a temporary
-file and renamed into place only when `find` succeeded; then the lists of
-older snapshots are deleted.
+inside that snapshot, and writes every path, each ended by a NUL,
+gzip-compressed, to <list directory>/<snapshot name>.nul-terminated-paths.gz. A
+searched directory that is a symlink in the snapshot, or is reached through one,
+is listed where the symlink leads inside the snapshot, and not at all when that
+is not there. The list is written to a temporary file and renamed into place
+only when `find` succeeded; then the lists of older snapshots are deleted.
 
 A `find` over one snapshot takes about 8 minutes on the backup disk, which is
 why the search reads this list instead of walking the snapshot's trees.
@@ -66,11 +68,8 @@ def job_owner():
 def newest_snapshot(snapshot_root):
     if not os.path.isdir(snapshot_root):
         raise SnapshotRootMissing("%s does not exist — is the backup drive mounted?" % snapshot_root)
-    # The search's probe passes over the same entries: a symlink in place of a snapshot or its localhost could
-    # lead to live files.
     names = sorted(name for name in os.listdir(snapshot_root)
-                   if not os.path.islink(os.path.join(snapshot_root, name))
-                   and not os.path.islink(os.path.join(snapshot_root, name, "localhost"))
+                   if finder.timeshift_snapshot_localhost(snapshot_root, name)
                    and os.path.isfile(os.path.join(snapshot_root, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)))
     if not names:
         raise ListWriteFailure("%s holds no complete snapshot, one with %s"
@@ -79,15 +78,24 @@ def newest_snapshot(snapshot_root):
 
 
 def snapshot_search_bases(snapshot_root, snapshot, search_roots):
+    """Return the directories the search roots are inside the snapshot, each symlink followed inside it: one
+    followed out of it would list live files."""
+    localhost = os.path.join(snapshot_root, snapshot, "localhost")
     bases = []
     for root in search_roots:
-        bases.extend(sorted(path for path in glob.glob(os.path.join(snapshot_root, snapshot, "localhost") + root)
-                            if os.path.isdir(path)))
-    return bases
+        above = os.path.dirname(root)
+        parent = localhost if above == "/" else finder.timeshift_path_resolved_inside(localhost, above)
+        if parent is None:
+            continue
+        for path in sorted(glob.glob(os.path.join(glob.escape(parent), os.path.basename(root)))):
+            base = finder.timeshift_path_resolved_inside(localhost, path[len(localhost):])
+            if base and os.path.isdir(base):
+                bases.append(base)
+    return list(dict.fromkeys(bases))
 
 
 def write_list(snapshot_root, snapshot, list_directory, search_roots):
-    """Write <snapshot>.paths.gz in list_directory from one find over the snapshot's search bases."""
+    """Write the snapshot's list in list_directory from one find over its search bases."""
     final = os.path.join(list_directory, snapshot + finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX)
     bases = snapshot_search_bases(snapshot_root, snapshot, search_roots)
     descriptor, partial = tempfile.mkstemp(prefix=".%s." % snapshot, suffix=".partial", dir=list_directory)
@@ -96,7 +104,7 @@ def write_list(snapshot_root, snapshot, list_directory, search_roots):
             if bases:
                 # stderr goes to a file: a pipe nobody reads while stdout is copied fills, and find then blocks.
                 with tempfile.TemporaryFile() as errors:
-                    process = subprocess.Popen(["find", *bases], stdout=subprocess.PIPE, stderr=errors)
+                    process = subprocess.Popen(["find", *bases, "-print0"], stdout=subprocess.PIPE, stderr=errors)
                     shutil.copyfileobj(process.stdout, compressed)
                     process.wait()
                     errors.seek(0)
@@ -115,7 +123,8 @@ def write_list(snapshot_root, snapshot, list_directory, search_roots):
 def delete_older_lists(list_directory, keep):
     for name in sorted(os.listdir(list_directory)):
         path = os.path.join(list_directory, name)
-        if name.endswith(finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX) and path != keep:
+        # Snapshot names sort by date. A newer list is another run's, which finished while this one was indexing.
+        if name.endswith(finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX) and name < os.path.basename(keep):
             os.unlink(path)
 
 
@@ -134,9 +143,9 @@ def main(argv=None):
         delete_older_lists(args.list_directory, final)
     except (ListWriteFailure, OSError) as failure:
         print("timeshift-newest-snapshot-file-name-list-write: FAILED: %s" % failure, file=sys.stderr)
-        print("Until this program succeeds, a bare-name search of Timeshift by %s reports Timeshift as not searched, "
-              "because no list of the newest snapshot is in %s." % (finder.PROGRAM_PATH, args.list_directory),
-              file=sys.stderr)
+        if not glob.glob(os.path.join(glob.escape(args.list_directory), "*" + finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX)):
+            print("Until this program succeeds, a bare-name search of Timeshift by %s reports Timeshift as not "
+                  "searched, because no list is in %s." % (finder.PROGRAM_PATH, args.list_directory), file=sys.stderr)
         if isinstance(failure, SnapshotRootMissing):
             print("Tell the user the backup drive is not mounted on ned-box; once it is, the next hourly run writes "
                   "the list, or run now on ned-box: python3 %s" % finder.TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH,
