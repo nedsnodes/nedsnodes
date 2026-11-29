@@ -60,12 +60,17 @@ each its own read, as everything else here says of one, with the other options
 applied to every read. The reads run at the same time, at most
 COLD_READ_FAST_READS_AT_ONCE_AT_MOST of them, each as its own run of this
 program with one --target. Each read's stdout and stderr are printed whole
-once it ends, in the order the targets were given, each under a line
+once it and every target before it have ended, so in the order the targets
+were given, each under a line
 `==> --target <path as given> <==` on that stream, so its one stdout line is
 the line after its header. The exit code is the highest any read gave; a
 read killed by a signal counts as 1. When this program is stopped by SIGTERM
 or SIGHUP, the reads still running are sent SIGTERM, and stop as one read
-does. With one --target, no header line is printed.
+does; the reads already finished are printed first, then what each stopped
+read printed, and stderr ends by naming the targets whose read did not finish
+or never started. The same walk draft given twice keeps one report, because
+both reads write its one suggestions file. With one --target, no header line
+is printed.
 
 WHAT THE REVIEWER ACTUALLY READS is not the cold-read-target but a copy of it
 with an id on every sentence, `<file stem>-with-sentence-ids.md`, written by
@@ -1943,7 +1948,7 @@ def main() -> int:
     return many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
         "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
         lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
-                                 "--target", target_argument, *shared_options],
+                                 f"--target={target_argument}", *shared_options],
         COLD_READ_FAST_READS_AT_ONCE_AT_MOST)
 
 

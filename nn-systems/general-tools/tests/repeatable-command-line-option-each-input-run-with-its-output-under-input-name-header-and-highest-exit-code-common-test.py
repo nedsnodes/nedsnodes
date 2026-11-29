@@ -9,7 +9,8 @@ caught; with several, each input runs under its header on both streams, an input
 start or is killed by a signal counts as exit_code_when_input_did_not_finish while the rest still run,
 and the exit code is the highest any input gave; child processes run at the same time up to the cap,
 and no further, and their output is printed grouped in input order; and a parent stopped by SIGTERM
-stops its children. The concurrency cases wait on files the children write, not on sleeps, and a child
+stops its children, prints the results already in hand and what the stopped children printed, and names
+the inputs that did not finish or never started. The concurrency cases wait on files the children write, not on sleeps, and a child
 that waits CHILD_WAIT_SECONDS for a file that never comes gives up with its own exit code, so a broken
 case fails rather than hangs.
 
@@ -284,6 +285,45 @@ with tempfile.TemporaryDirectory() as scratch_name:
     check("at once, a parent stopped by SIGTERM starts none of the inputs still waiting for a free slot",
           len(child_pids) == 1 and not waiting_pid_file.exists() and exit_code == 128 + signal.SIGTERM
           and not still_alive, (child_pids, exit_code, still_alive))
+
+    # a runs until it is stopped, b ends while a runs, c takes b's slot and runs until it is stopped, d waits.
+    stops_with_a_word = ("import signal, sys, time\n"
+                         "def stop(*_):\n    print('a abandoned', flush=True)\n    sys.exit(143)\n"
+                         "signal.signal(signal.SIGTERM, stop)\nprint('a running', flush=True)\n"
+                         "open(sys.argv[1], 'w').close()\ntime.sleep(120)\n")
+    a_running, c_started = scratch / "a-running", scratch / "c.pid"
+    parent = subprocess.Popen(
+        [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": [sys.executable, "-c", stops_with_a_word, str(a_running)],
+            "b": child("b", 3),
+            "c": [sys.executable, "-c", sleeper, str(c_started)],
+            "d": child("d", 0)}, "at_most_at_once": 2})],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+    deadline = time.monotonic() + CHILD_WAIT_SECONDS
+    while not (a_running.exists() and c_started.exists()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    parent.send_signal(signal.SIGTERM)
+    try:
+        out, err = parent.communicate(timeout=CHILD_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        parent.kill()
+        out, err = parent.communicate()
+    check("at once, a parent stopped by SIGTERM prints the result already in hand first, then what each "
+          "stopped child printed, each under its header",
+          parent.returncode == 128 + signal.SIGTERM
+          and out == f"{header('b')}\nb first\nb second\n{header('a')}\na running\na abandoned\n{header('c')}\n",
+          (parent.returncode, out, err))
+    check("at once, a stopped parent's stderr names the inputs that did not finish and those never started, "
+          "and says of none that the others are not affected",
+          err.startswith(f"{header('b')}\nb err\n{header('a')}\n{header('c')}\nThis run was stopped (SystemExit: 143)")
+          and "Did not finish: --item a, --item c. " in err and "Never started: --item d.\n" in err
+          and "--item b" not in err.split("This run was stopped", 1)[1] and "are not affected" not in err, err)
+
+    no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
+                             "b": child("b", 0)}, 2)
+    check("at once, output that does not end in a newline is given one, so the next header has its own line",
+          no_newline.stdout.startswith(f"{header('a')}\na\n{header('b')}\n")
+          and no_newline.stderr.startswith(f"{header('a')}\ne\n{header('b')}\n"), no_newline)
 
 print()
 if failures:
