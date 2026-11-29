@@ -311,7 +311,7 @@ class StopHookTest(unittest.TestCase):
         with mock.patch.object(hook, "run_command", title_runs_out):
             stdout = self.run_hook_in_process_with_seconds_left(60)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("The next turn end tries again each branch that still has commits origin lacks", context)
+        self.assertIn("At this agent-seat's next turn end the hook tries again each branch that still has commits origin lacks", context)
         self.assertFalse(self.on_origin("topic-a"))
 
     def test_listing_that_runs_out_of_time_still_reports_the_failures_found_before_it(self):
@@ -330,7 +330,7 @@ class StopHookTest(unittest.TestCase):
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("branch topic-a: the file that says which agent-seat owns worktree", context)
         self.assertIn("`git rev-list", context)
-        self.assertIn("so no branch was pushed; the next turn end tries again", context)
+        self.assertIn("so no branch was pushed; the hook tries again at this agent-seat's next turn end", context)
         self.assertFalse(self.on_origin("topic-b"))
 
     def test_inherited_git_directory_variable_does_not_redirect_the_hook_from_each_worktree(self):
@@ -409,7 +409,7 @@ class StopHookTest(unittest.TestCase):
                 mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
             stdout = self.run_hook_in_process_with_seconds_left(5)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state used up", context)
+        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state in ", context)
         self.assertNotIn("git push", context)
         self.assertNotIn("so the hook stopped there", context)
         self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
@@ -520,10 +520,18 @@ class StopHookTest(unittest.TestCase):
 
     def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
         scripts = REPO_ROOT / "scripts"
-        for name in ("git-client-side-hooks/pre-push", "git-client-side-hooks-pre-push-conflict-check.py",
+        self.assertIn(f'echo "{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}',
+                      (scripts / "git-client-side-hooks" / "pre-push").read_text())
+        for name in ("git-client-side-hooks-pre-push-conflict-check.py",
                      "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
             with self.subTest(name=name):
-                self.assertIn(f'"{hook.MESSAGE_PREFIX}', (scripts / name).read_text())
+                self.assertIn(f'\nPRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}"\n',
+                              (scripts / name).read_text())
+
+    def test_pre_push_conflict_check_prints_the_push_goes_on_line_with_the_prefix_constant(self):
+        source = (REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-conflict-check.py").read_text()
+        self.assertEqual(source.count('"pre-push: '), 1, "only the prefix constant's own definition spells it out")
+        self.assertIn("PUSH_GOES_ON_LINE = PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + (", source)
 
     def test_branch_is_pushed_when_the_pre_push_hooks_programs_are_missing(self):
         self.worktree("topic-a")
