@@ -74,8 +74,8 @@ GENERAL_TOOLS = Path(__file__).resolve().parent
 REPOSITORY_ROOT = GENERAL_TOOLS.parents[1]
 DEFAULT_TMP_PLACE = Path("/tmp")
 DEFAULT_REVIEWER_SCRATCH_DIRECTORIES_PLACE = Path.home() / ".cache" / "merge-lane-pull-request-reviewer-scratch-directories"
-DEFAULT_HEAD_TEST_RUN_DIRECTORIES_PLACE = (Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories"
-                                           / "nedschorus-pull-request-head-test-run")
+DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY = (
+    Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories" / "nedschorus-pull-request-head-test-run")
 DEFAULT_DELETED_FOLDERS_LOG_FILE = Path("/home/nedlern/nedsnodes-logs/tmp-and-reviewer-scratch-folders-deleted-log/ned-box.txt")
 UNCHANGED_SECONDS = 24 * 60 * 60
 PULL_REQUEST_LISTING_LIMIT = 100000
@@ -285,7 +285,7 @@ def main(arguments=None):
                         help="the merge-lane reviewers' scratch place, whose folders are also kept "
                              "until their pull request is merged or closed")
     parser.add_argument("--pull-request-head-test-run-directories-parent-directory", type=Path,
-                        default=DEFAULT_HEAD_TEST_RUN_DIRECTORIES_PLACE,
+                        default=DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY,
                         help="the head test run place, whose directories are deleted unless a keep-check "
                              "keeps them; it may be absent")
     parser.add_argument("--deleted-folders-log-file", type=Path, default=DEFAULT_DELETED_FOLDERS_LOG_FILE,

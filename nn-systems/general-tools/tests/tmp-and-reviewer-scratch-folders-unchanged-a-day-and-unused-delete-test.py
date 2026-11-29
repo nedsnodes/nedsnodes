@@ -335,10 +335,10 @@ def run_head_test_run_place_cases():
     specification.loader.exec_module(head_test_run)
     check("the head test run place's default is where a head test run given no directory, with TMPDIR unset, "
           "keeps its directories",
-          program.DEFAULT_HEAD_TEST_RUN_DIRECTORIES_PLACE
+          program.DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY
           == head_test_run.run_all_test_suites.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
           / head_test_run.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME,
-          str(program.DEFAULT_HEAD_TEST_RUN_DIRECTORIES_PLACE))
+          str(program.DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY))
 
 
 def run_unreadable_cases():
