@@ -905,7 +905,7 @@ def test_a_paired_text_s_fast_read_counts_only_for_its_lines_as_written():
         record_of(case, earlier)
         result = case.run("check")
         check(f"a paired text whose earlier read differs only in {changed} is fast-read again",
-              result.returncode == 0 and "fast read had to be run" in result.stdout
+              result.returncode == 0 and "fast read started in the background" in result.stdout
               and case.calls.read_text() == text, described(result))
     for edge, longer in (("first", f"\n{text}"), ("last", f"{text}\n")):
         case = Case(document=marks_document(f"#new_start_2\n{longer}#new_end_2\n"))
@@ -4864,6 +4864,21 @@ def test_work_waits_until_every_finding_of_its_reads_has_an_outcome():
     later = case.run(WAITING_ITEM_READ)
     check("a later step no longer looks at the reports of an answer whose work may start",
           str(reports[0]) not in later.stdout and "work waits" not in later.stdout, described(later))
+
+
+def test_a_paired_text_is_read_in_the_background_and_read_again_with_its_lines_as_written():
+    body = "#new_start_1\nfor poem in page:\n    print(poem)\n\n#new_end_1\n"
+    case = Case(document=marks_document(body))
+    case.run("check")
+    again = case.run("check")
+    check("a paired text ending in a blank line, read in the background, is already done the next time",
+          "fast read already done" in again.stdout, described(again))
+    failed = Case(document=marks_document(body))
+    failed.run("check", mode="failed")
+    failed.run("close")
+    target = failed.answer_reads() / f"{WALK_NAME}-item-3-of-9-new-1-read-again.md"
+    check("the copy a failed paired read is read again from keeps its lines",
+          target.read_text() == "for poem in page:\n    print(poem)\n\n", repr(target.read_text()))
 
 
 def test_work_the_user_undid_is_dropped_by_the_line_the_hand_over_gives():

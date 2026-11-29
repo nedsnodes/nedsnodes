@@ -3419,7 +3419,7 @@ def fast_read_outcome(text, name, fast_read_program, after_removal):
 def read_ahead_worker(arguments):
     """The detached process close starts: fast-read the text kept at --text-file and write its outcome."""
     reads, key = arguments.text_file.parent, arguments.text_file.stem
-    text = arguments.text_file.read_text(encoding="utf-8").rstrip("\n")
+    text = arguments.text_file.read_text(encoding="utf-8").removesuffix("\n")
     record_read(reads, key, arguments.item, text,
                 fast_read_outcome(text, arguments.name, arguments.fast_read_program,
                                   STOP_SIGNAL_ANSWER_READ_AFTER_REMOVAL if arguments.answer_added_text_read
@@ -3631,11 +3631,11 @@ def answer_added_text_background_reads_handed_over(walk_finder, top, minutes, pa
         if states[key] == READ_DONE:
             reports[key] = before["report"]
             continue
-        text = (reads / f"{key}.md").read_text(encoding="utf-8").rstrip("\n")
+        text = (reads / f"{key}.md").read_text(encoding="utf-8").removesuffix("\n")
         words = dict(item=item, mark=mark, number=number, excerpt=excerpt(walk_finder, text))
         again = answer_read_again_target(reads, walk_name, item, mark, number)
         if states[key] == READ_FAILED:
-            record = fast_read_record_holding(text, arguments.cold_read_records or [
+            record = fast_read_record_holding(text, False, arguments.cold_read_records or [
                 directory for directory in (top / RECORDS_DIRECTORY_NAME, reachable_log_store_records()[0])
                 if directory], again.stem)
             if record is None:
