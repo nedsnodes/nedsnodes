@@ -1937,6 +1937,15 @@ check("the rule 2 judge and the re-check are given the user's rule that a senten
           and "called off" not in prompt for prompt in (rule_2_prompt, recheck_prompt)),
       rule_2_prompt[:1800])
 
+# Code no longer reads an "if you" as handing the user the next move, so both rule 2 judges decide it.
+USER_HAS_THE_NEXT_MOVE_BACKED = (
+    "- Whatever its kind, a sentence whose action waits on the user's answer or move, such as \"If you "
+    "want, I'll rebase it now\", leaves the next move to the user: it is backed.")
+check("the rule 2 judge and the re-check are told that a sentence whose action waits on the user's "
+      "answer or move is backed, and an incidental \"if you\" is not",
+      all(USER_HAS_THE_NEXT_MOVE_BACKED in prompt and "even if you already ran them" in prompt
+          for prompt in (rule_2_prompt, recheck_prompt)), rule_2_prompt[:2500])
+
 # The first judge sees the agent-seat's text messages of the sentence's turn: one that already told
 # the user what the sentence announced can back it.
 TOLD_THE_USER = "The test failed: test_merge_gate exits 1 on an empty description."
