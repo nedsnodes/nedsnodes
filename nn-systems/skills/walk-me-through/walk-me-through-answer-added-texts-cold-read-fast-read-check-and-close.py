@@ -125,8 +125,9 @@ meaning, evidence, check and what the agent then does. It checks what code can
 from the item's evidence lines, each opening with its marker:
 `#not_asked_touches` lists the files the change edits or deletes;
 `#not_asked_branch` names the branch on origin, such as an open pull request's,
-that holds each touched file not in the checkout: CHECK fetches it and takes a
-file on it as one that exists;
+that holds each touched file not in the checkout: CHECK fetches it, takes a
+file on it as one that exists, and searches it, beside the checkout, for a
+removed or old name and for a program that reads an added marker;
 `#not_asked_test` names the test that fails before a fix and passes after it;
 `#not_asked_source` cites the ruling, merged code or command; `#not_asked_unused`
 names a thing removed; `#not_asked_rename` gives the old name, then the new one,
@@ -646,6 +647,8 @@ RECORD_NAMES_FILE = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold-read-rec
 FINDING_OUTCOMES_COMMON_FILE = (REPOSITORY_TOP / "nn-systems" / "cold-read"
                                 / "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
 TITLE_SEARCH_PROGRAM = HERE / "walk-me-through-approval-walk-item-title-search-user-messages-in-session-dialogs-and-lines-in-walk-minutes-print.py"
+GIT_ENVIRONMENT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                        / "git-redirecting-environment-variables-removal-common.py")
 PATH_CONSTANTS_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
                        / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
 COUNTS_LOG_FILE_NAME = "walk-me-through-answer-added-texts-cold-read-fast-read-already-done-or-had-to-run-counts-per-check.tsv"
@@ -663,6 +666,13 @@ def load_module(name, path):
 def load_walk_finder():
     return load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
                        WALK_FINDER_FILE)
+
+
+def git_run(top, *arguments, **options):
+    """Return the result of running git in the checkout top, whatever repository the caller's environment names."""
+    environment = load_module("git_redirecting_environment_variables_removal_common", GIT_ENVIRONMENT_FILE)
+    return subprocess.run(["git", "-C", str(top), *arguments], capture_output=True, text=True,
+                          env=environment.environment_without_git_redirecting_variables(), **options)
 
 
 NEW_MARK, NEW_IF_D_MARK = "#new", "#new_if_d"
@@ -753,41 +763,55 @@ def adds_nothing_problems(found):
     return [NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
 
 
+def branch_ref(branch):
+    return f"refs/remotes/origin/{branch}"
+
+
 @functools.cache
-def fetched(top, branch):
-    """Return the result of fetching the branch from origin; cached because every row of the table asks for it."""
-    return subprocess.run(["git", "-C", str(top), "fetch", "--quiet", "origin",
-                           f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], capture_output=True, text=True)
+def fetch_failure(top, branch):
+    """Fetch the branch from origin; return what went wrong, or None. Cached because every row of the table asks
+    for it."""
+    try:
+        fetch = git_run(top, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}",
+                        stdin=subprocess.DEVNULL, timeout=GIT_FETCH_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"did not end within {GIT_FETCH_TIMEOUT_SECONDS} seconds"
+    return f"exited {fetch.returncode}: {fetch.stderr.strip()}" if fetch.returncode else None
 
 
-def on_branch(found, path, branch):
-    fetch = fetched(found.top, branch)
-    if fetch.returncode:
-        facts = dict(code=fetch.returncode, top=found.top, item=found.item, branch=branch, marker=BRANCH,
-                     error=fetch.stderr.strip())
-        raise EvidenceCheckFailed(
-            GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
-                                                                            str(found.value))),
-            GIT_FETCH_FAILED_REASON.format(**facts))
-    return subprocess.run(["git", "-C", str(found.top), "cat-file", "-e", f"origin/{branch}:{path}"],
-                          capture_output=True).returncode == 0
+def fetched_branch_refs(found, paths):
+    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
+    checkout, and none otherwise."""
+    if all((found.top / path).exists() for path in paths):
+        return []
+    branches = words(found.found.get(BRANCH, []))
+    for branch in branches:
+        error = fetch_failure(found.top, branch)
+        if error:
+            facts = dict(error=error, top=found.top, item=found.item, branch=branch, marker=BRANCH)
+            raise EvidenceCheckFailed(
+                GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
+                                                                                str(found.value))),
+                GIT_FETCH_FAILED_REASON.format(**facts))
+    return [branch_ref(branch) for branch in branches]
 
 
-def missing_touched_paths(found):
-    """Return the touched paths neither in the checkout nor on a branch the item's branch line names."""
-    return [path for path in found.touched if not (found.top / path).exists()
-            and not any(on_branch(found, path, branch) for branch in words(found.found.get(BRANCH, [])))]
+def missing_paths(found, paths):
+    """Return the paths neither in the checkout nor on a branch the item's branch line names."""
+    refs = fetched_branch_refs(found, paths)
+    return [path for path in paths if not (found.top / path).exists()
+            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0 for ref in refs)]
 
 
 def touched_files_exist_problems(found):
     return [NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top, branch=BRANCH)
-            for path in missing_touched_paths(found)]
+            for path in missing_paths(found, found.touched)]
 
 
 def code_fix_files_problems(found):
     # A code fix may add the test that shows it; any other new file is an addition the user sees.
     problems = [NOT_ASKED_NEW_FILE_PROBLEM.format(marker=TOUCHES, path=path, top=found.top)
-                for path in missing_touched_paths(found) if path not in found.tests]
+                for path in missing_paths(found, [path for path in found.touched if path not in found.tests])]
     for path in found.tests:
         if "test" not in Path(path).name or not ((found.top / path).is_file() or path in found.touched):
             problems.append(NOT_ASKED_NOT_A_TEST_PROBLEM.format(marker=TEST, path=path, top=found.top))
@@ -800,7 +824,7 @@ def removal_problems(found):
     # Without a touches line, which rating_and_needed_lines_problems reports as missing, every file that still
     # names the removed thing would count against it; the item then lacks only that line.
     for word in unused if found.touched else ():
-        others = sorted(files_naming(found.top, word, found.item, found.value) - set(found.touched))
+        others = sorted(files_naming(found, word) - set(found.touched))
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=word, marker=UNUSED, files=", ".join(others),
                                                                touches=TOUCHES))
@@ -821,7 +845,7 @@ def rename_problems(found):
         old, new = names
         if not glossary_entry_files(found.top, new, found.item, found.value):
             problems.append(NOT_ASKED_NOT_IN_GLOSSARY_PROBLEM.format(new=new, pattern=GLOSSARY_FILES))
-        others = (sorted(files_naming(found.top, old, found.item, found.value) - set(found.touched))
+        others = (sorted(files_naming(found, old) - set(found.touched))
                   if found.touched else [])
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=old, marker=RENAME, files=", ".join(others),
@@ -830,7 +854,7 @@ def rename_problems(found):
 
 
 def term_or_marker_problems(found):
-    return glossary_term_or_marker_problems(found.found, found.touched, found.top, found.item)
+    return glossary_term_or_marker_problems(found)
 
 
 def system_glossary_problems(found):
@@ -1606,8 +1630,9 @@ GIT_GREP_FAILED_REASON = "`git grep` failed with exit {code} in {top} while chec
 GIT_GREP_FAILED = (GIT_GREP_FAILED_REASON + "\n"
                    "Run `{command}` again once; if it fails the same way, "
                    "present {item} to the user and run check with the flag for his answer, as `--help` lists it.")
-GIT_FETCH_FAILED_REASON = ("`git fetch` of {branch}, named on the `{marker}` line, failed with exit {code} in {top} while "
-                           "checking {item}'s evidence: {error}")
+GIT_FETCH_FAILED_REASON = ("`git fetch` of {branch}, named on the `{marker}` line, failed in {top} while checking "
+                           "{item}'s evidence: it {error}")
+GIT_FETCH_TIMEOUT_SECONDS = 60  # pragma: no mutate, a limit a second longer or shorter behaves the same
 GIT_FETCH_FAILED = (GIT_FETCH_FAILED_REASON + "\n"
                     "If origin has no such branch, correct the `{marker}` line.\n"
                     "Then run `{command}` again once; if it fails the same way, "
@@ -2813,19 +2838,18 @@ def rename_names(value):
             if (quoted or word).strip(",;")]
 
 
-def files_matching(top, options, pattern, item, kind, pathspec=None):
-    """Return the checkout files, tracked or untracked, outside the walk directory, in which `git grep` with
-    the options given finds the pattern."""
-    command = ["git", "-C", str(top), "grep", "--untracked", "-l", *options, "-e", pattern]
-    if pathspec:
-        command += ["--", pathspec]
-    result = subprocess.run(command, capture_output=True, text=True)
+def files_matching(top, options, pattern, item, kind, pathspec=None, ref=None):
+    """Return the files outside the walk directory in which `git grep` with the options given finds the pattern: the
+    checkout's, tracked or untracked, or the ref's when one is given."""
+    result = git_run(top, "grep", *([] if ref else ["--untracked"]), "-l", *options, "-e", pattern,
+                     *([ref] if ref else []), *(["--", pathspec] if pathspec else []))
     if result.returncode not in (0, 1):
         facts = dict(code=result.returncode, top=top, item=item, error=result.stderr.strip())
         raise EvidenceCheckFailed(
             GIT_GREP_FAILED.format(**facts, command=check_command_with_cwd(top, "--not-asked", str(kind))),
             GIT_GREP_FAILED_REASON.format(**facts))
-    return {path for path in result.stdout.split("\n") if path and not path.startswith("docs/walk/")}
+    paths = (path.removeprefix(f"{ref}:") for path in result.stdout.split("\n"))
+    return {path for path in paths if path and not path.startswith("docs/walk/")}
 
 
 def spellings(name):
@@ -2840,13 +2864,17 @@ def spellings(name):
     return sorted(found)
 
 
-def files_naming(top, name, item, kind):
+def files_matching_in_checkout_and_named_branches(found, options, pattern, pathspec=None):
+    """files_matching's files in the checkout and, when a touched file is only there, on the branches the item names."""
+    return set().union(*(files_matching(found.top, options, pattern, found.item, found.value, pathspec, ref)
+                         for ref in (None, *fetched_branch_refs(found, found.touched))))
+
+
+def files_naming(found, name):
     """Return the files outside the walk directory that hold one of the name's spellings, ignoring case,
     anywhere: a name written `poem-list` in prose is `poem_list_path` or `PoemList` in code."""
-    found = set()
-    for spelling in spellings(name):
-        found |= files_matching(top, ["-i", "-F"], spelling, item, kind)
-    return found
+    return set().union(*(files_matching_in_checkout_and_named_branches(found, ["-i", "-F"], spelling)
+                         for spelling in spellings(name)))
 
 
 def glossary_entry_files(top, name, item, kind):
@@ -2908,18 +2936,19 @@ def marker_reader_pattern(marker):
     return "|".join(f"({part})" for part in parts)
 
 
-def glossary_term_or_marker_problems(found, touched, top, item):
+def glossary_term_or_marker_problems(facts):
     """Return why a kind 6 item, a glossary term put in or a hashtag marker added to Markdown prose, cannot settle.
 
     Not handled: an item that adds a hashtag no page uses yet. The hashtag glossary test then needs the hashtag
     glossary to list it, and naming that glossary in `#not_asked_touches` is refused here, so such an item is asked."""
     problems = []
+    found, top, item = facts.found, facts.top, facts.item
     terms = [name for value in found[GLOSSARY_TERM] for name in rename_names(value)]
     markers = [HASHTAG_MARKER_CLOSING_HASH.sub(r"\1", value) for value in words(found[ADDED_HASHTAG_MARKER])]
     if not terms and not markers:
         problems.append(MissingEvidenceLine(NOT_ASKED_NO_TERM_OR_MARKER_PROBLEM.format(term=GLOSSARY_TERM,
                                                                                        marker=ADDED_HASHTAG_MARKER)))
-    for path in touched:
+    for path in facts.touched:
         if not path.endswith(".md") or fnmatch.fnmatch(Path(path).name, GLOSSARY_FILES):
             problems.append(NOT_ASKED_GLOSSARY_OR_NOT_MARKDOWN_PROBLEM.format(touches=TOUCHES, path=path))
     for term in terms:
@@ -2929,7 +2958,8 @@ def glossary_term_or_marker_problems(found, touched, top, item):
         if not HASHTAG_MARKER.fullmatch(value):
             problems.append(NOT_ASKED_MARKER_SHAPE_PROBLEM.format(value=value, marker=ADDED_HASHTAG_MARKER))
             continue
-        readers = sorted(files_matching(top, ["-E", "-i"], marker_reader_pattern(value), item, 6, NOT_MARKDOWN_FILES))
+        readers = sorted(files_matching_in_checkout_and_named_branches(facts, ["-E", "-i"], marker_reader_pattern(value),
+                                                                      NOT_MARKDOWN_FILES))
         if readers:
             problems.append(NOT_ASKED_MARKER_READ_PROBLEM.format(value=value, files=", ".join(readers)))
     return problems
@@ -3276,7 +3306,7 @@ def start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, t
 
 def tracked_names(top):
     """Return the paths `git ls-files` lists in top, their directories and their file names, or raise OSError."""
-    result = subprocess.run(["git", "-C", str(top), "ls-files", "-z"], capture_output=True, text=True)
+    result = git_run(top, "ls-files", "-z")
     if result.returncode != 0:
         raise OSError(f"exit {result.returncode}: {result.stderr.strip()}")
     names = set()

@@ -5859,19 +5859,107 @@ def test_a_not_asked_refusal_prints_a_retry_command_that_checks_the_walks_checko
 BRANCH_ONLY_PATH = "docs/nodes-design.md"
 
 
-def branch_case(path=BRANCH_ONLY_PATH, branch="nodes-design", rating=WEAK_COST_ONLY):
-    """A rated_none_case whose item touches path and names branch, where origin's branch nodes-design alone holds
-    BRANCH_ONLY_PATH."""
-    case = rated_none_case(touches=f"#not_asked_touches {path}\n\n#not_asked_branch {branch}\n\n", rating=rating)
+def with_origin_branch(case, files=()):
+    """The case, its checkout given an origin whose branch nodes-design holds BRANCH_ONLY_PATH and the files."""
     origin = case.root / "origin"
     for command in (["init", "-q", "-b", "nodes-design", str(origin)],
                     ["-C", str(case.checkout), "remote", "add", "origin", str(origin)]):
         subprocess.run(["git", *command], check=True)
-    (origin / BRANCH_ONLY_PATH).parent.mkdir()
-    (origin / BRANCH_ONLY_PATH).write_text("The design.\n")
-    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "design"]):
-        subprocess.run(["git", "-C", str(origin), *command], check=True)
+    for path, text in {BRANCH_ONLY_PATH: "The design.\n", **dict(files)}.items():
+        (origin / path).parent.mkdir(parents=True, exist_ok=True)
+        (origin / path).write_text(text)
+    committed(origin)
     return case
+
+
+def committed(directory):
+    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "files"]):
+        subprocess.run(["git", "-C", str(directory), *command], check=True)
+
+
+def branch_case(path=BRANCH_ONLY_PATH, branch="nodes-design", rating=WEAK_COST_ONLY):
+    """A rated_none_case whose item touches path and names branch, where origin's branch nodes-design alone holds
+    BRANCH_ONLY_PATH."""
+    return with_origin_branch(rated_none_case(
+        touches=f"#not_asked_touches {path}\n\n#not_asked_branch {branch}\n\n", rating=rating))
+
+
+UNUSED_LINE = "#not_asked_unused old_reader"
+
+
+def kind_branch_case(next_to_present, old_line, evidence, branch_files=()):
+    """A not_asked_case whose item's old_line is the evidence and which also touches BRANCH_ONLY_PATH, only on
+    origin's branch nodes-design with the branch_files."""
+    return with_origin_branch(not_asked_case_with_line(
+        next_to_present, old_line, f"{evidence}\n\n#not_asked_touches {BRANCH_ONLY_PATH}\n\n"
+                                   "#not_asked_branch nodes-design"), branch_files)
+
+
+def test_kinds_3_4_and_6_search_the_named_branch_that_holds_a_touched_file_too():
+    for kind, item, old_line, evidence, path, text, problem in (
+            (3, "item 3 of 7", UNUSED_LINE, UNUSED_LINE, "tools/branch.py", "old_reader()\n",
+             "`old_reader`, named on its `#not_asked_unused` line, is still named in tools/branch.py"),
+            (4, "item 4 of 7", RENAME_LINE, RENAME_LINE, "docs/branch.md", "See poem-list.\n",
+             "`poem-list`, named on its `#not_asked_rename` line, is still named in docs/branch.md"),
+            (6, "item 4 of 7", RENAME_LINE, "#not_asked_hashtag_marker #poem_date", "tools/branch.py",
+             'TAG = "#poem_date"\n', "the marker `#poem_date` is in tools/branch.py, which are not Markdown")):
+        check(f"kind {kind} is refused when only a file of the named branch holds what the item searches for",
+              *refused(kind_branch_case(item, old_line, evidence, {path: text}), kind, problem))
+        result = kind_branch_case(item, old_line, evidence, {"docs/walk/w.md": text}).run(
+            "check", "--not-asked", str(kind))
+        check(f"kind {kind} settles a touched file only on the named branch when no file there outside docs/walk/ "
+              "holds what it searches for", result.returncode == 0, described(result))
+
+
+def test_kind_2_whose_only_absent_path_is_its_new_test_fetches_no_branch():
+    case = not_asked_case_with_line("item 2 of 7", "#not_asked_test tools/counter-test.py",
+                                    "#not_asked_test tools/counter-test.py\n\n#not_asked_branch no-such-branch",
+                                    {"tools/counter-test.py": None})
+    result = case.run("check", "--not-asked", "2")
+    check("kind 2 settles with a branch that cannot be fetched, since no path needs the branch", result.returncode == 0,
+          described(result))
+
+
+def test_the_evidence_checks_use_the_walks_checkout_whatever_repository_the_environment_names():
+    other = SUITE_ROOT / "other-repository"
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    redirected = dict(os.environ, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other))
+    result = branch_case(rating="none.").run("check", "--not-asked", "none", environment=redirected)
+    check("a branch is fetched and looked in from the walk's checkout with GIT_DIR naming another repository",
+          result.returncode == 0, described(result))
+
+
+def test_a_tag_named_like_the_fetched_branch_is_not_taken_for_it():
+    case = branch_case(rating="none.")
+    committed(case.checkout)
+    subprocess.run(["git", "-C", str(case.checkout), "tag", "origin/nodes-design"], check=True)
+    result = case.run("check", "--not-asked", "none")
+    check("a file on the named branch is found when a tag has the branch's short remote name", result.returncode == 0,
+          described(result))
+
+
+def test_a_git_fetch_that_does_not_end_in_time_is_stopped_and_reported_as_a_failed_fetch():
+    case = branch_case(rating="none.")
+    stub = case.root / "stub-bin"
+    stub.mkdir()
+    (stub / "git").write_text("#!/bin/sh\nexec sleep 60\n")
+    (stub / "git").chmod(0o755)
+    program = load_program()
+    program.GIT_FETCH_TIMEOUT_SECONDS = 0.2
+    found = types.SimpleNamespace(top=case.checkout, found={program.BRANCH: ["nodes-design"]}, item="item 1 of 3",
+                                  value="none")
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{stub}:{path}"
+    try:
+        program.missing_paths(found, [BRANCH_ONLY_PATH])
+        reported = "no failure"
+    except program.EvidenceCheckFailed as problem:
+        reported = str(problem)
+    finally:
+        os.environ["PATH"] = path
+    check("a `git fetch` that outlasts its time limit is reported with the limit and the failed fetch's instructions",
+          "it did not end within 0.2 seconds" in reported and "correct the `#not_asked_branch` line" in reported,
+          reported)
 
 
 def test_a_touched_file_only_on_the_branch_the_item_names_settles_and_one_nowhere_is_refused():
