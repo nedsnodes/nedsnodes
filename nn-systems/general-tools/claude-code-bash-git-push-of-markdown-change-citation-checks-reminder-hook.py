@@ -59,8 +59,8 @@ CITATION_CHECK_PROGRAMS = ("scripts/dangling-path-citation-check.py",
                            "scripts/stale-code-citation-check.py")
 GIT_TIMEOUT_SECONDS = 10
 # All git calls of one hook run share this budget, which stays below the hook's
-# timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json: a
-# hook killed at its timeout adds nothing.
+# timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json: the
+# dispatcher stops a hook at its timeout and says so, but the reminder is lost.
 GIT_BUDGET_SECONDS = 20.0
 # The reminder names this many changed files and counts the rest.
 NAMED_FILE_LIMIT = 5
