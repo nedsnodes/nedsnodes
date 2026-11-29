@@ -184,6 +184,7 @@ with tempfile.TemporaryDirectory() as scratch:
           and json.loads((linked_then_failed / "1.json").read_text())["subject"] == "subject"
           and not list(linked_then_failed.glob("*.partial")),
           (raised, sorted(path.name for path in linked_then_failed.iterdir())))
+    linked_then_failed_error_type = type(raised)
 
     unlink_failed = root / "unlink-failed"
     unlink_failed.mkdir()
@@ -202,7 +203,8 @@ with tempfile.TemporaryDirectory() as scratch:
         Path.unlink = real_unlink
     check("a writer that links the task, then cannot remove its partial file, raises the "
           "linked-then-failed error, carrying the id of the task on the list",
-          getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
+          type(raised) is linked_then_failed_error_type
+          and getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
           and json.loads((unlink_failed / "1.json").read_text())["subject"] == "subject",
           (raised, sorted(path.name for path in unlink_failed.iterdir())))
 

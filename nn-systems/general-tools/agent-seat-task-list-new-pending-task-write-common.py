@@ -37,8 +37,8 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
     made no task yet creates the directory first.
 
     Not handled: a program that replaces the task file between the link and a failure after it,
-    as an update of the task can. The writer then raises the plain OSError, though the task is
-    on the list.
+    as an update of the task can. The writer then raises the plain OSError, though its task, or
+    the file that replaced it, is on the list.
     """
     list_directory = Path(list_directory)
     if not list_directory.is_dir():
