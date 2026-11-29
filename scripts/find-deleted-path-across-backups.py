@@ -2210,7 +2210,7 @@ def _timeshift_probe_script(full_paths, listed_name, snapshot_root, file_name_li
 
 # The next two functions also run on the box, sent there as source by the Timeshift probe, so they use only os and
 # stat.
-def timeshift_path_resolved_inside(root, path):
+def timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none(root, path):
     """Return path resolved one component at a time against root as if root were /, or None when it is not there.
 
     An absolute symlink restarts from root and ".." stops at it, so the result holds no symlink below root and
@@ -2246,7 +2246,7 @@ def timeshift_path_resolved_inside(root, path):
     return os.path.join(root, *parts) if parts else None
 
 
-def timeshift_snapshot_localhost(snapshot_root, snapshot):
+def timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(snapshot_root, snapshot):
     """Return the snapshot's localhost directory, or None when it or the snapshot is not a real directory: a symlink
     there could lead to live files."""
     localhost = os.path.join(snapshot_root, snapshot, "localhost")
@@ -2262,8 +2262,8 @@ def timeshift_snapshot_localhost(snapshot_root, snapshot):
 # Run on the box by the Timeshift probe. Paths travel as bytes, so a name holding \r is passed on unchanged.
 TIMESHIFT_PATH_INSIDE_EACH_SNAPSHOT_RESOLVER = "\n\n".join([
     "import gzip, os, stat, sys, zlib",
-    inspect.getsource(timeshift_path_resolved_inside),
-    inspect.getsource(timeshift_snapshot_localhost),
+    inspect.getsource(timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none),
+    inspect.getsource(timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory),
     "LIST_SUFFIX = %r" % TIMESHIFT_FILE_NAME_LIST_SUFFIX,
     r"""
 def emit(*fields):
@@ -2273,8 +2273,8 @@ def emit(*fields):
 # Report the path inside the snapshot, or, for any error but a missing path, that it could not be looked at.
 def test_inside(snapshot, path, listed):
     try:
-        localhost = timeshift_snapshot_localhost(snapshot_root, snapshot)
-        hit = localhost and timeshift_path_resolved_inside(localhost, path)
+        localhost = timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(snapshot_root, snapshot)
+        hit = localhost and timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none(localhost, path)
     except OSError as error:
         emit("UNREADABLE", str(error))
         return
@@ -2296,7 +2296,8 @@ def search_newest_list(list_directory, wanted, exact_path):
         names = []
     # A list whose snapshot is gone names nothing that can be recovered.
     newest = next((name for name in names
-                   if timeshift_snapshot_localhost(snapshot_root, name[:-len(LIST_SUFFIX)])), None)
+                   if timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(
+                       snapshot_root, name[:-len(LIST_SUFFIX)])), None)
     if newest is None:
         emit("NOLIST")
         return

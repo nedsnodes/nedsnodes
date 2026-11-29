@@ -69,7 +69,7 @@ def newest_snapshot(snapshot_root):
     if not os.path.isdir(snapshot_root):
         raise SnapshotRootMissing("%s does not exist — is the backup drive mounted?" % snapshot_root)
     names = sorted(name for name in os.listdir(snapshot_root)
-                   if finder.timeshift_snapshot_localhost(snapshot_root, name)
+                   if finder.timeshift_snapshot_find_localhost_subdirectory_or_none_if_not_real_directory(snapshot_root, name)
                    and os.path.isfile(os.path.join(snapshot_root, name, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER)))
     if not names:
         raise ListWriteFailure("%s holds no complete snapshot, one with %s"
@@ -80,15 +80,16 @@ def newest_snapshot(snapshot_root):
 def snapshot_search_bases(snapshot_root, snapshot, search_roots):
     """Return the directories the search roots are inside the snapshot, each symlink followed inside it: one
     followed out of it would list live files."""
+    resolve_inside = finder.timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none
     localhost = os.path.join(snapshot_root, snapshot, "localhost")
     bases = []
     for root in search_roots:
         above = os.path.dirname(root)
-        parent = localhost if above == "/" else finder.timeshift_path_resolved_inside(localhost, above)
+        parent = localhost if above == "/" else resolve_inside(localhost, above)
         if parent is None:
             continue
         for path in sorted(glob.glob(os.path.join(glob.escape(parent), os.path.basename(root)))):
-            base = finder.timeshift_path_resolved_inside(localhost, path[len(localhost):])
+            base = resolve_inside(localhost, path[len(localhost):])
             if base and os.path.isdir(base):
                 bases.append(base)
     return list(dict.fromkeys(bases))
