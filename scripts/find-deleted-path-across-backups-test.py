@@ -1834,6 +1834,7 @@ with tempfile.TemporaryDirectory() as tmp:
     gone.unlink()
     whole = Path(written).read_bytes()
     for name, damaged, words in (
+            ("is empty", b"", "is empty"),
             ("is not gzip", b"not gzip", "Not a gzipped file"),
             ("is cut off", whole[:-10], "ended before the end-of-stream"),
             ("holds damaged data", whole[:20] + b"\xff" * 40 + whole[60:], "could not be read to its end"),
@@ -1848,7 +1849,9 @@ with tempfile.TemporaryDirectory() as tmp:
               "%s %s" % (report.status, report.lines))
         report = timeshift(["/seat-a/md-review-records/x/dispositions.md", "dispositions.md"])
         check("timeshift, real shell: a list that %s does not hide a full path's hit" % name,
-              report.status == FOUND and any(l.startswith("dispositions.md not looked up — ") for l in report.lines),
+              report.status == FOUND and any("so the rest of it was not searched for dispositions.md — " in l
+                                             for l in report.lines)
+              and not any("not looked up" in l for l in report.lines),
               "%s %s" % (report.status, report.lines))
 
 # A full path, or a listed one, is resolved inside each snapshot: every FOUND names a file whose real path is under
@@ -2231,8 +2234,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
           "typed first, and the report names which copy is which",
           report.status == FOUND and texts(report) == ["SNAP-TYPED", "SNAP-TARGET"]
-          and "copied below in this order: %s; %s" % tuple(
-              str(snapshot) + "/localhost" + checkout + name for name in ("/mirror/x.md", "/other/x.md")) in report.lines,
+          and "copied below in this order: %s" % "; ".join(
+              "%s from %s/localhost%s" % (checkout + name, snapshot, checkout + name)
+              for name in ("/mirror/x.md", "/other/x.md")) in report.lines,
           "%s %s" % (report.status, report.lines))
 
 # A path that cannot be looked at is not a miss, and a file on the way is.

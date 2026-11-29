@@ -2106,8 +2106,8 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
             % (TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH, TIMESHIFT_FILE_NAME_LIST_WRITE_LOG,
                "" if full_paths else "; a full path, starting with /, searches every snapshot now")]
     elif list_failure:
-        not_searched = ["%s — the newest file-name list on %s could not be read to its end — %s"
-                        % (list_not_searched, where, list_failure)]
+        not_searched = ["the newest file-name list on %s could not be read to its end, so the rest of it was not "
+                        "searched%s — %s" % (where, " for %s" % listed_name if full_paths else "", list_failure)]
     elif listed_snapshot:
         scope.append("searched only snapshot %s on %s, from its file-name list%s" % (
             listed_snapshot, where, ", for %s" % listed_name if full_paths
@@ -2142,7 +2142,8 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
                             for path in full_paths]
     recovered = list(dict.fromkeys(hit for hit in newest_per_full_path if hit)) or hits[:1]
     if len(recovered) > 1:
-        lines.append("copied below in this order: %s" % "; ".join(recovered))
+        lines.append("copied below in this order: %s" % "; ".join(
+            "%s from %s" % (full_paths[newest_per_full_path.index(hit)], hit) for hit in recovered))
     versions = []
     for found in recovered:
         snapshot_directory = found[len(snapshot_root):].lstrip("/").split("/", 1)[0] if found.startswith(
@@ -2305,6 +2306,9 @@ def search_newest_list(list_directory, wanted, exact_path):
     emit("LISTED", listed_snapshot)
     if exact_path:
         test_inside(listed_snapshot, exact_path, "%s/%s/localhost%s" % (snapshot_root, listed_snapshot, exact_path))
+    # gzip reads an empty file as a whole list that names nothing.
+    if not os.path.getsize(os.path.join(list_directory, newest)):
+        raise EOFError("%s is empty" % newest)
     with gzip.open(os.path.join(list_directory, newest)) as stream:
         rest = b""
         while True:

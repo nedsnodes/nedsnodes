@@ -11,17 +11,21 @@ snapshot's list, it does nothing. Otherwise it runs `find` over the
 directories scripts/find-deleted-path-across-backups.py searches by bare name,
 inside that snapshot, and writes every path, each ended by a NUL,
 gzip-compressed, to <list directory>/<snapshot name>.nul-terminated-paths.gz. A
-searched directory that is a symlink in the snapshot, or is reached through one,
-is listed where the symlink leads inside the snapshot, and not at all when that
-is not there. The list is written to a temporary file and renamed into place
-only when `find` succeeded; then the lists of older snapshots are deleted.
+searched directory reached through a symlink is listed where the symlink leads
+inside the snapshot, and not at all when that is not there, so a path whose last
+components include that symlink's name is not matched. A searched directory that
+is itself a symlink is listed as that one name and not walked. The list is
+written to a temporary file and renamed into place only when `find` succeeded;
+then the lists of older snapshots are deleted.
 
 A `find` over one snapshot takes about 8 minutes on the backup disk, which is
 why the search reads this list instead of walking the snapshot's trees.
 
-Prints nothing when it succeeds. Prints what failed and exits 1 when the
-snapshot root is missing or holds no complete snapshot, when `find` fails, or when a list cannot be
-written or an older one deleted; the previous list is then left as it was.
+Prints nothing when it succeeds, except one line for each searched directory
+that is a symlink to something the list does not hold. Prints what failed and
+exits 1 when the snapshot root is missing or holds no complete snapshot, when
+`find` fails, or when a list cannot be written or an older one deleted; the
+previous list is then left as it was.
 """
 
 from __future__ import annotations
@@ -78,27 +82,41 @@ def newest_snapshot(snapshot_root):
 
 
 def snapshot_search_bases(snapshot_root, snapshot, search_roots):
-    """Return the directories the search roots are inside the snapshot, each symlink followed inside it: one
-    followed out of it would list live files."""
+    """Return what find lists, the search roots inside the snapshot, and the symlinks among them.
+
+    A symlink above a root is followed inside the snapshot, since one followed out of it would list live files. A
+    root that is a symlink is not followed: find lists a symlink it is given as the link."""
     resolve_inside = finder.timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none
     localhost = os.path.join(snapshot_root, snapshot, "localhost")
-    bases = []
+    bases, links = [], []
     for root in search_roots:
         above = os.path.dirname(root)
         parent = localhost if above == "/" else resolve_inside(localhost, above)
         if parent is None:
             continue
         for path in sorted(glob.glob(os.path.join(glob.escape(parent), os.path.basename(root)))):
-            base = resolve_inside(localhost, path[len(localhost):])
-            if base and os.path.isdir(base):
-                bases.append(base)
-    return list(dict.fromkeys(bases))
+            if os.path.islink(path):
+                links.append(path)
+            if os.path.islink(path) or os.path.isdir(path):
+                bases.append(path)
+    return list(dict.fromkeys(bases)), links
+
+
+def symlink_target_is_listed(localhost, link, directories):
+    """True when link leads, inside the snapshot, to one of directories or into one."""
+    try:
+        target = finder.timeshift_snapshot_path_resolve_symlinks_as_if_snapshot_were_root_or_none(
+            localhost, link[len(localhost):])
+    except OSError:
+        return False
+    return target is not None and any(target == directory or target.startswith(directory + "/")
+                                      for directory in directories)
 
 
 def write_list(snapshot_root, snapshot, list_directory, search_roots):
     """Write the snapshot's list in list_directory from one find over its search bases."""
     final = os.path.join(list_directory, snapshot + finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX)
-    bases = snapshot_search_bases(snapshot_root, snapshot, search_roots)
+    bases, links = snapshot_search_bases(snapshot_root, snapshot, search_roots)
     descriptor, partial = tempfile.mkstemp(prefix=".%s." % snapshot, suffix=".partial", dir=list_directory)
     try:
         with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as compressed:
@@ -118,6 +136,12 @@ def write_list(snapshot_root, snapshot, list_directory, search_roots):
     except BaseException:
         Path(partial).unlink(missing_ok=True)
         raise
+    directories = [base for base in bases if base not in links]
+    for link in links:
+        if not symlink_target_is_listed(os.path.join(snapshot_root, snapshot, "localhost"), link, directories):
+            print("timeshift-newest-snapshot-file-name-list-write: the search root %s is a symlink to %s, so it is "
+                  "listed as that one name and not walked; a bare-name search does not look where it leads"
+                  % (ascii(link), ascii(os.readlink(link))))
     return final
 
 

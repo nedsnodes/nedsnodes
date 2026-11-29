@@ -10,8 +10,10 @@ PATH, since a real one cannot be made to fail reliably for every user, and a
 failing write by a file-size limit on the run.
 """
 
+import contextlib
 import gzip
 import importlib.util
+import io
 import os
 import resource
 import subprocess
@@ -194,12 +196,41 @@ with tempfile.TemporaryDirectory() as tmp:
     os.symlink(Path(live_tree, "target"), Path(held_tree, "agents", "linked-seat"))
     os.symlink(Path(live_tree, "elsewhere"), Path(held_tree, "agents", "seat-linked-out"))
     os.symlink(live_tree, Path(inside, "projects"))
-    bases = writer.snapshot_search_bases(str(linked_roots), "2026-08-14_11-35-50",
-                                         ("/projects/agents/*", "/projects/target", "/projects/elsewhere", "/missing/*"))
-    check("search roots that are symlinks in the snapshot, or are reached through one, are listed where they lead "
-          "inside the snapshot, each once, and live directories never",
-          bases == [str(Path(held_tree, "target")), str(Path(held_tree, "agents", "seat-a"))],
-          str(bases))
+    os.symlink("n" * 300, Path(held_tree, "agents", "seat-linked-to-too-long-a-name"))
+    os.symlink("..", Path(held_tree, "agents", "seat-linked-above"))
+    roots = ("/projects/agents/*", "/projects/target", "/projects/elsewhere", "/missing/*")
+    printed = io.StringIO()
+    Path(tmp, "linked-lists").mkdir()
+    with contextlib.redirect_stdout(printed):
+        linked_list = writer.write_list(str(linked_roots), "2026-08-14_11-35-50", str(Path(tmp, "linked-lists")), roots)
+    agents = Path(held_tree, "agents")
+    expected = [Path(agents, name) for name in (
+        "linked-seat", "seat-a", "seat-a/held.md", "seat-linked-above", "seat-linked-out",
+        "seat-linked-to-too-long-a-name")] + [Path(held_tree, "target"), Path(held_tree, "target", "held.md")]
+    check("a search root reached through a symlink is walked where that leads inside the snapshot, one that is a "
+          "symlink is listed as the link and not walked, and live directories are never listed",
+          sorted(listed(linked_list)) == sorted(str(path) for path in expected), str(listed(linked_list)))
+    check("each root that is a symlink to something not listed is named on a line of its own, and one whose target is "
+          "listed is not", [line.split("'")[1] for line in printed.getvalue().splitlines()] == [
+              str(Path(agents, name)) for name in (
+                  "seat-linked-above", "seat-linked-out", "seat-linked-to-too-long-a-name")], printed.getvalue())
+    if os.geteuid():
+        locked = Path(held_tree, "locked")
+        Path(locked, "seat").mkdir(parents=True)
+        os.symlink(Path(live_tree, "locked", "seat"), Path(agents, "seat-linked-to-unreadable"))
+        locked.chmod(0)
+        printed = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(printed):
+                linked_list = writer.write_list(str(linked_roots), "2026-08-14_11-35-50",
+                                                str(Path(tmp, "linked-lists")), roots)
+            detail = str(listed(linked_list))
+        except OSError as error:
+            detail = str(error)
+        locked.chmod(0o755)
+        check("a search root that is a symlink to a directory that cannot be read is listed as the link, and named",
+              str(Path(agents, "seat-linked-to-unreadable")) in detail
+              and "seat-linked-to-unreadable" in printed.getvalue(), detail + printed.getvalue())
 
     writer.SCHEDULED_JOBS_TABLE = Path(tmp, "no-such-table.json")
     check("an unreadable scheduled-jobs table makes the failure message name the job and the table instead of an owner",
