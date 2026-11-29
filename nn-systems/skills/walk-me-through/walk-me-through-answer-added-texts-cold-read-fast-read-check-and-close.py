@@ -1680,6 +1680,7 @@ ITEM_READ_SUB_STEP_NAMED = (
     "`#next_to_present {sub_step}` to {minutes}, naming the first sub-step of {item} the walk-minutes record no answer "
     "to, and reads {sub_step} instead of {item}.")
 WITHDRAWN_VERSION_HEADING = "#### Withdrawn version {version} of item {number}"
+WITHDRAWN_VERSION_HEADING_PATTERN = re.compile(r"Withdrawn version \d+ of item ")
 NUMBER_PREDICTED = "number_predicted"
 # In a read's outcome: the heading its text was kept under, so the text is kept once, whatever is later written
 # near that heading.
@@ -3649,13 +3650,18 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
     written; with write False, only refuse or return False. The headings counted are the live `###` headings the
     item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
-    no Withdrawn section and in no other item's unit. A Withdrawn section ends where
-    withdrawn_versions_inserted_below_live_version ends the versions it keeps: at the next unit or the next heading
-    as high as the item's own or higher, so the `###` headings of a version kept below a `#### Withdrawn version`
-    heading stay inside it. A sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`,
-    counts as an owned unnumbered one. An item that names several items is left as it is. Refuses, writing nothing,
-    when an owned heading has no title, when the item has numbered sub-steps and also an unnumbered one, and when a
-    count it would write is already another heading's."""
+    no Withdrawn section and in no other item's unit. A `#### Withdrawn version` section ends where
+    withdrawn_versions_inserted_below_live_version ends the versions it keeps: at the next unit of any kind or the
+    next heading as high as the item's own or higher, so the `###` headings of a version kept below it stay inside
+    it. Any other Withdrawn section, such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next
+    heading as high as its own. A `###` sub-step heading the walk finder could not number, such as
+    `### Items 1.4 to 1.3 of 1`, counts as an owned unnumbered one; a malformed heading at another level ends the
+    unit above it. Not handled: a malformed sub-step heading before the item's first numbered sub-step, when that
+    sub-step's total differs from the item's, as in `### Items 2.4 to 2.3 of 4` then `### Item 2.2 of 3`; the walk
+    finder ends the item's span at the malformed heading and skips the numbered one, so neither is counted. An item
+    that names several items is left as it is. Refuses, writing nothing, when an owned heading has no title, when
+    the item has numbered sub-steps and also an unnumbered one, and when a count it would write is already another
+    heading's."""
     if len(numbers) != 1:
         return False
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
@@ -3674,13 +3680,22 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
                 for index, token in enumerate(tokens)
                 if token.type == "heading_open" and token.level == 0 and token.map is not None]
     item_level = walk_finder.heading_level(heading)
-    # A unit whose count the walk finder could not read is a malformed sub-step heading, not another item.
+    markups = {line: markup for line, _, _, markup in headings}
     readable = [each for each in all_units if each[2] is None]
-    withdrawn = [(line, min([later for later, later_level, _, _ in headings
-                             if later > line and later_level <= item_level]
-                            + [each[3] for each in readable if each[3] > line] + [len(lines)]))
-                 for line, _, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
-    others = [each for each in readable if each != unit and each not in numbered]
+    # A unit whose count the walk finder could not read is a malformed sub-step heading when it is a `###` one, an
+    # owned candidate; at any other level it is still another unit's start.
+    others = [each for each in all_units if each != unit and each not in numbered
+              and (each[2] is None or markups.get(each[3]) != APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP)]
+
+    def withdrawn_end(line, level, content):
+        if WITHDRAWN_VERSION_HEADING_PATTERN.match(content):
+            return min([later for later, later_level, _, _ in headings if later > line and later_level <= item_level]
+                       + [each[3] for each in all_units if each[3] > line] + [len(lines)])
+        return min([later for later, later_level, _, _ in headings if later > line and later_level <= level]
+                   + [len(lines)])
+
+    withdrawn = [(line, withdrawn_end(line, level, content))
+                 for line, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
     owned = [(line, content) for line, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
              and not any(each[3] == line for each in readable)
