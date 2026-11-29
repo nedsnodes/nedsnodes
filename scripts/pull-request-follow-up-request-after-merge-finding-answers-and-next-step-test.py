@@ -137,10 +137,10 @@ class Case:
         (self.repository / ".gitignore").write_text(
             "/" + program.FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME + "\n")
         # Stands in for the worktree's own copy of the program that marks a pull request ready for review.
-        fake_mark_ready = self.repository / program.READY_FOR_REVIEW_MARK_PROGRAM
+        fake_mark_ready = self.repository / program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
         fake_mark_ready.parent.mkdir(parents=True)
         fake_mark_ready.write_text(FAKE_READY_FOR_REVIEW_MARK_PROGRAM)
-        git(self.repository, "add", "base.txt", ".gitignore", program.READY_FOR_REVIEW_MARK_PROGRAM)
+        git(self.repository, "add", "base.txt", ".gitignore", program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH)
         git(self.repository, "commit", "-q", "-m", "base")
         git(self.repository, "push", "-q", "origin", "main")
         self.bin = self.root / "bin"
@@ -985,7 +985,7 @@ def test_open_records_nothing_when_the_ready_for_review_program_refuses():
             check(f"when the ready-for-review program refuses {label}, open-pull-request is FAILED with exit 2, "
                   "quoting its output, keeping the title and description file and recording no link",
                   code == 2 and case.gh_calls()[-1] == mark_ready
-                  and err.startswith(f"FAILED: {program.READY_FOR_REVIEW_MARK_PROGRAM} {mark_ready.split()[-1]} "
+                  and err.startswith(f"FAILED: {program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH} {mark_ready.split()[-1]} "
                                      f"exited 1, so draft pull request {opened_link} is not marked ready for review, "
                                      f"{description} is kept and no link was recorded. Its output:\n"
                                      "pull request ready for review: REFUSED: suite x failed\n")
