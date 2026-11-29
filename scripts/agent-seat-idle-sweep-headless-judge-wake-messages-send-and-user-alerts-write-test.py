@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Cases for scripts/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py.
 
-The cases of `reminded_subjects`, at the end, are log-only: they import the program and run it in
-this process on a log file this suite wrote, with the real HOME, which that method never reads.
-Every other case runs the program in a forked child of one loaded copy, or as a subprocess when the
-case changes how it starts, against folders this suite made, never the real ones:
+The cases of `reminded_subjects`, at the end, are log-only: they call the loaded program in this
+process on a log file this suite wrote. Every other case runs the program in a forked child of that
+one loaded copy, or in a process of its own when the case changes how it starts or is one of the few
+that check its start and end (`real_process`), against folders this suite made, never the real ones:
 a handoff directory, agents, projects and tasks roots, a ~/.claude.json, a log file, a state
 directory and HOME, under which user-alerts are written. `claude` is a fake placed first on PATH:
 it answers each call with the next scripted answer, as stream-json, and records the call's
@@ -17,7 +17,6 @@ import atexit
 import fcntl
 import hashlib
 import importlib.util
-import io
 import json
 import os
 import re
@@ -27,7 +26,6 @@ import site
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -293,26 +291,26 @@ def load_program_with_scratch_home(path, module_name):
             os.environ["HOME"] = real_home
 
 
+idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program")
+
+
 def main_run_in_forked_child(main, argv, environment):
-    """(exit code, stdout + stderr) of main() in a forked child, ended as the interpreter would end it and
-    read through pipes to their end as subprocess.run reads: starting an interpreter and running the
-    program's imports is most of what a launch costs."""
-    stdout_read, stdout_write = os.pipe()
-    stderr_read, stderr_write = os.pipe()
+    """(exit code, output) of main() in a forked child, ended as the interpreter would end it, but for atexit
+    handlers and threads, and read to the pipe's end as subprocess.run reads: starting an interpreter and
+    running the program's imports is most of what a launch costs."""
+    output_read, output_write = os.pipe()
     sys.stdout.flush()
     sys.stderr.flush()
     child = os.fork()
     if child == 0:
         exit_code = 1
         try:
-            os.close(stdout_read)
-            os.close(stderr_read)
-            for pipe, descriptor in ((stdout_write, 1), (stderr_write, 2)):
-                os.dup2(pipe, descriptor)
-                os.close(pipe)
-            sys.stdout = io.TextIOWrapper(io.FileIO(1, "w", closefd=False), encoding="utf-8")
-            sys.stderr = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8",
-                                          errors="backslashreplace", line_buffering=True)
+            os.close(output_read)
+            for descriptor in (1, 2):
+                os.dup2(output_write, descriptor)
+            os.close(output_write)
+            sys.stdout = open(1, "w", encoding="utf-8", closefd=False)
+            sys.stderr = open(2, "w", buffering=1, encoding="utf-8", errors="backslashreplace", closefd=False)
             os.environ.clear()
             os.environ.update(environment)
             time.tzset()
@@ -340,22 +338,16 @@ def main_run_in_forked_child(main, argv, environment):
                 exit_code = 120
             finally:
                 os._exit(exit_code & 0xFF)
-    os.close(stdout_write)
-    os.close(stderr_write)
-    errors = []
+    os.close(output_write)
     try:
-        with os.fdopen(stdout_read, "rb") as stdout, os.fdopen(stderr_read, "rb") as stderr:
-            # A thread, so that a child that fills one pipe while the other is read does not wait for ever.
-            reader = threading.Thread(target=lambda: errors.append(stderr.read()))
-            reader.start()
-            output = stdout.read()
-            reader.join()
+        with open(output_read, "rb") as stream:
+            output = stream.read()
         _, status = os.waitpid(child, 0)
     except BaseException:
         os.kill(child, signal.SIGKILL)
         os.waitpid(child, 0)
         raise
-    return os.waitstatus_to_exitcode(status), (output + errors[0]).decode("utf-8")
+    return os.waitstatus_to_exitcode(status), output.decode("utf-8")
 
 
 class Machine:
@@ -475,19 +467,12 @@ class Machine:
                      str(self.root / "due-task-raise-state"), "--log-file", str(self.log), "--state-directory",
                      str(self.state), "--machine-name", "ned-box", *extra]
         if runner_source is None and path_has_fake and not real_process:
-            return self.run_forked(arguments, environment)
+            return main_run_in_forked_child(
+                idle_sweep_program.main, [str(PROGRAM), *arguments], environment)
         runner = ["-c", runner_source] if runner_source else []
-        completed = subprocess.run([sys.executable, *runner, str(PROGRAM), *arguments],
-                                   capture_output=True, text=True, env=environment, check=False)
-        return completed.returncode, completed.stdout + completed.stderr
-
-    program_loaded_once = None
-
-    def run_forked(self, arguments, environment):
-        if Machine.program_loaded_once is None:
-            Machine.program_loaded_once = load_program_with_scratch_home(PROGRAM, "idle_sweep_program_to_fork")
-        return main_run_in_forked_child(
-            Machine.program_loaded_once.main, [str(PROGRAM), *arguments], environment)
+        completed = subprocess.run([sys.executable, *runner, str(PROGRAM), *arguments], text=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, check=False)
+        return completed.returncode, completed.stdout
 
 
 HANDOFF_TEXT_START = "Your handoff was put off at"
@@ -521,7 +506,8 @@ code, _ = machine.run(0.5)
 check("a run inside the delivery check's minute and the wait's 15 minutes does nothing",
       code == 0 and not machine.claude_calls() and not machine.events("delivery_checked"),
       machine.events())
-code, _ = machine.run(2)
+# In a process of its own: the delivery check, and the exit code of a run that failed.
+code, _ = machine.run(2, real_process=True)
 check("the message missing from the transcript of an idle agent-seat: a task for reboot-test, no "
       "user-alert, exit 1",
       code == 1 and [event["found"] for event in machine.events("delivery_checked")] == [False]
@@ -2259,7 +2245,8 @@ machine.run(1)
 check("a missing account is not a change", not machine.claude_calls(), machine.claude_calls())
 machine.account("account-2")
 machine.script({"sends": [send_to("alpha"), send_to("beta")], "answer": {"sent": True, "reason": "r"}})
-code, _ = machine.run(2)
+# In a process of its own: two session records under HOME, and an agent-seat at a usage limit.
+code, _ = machine.run(2, real_process=True)
 calls = machine.claude_calls()
 check("an account change: one headless agent-session sends the notice to every agent-seat",
       code == 0 and len(calls) == 1
@@ -4806,11 +4793,6 @@ check("rule 3: the handoff message, which is not a rule 2 or rule 5 message, nam
       "mark-irrelevant" not in machine.events("message_sent")[-1]["text"],
       machine.events("message_sent"))
 
-import importlib.util
-_spec = importlib.util.spec_from_file_location("idle_sweep_program", PROGRAM)
-idle_sweep_program = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(idle_sweep_program)
-
 
 def reminded(events, typed=None, held=None):
     path = SUITE_ROOT / f"reminded-{len(list(SUITE_ROOT.iterdir()))}.jsonl"
@@ -5048,11 +5030,6 @@ def prints_to_a_closed_descriptor():
     os.close(1)
 
 
-def fills_both_pipes():
-    sys.stderr.write("e" * 300000)
-    sys.stdout.write("o" * 300000)
-
-
 def forked(main):
     return main_run_in_forked_child(main, ["program"], dict(os.environ))
 
@@ -5066,48 +5043,39 @@ for name, main, expected in (("sys.exit of text", lambda: sys.exit("no seat"), (
                              ("sys.exit of nothing", lambda: sys.exit(), (0, "")),
                              ("a returned code", lambda: 4, (4, "")),
                              ("no return value", lambda: None, (0, ""))):
-    check(f"forked main that ends by {name}", forked(main) == expected, forked(main))
-check("forked main killed by a signal: the signal's number, negative", forked(killed)[0] == -signal.SIGKILL,
-      forked(killed))
-check("forked main whose stdout cannot be flushed: exit 120, as the interpreter's",
-      forked(prints_to_a_closed_descriptor)[0] == 120,
-      forked(prints_to_a_closed_descriptor))
-code, output = forked(fills_both_pipes)
-check("forked main that fills both pipes: all its output, stdout first",
-      code == 0 and output == "o" * 300000 + "e" * 300000, (code, len(output)))
+    ended = forked(main)
+    check(f"forked main that ends by {name}", ended == expected, ended)
+ended = forked(killed)
+check("forked main killed by a signal: the signal's number, negative", ended[0] == -signal.SIGKILL, ended)
+ended = forked(prints_to_a_closed_descriptor)
+check("forked main whose stdout cannot be flushed: exit 120, as the interpreter's", ended[0] == 120, ended)
 code, output = main_run_in_forked_child(lambda: print(sys.argv, os.environ["MARK"]), ["p", "--x"], {"MARK": "m"})
 check("forked main is given its argv and its environment", (code, output) == (0, "['p', '--x'] m\n"), output)
 
-real_thread, real_fork, started = threading.Thread, os.fork, []
+class Interrupted(Exception):
+    pass
 
 
-class ThreadThatCannotStart:
-    def __init__(self, target):
-        pass
-
-    def start(self):
-        raise RuntimeError("no thread")
+def interrupt(*_):
+    raise Interrupted
 
 
-def fork_recorded():
-    started.append(real_fork())
-    return started[-1]
-
-
-threading.Thread, os.fork, raised = ThreadThatCannotStart, fork_recorded, None
+handler_before, began, raised = signal.signal(signal.SIGALRM, interrupt), time.monotonic(), False
+signal.setitimer(signal.ITIMER_REAL, 1)
 try:
-    forked(lambda: time.sleep(60))
-except RuntimeError as error:
-    raised = str(error)
+    forked(lambda: time.sleep(30))
+except Interrupted:
+    raised = True
 finally:
-    threading.Thread, os.fork = real_thread, real_fork
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, handler_before)
+took = time.monotonic() - began
 try:
-    os.kill(started[0], 0)
-    child_left = True
-except ProcessLookupError:
-    child_left = False
-check("a suite-side failure after the fork: the child is stopped, and the error reaches the suite",
-      raised == "no thread" and not child_left, (raised, started))
+    child_left = os.waitpid(-1, os.WNOHANG)
+except ChildProcessError:
+    child_left = None
+check("an interrupt while the child still runs: it reaches the suite at once, and the child is stopped",
+      raised and took < 15 and child_left is None, (raised, took, child_left))
 
 broken_program = SUITE_ROOT / "broken-program.py"
 broken_program.write_text("raise ImportError('missing module')\n")
