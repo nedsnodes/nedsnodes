@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -108,9 +109,11 @@ def git(directory, *arguments):
 
 CONFIRMED = "--confirm-dispatching-agent-checked-new-shared-names"
 NAME_CHECKED_SUBCOMMANDS = ("open-pull-request",)
-FAKE_READY_FOR_REVIEW_MARK_PROGRAM = """import os, sys
+FAKE_READY_FOR_REVIEW_MARK_PROGRAM = """import os, subprocess, sys
 with open(os.environ["FAKE_GH_LOG"], "a") as log:
     log.write("mark ready " + " ".join(sys.argv[1:]) + "\\x1e")
+if os.environ.get("FAKE_MARK_READY_RUNS"):
+    subprocess.run(os.environ["FAKE_MARK_READY_RUNS"], shell=True, check=True, stdout=subprocess.DEVNULL)
 if os.environ.get("FAKE_MARK_READY_REFUSES"):
     print("pull request ready for review: REFUSED: suite x failed", file=sys.stderr)
     sys.exit(1)
@@ -986,19 +989,80 @@ def test_open_records_nothing_when_the_ready_for_review_program_refuses():
                   "quoting its output, keeping the title and description file and recording no link",
                   code == 2 and case.gh_calls()[-1] == mark_ready
                   and err.startswith(f"FAILED: {program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH} {mark_ready.split()[-1]} "
-                                     f"exited 1, so draft pull request {opened_link} is not marked ready for review, "
-                                     f"{description} is kept and no link was recorded. Its output:\n"
+                                     f"exited 1, so it did not confirm that pull request {opened_link} is ready for "
+                                     f"review; its output below says what it changed. {description} is kept and no link was recorded. Its output:\n"
                                      "pull request ready for review: REFUSED: suite x failed\n")
-                  and "finds the draft open and runs the check again" in err
+                  and "which finds the pull request open and runs that program again.\n" in err
                   and description.exists() and "answers" not in case.answers(), out + err)
             code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
-            check(f"after the ready-for-review program refused {label}, the same command run again finds the draft "
-                  "open, runs the program again and records the link",
+            check(f"after the ready-for-review program refused {label}, the same command run again finds the pull "
+                  "request open, runs the program again and records the link",
                   code == 0 and case.gh_calls()[-1] == "mark ready 2002"
                   and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
                   and not description.exists(), out + err)
         finally:
             case.close()
+
+
+def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran():
+    def run_program(*arguments):
+        return " ".join(shlex.quote(str(word)) for word in (sys.executable, PROGRAM, NUMBER, *arguments))
+
+    leave_out_finding_1 = run_program("record-finding-leave-out-reason", "1", "--reason", "no longer holds")
+    leave_out_finding_2 = run_program("record-finding-leave-out-reason", "2", "--reason", "no longer holds")
+    left_out = {"reason": "no longer holds"}
+    recorded = {"link": LINK, "branch": "topic-one"}
+    kept = (f"Opened {LINK}, but finding 1 of pull request 1964's follow-up request got another answer while "
+            "open-pull-request ran, so that answer was kept and the link was not recorded:\n"
+            "1. Left out: no longer holds\n"
+            "If the pull request does not handle a finding listed here, leave that finding as it is.\n"
+            "If it does handle one, add the pull request's link to that finding's line in the message "
+            "finish-and-print-merge-lane-2-message prints, before you send it.\n")
+    for label, findings, meanwhile, expected_code, expected_answers, expected_out in (
+            ("an answer to another finding is kept", "1", leave_out_finding_2, 0, {"1": recorded, "2": left_out},
+             f"Opened {LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n"
+             "Every finding has an answer: run "
+             f"{program.command(NUMBER, 'finish-and-print-merge-lane-2-message')}\n"),
+            ("another answer to the only finding it handles is kept and reported", "1", leave_out_finding_1, 1,
+             {"1": left_out}, kept + "Finding 2 has no answer yet.\n"),
+            ("another answer to one of the findings it handles is kept and reported, and the other gets the link",
+             "1,2", leave_out_finding_1, 1, {"1": left_out, "2": recorded},
+             f"Opened {LINK} for finding 2 of pull request 1964's follow-up request, and recorded it.\n" + kept
+             + "Every finding has an answer: run "
+             f"{program.command(NUMBER, 'finish-and-print-merge-lane-2-message')}\n")):
+        case = Case()
+        try:
+            worktree = started(case, findings=findings)
+            case.commit_change()
+            description = case.write_description()
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=meanwhile)
+            check(f"while the ready-for-review program runs, {label}",
+                  code == expected_code and out == expected_out and err == ""
+                  and case.answers()["answers"] == expected_answers and not description.exists(), out + err)
+        finally:
+            case.close()
+
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        code, out, err = case.run(
+            worktree, "open-pull-request",
+            FAKE_MARK_READY_RUNS=run_program("start-topic-branch", "topic-two", "--finding-numbers", "2")
+            + f" && printf 'Next title' > {shlex.quote(str(description))}")
+        check("while the ready-for-review program runs, a topic branch started and a new title and description file "
+              "are kept, and the file is reported",
+              code == 0 and case.answers() == {"started": {"1": "topic-one", "2": "topic-two"},
+                                               "answers": {"1": recorded}}
+              and description.read_text() == "Next title"
+              and f"{description} changed while open-pull-request ran, so it was left in place; {LINK} has the title "
+                  "and description it held before.\n"
+                  "If it now holds the next topic branch's title and description, leave it.\n"
+                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, then remove the file.\n"
+              in out, out + err)
+    finally:
+        case.close()
 
 
 def test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds():
@@ -2000,6 +2064,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_failures, test_open_passes_on_what_a_push_that_succeeds_prints,
              test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
              test_open_records_nothing_when_the_ready_for_review_program_refuses,
+             test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
              test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds,
              test_open_title_and_description_file_removal_failure,
              test_leave_out_and_finish, test_three_findings, test_waiting_for_user_ruling,
