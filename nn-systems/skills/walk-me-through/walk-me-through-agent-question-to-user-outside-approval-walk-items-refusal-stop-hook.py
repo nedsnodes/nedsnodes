@@ -721,7 +721,7 @@ def no_walk_in_checkout_refusal(payload, environment, top, walk_directory):
         texts = turn_assistant_texts(current_item_hook.transcript_records(Path(payload["transcript_path"]).expanduser()))
         message = texts[-1] if texts else ""
     # Every closing line holds the answer letters, so a message without them needs no parser, and most lack them.
-    if not answer_hook.approval_walk_closing_line_answer_letters_with_named_choices_regex().search(message):
+    if not answer_hook.approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build().search(message):
         return None
     lines = [line for line in walk_finder.prose_lines(message, closing_line_parser()) if line.strip()]
     if not lines or walk_finder.approval_walk_closing_line_read(

@@ -992,7 +992,7 @@ def test_the_closing_line_names_the_recommendation_and_the_alternative():
 
 def test_a_choice_keeps_the_emphasis_inside_it_and_drops_the_labels():
     finder = load_finder()
-    read = finder.approval_walk_item_last_recommendation_or_alternative_text_from_item_lines
+    read = finder.approval_walk_item_text_of_last_line_with_recommendation_label_or_label_passed_in_from_item_lines
     for line, text in (("**Recommendation: leave it.**", "leave it"), ("**Recommendation:** leave it.", "leave it"),
                        ("Recommendation: **leave it.**", "leave it"), ("Recommendation: use the *wiki*.", "use the *wiki*"),
                        ("Recommendation: *use* the wiki.", "*use* the wiki"),

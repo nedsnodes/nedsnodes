@@ -804,11 +804,11 @@ def closing_line_choices(recommendations, alternatives, parser):
 
 
 @functools.cache
-def approval_walk_closing_line_answer_letters_with_named_choices_regex():
+def approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build():
     """The answer letters after a closing line's link, as a compiled pattern that also matches them when A and
     D name the item's recommendation and alternative; search it, since the named choices vary by item."""
-    pattern_source = load_walk_finder().approval_walk_closing_line_answer_letters_with_named_choices_pattern_source
-    return re.compile(pattern_source(ANSWER_LETTERS_TEXT))
+    pattern_text_build = load_walk_finder().approval_walk_closing_line_answer_letters_with_optional_named_choices_pattern_text_build
+    return re.compile(pattern_text_build(ANSWER_LETTERS_TEXT))
 
 
 def item_numbers_each_unit_states(spans, waiting_units, waiting_numbers):
@@ -942,7 +942,7 @@ def recommendations_in(lines, openings, spans, walk_finder, starts, stated):
                 continue
         for number in own_numbers:
             part = lines[ranges[number][0]:ranges[number][1]]
-            last_text = walk_finder.approval_walk_item_last_recommendation_or_alternative_text_from_item_lines
+            last_text = walk_finder.approval_walk_item_text_of_last_line_with_recommendation_label_or_label_passed_in_from_item_lines
             found[number] = last_text(part)
             alternatives[number] = last_text(
                 part, walk_finder.APPROVAL_WALK_ITEM_ALTERNATIVE_TO_RECOMMENDATION_LINE_PATTERN)
@@ -1215,7 +1215,7 @@ def item_shown_in_transcript(transcript_path, heading, parser, references):
             for line in text.split("\n"):
                 # A closing line opens with the heading's words when the heading has no point, as `## Item 4 of 9`.
                 if (mentions_number.search(line)
-                        and not approval_walk_closing_line_answer_letters_with_named_choices_regex().search(line)
+                        and not approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build().search(line)
                         and f"{shown_words(line, parser, env)} ".startswith(f"{heading} ")):
                     return True
     return False
