@@ -408,7 +408,8 @@ EARLIER_GRADE_LINE_REVIEW_SUFFIX = re.compile(
 
 def earlier_grade_reason(rest, heading):
     """The reason an earlier review's grade line gives before the finding's heading, as a does-not-hold grade
-    has one, from the rest of the line after its grade; None when it gives none."""
+    has one, from the rest of the line after its grade; None when it gives none. A reason that itself ends
+    ", graded in review <digits>" loses that ending, because an inherited grade's line ends the same way."""
     return EARLIER_GRADE_LINE_REVIEW_SUFFIX.sub("", rest.removesuffix(f": {heading}")).removeprefix(", ") or None
 
 
@@ -778,9 +779,10 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} answers {SETTLED_ANSWER} for Codex finding(s) "
             f"{', '.join(settled_yet_blocking)}, but each is named by a {BLOCKING_CATEGORY} comment in it.\n"
-            f"For each finding that still blocks the merge, answer {STILL_OPEN_ANSWER}, with the verdict "
-            f"REQUEST_CHANGES; for each finding this round settled, remove its comment. Then run the same command "
-            f"again.")
+            f"For each finding that still blocks the merge, answer {STILL_OPEN_ANSWER} and make the review's "
+            f"verdict REQUEST_CHANGES. For each finding this round settled, remove its id from each {BLOCKING_CATEGORY} "
+            f"comment naming it, and remove a comment that then names no finding still blocking. Then run the "
+            f"same command again.")
     still_open = [finding for finding in must_fix_now_before if settled_or_open[finding] == STILL_OPEN_ANSWER]
     if still_open and verdict == "APPROVE":
         raise CodexRunRecordUnusable(
@@ -820,7 +822,11 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
                      + f": {findings[finding][1]}")
     if lines:
         body = "\n".join((f"{body}\n\n{CODEX_GRADES_BODY_HEADING}", *lines))
-    return body + findings_record_rows_already_holding_lines(recorded, f"\n\n{FINDINGS_RECORD_BODY_HEADING}")
+    # A finding listed under the grades heading is not listed again with its findings record row's grade.
+    recorded_not_graded = {finding: answer for finding, answer in recorded.items()
+                           if finding not in grades and finding not in graded_before}
+    return body + findings_record_rows_already_holding_lines(recorded_not_graded,
+                                                             f"\n\n{FINDINGS_RECORD_BODY_HEADING}")
 
 
 def findings_record_rows_already_holding_lines(recorded, heading):

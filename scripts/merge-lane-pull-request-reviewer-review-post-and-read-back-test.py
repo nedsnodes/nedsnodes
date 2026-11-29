@@ -679,8 +679,12 @@ def earlier_review_grade_cases(scratch):
           result.code == 2 and result.posted is None and "have no answer" in result.stderr, result.detail)
     result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=same_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]), findings_record_match=same_match)
-    check("a settled answer for an earlier must-fix-now finding the findings record already holds is accepted",
-          result.code == 0 and (result.posted or {}).get("event") == "APPROVE", result.detail)
+    body = (result.posted or {}).get("body", "")
+    check("a settled answer for an earlier must-fix-now finding the findings record already holds is accepted, "
+          "and the body lists it once, with its earlier grade, not again as a findings record row",
+          result.code == 0 and (result.posted or {}).get("event") == "APPROVE"
+          and f"- {finding_id} (P1): must-fix-now, graded in review 6090833372, settled in this round" in body
+          and "findings record row 17" not in body, result.detail)
     result = run_program(scratch, answered("settled", "REQUEST_CHANGES", [blocking]),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
