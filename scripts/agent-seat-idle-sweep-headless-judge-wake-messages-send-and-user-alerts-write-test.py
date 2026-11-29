@@ -4580,22 +4580,27 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a task the sender left out of the text sent is not recorded as reminded",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
+check("rule 5: a text in which the sender left out a listed task records no task as reminded",
+      len(machine.events("message_sent")) == 1 and not machine.events("reminder_sent"),
       machine.events("reminder_sent"))
 
-machine = Machine()
-machine.seat("alpha", DONE_TURN)
-machine.task("alpha", "1")
-machine.task("alpha", "2")
-machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
-               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
-                                  f'"Answer the review of #1".\n\n{DO_NOT_REPLY}')],
-                "answer": {"sent": True, "reason": "sent"}})
-machine.run(0)
-check("rule 5: a task id inside another listed task's subject does not count as listing that task",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
-      machine.events("reminder_sent"))
+for name, sent_message in (
+        ("rewrites the judge's words", 'Some tasks are still open. Open tasks nothing holds: #1 '
+         f'"task 1"; #2 "task 2".\n\n{DO_NOT_REPLY}'),
+        ("drops the closing sentence", 'You have open tasks. Open tasks nothing holds: #1 "task 1"; '
+         '#2 "task 2".')):
+    machine = Machine()
+    machine.seat("alpha", DONE_TURN)
+    machine.task("alpha", "1")
+    machine.task("alpha", "2")
+    machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+                   {"sends": [send_to("alpha", sent_message)],
+                    "answer": {"sent": True, "reason": "sent"}})
+    machine.run(0)
+    check(f"rule 5: a text whose sender {name} but keeps code's listing records every listed task "
+          "as reminded",
+          [event["subjects"] for event in machine.events("reminder_sent")]
+          == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -4607,25 +4612,37 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: of two successful sends, only the tasks the last text lists, the one the delivery "
-      "check looks for, are recorded as reminded",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
+check("rule 5: of two successful sends, the last, the one the delivery check looks for, records no "
+      "task as reminded when the sender changed its text",
+      len(machine.events("message_sent")) == 1 and not machine.events("reminder_sent"),
       machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.task("alpha", "1")
-machine.task("alpha", "2", subject='Ship it; #1 "old output"')
+machine.task("alpha", "2")
 machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
-               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
-                                  f'"Ship it; #1 \'old output\'".\n\n{DO_NOT_REPLY}')],
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #1 '
+                                  f'"task 1".\n\n{DO_NOT_REPLY}'),
+                          send_to("alpha")],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a dropped task is not credited from an id inside a listed task's subject, whose "
-      "double quotes the listing makes single",
-      """#2 "Ship it; #1 'old output'".""" in machine.events("wait_step")[0]["text"]
-      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
-      (machine.events("wait_step"), machine.events("reminder_sent")))
+check("rule 5: of two successful sends, the last, holding code's text, records every listed task as "
+      "reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2", subject='Say "Open tasks nothing holds:" once; #1 "old output".')
+machine.script(judged(True, 'You have open tasks. Open tasks nothing holds: two of them.',
+                      raised=["2", "1"]), sent_ok())
+machine.run(0)
+check("rule 5: the listing's own words and quotes, in the judge's message and in a subject, leave "
+      "every listed task recorded as reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -4699,10 +4716,11 @@ machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"]
 the_user_typed_and_it_answered_in_text(machine, 3)
 machine.script(sent_ok())
 machine.run(16)
-check("rule 5: an escalation quoting the nudge's listing records the task the nudge's sender dropped",
+check("rule 5: an escalation quoting the nudge's listing records every task of a nudge whose text "
+      "the sender changed",
       [step["step"] for step in machine.events("wait_step")] == ["nudge", "escalate"]
       and [event["subjects"] for event in machine.events("reminder_sent")]
-      == [["open task: 1"], ["open task: 1", "open task: 2"]],
+      == [["open task: 1", "open task: 2"]],
       (machine.events("wait_step"), machine.events("reminder_sent")))
 
 for name, bad_raised in (("an id it was not given", ["9"]), ("no list", None)):
