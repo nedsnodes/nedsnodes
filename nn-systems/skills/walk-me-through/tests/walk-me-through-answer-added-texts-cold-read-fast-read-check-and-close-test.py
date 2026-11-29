@@ -835,6 +835,122 @@ def test_a_pair_mark_word_in_a_code_span_or_amid_a_fenced_example_is_neither_rea
           result.returncode == 0 and case.calls.read_text() == "", described(result))
 
 
+def test_a_pair_mark_word_in_a_code_span_over_two_lines_is_not_refused_and_a_masked_span_joins_no_words():
+    for name, body in (("a code span over two lines", "The marks are `write\n#new_start_3 and more` in a span.\n"),
+                       ("a code span over two quoted lines", "> Marks: `write\n> #new_end_3 here` in a span.\n"),
+                       ("a table row with an escaped pipe", "| a | b |\n|---|---|\n| x \\| y `#new_start_3` | z |\n"),
+                       ("words the span parts", "The words #new`x`_start_3 are no mark.\n")):
+        case = Case(document=marks_document(body))
+        result = case.run("check")
+        check(f"{name}: no mark is read or refused", result.returncode == 0 and case.calls.read_text() == "",
+              described(result))
+    case = Case(document=marks_document("An image ![`aa` `b`](d.png) and #new_start_3 words.\n"))
+    result = case.run("check", expected_exit=1)
+    check("a code span in an image's alternative text masks only itself, so a mark word after it is refused",
+          "- line 5: `#new_start_3` has no number or is not alone on its line" in result.stderr, described(result))
+
+
+def test_a_fenced_example_line_with_punctuation_before_a_pair_mark_word_is_not_refused():
+    case = Case(document=marks_document('```\n{"#new_start_3": "label"}\n(#new_end_3)\n```\n'))
+    result = case.run("check")
+    check("a fenced line with other punctuation before a pair mark word is an example",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+    for opening in ("", "  ", "- ", "1. ", "> - ", "Part 2. ", "> Part 2. "):
+        case = Case(document=marks_document(f"```\n{opening}#new_start_3\n```\n"))
+        result = case.run("check", expected_exit=1)
+        check(f"a fenced line whose opening is {opening!r} before a pair mark is refused",
+              "- line 6: `#new_start_3` is inside fenced code" in result.stderr, described(result))
+
+
+def test_a_number_a_withdrawn_version_also_uses_is_not_a_reuse():
+    pair = "#new_start_3\nOne row.\n#new_end_3\n"
+    for heading in ("#### Withdrawn version 1 of item 3", "## Withdrawn: Item 3 of 9: the first"):
+        case = Case(document=marks_document(pair) + f"\n{heading}\n\nOld.\n\n### An old detail\n\n{pair}")
+        result = case.run("check")
+        check(f"a live pair whose number a version under `{heading}` also uses is read, not refused",
+              result.returncode == 0 and case.calls.read_text() == "One row.\n", described(result))
+    case = Case(document=marks_document(pair) + f"\n#### Withdrawn version 1 of item 3\n\n{pair}\n"
+                + f"## Item 4 of 9: four\n\n{pair}")
+    result = case.run("check", expected_exit=1)
+    check("a number two live items use is refused, naming the live line and not the Withdrawn one",
+          "- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 21."
+          in result.stderr, described(result))
+
+
+def test_a_line_inside_a_pair_is_not_read_as_the_item_s_own_metadata():
+    for rating in ("none", "very strong"):
+        text = f"#case_against {rating}: a quoted line.\nRecommendation: the pair's own.\n"
+        case = Case(document=marks_document(f"#new_start_3\n{text}#new_end_3\n"))
+        result = case.run("check")
+        check(f"check records the item's own weak rating, not the {rating} one in a pair's text",
+              result.returncode == 0 and "#case_against_weak" in case.minutes.read_text()
+              and case.calls.read_text() == text, described(result) + case.minutes.read_text())
+    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\n"
+                "#new_start_3\nRecommendation: the pair's own.\n#new_end_3\n")
+    case = Case(document=document)
+    result = case.run("check", "--moved-on-no-decision", reply="n")
+    check("a recommendation only in a pair's text is none of the item's", result.returncode == 0, described(result))
+
+
+def test_a_line_inside_an_unshown_item_s_pair_is_not_read_as_its_category_waits_on_or_first_entered_line():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("next", f"{CATEGORY_TAG}fix_next", "#approval_walk_item_first_entered 2026-11-04",
+                     "#new_start_1", f"{CATEGORY_TAG}must_fix_now", "#approval_walk_item_waits_on no such item",
+                     "#new_end_1"),
+        unshown_item("dated in its pair only", f"{CATEGORY_TAG}must_fix_now",
+                     "#new_start_2", "#approval_walk_item_first_entered not a date", "#new_end_2")))
+    shown = titles_shown_in_turn(case)
+    check("an unshown item's category, waits-on and first-entered lines are its own lines, not its pair's text",
+          shown == ["dated in its pair only", "next", "Summary"], f"{shown}\n{walk_document(case)}")
+
+
+def test_a_heading_inside_a_pair_is_not_read_as_a_sub_step():
+    pair = "#new_start_1\n\n### Retry rules\n\nRetry once.\n\n#new_end_1\n"
+    ending = "\n#case_against none.\n\nRecommendation: approve.\n"
+    opening = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+               "## Item 2 of 2: two\n\n")
+    cases = (("an item with no sub-steps", opening + pair + ending, "#next_to_present item 2 of 2"),
+             ("an item with unnumbered sub-steps", opening + "### first\n\n" + pair + ending + "\n### second\n" + ending,
+              "#next_to_present item 2.1 of 2"),
+             ("an item with numbered sub-steps", opening + "### Item 2.1 of 2: first\n\n" + pair + ending
+              + "\n### Item 2.2 of 2: second\n" + ending, "#next_to_present item 2.1 of 2"))
+    for name, document, shown in cases:
+        case = Case(next_to_present="item 2 of 2", document=document)
+        case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+        read = case.run(WAITING_ITEM_READ_STEP_NAME)
+        check(f"{name}: the read step leaves a pair's heading as written and names the waiting item or sub-step",
+              read.returncode == 0 and f"\n{pair}" in walk_document(case) and marker(case) == shown
+              and "Item 2.3" not in walk_document(case), described(read) + walk_document(case))
+        checked = case.run("check")
+        check(f"{name}: check reads the pair whole, its heading included",
+              checked.returncode == 0 and "\n### Retry rules\n\nRetry once.\n\n" in case.calls.read_text(),
+              described(checked) + case.calls.read_text())
+
+
+def test_a_start_mark_whose_end_mark_is_forgotten_never_hides_the_headings_and_lines_below_it():
+    walk_finder = load_program().load_walk_finder()
+    for name, hidden in (("an item", "## Item 4 of 9: four"), ("a numbered sub-step", "### Item 3.1 of 9: first"),
+                         ("a Withdrawn version", "#### Withdrawn version 1 of item 3"),
+                         ("another start mark of its number", "#new_start_1")):
+        document = f"# A walk\n\n## Item 3 of 9: three\n\n#new_start_1\n\n{hidden}\n\nWords.\n\n#new_end_1\n"
+        inside = walk_finder.lines_inside_numbered_new_text_pairs(document, walk_finder.markdown_parser())
+        check(f"the lines from a start mark to an end mark below {name} are not a pair's text, so it is not hidden",
+              5 not in inside and 6 not in inside, inside)
+    document = "# A walk\n\n#new_start_1\n\n#new_start_2\n\n### A\n\n#new_end_2\n\n    #new_end_1\n"
+    check("a start mark with no end mark outside code leaves the pair below it a pair",
+          walk_finder.lines_inside_numbered_new_text_pairs(document, walk_finder.markdown_parser()) == {5, 6, 7})
+
+
+def test_a_heading_inside_a_pair_does_not_split_the_words_counted():
+    document = ("# A walk\n\n## Item 3 of 9: three\n\n" + words_of_body(300)
+                + "\n#new_start_1\n\n### Retry rules\n\n" + words_of_body(300)
+                + "\n#new_end_1\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(document=document)
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    check("the words above and below a pair's heading are counted as one text",
+          "over the limit of 500 words" in result.stderr, described(result))
+
+
 def test_an_end_mark_s_number_is_compared_as_a_whole_number():
     case = Case(document=marks_document("#new_start_3\nOne row.\n#new_end_03\n"))
     result = case.run("check")
