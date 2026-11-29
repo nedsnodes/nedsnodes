@@ -4,11 +4,15 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 
 `scripts/nedsnodes-hashtag-glossary-lists-every-hashtag-in-use-and-no-other-test.py` fails when a hashtag is used but not listed here, when one is listed here but used nowhere else, or when a one-word hashtag not listed today is added; a pull request that adds a hashtag adds its bullet in the same commit.
 
+- `#approval_walk_item_bold_alternative#` — the walk-document line, written by the option-lines writer, that states an approval-walk item's bold alternative, what the user's B does; the writer leaves it out when the item has none or when its text is the recommendation's.
+- `#approval_walk_item_do_nothing#` — the walk-document line, written by the option-lines writer, that states what the user's N leaves as it is on an approval-walk item; the writer leaves it out when the recommendation is itself to do nothing.
 - `#approval_walk_item_first_entered#` — the walk-document line under an approval-walk item that gives the date the item was first written, which the walk check program uses to order items not yet shown.
 - `#approval_walk_item_in_category_file_an_improvement_feature_or_change#` — the walk-document line that puts an approval-walk item in the category of an improvement, feature or change to file for later.
 - `#approval_walk_item_in_category_fix_during_maintenance#` — the walk-document line that puts an approval-walk item in the category of a fix to make during maintenance.
 - `#approval_walk_item_in_category_fix_next#` — the walk-document line that puts an approval-walk item in the category of a fix to make next.
 - `#approval_walk_item_in_category_must_fix_now#` — the walk-document line that puts an approval-walk item in the category of a fix that must be made now.
+- `#approval_walk_item_option_lines_written#` — the HTML comment the option-lines writer puts after an approval-walk item's option lines, holding their SHA-256, so that the walk check program refuses option lines an agent typed or changed by hand.
+- `#approval_walk_item_recommendation#` — the walk-document line, written by the option-lines writer, that states an approval-walk item's recommendation, what the user's A does.
 - `#approval_walk_item_waits_on#` — the walk-document line under an approval-walk item that names, by its heading, an item it must be shown after.
 - `#approval_walk_paused#` — the walk-minutes line that pauses an approval-walk, with the user's words; until a later `#next_to_present#` line, the walk has no item waiting.
 - `#approved_after_advisor#` — written in the walk-minutes right after "approved" when the user answered Aa, approving after an advisor check.
@@ -43,7 +47,8 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#nc_test_suite_fail#` — the verdict line a test suite prints last, with exit 1, when a test case failed.
 - `#nc_test_suite_pass#` — the verdict line a test suite prints last, with exit 0, when every test case passed.
 - `#new#` — the walk-document line that holds a text an approval-walk item's recommendation adds, which the walk check program gives a cold-read-fast-read when the user answers A.
-- `#new_if_d#` — the walk-document line that holds a text an approval-walk item's alternative adds, which the walk check program gives a cold-read-fast-read when the user answers D.
+- `#new_if_b#` — the walk-document line that holds a text an approval-walk item's bold alternative adds, which the walk check program gives a cold-read-fast-read when the user answers B.
+- `#new_if_d#` — the walk-document line that holds a text an approval-walk item's do-nothing line adds, or, on an item written before the option-lines writer, its alternative, which the walk check program gives a cold-read-fast-read when the user answers N, or D on a walk whose items still offer it.
 - `#next_to_present#` — the walk-minutes line `#next_to_present item N of M` that names the approval-walk item the user has not yet answered; the last such line names it unless a later `#approval_walk_paused#` line pauses the walk, and `#next_to_present none, closed` closes the walk.
 - `#no_defect_fixed#` — the pull request description line saying the pull request fixes no defect.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
