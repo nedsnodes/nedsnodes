@@ -579,12 +579,14 @@ class FoundVersion:
     and "git" for a blob read with git show.
     """
 
-    def __init__(self, name, kind, source, host=None, repo=None):
+    def __init__(self, name, kind, source, host=None, repo=None, spelling=None):
         self.name = name
         self.kind = kind
         self.source = source
         self.host = host
         self.repo = repo
+        # The spelling of the wanted path this version was found under, when a search recovers more than one.
+        self.spelling = spelling
 
     def described(self):
         if self.kind == "box-file":
@@ -699,6 +701,12 @@ def copy_found_versions(report, folder=None, fetch=None):
         report.copied.append(written)
         report.lines.append("copied to %s" % written + (
             "; a hidden second link to it, %s, could not be removed" % duplicate_left if duplicate_left else ""))
+    # Built from the copies written, so a version that could not be copied is not counted among them.
+    spelled = [version for version in report.versions
+               if version.spelling and version not in report.copy_failures]
+    if spelled:
+        report.lines.append("copied above in this order: %s" % "; ".join(
+            "%s from %s" % (version.spelling, version.source) for version in spelled))
     return report
 
 
@@ -2175,15 +2183,14 @@ def search_timeshift(wanted, box_ssh_host, snapshot_root, file_name_list_directo
                                  if _snapshot_path_is(listed, snapshot_root, path)), default=None)
                             for path in full_paths]
     recovered = list(dict.fromkeys(hit for hit in newest_per_full_path if hit)) or hits[:1]
-    if len(recovered) > 1:
-        lines.append("copied below in this order: %s" % "; ".join(
-            "%s from %s" % (full_paths[newest_per_full_path.index(hit)], hit) for hit in recovered))
     versions = []
     for found in recovered:
         snapshot_directory = found[len(snapshot_root):].lstrip("/").split("/", 1)[0] if found.startswith(
             snapshot_root) else "snapshot"
         versions.append(FoundVersion("timeshift-%s-%s" % (snapshot_directory, os.path.basename(found)),
-                                     "file" if on_ned_box else "box-file", found, host=box_ssh_host))
+                                     "file" if on_ned_box else "box-file", found, host=box_ssh_host,
+                                     spelling=full_paths[newest_per_full_path.index(found)]
+                                     if len(recovered) > 1 else None))
     return SurfaceReport("timeshift", FOUND, lines, versions=versions)
 
 
@@ -2346,7 +2353,7 @@ def search_newest_list(list_directory, wanted, exact_path):
     with gzip.open(os.path.join(list_directory, newest)) as stream:
         rest = b""
         while True:
-            chunk = stream.read(1 << 20)
+            chunk = stream.read1(1 << 20)
             if not chunk:
                 break
             *paths, rest = (rest + chunk).split(b"\0")

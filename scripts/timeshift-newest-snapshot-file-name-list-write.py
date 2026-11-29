@@ -14,7 +14,11 @@ gzip-compressed, to <list directory>/<snapshot name>.nul-terminated-paths.gz. A
 searched directory reached through a symlink is listed where the symlink leads
 inside the snapshot, and not at all when that is not there, so a path whose last
 components include that symlink's name is not matched. A searched directory that
-is itself a symlink is listed as that one name and not walked. The list is
+is itself a symlink is listed as that one name and not walked. Not handled: a
+symlink above a searched directory that leads, inside the snapshot, to the
+snapshot's root itself, as `/home/nedlern/agents` linked to `../..` would; the
+searched directories under it are then left out of the list, and nothing is
+printed about them. The list is
 written to a temporary file and renamed into place only when `find` succeeded;
 then the lists of older snapshots are deleted.
 
