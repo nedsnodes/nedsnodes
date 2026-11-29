@@ -1739,9 +1739,10 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and "PASS a-test.py" not in printed and "Traceback" not in printed,
               (code, printed[-800:]))
 
-        class RunClockMovedOnlyByAdmissionWaits:
-            """The runner's time module, its monotonic clock moved only by admission's sleeps,
-            so the real time a loaded machine takes never counts toward the run time limit."""
+        class RunClockMovedOnlyByTheCase:
+            """The runner's time module, its monotonic clock moved only by the case, as by
+            admission's sleeps, so the real time a loaded machine takes never counts toward
+            the run time limit."""
 
             def __init__(self):
                 self.now = time.monotonic()
@@ -1758,7 +1759,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             def __getattr__(self, name):
                 return getattr(time, name)
 
-        run_clock = RunClockMovedOnlyByAdmissionWaits()
+        run_clock = RunClockMovedOnlyByTheCase()
         run_loop_timer_started = threading.Event()
         run_loop_checked_limit_after_more_than_2_s = threading.Event()
         run_clock_at_run_loop_waits = []
@@ -1913,12 +1914,18 @@ with tempfile.TemporaryDirectory() as scratch_name:
               not in printed, (code, printed[-800:]))
 
         run_stops_seen = []
+        run_clock_past_limit_once_suite_ended = RunClockMovedOnlyByTheCase()
 
         def suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run(
                 *arguments, **options):
-            result = suite_passes(*arguments, **options)
+            result = suite_passes_without_a_subprocess(*arguments, **options)
             given_up_at = time.monotonic() + 30
             while not options["run_stops"] and time.monotonic() < given_up_at:
+                # The run subtracts admission's wait, on the real clock, so the clock moves by
+                # more than the longest wait admission allows; and it moves again each time
+                # round, because a move before the run loop starts its timer does not count.
+                run_clock_past_limit_once_suite_ended.now += \
+                    runner.TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS + 1
                 time.sleep(0.05)
             run_stops_seen.extend(options["run_stops"])
             return result
@@ -1927,7 +1934,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             "run-time-limit-while-last-suite-is-recorded", run_repository,
             "--run-time-limit-seconds-not-counting-admission-waits", "0.01",
             run_one_suite=suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run,
-            **as_if_bwrap)
+            time=run_clock_past_limit_once_suite_ended, **as_if_bwrap)
         check("a run that passes its run time limit after its last suite ended, while that "
               "suite's thread still works, is not reported as stopped by anything: every suite "
               "passed, so it exits 0",
