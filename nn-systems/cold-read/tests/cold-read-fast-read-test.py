@@ -138,6 +138,11 @@ _git_environment_fixture_spec = importlib.util.spec_from_file_location(
 _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+_verdict_line_spec = importlib.util.spec_from_file_location(
+    "nn_test_suite_verdict_line_print_and_exit_common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
+_verdict_line_spec.loader.exec_module(verdict_line)
 
 # The scratch repository every cold-read suite builds, defined once.
 _scratch_repository_fixture_spec = importlib.util.spec_from_file_location(
@@ -360,11 +365,13 @@ ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the use
                           "wants to know when the fast read fell back to Sonnet.")
 
 failures = []
+passes = []
 
 
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
+        passes.append(case_name)
     else:
         print(f"FAIL  {case_name}: {detail}")
         failures.append(case_name)
@@ -2260,13 +2267,13 @@ check("the ssh time limit of a read on ned-box follows the agy cell's per-model 
       + warning_module.new_words.NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS
       + warning_module.COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS)
 check("the ssh time limit of a read on ned-box is built from the agy cell's 15-minute "
-      "default, killed a minute later, the Sonnet backup's 10 minutes and the Question 4 "
-      "cell's 10 minutes",
+      "default, killed a minute later, the Sonnet backup's 10 minutes, the new-words "
+      "meaning checks' 10 minutes and the Question 4 cell's 10 minutes",
       warning_module.agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS == 16 * 60
       and warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS
       == warning_module.FAST_READ_ATTEMPTS
       * len(warning_module.agy_cell.TIER_TO_AGY_MODEL_CHAIN[warning_module.FAST_READ_TIER]) * 16 * 60
-      + 10 * 60 + 5 * 60 + 10 * 60,
+      + 10 * 60 + 5 * 60 + 10 * 60 + 10 * 60,
       repr(warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS))
 check("the Question 4 prompt carries the fast-clarify prompt's reading rules whole, "
       "from their first sentence to their last",
@@ -2437,7 +2444,7 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           "unless step 2 of the /cold-read skill exempts this change" in result.stderr
           and "the cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
@@ -2545,7 +2552,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           "cold-read-fast-read: bare issue, pull request or task numbers in this "
           "walk draft: 2; the suggestions file lists each one." in result.stderr,
           repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the bare-number count, stdout is still exactly the report path",
           result.stdout.strip() == str(draft_suggestions)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     suggestions_text = (draft_suggestions.read_text(encoding="utf-8")
@@ -3546,5 +3553,4 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-    sys.exit(1)
-print("all cases passed")
+verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))

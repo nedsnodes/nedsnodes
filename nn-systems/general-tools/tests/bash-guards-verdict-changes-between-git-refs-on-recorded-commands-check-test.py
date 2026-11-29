@@ -329,7 +329,7 @@ def stopped_by_sigterm(*_):
 
 def files_the_replay_reads_in_a_checkout():
     """Return the paths, relative to REPOSITORY_ROOT, of the files of this checkout that a replay of the fixture
-    pairs reads: .claude/settings.json; every file the guards open while they load and read each fixture pair,
+    pairs reads: .claude/settings.json and every file the replay opens to list the guards it runs; every file the guards open while they load and read each fixture pair,
     in-process and through the search-file guard's main(); and every file a loaded module names in a
     module-level Path, such as the shell reader's pinned requirements, which only a machine missing a library
     reads."""
@@ -344,6 +344,8 @@ def files_the_replay_reads_in_a_checkout():
     alarm_handler = signal.signal(signal.SIGALRM, replay.raise_pair_timed_out)
     worker_as_found = dict(replay.WORKER)
     try:
+        # Reads .claude/settings.json and, when settings run the Bash guard hooks dispatcher, its guard list.
+        replay.bash_hook_files(REPOSITORY_ROOT)
         guards, _, _, _ = replay.guards_loaded(REPOSITORY_ROOT, False)
         replay.WORKER["checkout"] = root
         with tempfile.TemporaryDirectory() as search_file_directory:
@@ -445,15 +447,14 @@ try:
           and "Reworded at the end." in out, f"status {status}\n{out}\n{err}")
 
     # The shell reader is loaded by file path, so its classes cannot be pickled by name between processes.
-    verdict_of_path_loaded_class = commit_with_guard_changed(
-        ".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py", (
-            "_analyze_command_text_as_written = analyze_command_text\n"
-            "def analyze_command_text(command, payload_cwd, guard):\n"
-            "    if command == 'ls -la':\n"
-            "        return shell_reader.ShellWordWithUnexpandedTildePrefixBashWouldExpand('~/refused'), None\n"
-            "    return _analyze_command_text_as_written(command, payload_cwd, guard)"), scratch)
-    status, out, err = run_replay(verdict_of_path_loaded_class, scratch, "--new-process-pairs", "none")
-    check("a verdict holding a value of a class from a path-loaded module crosses from the pool worker: exit 1",
+    reading_of_path_loaded_class = commit_with_guard_changed(TMUX_KILL_GUARD, (
+        "_refusal_for_as_written = refusal_for\n"
+        "def refusal_for(command):\n"
+        "    if command == 'ls -la':\n"
+        "        return [shell_reader.ShellWordWithUnexpandedTildePrefixBashWouldExpand('~/refused')]\n"
+        "    return _refusal_for_as_written(command)"), scratch)
+    status, out, err = run_replay(reading_of_path_loaded_class, scratch, "--new-process-pairs", "none")
+    check("a reading holding a value of a class from a path-loaded module crosses from the pool worker: exit 1",
           status == 1 and "in-process: rows whose verdict differs: 1" in out and "~/refused" in out
           and "PicklingError" not in out + err, f"status {status}\n{out}\n{err}")
 
@@ -703,6 +704,15 @@ try:
           and main_rows is not None and main_rows[0][0] != "TIMEOUT",
           f"status {status}; rows {main_rows}\n{out}\n{err}")
 
+    def dispatcher_guard_list_without(worktree, guard_file_text):
+        """Drop from the worktree's Bash guard hooks dispatcher guard list, when it has one, each guard whose path
+        holds the text, as dropping the guard's hook from settings.json does for a hook settings runs itself."""
+        guard_list = worktree / replay.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST
+        if guard_list.exists():
+            listed = json.loads(guard_list.read_text())
+            listed["guards"] = [entry for entry in listed["guards"] if guard_file_text not in entry["path"]]
+            guard_list.write_text(json.dumps(listed, indent=2))
+
     def drop_codex_hook(worktree):
         path = worktree / ".claude" / "settings.json"
         settings = json.loads(path.read_text())
@@ -710,6 +720,7 @@ try:
             entry["hooks"] = [hook for hook in entry.get("hooks", [])
                               if "hand-typed-codex-exec-command-refusal-hook.py" not in hook.get("command", "")]
         path.write_text(json.dumps(settings, indent=2))
+        dispatcher_guard_list_without(worktree, "hand-typed-codex-exec-command-refusal-hook.py")
     fewer_hooks = commit_with_change(drop_codex_hook, scratch)
     status, out, err = run_replay(fewer_hooks, scratch)
     check("a head whose settings.json lacks a Bash hook the replay reads: exit 2, naming the hook",
@@ -723,6 +734,9 @@ try:
         git("mv", TMUX_KILL_GUARD, former_tmux_kill_guard, cwd=worktree)
         path = worktree / ".claude" / "settings.json"
         path.write_text(path.read_text().replace(TMUX_KILL_GUARD, former_tmux_kill_guard))
+        guard_list = worktree / replay.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST
+        if guard_list.exists():
+            guard_list.write_text(guard_list.read_text().replace(TMUX_KILL_GUARD, former_tmux_kill_guard))
     before_rename = commit_with_change(move_tmux_kill_guard_to_its_former_path, scratch)
     status, out, err = run_replay("HEAD", scratch, base_ref=before_rename)
     check("a head that renames a guard whose former path the replay does not know: exit 2, naming the former path "
@@ -746,6 +760,27 @@ try:
     finally:
         replay.BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH = renames_as_written
 
+    without_codex_guard = commit_with_change(drop_codex_hook, scratch)
+    codex_guard = ".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py"
+    guards_as_written = replay.GUARDS
+    removals_as_written = replay.BASH_GUARD_PATHS_OF_REMOVED_GUARDS
+    replay.GUARDS = {path: read for path, read in guards_as_written.items() if path != codex_guard}
+    try:
+        replay.BASH_GUARD_PATHS_OF_REMOVED_GUARDS = set()
+        status, out, err = run_replay(without_codex_guard, scratch)
+        check("a head that removes a guard the replay is not told is removed: exit 2, naming the guard "
+              "and the set that takes it",
+              status == 2 and "at the base ref" in err and f"not replayed: ['{codex_guard}']" in err
+              and "BASH_GUARD_PATHS_OF_REMOVED_GUARDS" in err, f"status {status}\n{out}\n{err}")
+        replay.BASH_GUARD_PATHS_OF_REMOVED_GUARDS = {codex_guard}
+        status, out, err = run_replay(without_codex_guard, scratch)
+        check("a head that removes a guard the replay is told is removed: exit 0, and the guard is read at neither ref",
+              status == 0 and "NO VERDICT CHANGED" in out and codex_guard not in out + err,
+              f"status {status}\n{out}\n{err}")
+    finally:
+        replay.GUARDS = guards_as_written
+        replay.BASH_GUARD_PATHS_OF_REMOVED_GUARDS = removals_as_written
+
     def commit_without_guard(guard_path):
         """Return a commit made from HEAD that has neither the guard's file nor its hook, as a base before the guard."""
         def remove(worktree):
@@ -754,6 +789,7 @@ try:
             for entry in settings["hooks"]["PreToolUse"]:
                 entry["hooks"] = [hook for hook in entry.get("hooks", []) if guard_path not in hook.get("command", "")]
             path.write_text(json.dumps(settings, indent=2))
+            dispatcher_guard_list_without(worktree, guard_path)
             (worktree / guard_path).unlink()
         return commit_with_change(remove, scratch)
 
@@ -2024,6 +2060,8 @@ check("each renamed guard's former path maps to a path in GUARDS, and no former 
       not renames_to_paths_not_in_guards and not former_paths_still_in_guards,
       f"mapped to paths not in GUARDS: {renames_to_paths_not_in_guards}; former paths in GUARDS: "
       f"{former_paths_still_in_guards}")
+removed_paths_still_in_guards = sorted(replay.BASH_GUARD_PATHS_OF_REMOVED_GUARDS & set(replay.GUARDS))
+check("no removed guard's path is in GUARDS", not removed_paths_still_in_guards, removed_paths_still_in_guards)
 
 
 def wall_clock_that_jumps_past_the_search_file_budget():

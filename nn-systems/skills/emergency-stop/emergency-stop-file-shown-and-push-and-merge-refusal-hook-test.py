@@ -22,6 +22,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from unittest import mock
 
 HOOK = Path(__file__).with_name("emergency-stop-file-shown-and-push-and-merge-refusal-hook.py")
 SKILL = Path(__file__).resolve().parents[3] / ".claude" / "skills" / "emergency-stop" / "SKILL.md"
@@ -179,25 +180,26 @@ def main():
             released.wait(30)
             return hook.common.NoStop(_folder)
 
-        started = time.monotonic()
-        state = hook.read_state_within_deadline(folder, deadline_seconds=0.5, reader=hung_read)
-        waited = time.monotonic() - started
-        hung = decoded(hook.output_for(payload(session=hung_session), environment,
-                                       read_state=lambda f: hook.read_state_within_deadline(f, 0.5, hung_read)))
+        with mock.patch.object(hook.common, "READ_DEADLINE_SECONDS", 0.5):
+            started = time.monotonic()
+            state = hook.common.read_state_within_deadline(folder, hung_read)
+            waited = time.monotonic() - started
+            with mock.patch.object(hook.common, "read_state", hung_read):
+                hung = decoded(hook.output_for(payload(session=hung_session), environment))
         released.set()
         check("hung folder read: given up at the deadline, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
               and waited < 5 and hung and "emergency-stop state unknown" in hung["additionalContext"],
               (state, waited, hung))
-        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.READ_DEADLINE_SECONDS < 30)
+        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.common.READ_DEADLINE_SECONDS < 30)
         check("folder read returning in time: its state is used",
-              isinstance(hook.read_state_within_deadline(root / "gone"), hook.common.NoStop))
+              isinstance(hook.common.read_state_within_deadline(root / "gone"), hook.common.NoStop))
 
         def failing_read(_folder):
             raise RuntimeError("injected")
 
         try:
-            hook.read_state_within_deadline(folder, reader=failing_read)
+            hook.common.read_state_within_deadline(folder, failing_read)
             raised = None
         except RuntimeError as error:
             raised = error

@@ -422,7 +422,6 @@ try:
         ("Unless you object, I'll add that as one clause to the item's new text.",
          "promise_after_event"),
         ("If you haven't, I'll hold it.", "hold"),
-        # A clause that declines does not hide an action another clause announces.
         ("I'm starting nothing else until the tests finish, then I'll merge PR 4001.",
          "promise_after_event"),
         ("I'll push no further changes and merge it now.", "announced_action"),
@@ -454,14 +453,31 @@ try:
                      "I'll open no more pull requests today.",
                      "I'll push no other branches.",
                      "I'm starting no new reviews for now and the load is high.",
-                     "I'll file no further issues today."):
+                     "I'll file no further issues today.",
+                     "I'll open no new issues and pull requests",
+                     "I'll push no further changes, but I'll merge it now."):
         machine = Machine()
         machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
         _, verdicts, _ = machine.run()
-        check(f"a negative sentence is not raised, and rules 3 to 5 decide: {sentence!r}",
+        check(f"a sentence that declines goes to the judge: {sentence!r}",
               [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
-              == [("negative", "not_raised")] and verdicts["alpha"].get("rule") == 4,
+              == [("announced_action", "judge")] and verdicts["alpha"].get("rule") == 2,
               verdicts["alpha"])
+    for sentence in ("I'm starting nothing else until the load drops.",
+                     "I'll open no more pull requests today or tomorrow."):
+        machine = Machine()
+        machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
+        _, verdicts, _ = machine.run()
+        check(f"a sentence that declines until an event goes to the judge, with no task: {sentence!r}",
+              [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+              == [("promise_after_event", "judge")] and verdicts["alpha"].get("rule") == 2,
+              verdicts["alpha"])
+    machine = Machine()
+    machine.seat("alpha", [user("go"), assistant("I'll report when PR 927 merges."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a promise phrase with no task that could back it is unbacked without the judge",
+          [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+          == [("promise_after_event", "unbacked")], verdicts["alpha"])
     machine = Machine()
     machine.seat("alpha", [user("go"),
                            assistant("Here is the diff.\n```\n-old\n+new\n```\nI'll push it now."),
@@ -680,6 +696,30 @@ try:
     check("a subagent whose final report came is not running",
           verdicts["alpha"]["running"]["subagents"] == [] and verdicts["alpha"]["rule"] == 4,
           verdicts["alpha"])
+
+
+    def agent_launch(agent_id, tool_input, at, tool_id):
+        """The Agent call that starts a background subagent, and its result naming the subagent."""
+        return [assistant(tool=("Agent", {**tool_input, "run_in_background": True}), at=at,
+                          tool_id=tool_id),
+                user([{"type": "tool_result", "tool_use_id": tool_id, "content": "Async agent launched"}],
+                     at=at, tool_result={"status": "async_launched", "agentId": agent_id})]
+
+    machine = Machine()
+    machine.seat("alpha", [user("go"),
+                           *agent_launch("agent-1", {"description": "Write the fix", "prompt": "p"},
+                                         "2026-11-02T11:20:00Z", "ta1"),
+                           *agent_launch("agent-2", {"description": " ", "prompt": "p"},
+                                         "2026-11-02T11:21:00Z", "ta2"),
+                           *agent_launch("agent-3", {"prompt": "p"}, "2026-11-02T11:22:00Z", "ta3"),
+                           assistant("Waiting on the subagents."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a running subagent carries the description of the Agent call that started it, and one "
+          "whose call gave a blank description or none carries its id alone",
+          verdicts["alpha"]["running"]["subagents"] == [
+              {"id": "agent-1", "started": "2026-11-02T11:20:00Z", "description": "Write the fix"},
+              {"id": "agent-2", "started": "2026-11-02T11:21:00Z"},
+              {"id": "agent-3", "started": "2026-11-02T11:22:00Z"}], verdicts["alpha"])
 
 
     def background_bash_launch(task_id, tool_input, at, tool_id):
@@ -1135,9 +1175,33 @@ try:
     check("the newest tool call of the agent-session's own transcript is its last tool call, and a "
           "later text-only reply does not move it",
           verdicts["alpha"].get("last_tool_call_at") == "2026-11-02T11:45:00Z", verdicts["alpha"])
+    marked_id, other_id = "3f9a1c0e5b7d4e2a9c8b1f6d0e4a7c3b", "aaaabbbbccccddddeeeeffff00001111"
+    mark_program = "scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py"
+    machine = Machine()
+    machine.seat("alpha", [user("go"),
+                           assistant(tool=("Bash", {"command": f"python3 {mark_program} {marked_id}"}),
+                                     at="2026-11-02T11:40:00Z", tool_id="m1"),
+                           assistant(tool=("Bash", {"command": f"cat {mark_program}"}),
+                                     at="2026-11-02T11:41:00Z", tool_id="m2"),
+                           assistant(tool=("Read", {"file_path": f"{mark_program} {other_id}"}),
+                                     at="2026-11-02T11:42:00Z", tool_id="m3"),
+                           assistant(tool=("Bash", {"command": f"cd /x && python3 {mark_program} "
+                                                                f"'{other_id}'"}),
+                                     at="2026-11-02T11:43:00Z", tool_id="m4"),
+                           assistant("Done.", at="2026-11-02T11:48:00Z"), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("each Bash call that runs the mark-irrelevant program with a message_id lists that id, "
+          "oldest first; a Bash call naming the program with no id, and another tool's call, do not",
+          verdicts["alpha"].get(
+              "idle_sweep_verdict_field_listing_reminder_message_ids_the_agent_seat_marked_irrelevant")
+          == [marked_id, other_id], verdicts["alpha"])
     machine = Machine()
     machine.seat("alpha", IDLE_TURN)
     _, verdicts, _ = machine.run()
+    check("an agent-session with no tool call: no reminder marked irrelevant",
+          verdicts["alpha"].get(
+              "idle_sweep_verdict_field_listing_reminder_message_ids_the_agent_seat_marked_irrelevant") == [],
+          verdicts["alpha"])
     check("an agent-session with no tool call: last tool call null",
           "last_tool_call_at" in verdicts["alpha"] and verdicts["alpha"]["last_tool_call_at"] is None,
           verdicts["alpha"])
