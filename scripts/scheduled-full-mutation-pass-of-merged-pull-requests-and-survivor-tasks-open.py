@@ -834,21 +834,19 @@ def job_failure_task_opened_unless_open(subject, description, arguments,
     now). Raises OSError."""
     list_directory = (arguments.task_lists_directory
                       / f"nedsnodes-{JOB_FAILURE_TASK_AGENT_SEAT}-tasks")
-    if list_directory.is_dir():
-        for path in sorted(list_directory.iterdir(), key=lambda path: path.name):
-            if not TASK_FILE_NAME_PATTERN.fullmatch(path.name):
-                continue
-            task = task_file_read(path)
-            if task is not None and task.get("status") != "completed" \
-                    and task.get("subject") == subject:
-                if open_task_description_rewritten and task.get("description") != description:
-                    agent_seat_task_list_task_file_rewrite(path, {**task, "description": description})
-                elif open_task_description_addition:
-                    agent_seat_task_list_task_file_rewrite(path, {**task, "description": (
-                        f"{task.get('description', '')}\n\n{open_task_description_addition}")})
-                return int(path.stem), False
-    return agent_seat_task_list_new_pending_task_write(list_directory, subject,
-                                                       description), True
+    open_task = agent_seat_task_list.agent_seat_task_list_open_task_with_subject_find(
+        list_directory, subject)
+    if open_task is None:
+        return agent_seat_task_list_new_pending_task_write(list_directory, subject,
+                                                           description), True
+    task_id, task = open_task
+    path = list_directory / f"{task_id}.json"
+    if open_task_description_rewritten and task.get("description") != description:
+        agent_seat_task_list_task_file_rewrite(path, {**task, "description": description})
+    elif open_task_description_addition:
+        agent_seat_task_list_task_file_rewrite(path, {**task, "description": (
+            f"{task.get('description', '')}\n\n{open_task_description_addition}")})
+    return task_id, False
 
 
 def last_line_said(stdout, stderr):
