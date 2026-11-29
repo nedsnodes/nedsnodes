@@ -386,6 +386,29 @@ with tempfile.TemporaryDirectory() as directory:
     check("a search names a project directory it could not list and still searches the readable ones",
           found.returncode == 2 and str(unreadable) in found.stderr and "USER: needle" in found.stdout,
           (found.returncode, found.stdout, found.stderr))
+    unreadable.chmod(0)
+    (unreadable.parent / "looping").symlink_to("looping")
+    try:
+        looped = search(directory, "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable.parent / "looping").unlink()
+    check("a search names a project entry that is a symlink loop and still searches the readable ones",
+          looped.returncode == 2 and "looping" in looped.stderr and "USER: needle" in looped.stdout,
+          (looped.returncode, looped.stdout, looped.stderr))
+    (unreadable / "unexaminable.jsonl").write_text("")
+    unreadable.chmod(0o400)
+    vanished = readable.parent / "a-vanished.jsonl"
+    vanished.symlink_to("gone")
+    try:
+        recent = search(directory, "--since-hours", "1", "^needle$")
+    finally:
+        unreadable.chmod(0o700)
+        (unreadable / "unexaminable.jsonl").unlink()
+        vanished.unlink()
+    check("--since-hours names a directory listed but not searchable and a transcript gone since the listing, and still searches the rest",
+          recent.returncode == 2 and str(unreadable) in recent.stderr and "a-vanished.jsonl" in recent.stderr
+          and "USER: needle" in recent.stdout, (recent.returncode, recent.stdout, recent.stderr))
     readable.unlink()
     write_transcript(directory, [typed("the alpha plan"), agent("ok")], name="one.jsonl")
     write_transcript(directory, [typed("alpha then beta"), agent("ok")], name="two.jsonl")

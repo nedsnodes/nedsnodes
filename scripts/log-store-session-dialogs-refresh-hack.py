@@ -48,9 +48,15 @@ by the sha256 of its bytes, its subagent tracker's
 the module the tracker loads
 (scripts/claude-code-subagent-task-notification-interim-recognizer-common.py)
 and of scripts/log-store-session-dialogs-refresh-common.py, which writes it as
-the last line of each dialog, kept in session-dialogs/ after each pass that
-had no failure; a pass that finds any of the four files changed rewrites
-every dialog, so one change rewrites every dialog once. A transcript with no dialog in it still gets a
+the last line of each dialog, kept in session-dialogs/ after each pass whose
+only failures, if any, were dialogs written without their subagent turns
+because the tracker failed on their transcript: such a dialog is given
+modification time 0, so the next pass writes it again by itself. A pass that
+finds any of the four files changed rewrites every dialog, so one change
+rewrites every dialog once. Not handled: a search that checked the recorded
+digest before a pass recorded a new one can write a dialog in the old
+extractor's form after that pass wrote it, and the dialog then keeps that
+form until its transcript or one of the four files changes. A transcript with no dialog in it still gets a
 dialog, one saying it holds no turns, so it is not read again until it
 changes.
 
@@ -196,7 +202,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
         print(f"FAILED: cannot read {path}, so the sessions under it get no dialog — "
               f"{type(error).__name__}: {error}; make it readable by this user, and each directory on its path searchable")
     if failed == partial_dialogs_retried_next_pass and not extractor_unchanged:
-        # Kept only when every failure is a partial dialog, whose change time of 0 has it retried by itself; after any
+        # Kept only when every failure is a partial dialog, whose modification time of 0 has it retried by itself; after any
         # other failure, a dialog the new extractor could not write is retried because the digest is not kept.
         try:
             extractor_sha256_file.write_text(extractor_sha256 + "\n", encoding="utf-8")
