@@ -35,9 +35,9 @@ into a topic and run start-topic-branch; and, every finding answered, finish-and
 the message to merge-lane-2. Done lists each finding waiting for the user's decision, with the commands the author
 runs once the user has answered. The judging and the change stay with the subagent.
 
-start-topic-branch, in the subagent's worktree: refuse a finding that does not exist or already has an answer, and a
-worktree with uncommitted changes to tracked files, which git switch could refuse to carry over; git
-fetch origin and git switch --no-overwrite-ignore -c <topic-branch> origin/main; then record the branch and the worktree's path in
+start-topic-branch, in the subagent's worktree: git fetch origin; refuse a finding that does not exist or already has
+an answer, and a worktree with uncommitted changes to tracked files, which git switch could refuse to carry over, and
+fail when a file it will record in cannot be read; git switch --no-overwrite-ignore -c <topic-branch> origin/main; then record the branch and the worktree's path in
 TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, so remove-topic-branches-and-worktrees can remove them, and
 record under "started" in FINDING_ANSWERS_FILE_NAME_FORMAT that the branch takes on the findings, so next-step and
 open-pull-request know them; a finding named again moves to the new branch. A branch git could not make is not
@@ -59,8 +59,10 @@ because the agent harness removes a worktree with no change when its subagent en
 checked out, whose pre-push hook runs no test suites; gh pr create --draft against main; the worktree's own copy of
 scripts/pull-request-ready-for-review-mark-after-description-defect-line-and-test-suites-check.py, below "the
 ready-for-review program", run on the pull request, which runs the test suites and marks it ready for review only when
-they pass, or, when it is already ready for review, exits 0 with no test run; read FINDING_ANSWERS_FILE_NAME_FORMAT
-again, since another subcommand can have written it while the ready-for-review program ran, and record the pull
+they pass, or, when it is already ready for review, exits 0 with no test run; print what it printed; read
+FINDING_ANSWERS_FILE_NAME_FORMAT and the saved request again, since either can have been written while the
+ready-for-review program ran; refuse, recording nothing and keeping the title and description file, when the saved
+request is now another one, whose finding numbers can mean other findings; and record the pull
 request's link against each finding; a finding that got another answer meanwhile keeps that answer, which is printed,
 and the exit code is 1; then remove FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME, so the
 next topic branch's pull request cannot take this one's title and description, unless it no longer holds the text
@@ -125,7 +127,7 @@ the answers file, with its started findings and its finished mark, but keeps the
 which remove-topic-branches-and-worktrees still needs.
 
 Not handled: whether a pull request handles its findings, which merge-lane-2
-judges; two subagents following up one pull request at once, whose records
+judges; two subagents following up one pull request at once, or two subcommands run at the same moment, whose records
 can overwrite each other; a finding that spans more than one line, which the
 hook does not save; the branch the agent harness made the worktree on, which
 start-topic-branch leaves; commits made on any branch but the checked-out one, which the push leaves out.
@@ -502,8 +504,13 @@ def refuse_unknown_or_answered(number, request, answers, findings, not_done, ans
 
 def start_topic_branch(number, branch, findings):
     states = state_directory()
+    # Before the reads: another subcommand can write the files during a fetch, which can be slow.
+    git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
     request = saved_follow_up_request(states, number)
     answers_file = state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, number)
+    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
+    # Read for its failure alone, which after the switch would leave a branch no file records.
+    read_json(branches_file, [])
     refuse_unknown_or_answered(
         number, request, read_json(answers_file, {}).get("answers", {}), findings, "no topic branch was made",
         lambda answered: "Each finding takes one answer: run the same command again without "
@@ -515,7 +522,6 @@ def start_topic_branch(number, branch, findings):
         raise Refused(f"{worktree} has uncommitted changes to tracked files, so no topic branch was made:\n"
                       f"{changed}\n"
                       "Commit or remove them, then run the same start-topic-branch command again.")
-    git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
     try:
         git(".", ["switch", "--no-overwrite-ignore", "-c", branch, "origin/main"])
     except StepFailed as failure:
@@ -524,8 +530,7 @@ def start_topic_branch(number, branch, findings):
                          f"{command(number, START_ARGUMENTS.replace('<topic-branch>', '<another topic-branch>'))}\n"
                          + pass_on_to_the_user(fails_sentence("start-topic-branch", number, failure), "Otherwise pass")
                          + f"\n{SUBAGENT_LINE}") from None
-    # Read only now: another subcommand can write either file during the fetch and the switch.
-    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
+    # Read again: another subcommand can have written either file during the switch.
     records = read_json(branches_file, [])
     record = {"branch": branch, "worktree": worktree}
     if record not in records:
@@ -659,10 +664,18 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         links = [link_gh_pr_list_finds(number, branch, output)]
     link = links[-1]
     if opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
-        set_title_and_description_of_pull_request_found_already_open(link, title, body, description_file)
-    mark_ready_for_review_after_its_test_suites_pass(worktree, link, description_file)
-    # Read again: another subcommand can have recorded an answer during the check, which can take an hour.
+        set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file)
+    mark_ready_for_review_after_its_test_suites_pass(branch, worktree, link, description_file)
+    # Read again: an answer or a new request can have been saved during the check, which can take an hour.
     record = read_json(answers_file, {})
+    if saved_follow_up_request(states, number).text != request.text:
+        raise Refused(f"{opened} {link}, but a new follow-up request for pull request {number} was saved while "
+                      f"open-pull-request ran, so the link was not recorded: {findings_text(findings)} it was run "
+                      f"for may be other findings now. {description_file} is kept.\n"
+                      f"If the pull request handles findings of the new request, which {command(number, 'next-step')} "
+                      f"lists, run, as a background command and with {branch} checked out: "
+                      f"{command(number, 'open-pull-request --handled-finding-numbers <n>[,<n>...]')}\n"
+                      f"If it handles none, remove {description_file}.")
     answers = record.get("answers", {})
     answer = {"link": link, "branch": branch}
     answered_meanwhile = [finding for finding in findings if answers.get(str(finding), answer) != answer]
@@ -678,16 +691,17 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
               "got another answer while open-pull-request ran, so that answer was kept and the link was not recorded:\n"
               + "\n".join(f"{finding}. {answer_text(answers[str(finding)])}" for finding in answered_meanwhile)
               + "\nIf the pull request does not handle a finding listed here, leave that finding as it is.\n"
-              "If it does handle one, add the pull request's link to that finding's line in the message "
+              "If it does handle one, add the pull request's link after the answer on that finding's line in the message "
               "finish-and-print-merge-lane-2-message prints, before you send it.")
     text_now = read_text_if_present(description_file)
     if text_now == title_and_description_text:
         remove_file(description_file)
     elif text_now is not None:
         print(f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
-              "and description it held before.\n"
+              "and description the file held when open-pull-request started.\n"
               "If it now holds the next topic branch's title and description, leave it.\n"
-              f"If it holds a correction for {link}, make the correction with gh pr edit, then remove the file.")
+              f"If it holds a correction for {link}, make the correction with gh pr edit, keeping the description's "
+              f"line \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\", then remove the file.")
     print(still_unanswered_text(number, request, answers))
     return 1 if answered_meanwhile else 0
 
@@ -730,20 +744,27 @@ def gh_pr_create_tried_twice(arguments):
         return output, opened
 
 
-def set_title_and_description_of_pull_request_found_already_open(link, title, body, description_file):
+def set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file):
     """Give the pull request gh pr create found already open the title and description a fresh gh pr create gives."""
     try:
         gh(["pr", "edit", link, "--title", title, "--body", body])
     except StepFailed as failure:
-        raise StepFailed(f"gh pr create found pull request {link} already open, and giving it the title and "
-                         f"description in {description_file} failed: {failure}; the file is kept and no link was "
-                         "recorded, so the same open-pull-request command run again tries again") from None
+        stopped = StepFailed(f"gh pr create found pull request {link} already open, and giving it the title and "
+                             f"description in {description_file} failed: {failure}; the file is kept and no link was "
+                             "recorded")
+        stopped.instructions = (
+            "If the error is one you can fix, such as a description GitHub does not take, fix it, then run the same "
+            "open-pull-request command again.\n"
+            "If GitHub or the network failed, run the same open-pull-request command again once.\n"
+            + pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped), "Otherwise pass")
+            + f"\n{SUBAGENT_LINE}")
+        raise stopped from None
 
 
-def mark_ready_for_review_after_its_test_suites_pass(worktree, link, description_file):
+def mark_ready_for_review_after_its_test_suites_pass(branch, worktree, link, description_file):
     """Run the ready-for-review program on the pull request at link, which it leaves as it is, with no test run, when
-    it is already ready for review; what it prints is shown only when it refuses or fails, since the line
-    open-pull-request prints next says the pull request was opened."""
+    it is already ready for review, and print what it prints: on success too, that can be a scratch worktree it could
+    not remove, a run whose failing cases are main's, or that it ran no test suites."""
     ready_for_review_program = PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
     pull_request_number = link.rstrip("/").rsplit("/", 1)[-1]
     try:
@@ -751,17 +772,24 @@ def mark_ready_for_review_after_its_test_suites_pass(worktree, link, description
                                    cwd=worktree, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     except OSError as error:
         raise StepFailed(f"{ready_for_review_program} could not start for pull request {link}: {error}; "
-                         f"{description_file} is kept and no link was recorded") from None
+                         f"{description_file} is kept and no link was recorded, so the same open-pull-request command "
+                         "run again tries again") from None
+    printed = (completed.stdout + completed.stderr).strip()
     if completed.returncode != 0:
         raise StepFailed(
             f"{ready_for_review_program} {pull_request_number} exited {completed.returncode}, so it did not confirm "
-            f"that pull request {link} is ready for review; its output below says what it changed. "
+            f"that pull request {link} is ready for review. "
             f"{description_file} is kept and no link was recorded. "
-            f"Its output:\n{(completed.stdout + completed.stderr).strip() or 'it printed nothing'}",
-            "Do what that output says, such as fixing a failing test suite and committing the fix, then run the "
-            "same open-pull-request command again, which finds the pull request open and runs that program again.\n"
+            + (f"Its output, which says what it changed:\n{printed}" if printed else "It printed nothing."),
+            "Do what that output says, such as fixing a failing test suite and committing the fix on "
+            f"{branch}, then, with {branch} checked out and its title and description in {description_file}, run the "
+            "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
+            "program again.\n"
+            "If it printed nothing, run the same open-pull-request command again once in that state.\n"
             "If the output names a cause you cannot fix, tell the user, quoting it; if you are a subagent, tell the "
             "agent that dispatched you instead.") from None
+    if printed:
+        print(f"What {ready_for_review_program} {pull_request_number} printed:\n{printed}")
 
 
 def link_gh_pr_list_finds(number, branch, create_output):
@@ -924,7 +952,8 @@ def next_step(number):
               f"{TITLE_AND_DESCRIPTION_FORM}.\n"
               f"{DO_NOT_COMMIT_LINE}\n"
               f"Then run, as a background command, because it runs the test suites and can wait up to an hour "
-              f"for the machine's test lock: {command(number, 'open-pull-request')}")
+              f"for the machine's test lock: {command(number, 'open-pull-request')}\n"
+              "Wait until it ends before you run next-step again.")
         return
     unanswered = [index for index in range(1, request.finding_count + 1) if str(index) not in answers]
     decisions = record.get("user_rulings", {})
