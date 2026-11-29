@@ -247,14 +247,11 @@ def arbitrator_prompt(points_file):
 def run_codex_arbitrator(model_id, effort, prompt, scratch):
     brief, report = scratch / "brief.md", scratch / "report.json"
     brief.write_text(prompt, encoding="utf-8")
-    try:
-        run = subprocess.run(
-            [sys.executable, str(RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH), "-C", str(REPOSITORY_ROOT), "--brief", str(brief), "-o", str(report),
-             "--sandbox", "read-only", "-m", model_id, "--effort", effort,
-             "--deadline-minutes", str(AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES)],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    except OSError as error:
-        raise ArbitratorFailure(f"could not start {RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH}: {error}") from error
+    run = subprocess.run(
+        [sys.executable, str(RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH), "-C", str(REPOSITORY_ROOT),
+         "--brief", str(brief), "-o", str(report), "--sandbox", "read-only", "-m", model_id, "--effort", effort,
+         "--deadline-minutes", str(AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if run.returncode:
         run_log = report.with_name(report.name + ".run.log")
         log_text = run_log.read_text(encoding="utf-8", errors="replace").strip() if run_log.exists() else ""
