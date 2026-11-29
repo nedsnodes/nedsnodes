@@ -1306,7 +1306,33 @@ def run_last_line_said_cases():
           job.last_line_said("", f"{kept}\n") == "nothing")
 
 
+def run_task_list_file_gone_since_the_listing_cases():
+    """A task file deleted between the listing and its read, as by a handoff's prune, is passed
+    over by both survivor lookups, which still match the subject's file and line."""
+    with tempfile.TemporaryDirectory() as scratch:
+        list_directory = Path(scratch) / "nedsnodes-alpha-tasks"
+        list_directory.mkdir()
+        (list_directory / "1.json").symlink_to(Path(scratch) / "deleted-since-the-listing")
+        for task_id, subject in ((3, "Surviving mutants in scripts/thing.py:745: 1;"),
+                                 (10, "Surviving mutants in scripts/thing.py:74: 1;"),
+                                 (11, "Surviving mutant in scripts/thing.py:74: add a test")):
+            (list_directory / f"{task_id}.json").write_text(json.dumps(
+                {"id": str(task_id), "subject": subject, "status": "pending",
+                 "description": "names KEY.diff"}))
+        try:
+            found = job.task_on_list_open_for_line(list_directory, "scripts/thing.py:74")
+            naming = job.task_ids_on_list_open_naming_mutant(list_directory, "KEY")
+        except OSError as error:
+            found, naming = error, error
+        check("survivor lookup: a task file gone since the listing is passed over, and the "
+              "lowest-numbered open task whose subject names that file:line is found, not one "
+              "for a longer line number", isinstance(found, tuple) and found[0] == 10, found)
+        check("survivor lookup: a task file gone since the listing is passed over when counting "
+              "the open tasks that name a mutant, lowest id first", naming == [3, 10, 11], naming)
+
+
 def run_cases():
+    run_task_list_file_gone_since_the_listing_cases()
     run_last_line_said_cases()
     # The first run writes the state file and tests nothing.
     with tempfile.TemporaryDirectory() as scratch:

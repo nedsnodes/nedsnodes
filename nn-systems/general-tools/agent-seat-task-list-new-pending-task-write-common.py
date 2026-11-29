@@ -115,24 +115,32 @@ def agent_seat_task_list_high_water_mark_write(list_directory, value):
         raise
 
 
-def agent_seat_task_list_open_task_with_subject_find(list_directory, subject):
-    """Return (id, task) of the lowest-numbered task on the list that has the subject and is not
-    marked completed, or None, as when the list directory does not exist. Raises OSError."""
+def agent_seat_task_list_open_tasks_in_id_order(list_directory):
+    """Yield (id, task) for each task on the list not marked completed, lowest id first; none
+    when the list directory does not exist. A file deleted since the listing, or one that is not
+    a JSON object, is skipped. Raises OSError."""
     list_directory = Path(list_directory)
     if not list_directory.is_dir():
-        return None
+        return
     task_ids = sorted(int(path.stem) for path in list_directory.iterdir()
                       if TASK_FILE_NAME_PATTERN.fullmatch(path.name))
     for task_id in task_ids:
         try:
             task = json.loads((list_directory / f"{task_id}.json").read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
-            # Claude Code may be replacing the file or have deleted it since the listing.
+            # Claude Code may be replacing the file, or a handoff's prune have deleted it, since
+            # the listing.
             continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("status") != "completed"):
-            return task_id, task
-    return None
+        if isinstance(task, dict) and task.get("status") != "completed":
+            yield task_id, task
+
+
+def agent_seat_task_list_open_task_with_subject_find(list_directory, subject):
+    """Return (id, task) of the lowest-numbered task on the list that has the subject and is not
+    marked completed, or None, as when the list directory does not exist. Raises OSError."""
+    return next(((task_id, task) for task_id, task
+                 in agent_seat_task_list_open_tasks_in_id_order(list_directory)
+                 if task.get("subject") == subject), None)
 
 
 def agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(

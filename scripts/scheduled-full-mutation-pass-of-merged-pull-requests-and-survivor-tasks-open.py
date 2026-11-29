@@ -413,7 +413,6 @@ LOCK_FILE_NAME = "scheduled-full-mutation-pass-of-merged-pull-requests-and-survi
 DEFAULT_TASK_LISTS_DIRECTORY = Path.home() / ".claude" / "tasks"
 DEFAULT_AGENT_SEATS_DIRECTORY = Path.home() / "agents"
 SURVIVOR_TASK_AGENT_SEAT_WHEN_LINE_AUTHOR_IS_RETIRED_OR_UNKNOWN = "merge-lane-2"
-TASK_FILE_NAME_PATTERN = re.compile(r"[1-9][0-9]*\.json")
 TASK_HIGH_WATER_MARK_FILE_NAME = ".highwatermark"
 DEFAULT_MERGE_TIMEOUT_SECONDS = 6 * 3600
 COSMIC_RAY_SESSIONS_KEPT_FOR_UNFINISHED_MERGES_DIRECTORY_NAME = (
@@ -467,6 +466,8 @@ agent_seat_task_list = module_loaded_by_path(
     / "agent-seat-task-list-new-pending-task-write-common.py")
 agent_seat_task_list_new_pending_task_write = (
     agent_seat_task_list.agent_seat_task_list_new_pending_task_write)
+agent_seat_task_list_open_tasks_in_id_order = (
+    agent_seat_task_list.agent_seat_task_list_open_tasks_in_id_order)
 agent_seat_task_list_task_file_rewrite = module_loaded_by_path(
     "agent_seat_task_list_task_file_rewrite_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
@@ -581,40 +582,21 @@ def task_names_mutant(task, key):
 
 
 def task_on_list_open_for_line(list_directory, place):
-    """(id, task) of a task on the list, not marked completed, whose subject names the
-    file:line `place`, or None. Raises OSError."""
+    """(id, task) of the lowest-numbered task on the list, not marked completed, whose subject
+    names the file:line `place`, or None. Raises OSError."""
     # The trailing colon keeps scripts/a.py:74 from matching a task for scripts/a.py:745; the
     # optional "s" matches the subject of a task opened for a single mutant.
     subject = re.compile(rf"Surviving mutants? in {re.escape(place)}:")
-    if not list_directory.is_dir():
-        return None
-    for path in sorted(list_directory.iterdir(), key=lambda path: path.name):
-        if not TASK_FILE_NAME_PATTERN.fullmatch(path.name):
-            continue
-        task = task_file_read(path)
-        if task is not None and task.get("status") != "completed" \
-                and subject.match(str(task.get("subject", ""))):
-            return int(path.stem), task
-    return None
+    return next(((task_id, task) for task_id, task
+                 in agent_seat_task_list_open_tasks_in_id_order(list_directory)
+                 if subject.match(str(task.get("subject", "")))), None)
 
 
 def task_ids_on_list_open_naming_mutant(list_directory, key):
     """Ids of the tasks on the list, not marked completed, whose description names the
-    mutant's diff file; a task file gone since the listing is skipped. Raises OSError."""
-    if not list_directory.is_dir():
-        return []
-    ids = []
-    for path in sorted(list_directory.iterdir(), key=lambda path: path.name):
-        if not TASK_FILE_NAME_PATTERN.fullmatch(path.name):
-            continue
-        try:
-            task = task_file_read(path)
-        except FileNotFoundError:
-            # Deleted since the listing, as by a session-handoff while the recheck runs.
-            continue
-        if task_names_mutant(task, key) and task.get("status") != "completed":
-            ids.append(int(path.stem))
-    return ids
+    mutant's diff file, lowest first. Raises OSError."""
+    return [task_id for task_id, task in agent_seat_task_list_open_tasks_in_id_order(list_directory)
+            if task_names_mutant(task, key)]
 
 
 def lost_tasks_reported(state, arguments, record, keys=None):
