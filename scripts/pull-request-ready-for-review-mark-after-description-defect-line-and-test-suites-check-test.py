@@ -549,15 +549,19 @@ def main():
         ended = Path(scratch, "ended")
         errors = run_capturing_stderr(
             [sys.executable, "-c",
-             "import os, pathlib, signal, sys\n"
+             # os.write, not print: a SIGTERM landing while print still holds stdout's
+             # buffer makes the handler's write a reentrant call that raises.
+             "import os, pathlib, signal\n"
              "def stop(number, frame):\n"
-             "    sys.stdout.write('x' * 1000000)\n"
-             "    sys.stdout.flush()\n"
+             "    left = memoryview(b'x' * 1000000)\n"
+             "    while left:\n"
+             "        left = left[os.write(1, left):]\n"
              f"    pathlib.Path({str(ended)!r}).touch()\n"
-             "    sys.exit(1)\n"
+             "    os._exit(1)\n"
              "signal.signal(signal.SIGTERM, stop)\n"
-             "print(os.getpid(), flush=True)\n"
-             "signal.pause()\n"], stop_at_first_line)
+             "os.write(1, f'{os.getpid()}\\n'.encode())\n"
+             "while True:\n"
+             "    signal.pause()\n"], stop_at_first_line)
         check("a test run that writes more than a pipe holds as it stops is read until it ends, "
               "not killed", ended.exists() and errors == "", errors)
 
