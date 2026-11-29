@@ -2814,7 +2814,7 @@ def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
         text = read_text_without_following_symlinks(log, errors="replace")
     except (OSError, TypeError):
         return False
-    last_line = text.removesuffix("\n").split("\n")[-1].removesuffix("\r")
+    last_line = text.removesuffix("\n").split("\n")[-1]
     pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
     verdict_line = pattern.fullmatch(last_line)
     return verdict_line is not None and int(verdict_line["failed"]) == failed_count

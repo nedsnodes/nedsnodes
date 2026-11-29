@@ -141,10 +141,20 @@ class FakeRunner:
         return self.behaviours[kind](command)
 
 
+def lines_run_by(runner):
+    """The test suite run answered by runner, its whole output given line by line at its end."""
+    def lines_runner(command, cwd, line_received):
+        answer = runner(command, cwd=cwd)
+        for line in (answer.stdout or "").splitlines(keepends=True):
+            line_received(line)
+        return answer.returncode
+    return lines_runner
+
+
 def run(runner, argv=("77",)):
     output, errors = io.StringIO(), io.StringIO()
     try:
-        status = program.main(list(argv), runner, output, errors)
+        status = program.main(list(argv), runner, output, errors, lines_run_by(runner))
     except Exception as error:  # A crash is this case's failure, not the suite's.
         status = repr(error)
     return status, output.getvalue(), errors.getvalue()
@@ -210,7 +220,7 @@ def run_completed_naming_log_directory(command, status, log_dir):
                      f"{log_dir}\n")
 
 
-def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True,
+def suites_failing(cases, report_extra="", write_junit=True,
                    verdict_line=True, footer="", fail_line_extra="",
                    verdict_line_text=VERDICT_LINE.test_suite_verdict_line(1, 1), suite_exit=1,
                    output_complete=True, passing_case="a passing case"):
@@ -236,7 +246,7 @@ def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True
             (log_dir / program.test_suite_runner.JUNIT_XML_FILE_NAME).write_text(
                 "<testsuites>" + "".join(
                     f'<testsuite name="{suite}" judged="true" '
-                    f'ran_to_the_end="{str(ran_to_the_end).lower()}" exit="{suite_exit}" '
+                    f'ran_to_the_end="true" exit="{suite_exit}" '
                     f'output_complete="{str(output_complete).lower()}">'
                     + "".join(f'<testcase name="{case}"><failure message="x"/></testcase>'
                               for named, case in cases if named == suite)
@@ -382,6 +392,78 @@ def main():
           and not LOG_DIRECTORIES_MADE[-1].exists(),
           (status, output, errors))
 
+    runner = FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
+                                        "Traceback (most recent call last):",
+                                        VERDICT_LINE.test_suite_verdict_line(0, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a recorded failing test case in a real suite that prints a traceback as its detail, "
+          "then its failed verdict line, is waived",
+          status == program.EXIT_MARKED_READY and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, output, errors))
+
+    # A log directory that cannot be removed after gh pr ready: its parent refuses the removal.
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    remove_tree = program.shutil.rmtree
+
+    def removal_refused(path, *arguments, **options):
+        if path in LOG_DIRECTORIES_MADE:
+            raise PermissionError(13, "Permission denied", str(path))
+        return remove_tree(path, *arguments, **options)
+
+    program.shutil.rmtree = removal_refused
+    try:
+        status, output, errors = run(runner)
+    finally:
+        program.shutil.rmtree = remove_tree
+    check("a log directory that cannot be removed after gh pr ready is named with the error, the "
+          "pull request already marked ready",
+          status == program.EXIT_MARKED_READY and runner.calls[-1] == "ready"
+          and f"#77 ({URL}) is already marked ready for review, but the test run's log directory "
+              f"{LOG_DIRECTORIES_MADE[-1]} was not removed: " in output
+          and "Permission denied" in output and LOG_DIRECTORIES_MADE[-1].is_dir(),
+          (status, output, errors))
+
+    # The test run's lines arrive while it runs: the child waits for the first to be received.
+    with tempfile.TemporaryDirectory() as scratch:
+        received = Path(scratch, "received")
+        lines = []
+
+        def first_line_marks_received(line):
+            lines.append(line)
+            received.touch()
+
+        status = program.run_passing_on_each_output_line(
+            [sys.executable, "-c",
+             "import pathlib, sys, time\n"
+             "print('first', flush=True)\n"
+             "deadline = time.monotonic() + 30\n"
+             f"while not pathlib.Path({str(received)!r}).exists() and time.monotonic() < deadline:\n"
+             "    time.sleep(0.01)\n"
+             f"print('seen' if pathlib.Path({str(received)!r}).exists() else 'not seen')\n"
+             "sys.exit(3)\n"], scratch, first_line_marks_received)
+        check("each line of the test run's output is received while the run is still going, and its "
+              "exit status is returned", (status, lines) == (3, ["first\n", "seen\n"]),
+              (status, lines))
+
+        started = Path(scratch, "pid")
+
+        def stop_at_first_line(line):
+            started.write_text(line)
+            raise RuntimeError("stopped")
+
+        try:
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); "
+                                       "time.sleep(60)"], scratch, stop_at_first_line)
+            stopped = None
+        except RuntimeError as error:
+            stopped = str(error)
+        check("an error while a line is received ends the test run and is raised",
+              stopped == "stopped" and not Path("/proc", started.read_text().strip()).exists(),
+              stopped)
+
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.
     for label, runner in [
             ("gh pr ready fails", FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
@@ -415,11 +497,25 @@ def main():
              FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)])),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"main commit the nn-head-commit holds: {SUITE}: {RECORDED_CASE} (log ", f"{SUITE}.log)."]),
-            ("a recorded failing test case in a suite that did not run to the end",
-             FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], ran_to_the_end=False),
+            ("a real suite with no case line the runner reads, the suite's own name on the record",
+             FakeRunner(suites=sh_suite("not a case line", VERDICT_LINE.test_suite_verdict_line(0, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
-             [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
-             [f"{SUITE} did not run to the end, so its later cases have no verdict."]),
+             [(SUITE, SUITE, RECORDED_COMMIT)],
+             [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
+            ("a real suite with a PASS line and no FAIL line, the suite's exit on the record",
+             FakeRunner(suites=sh_suite("PASS: a passing case",
+                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, f"{SUITE} exit", RECORDED_COMMIT)],
+             [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
+            ("a failing test case in a real suite whose recorded name starts with a passing case's "
+             "name",
+             FakeRunner(suites=sh_suite("PASS: timeout", "FAIL: timeout: fast",
+                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, "timeout: fast", RECORDED_COMMIT)],
+             [f"shares the name of {SUITE}: timeout: fast, so which of them",
+              "which no other case's name starts with, followed by \": \""]),
             ("a recorded failing test case in a suite whose log does not end with its failed "
              "verdict line",
              FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], verdict_line=False,
