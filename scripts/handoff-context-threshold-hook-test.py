@@ -3193,7 +3193,7 @@ with tempfile.TemporaryDirectory() as walk_workspace:
     transcript = walk_root / "no-outcome.jsonl"
     result = run_hook({"session_id": walk_session, "transcript_path": str(transcript),
                        "cwd": str(minutes_path.parents[2])}, extra_environment=ATTENDED)
-    check("the handoff fires at the next Stop once the line has an outcome",
+    check("the handoff fires at a later turn's Stop once the line has an outcome",
           result.returncode == 2 and is_handoff_instruction(result.stderr), result)
 
     minutes_path = checkout_with_open_walk_and_copied_line(walk_root / "open", "open")
@@ -3283,9 +3283,9 @@ with tempfile.TemporaryDirectory() as walk_workspace:
     os.environ["CLAUDE_CODE_SESSION_ATTENDED"] = "1"
     try:
         check("a checkout with no walk-minutes never loads the walk finder, which the Mac's Python cannot load",
-              hook.handoff_deferral_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(str(no_walk_checkout)) is False)
+              hook.handoff_hold_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(str(no_walk_checkout)) is False)
         check("a cwd git cannot answer for, with no walk-minutes, holds nothing and reports no problem",
-              hook.handoff_deferral_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(str(no_walk_checkout / ".git")) is False)
+              hook.handoff_hold_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(str(no_walk_checkout / ".git")) is False)
     finally:
         hook.WALK_FINDER_FILE = real_walk_finder_file
         if real_attended is None:

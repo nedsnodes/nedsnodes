@@ -15,37 +15,31 @@ docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hoo
 import importlib.util
 import json
 import os
-import shlex
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
 WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_MINUTES_CHECKOUT_LOOKUP_FILE = (HERE / "walk-me-through-top-directory-of-git-checkout-holding-walk-minutes-file-lookup-common.py")
 ANSWER_HOOK_FILE = HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py"
 CHECK_PROGRAM_FILE = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
                                     / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
 EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency-stop-file-in-force-read-common.py"
-WORDS_SHOWN_LIMIT = 200
 
 NO_OUTCOME_REFUSAL_OPENING_LINE = (
     "[rule walk-me-through-user-message-copied-line-needs-outcome] This hook refused to end the turn on purpose: the "
     "walk-minutes {minutes} hold {count} copied user message(s) with no valid outcome. Without one, a change agreed "
     "with the user can be lost at a session-handoff, and his approval could then approve the opposite of what he "
     "agreed:")
-COPIED_LINE_ENTRY = "- id {id}, {item}, at {time}: {words}{answer_note}{unchanged}"
 ANSWER_RECORDED_NOTE = " (this message answers the item, and the walk-minutes already record a decision on the item)"
 ANSWER_NOT_RECORDED_NOTE = " (this message answers the item, and the walk-minutes record no decision on the item)"
 UNCHANGED_NOTE = (" (its newest outcome says `changed`, which is not valid yet: the item's text in the walk-document "
                   "is the same as when the message was copied, apart from whitespace, `of M` and a deferred note; if the "
                   "walk-document already held the agreed change when the message was copied, run the printf command "
                   "labelled `no change`)")
-WALK_ME_THROUGH_STOP_HOOK_REFUSAL_PRINTF_COMMAND_PER_OUTCOME_RECORDING_COPIED_USER_MESSAGE_OUTCOME_IN_WALK_MINUTES_LINE = (
-    "  changed: printf '%s\\n' '#user_message_outcome {id} changed' >> {quoted_minutes}\n"
-    "  no change: printf '%s\\n' '#user_message_outcome {id} no change' >> {quoted_minutes}\n"
-    "  open: printf '%s\\n' '#user_message_outcome {id} open' >> {quoted_minutes}")
 WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OUTCOME_LINES = (
     "For every id above, run one of the three printf commands listed under it before you end this turn; the newest "
     "outcome line for an id counts.",
@@ -62,6 +56,12 @@ WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OU
     "If the discussion is still going on, run the printf command labelled `open`. When the discussion settles, run "
     "the one labelled `no change`, or write the change into the walk-document and run the one labelled `changed`.",
     "An outcome line records no answer and decides no item.",
+    "If a message at this same Stop tells you to run the /handoff skill, first write any change agreed with the user "
+    "into the walk-document, and run the printf command for each id whose outcome you know. Then run the skill: this "
+    "hook refuses your successor until each id left without an outcome has one.",
+)
+# Printed only when an entry carries a note on an answer.
+WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_WHAT_TO_DO_ABOUT_COPIED_ANSWER_LINES = (
     "If an entry says the walk-minutes already record a decision on the item, do not run `check` for that answer, "
     "because the item is decided; if the user added words to the answer, as in `A, but reword the title`, carry out "
     "what he added unless that is already done, then run the printf command that fits.",
@@ -71,9 +71,6 @@ WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OU
     "after a session-handoff, run the printf command labelled `open`, show the user the item as the walk-document now "
     "has it, quote his words, and ask him to answer again, because an answer counts only after this agent-session has "
     "shown him the item.",
-    "If a message at this same Stop tells you to run the /handoff skill, first write any change agreed with the user "
-    "into the walk-document, and run the printf command for each id whose outcome you know. Then run the skill: this "
-    "hook refuses your successor until each id left without an outcome has one.",
 )
 
 
@@ -125,11 +122,14 @@ def run(stdin_text, environment):
         return None
     if not payload.get("cwd"):
         return None
+    # Before the walk finder, which the Mac's Python 3.9 cannot compile, so a checkout with no walk-minutes never loads it.
+    top = load_module("walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common",
+                      WALK_MINUTES_CHECKOUT_LOOKUP_FILE).top_directory_of_git_checkout_holding_walk_minutes_file_or_none(
+                          Path(payload["cwd"]))
+    if top is None:
+        return None
     walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
                               WALK_FINDER_FILE)
-    top = walk_finder.checkout_top(Path(payload["cwd"]))
-    if top is None or not (top / walk_finder.WALK_DIRECTORY).is_dir():
-        return None
     parser = walk_finder.markdown_parser()
     try:
         walk = walk_finder.open_walk(top / walk_finder.WALK_DIRECTORY, parser)
@@ -146,13 +146,13 @@ def run(stdin_text, environment):
         return None
     notes = answer_notes(missing, minutes_text, walk_finder, parser)
     lines = [NO_OUTCOME_REFUSAL_OPENING_LINE.format(minutes=minutes, count=len(missing))]
-    quoted_minutes = shlex.quote(str(minutes))
     for copied_id, time, item, words, unchanged in missing:
-        lines.append(COPIED_LINE_ENTRY.format(id=copied_id, item=item, time=time, words=words[:WORDS_SHOWN_LIMIT],
-                                              answer_note=notes.get(copied_id, ""),
-                                              unchanged=UNCHANGED_NOTE if unchanged else ""))
-        lines.append(WALK_ME_THROUGH_STOP_HOOK_REFUSAL_PRINTF_COMMAND_PER_OUTCOME_RECORDING_COPIED_USER_MESSAGE_OUTCOME_IN_WALK_MINUTES_LINE.format(id=copied_id, quoted_minutes=quoted_minutes))
+        lines += walk_finder.copied_user_message_entry_and_outcome_commands_lines_build(
+            minutes, ("changed", "no change", "open"), copied_id, time, item, words,
+            notes.get(copied_id, "") + (UNCHANGED_NOTE if unchanged else ""))
     lines += [line.format(document=document) for line in WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OUTCOME_LINES]
+    if notes:
+        lines += WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_WHAT_TO_DO_ABOUT_COPIED_ANSWER_LINES
     return json.dumps({"decision": "block", "reason": "\n".join(lines)}, ensure_ascii=False)
 
 

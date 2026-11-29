@@ -3218,8 +3218,16 @@ def test_every_typed_message_counts_only_a_bump_naming_an_item_not_yet_shown_as_
     case = CopyCase()
     (case.walk / "poem.md").unlink()
     result = case.run("bump the code proposals")
-    check("a bump with no walk-document to name an item in is reported as a failed copy, not lost silently",
-          result.returncode == 0 and copy_failed_context(result) != [] and case.bare_lines() == [], f"{result!r}")
+    check("a bump with no walk-document to name an item in is copied as needing an outcome, with baseline `none`",
+          result.returncode == 0 and copy_failed_context(result) == [] and case.bare_lines() == []
+          and len(case.copied_lines()) == 1 and " baseline none, " in case.copied_lines()[0], f"{result!r}")
+    case = CopyCase()
+    case.minutes.write_text("# Minutes\n\n#next_to_present item 1 of 2\n")
+    (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT.replace("Item 3 of 9", "Item 5 of 9") + unshown_heading)
+    result = case.run("bump the code proposals")
+    check("a bump where the walk-document cannot be read as the walk's items is copied as needing an outcome",
+          result.returncode == 0 and copy_failed_context(result) == [] and case.bare_lines() == []
+          and len(case.copied_lines()) == 1, f"{result!r} {case.minutes.read_text()}")
 
 
 def test_every_typed_message_copies_a_bare_answer_with_the_walk_document_missing():

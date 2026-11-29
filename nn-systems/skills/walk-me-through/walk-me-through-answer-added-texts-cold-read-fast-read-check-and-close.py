@@ -1201,11 +1201,8 @@ CLOSE_NO_NEXT_ITEM = ("No item is left to present, and the minutes' `#next_to_pr
                       "`none, closed`: go on to the walk-me-through skill's closing.")
 NEXT_MARKER_LINE = "#next_to_present {value}"
 CLOSED_MARKER_VALUE = "none, closed"
-COPIED_MESSAGE_WORDS_SHOWN_LIMIT = 200
-COPIED_MESSAGE_ENTRY = "- id {id}, {item}, at {time}: {words}{unchanged}"
 COPIED_MESSAGE_UNCHANGED_NOTE = (" (its newest outcome says `changed`, which is not valid yet: the item's text in the "
                                  "walk-document is the same as when the message was copied)")
-COPIED_MESSAGE_OUTCOME_COMMAND = "  {outcome}: printf '%s\\n' '#user_message_outcome {id} {outcome}' >> {quoted_minutes}"
 CLOSE_COPIED_MESSAGE_NEEDS_OUTCOME = (
     "nothing written: this close would end the approval-walk, and the walk-minutes {minutes} hold {count} copied user "
     "message(s) with no valid outcome. Once the approval-walk is closed, no hook reads those messages, so a change "
@@ -2896,7 +2893,7 @@ def check(arguments):
             raise Failure(CHECK_COPIED_MESSAGE_OUTCOME_OPEN.format(
                 item=item, count=len(still_open), minutes=minutes,
                 document=minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md"),
-                entries=copied_message_entries(still_open, ("changed", "no change"), minutes), step="check",
+                entries=copied_message_entries(walk_finder, still_open, ("changed", "no change"), minutes), step="check",
                 command=check_command_with_cwd(top, *check_words(arguments))))
     if arguments.now_over_later_already_decided:
         document, problems = now_over_later_problems(walk_finder, minutes, value, numbers, total, parser)
@@ -5101,18 +5098,11 @@ def bump(arguments):
     return 0
 
 
-def copied_message_entries(copied, outcomes, minutes):
-    """The refusal's lines for copied, [(id, time, item, words, whether `changed` is not valid yet)]: an entry for each
-    message, then one printf command per outcome in outcomes."""
-    quoted_minutes = shlex.quote(str(minutes))
-    lines = []
-    for copied_id, time_copied, item, words, unchanged in copied:
-        lines.append(COPIED_MESSAGE_ENTRY.format(id=copied_id, item=item, time=time_copied,
-                                                 words=words[:COPIED_MESSAGE_WORDS_SHOWN_LIMIT],
-                                                 unchanged=COPIED_MESSAGE_UNCHANGED_NOTE if unchanged else ""))
-        lines += [COPIED_MESSAGE_OUTCOME_COMMAND.format(outcome=outcome, id=copied_id, quoted_minutes=quoted_minutes)
-                  for outcome in outcomes]
-    return "\n".join(lines)
+def copied_message_entries(walk_finder, copied, outcomes, minutes):
+    """The refusal's lines for copied, [(id, time, item, words, whether `changed` is not valid yet)]."""
+    return "\n".join(line for *message, unchanged in copied
+                     for line in walk_finder.copied_user_message_entry_and_outcome_commands_lines_build(
+                         minutes, outcomes, *message, COPIED_MESSAGE_UNCHANGED_NOTE if unchanged else ""))
 
 
 def answer_approves_the_item(answered):
@@ -5148,7 +5138,7 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
     for match, outcome in walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
             minutes_text, parser):
         unchanged = match["id"] in unchanged_ids
-        if outcome != walk_finder.WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE_OPEN_OUTCOME_WORD and not unchanged:
+        if outcome != "open" and not unchanged:
             continue
         try:
             copied_numbers, copied_total = walk_finder.parse_items(match["item"])
@@ -5194,7 +5184,7 @@ def close(arguments):
         minutes_text, document, parser)
     # Only a copied message with no outcome, or with `open`, can stop this close, so most closes rehearse nothing.
     rehearsed = (close_rehearsed_on_scratch_copy(arguments, walk_finder, top, minutes, value, parser)
-                 if missing or any(outcome == walk_finder.WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE_OPEN_OUTCOME_WORD for _, outcome in
+                 if missing or any(outcome == "open" for _, outcome in
                                    walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
                                        minutes_text, parser))
                  else None)
@@ -5202,7 +5192,7 @@ def close(arguments):
     if rehearsed and missing and rehearsed[0]:
         raise Failure(CLOSE_COPIED_MESSAGE_NEEDS_OUTCOME.format(
             minutes=minutes, count=len(missing), document=document,
-            entries=copied_message_entries(missing, ("changed", "no change", "open"), minutes), command=command))
+            entries=copied_message_entries(walk_finder, missing, ("changed", "no change", "open"), minutes), command=command))
     unsettled = {}
     for accepted_item in rehearsed[1] if rehearsed else []:
         for entry in copied_messages_about_items_without_settled_outcome(walk_finder, minutes, accepted_item, parser):
@@ -5211,7 +5201,7 @@ def close(arguments):
         still_open = list({entry[0]: entry for entries in unsettled.values() for entry in entries}.values())
         raise Failure(CLOSE_COPIED_MESSAGE_OUTCOME_OPEN.format(
             item=" and ".join(unsettled), count=len(still_open), minutes=minutes, document=document,
-            entries=copied_message_entries(still_open, ("changed", "no change"), minutes), step="close",
+            entries=copied_message_entries(walk_finder, still_open, ("changed", "no change"), minutes), step="close",
             command=command))
     return close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, parser)
 

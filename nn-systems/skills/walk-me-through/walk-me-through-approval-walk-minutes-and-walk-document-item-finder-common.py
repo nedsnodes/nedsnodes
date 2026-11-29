@@ -156,7 +156,8 @@ own, `#user_message_outcome <id> changed`, `no change` or `open`; the newest
 such line for an id counts. The digest is the first 16 hexadecimal digits of
 the SHA-256 of the waiting items' text as shown to the user, with whitespace
 squeezed and each `of M` and deferred note taken out, so that adding an item
-or deferring one is no change; `none` when the walk-document held no such item.
+or deferring one is no change; `none` when the walk-document held no such item or
+was missing.
 `changed` counts only while the item's digest now differs from the baseline, so
 an item since removed counts as changed. None of these lines opens with an
 item's running count, so none is an answer line or a line that decides an item.
@@ -167,6 +168,7 @@ docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hoo
 import hashlib
 import importlib.util
 import re
+import shlex
 from pathlib import Path
 
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
@@ -272,10 +274,9 @@ USER_MESSAGE_COPIED_LINE = re.compile(
     r"^#user_message_copied#? (?P<id>\d+) (?P<time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (?P<item>items? .+?) "
     r"baseline (?P<baseline>[0-9a-f]{16}|none), in his words: (?P<words>.+)$")
 USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING = "#user_message_copied needs_no_outcome"
-WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE_CHANGED_OUTCOME_WORD = "changed"
-WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE_OPEN_OUTCOME_WORD = "open"
 WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE = re.compile(r"^#user_message_outcome#? (?P<id>\d+) (?P<outcome>changed|no change|open)[ \t]*$")
 USER_MESSAGE_NO_ITEM_BASELINE = "none"
+COPIED_USER_MESSAGE_WORDS_SHOWN_LIMIT = 200
 NOT_A_FORM_PROBLEM = (
     "does not open with an item in one of the forms `item N of M`, `item N.K of M`, "
     "`items N and P of M` or `items N to P of M`")
@@ -1066,9 +1067,19 @@ def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, do
                 f"in his words: {text_wrapped_as_markdown_code_span(message)}")
     copied_ids = [int(match["id"]) for match in map(USER_MESSAGE_COPIED_LINE.match, prose_lines(minutes_text, parser))
                   if match]
-    baseline = approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser)
+    # With no walk-document the message is still copied, so that it still needs an outcome.
+    baseline = (approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser) if document.is_file()
+                else USER_MESSAGE_NO_ITEM_BASELINE)
     return (f"#user_message_copied {max(copied_ids, default=0) + 1} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
             f"{count[0]} baseline {baseline}, in his words: {text_wrapped_as_markdown_code_span(message)}")
+
+
+def copied_user_message_entry_and_outcome_commands_lines_build(minutes, outcomes, copied_id, time_copied, item, words, notes):
+    """A refusal's lines for one copied message: its entry, ending with notes, then one printf command per outcome in
+    outcomes."""
+    return [f"- id {copied_id}, {item}, at {time_copied}: {words[:COPIED_USER_MESSAGE_WORDS_SHOWN_LIMIT]}{notes}",
+            *(f"  {outcome}: printf '%s\\n' '#user_message_outcome {copied_id} {outcome}' >> {shlex.quote(str(minutes))}"
+              for outcome in outcomes)]
 
 
 def approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(minutes_text, parser):
@@ -1086,7 +1097,7 @@ def approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcom
     for match, outcome in approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
             minutes_text, parser):
         unchanged = False
-        if outcome == WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE_CHANGED_OUTCOME_WORD:
+        if outcome == "changed":
             if match["item"] not in digests:
                 digests[match["item"]] = approval_walk_items_text_as_shown_to_user_digest(document, match["item"], parser)
             unchanged = digests[match["item"]] == match["baseline"]

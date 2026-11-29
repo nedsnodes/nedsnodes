@@ -1069,7 +1069,7 @@ def load_module_by_path(name, path):
     return module
 
 
-def handoff_deferral_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(cwd) -> bool:
+def handoff_hold_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(cwd) -> bool:
     """Whether the open approval-walk of cwd's checkout has a copied user message with no outcome. An agent-session
     no user attends cannot be answered by him, so it holds nothing."""
     if not cwd or load_module_by_path("agent_session_unattended_by_user_check_common",
@@ -1231,7 +1231,7 @@ def main(argv=None) -> int:
             return defer(session_id, used, share, flight, arguments, unreadable_marker_problem)
 
         try:
-            if handoff_deferral_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(payload.get("cwd")):
+            if handoff_hold_check_whether_open_approval_walk_has_user_message_copied_to_walk_minutes_without_valid_outcome(payload.get("cwd")):
                 return 0
         except Exception as problem:  # noqa: BLE001 - no walk fault may keep the session-handoff from firing
             walk_minutes_problem = problem

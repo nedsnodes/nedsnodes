@@ -292,6 +292,16 @@ def test_the_newest_outcome_counts_and_an_unlisted_one_is_none():
         check(f"{line!r} is no outcome for id 1", reason(case.run()) is not None)
 
 
+def test_a_long_message_is_cut_and_a_message_that_is_no_answer_gets_no_answer_instructions():
+    case = Case()
+    case.minutes.write_text(case.minutes.read_text().replace("please reword the page", "please reword " + "x" * 300 + "END"))
+    refusal = reason(case.run())
+    check("the refusal cuts the words of a long message", refusal is not None and "please reword xxx" in refusal
+          and "END" not in refusal, refusal)
+    check("the instructions about a copied answer stay out when no entry is an answer",
+          refusal is not None and "If an entry says" not in refusal, refusal)
+
+
 def test_the_hook_is_silent_where_it_must_be():
     check_silent("silent while the agent answers a Stop hook", Case().run(stop_hook_active=True))
     check_silent("silent in an agent-session no user attends", Case().run(environment_extra={"CLAUDE_CODE_SESSION_ATTENDED": "0"}))
@@ -301,6 +311,11 @@ def test_the_hook_is_silent_where_it_must_be():
     (stop_folder / "2026-10-30T01-00-00Z.md").write_text("# Emergency stop\ncoordinating agent-seat: test\n")
     environment = {"NEDSNODES_EMERGENCY_STOP_FOLDER": str(stop_folder)}
     check_silent("silent during an emergency stop", case.run(environment_extra=environment))
+    (stop_folder / "2026-10-30T01-00-00Z.md").write_bytes(b"\xff\xfe")
+    check_silent("silent while the emergency-stop file cannot be read", case.run(environment_extra=environment))
+    check_silent("silent with no cwd", case.run(stdin_text=json.dumps({"hook_event_name": "Stop", "session_id": "s"})))
+    check_silent("silent with a cwd outside every checkout", case.run(
+        stdin_text=json.dumps({"hook_event_name": "Stop", "session_id": "s", "cwd": "/"})))
     check_silent("silent once the approval-walk closed", Case("#next_to_present none, closed\n").run())
     check_silent("silent while the approval-walk is paused", Case("#approval_walk_paused the user paused it\n").run())
     case = Case()

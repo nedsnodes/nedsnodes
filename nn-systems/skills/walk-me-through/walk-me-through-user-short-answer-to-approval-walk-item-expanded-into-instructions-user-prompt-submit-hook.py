@@ -72,7 +72,8 @@ prompt_typed_by_user_and_transcript_read_error decides, in an agent-session
 he attends, to the walk-minutes, in the forms WALK_FINDER_FILE's docstring
 gives under COPIED USER MESSAGES, as a paragraph of its own. A prompt whose
 author an unreadable transcript hides is not copied. A bare answer
-needs no outcome from the agent: a single, all or numbered answer, a `bump`
+needs no outcome from the agent: a single, all or numbered answer,
+though it may name a number no item has, a `bump`
 naming an item not yet shown, or a navigation word alone. An answer with a
 condition or a rider holds other words, so it needs an outcome, as does every
 other message, a reply in his own words included. The check program's
