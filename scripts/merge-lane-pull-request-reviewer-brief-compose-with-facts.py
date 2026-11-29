@@ -87,7 +87,11 @@ _defect_line_reader_spec.loader.exec_module(defect_line_reader)
 
 
 class StepFailed(Exception):
-    pass
+    """A failed step; exit_status is the failed command's, or None when no command failed."""
+
+    def __init__(self, message, exit_status=None):
+        super().__init__(message)
+        self.exit_status = exit_status
 
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
@@ -142,7 +146,7 @@ def run(command, gh_token=None, refusal_allowed=False):
         raise Refused(completed.stderr.strip())
     if completed.returncode != 0:
         raise StepFailed(f"{' '.join(command)} exited {completed.returncode}: "
-                         f"{completed.stderr.strip()}")
+                         f"{completed.stderr.strip()}", exit_status=completed.returncode)
     return completed.stdout
 
 
@@ -261,6 +265,23 @@ def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
     return texts
 
 
+def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_before):
+    """Refuse a reviewed_before that names no commit: as a range end, an empty one means HEAD."""
+    field = f"field `reviewed_before` of entry `{tag}` in the brief specifications file"
+    if not isinstance(reviewed_before, str):
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, the nn-head-commit "
+                         "reviewed in the earlier round")
+    try:
+        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
+    except StepFailed as failure:
+        # --verify --quiet exits 1 when the value names no commit, and with another status for any other failure.
+        if failure.exit_status != 1:
+            raise
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
+                         f"{review_tools_worktree}; set it to the nn-head-commit reviewed in the earlier "
+                         "round") from None
+
+
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
     tag, number = spec["tag"], spec["number"]
     head, main = spec["head"], spec["main"]
@@ -282,6 +303,7 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
              f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
+        check_reviewed_before_names_a_commit(review_tools_worktree, tag, spec["reviewed_before"])
         facts.append(f"- This nn-head-commit is a fix-round. nn-head-commit reviewed before: "
                      f"`{spec['reviewed_before']}` ({spec['previous_reviews']}). "
                      f"{spec['new_commits']}")

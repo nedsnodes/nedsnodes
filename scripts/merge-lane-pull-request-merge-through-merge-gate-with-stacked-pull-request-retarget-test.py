@@ -1179,13 +1179,13 @@ def before_the_merge_queue_stop_line(output):
 
 
 def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
-    stop_file_name = program.MERGE_QUEUE_STOP_FILE_NAME
+    stop_file_name = "merge-queue-stopped.txt"
     exit_code, output, _, _, _ = run_case(
         scratch, "passes-leaves-no-stop-file", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT))
     outputs = scratch / "passes-leaves-no-stop-file" / "outputs"
     check("a merge that exits 0 writes no merge queue stop file, and leaves the lock file",
           exit_code == 0 and not (outputs / stop_file_name).exists()
-          and (outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME).is_file(),
+          and (outputs / "merge-program.lock").is_file(),
           f"exit {exit_code}\n{output}")
 
     exit_code, output, _, _, _ = run_case(
@@ -1794,6 +1794,55 @@ def failed_suites_kept_in_view_cases(scratch):
                   "repair_task_id"] is None,
               f"exit {exit_code}\n{output}\n{record}")
 
+        def task_write_reports_a_linked_task_then_fails(*_):
+            raise program.task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+                7, OSError("disk full"))
+
+        program.task_write.agent_seat_task_list_new_pending_task_write = (
+            task_write_reports_a_linked_task_then_fails)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-writer-reports-linked-task", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_new_pending_task_write = saved_write
+        record = failed_suites_record_of(scratch / "failed-suite-writer-reports-linked-task")
+        check("the task id the writer's linked-then-failed error carries is the one the record and "
+              "the STOP name, with no task file read to find it",
+              exit_code == 3
+              and "STOP: merged, but the task writer wrote repair task #7 to" in output
+              and "the repair task could not be written" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] == 7,
+              f"exit {exit_code}\n{output}\n{record}")
+
+        saved_mark_write = program.task_write.agent_seat_task_list_high_water_mark_write
+
+        def task_list_replaced_after_the_link(list_directory, value):
+            Path(list_directory).rename(Path(list_directory).with_name("moved-away-tasks"))
+            Path(list_directory).mkdir()
+            raise OSError("the task list was replaced")
+
+        program.task_write.agent_seat_task_list_high_water_mark_write = (
+            task_list_replaced_after_the_link)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-task-list-replaced-after-link", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_high_water_mark_write = saved_mark_write
+        directory = scratch / "failed-suite-task-list-replaced-after-link"
+        record = failed_suites_record_of(directory)
+        check("a task list replaced between the link and the high-water mark write: the repair "
+              "task is reported as not written, and the record names no task",
+              exit_code == 3 and "the repair task could not be written" in output
+              and "the task writer wrote repair task" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] is None,
+              f"exit {exit_code}\n{output}\n{record}")
+
         def mark_unwritable_after_the_task_is_linked(directory):
             # A directory at .highwatermark makes the writer's rename onto it raise after it has
             # linked the task file, however the writer names its partial file.
@@ -2329,7 +2378,7 @@ def failed_suites_kept_in_view_cases(scratch):
     junit_file.write_text('<testsuites><testsuite name="scripts/x-test.py" judged="false" '
                           'ran_to_the_end="false"><testcase name="scripts/x-test.py">'
                           '<failure message="x"/></testcase></testsuite></testsuites>')
-    verdicts, error = program.run_verdicts_by_suite([], junit_file)
+    verdicts, error = program.common.run_all_test_suites.run_verdicts_by_suite([], junit_file)
     check("a suite NOT RUN or stopped by the run gives no verdict, not even a failure",
           verdicts == {} and error is None, f"{verdicts} {error}")
 
@@ -2785,6 +2834,26 @@ def main():
               and not any("pr10-merge-commit-on-main-worktree" in path for path in registered_worktrees(
                   scratch / "after-merge-passes" / "review-tools")),
               f"exit {exit_code}\n{output}")
+
+        name = "after-merge-runner-takes-the-merge-lane-flag"
+        exit_code, output, _, _, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            origin_files={"scripts/run-all-test-suites.py":
+                          FAKE_RUNNER + "# takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight\n"})
+        calls = runner_calls(scratch, name)
+        check("when the runner at the merge commit takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, the "
+              "after-merge test run is given it; the fake runner of the case above, which "
+              "predates the flag, is not",
+              exit_code == 0 and len(calls) == 1
+              and calls[0]["argv"][:3] == ["--only-suites-whose-recorded-inputs-changed-since",
+                                           HEAD, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"],
+              f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+        check("a runner that cannot be read is given no --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, so the "
+              "test run that starts it reports why",
+              program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name / "no-such-runner.py") == ()
+              and program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name) == ())
 
         def head_test_run_recordings(directory):
             saved = directory / "outputs" / "hr" / "pr10" / "recorded-inputs"

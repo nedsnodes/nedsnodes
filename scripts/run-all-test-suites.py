@@ -16,17 +16,22 @@ Usage:
                                  [--only-suites-named SUITE [SUITE ...]]
                                  [--leave-out-suites-that-run-the-real-claude-cli]
                                  [--run-time-limit-seconds-not-counting-admission-waits SECONDS]
+                                 [--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight]
 
   --checkout    the top directory of the checkout to test; default, the
                 checkout this file is in
   --python      the interpreter that runs each suite file; default, the one
                 running this program
-  -j            how many suites of this run may run at once; default, on Linux
-                in nn-test-sandboxes, every suite to run, up to admission's
-                ceiling, and otherwise the machine's core count, or the number
-                of suites to run when that is fewer
+  -j            how many suites of this run may run at once. Default on Linux
+                in nn-test-sandboxes: every suite to run, up to admission's
+                ceiling, except the machine's logical CPU count for a run
+                given
+                --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight.
+                Default elsewhere: the machine's logical CPU count. Never more
+                than the suites to run
   --log-dir     where each suite's output and the report are written;
-                default, a new directory under the system temp directory,
+                default, a new directory under TMPDIR when it is set, and
+                otherwise under ~/.cache/run-all-test-suites-temporary-log-directories,
                 on Linux removed two days after its run ends. Two runs cannot share
                 one --log-dir: the second exits 3
   --lock-file   default ~/.claude/.run-all-test-suites.lock. Where each suite
@@ -127,6 +132,20 @@ Usage:
                 print a line opening with RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX;
                 the run exits 1 when a suite had failed, otherwise 2. Each
                 suite killed is reported as stopped, not as failed
+  --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight
+                passed only by the merge-lane's merge program, for the test
+                run of a merge commit that holds up the next merge: where
+                ADMISSION decides, the run's suites start without waiting
+                for the machine's CPU use to fall under its threshold, and
+                run in TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS
+                at CPU weight 100; every other ADMISSION rule still holds.
+                Where its suites cannot run in cgroup scopes, as when the
+                user's systemd bus cannot be reached, the run keeps the CPU
+                rule and says so, since its suites would get neither the
+                weight nor their memory ceilings. Either way, without -j, it runs at
+                most one suite per logical CPU at once; a -j given wins. Where
+                ADMISSION does not decide, as on macOS or on Linux without
+                bwrap, the flag changes nothing
 
 WHY THIS EXISTS (user-ruled 2026-09-21, walk "redesigning how pull requests
 are processed", items 3 and 6). Until this program, every full run of the
@@ -386,7 +405,7 @@ from, so there a run still cleans up after the lock's last holder.
 ADMISSION, on Linux in nn-test-sandboxes.
 Every run on the machine shares one admission, kept in the directory beside
 --lock-file. A suite starts only while the machine's CPU use averaged over the
-last 5 s is under 90% and its available memory is above 10 GB, read with
+last 5 s is under 90% and the machine's available memory is above 10 GB, read with
 psutil; at most 4 suites start per second and at most 64 run at once on the
 machine, each holding an flock on one of 64 slot files, so the kernel frees
 the slot of a killed run. A suite run without any sandbox first takes the
@@ -416,7 +435,13 @@ server runs in system.slice, such as one cron started without systemd-run,
 competes with the suites at the weight of user.slice against system.slice,
 which only root can change; one in an ssh login's session scope, as
 scripts/launch-claude-ubuntu starts it, competes at the weight of that scope
-against all of user@1000.service.
+against all of user@1000.service. A run given
+--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight
+skips only the CPU rule above, and its suites run in
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS at CPU weight 100,
+so together they get as much CPU as one agent-seat's scope, and ten times
+what every other run's suites get together. Where suites cannot run in cgroup
+scopes, the flagged run keeps the CPU rule and has no slice.
 
 MEMORY CEILING, where suites run in cgroup scopes. A suite's scope may hold
 TEST_SUITE_MEMORY_CEILING_BYTES, 4 GB, or what
@@ -440,9 +465,9 @@ case is added to test-case-failure-history.jsonl in
 --recorded-inputs-directory, with its commit and branch, except in a run given
 --leave-recorded-inputs-and-failure-history-unchanged.
 
-CONCURRENCY. -j N runs N suites at once. The default is the machine's core
-count (4 when Python cannot tell), or the number of suites to run when that
-is fewer. Suites start longest first, by the seconds their recordings
+CONCURRENCY. -j N runs N suites at once. Where ADMISSION does not decide,
+the default is the machine's logical CPU count (4 when Python cannot tell),
+or the number of suites to run when that is fewer. Suites start longest first, by the seconds their recordings
 kept, ties in the order git lists them; a suite with no recording, or whose
 recorded run did not pass, starts before them all, since it may be long. A
 run lasts at least as long as its longest suite, and a suite slows when the
@@ -944,6 +969,12 @@ TEST_SUITE_MEMORY_CEILING_BYTES = 4 * 10**9
 # suites without stalling them into their timeouts.
 TEST_SUITE_CGROUP_SLICE = r"nn\x2dtest\x2dsuites.slice"
 TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT = 10
+# The next merge waits on these runs, so they outweigh every other run's suites.
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS = (
+    r"nn\x2dtest\x2dsuites\x2dof\x2dmerge\x2dlane\x2dafter\x2dmerge\x2dtest\x2druns.slice")
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT = 100
+MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX = (
+    "this merge-lane after-merge test run keeps admission's CPU rule: ")
 TEST_SUITE_MEMORY_CEILING_BYTES_OF_SUITES_THAT_NEED_MORE = {
     "scripts/scheduled-full-test-run-of-main-test.py": 24 * 10**9,
 }
@@ -954,13 +985,14 @@ def test_suite_memory_ceiling_bytes(suite):
         suite, TEST_SUITE_MEMORY_CEILING_BYTES)
 
 
-def test_suite_cgroup_scope_command(memory_ceiling_bytes=TEST_SUITE_MEMORY_CEILING_BYTES):
+def test_suite_cgroup_scope_command(memory_ceiling_bytes=TEST_SUITE_MEMORY_CEILING_BYTES,
+                                    cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """systemd-run's command that starts a suite in a cgroup scope of its own under a memory ceiling.
 
     OOMPolicy=continue, because systemd's default stops the whole scope at the first kill,
     the counting shell included, so the suite's counters and the reason it failed are lost."""
     return ("systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no",
-            f"--slice={TEST_SUITE_CGROUP_SLICE}",
+            f"--slice={cgroup_slice}",
             "-p", f"MemoryMax={memory_ceiling_bytes}", "-p", "MemorySwapMax=0",
             "-p", "OOMPolicy=continue", "--")
 
@@ -973,6 +1005,9 @@ DEFAULT_LOCK_FILE = Path.home() / ".claude" / ".run-all-test-suites.lock"
 RUN_RECORDS_DIRECTORY_SUFFIX = ".runs"
 # Long enough for whoever reads a run's report and failed-suite logs to read them.
 FINISHED_RUN_LOG_RETENTION_SECONDS = 2 * 24 * 3600
+# On disk, because ned-box's /tmp is a tmpfs, where every retained log directory holds RAM.
+TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = (
+    Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories")
 LOG_DIRECTORY_LOCK_FILE_NAME = ".run-all-test-suites-log-directory.lock"
 REPORT_FILE_NAME = "test-run-report.txt"
 SUITES_RUN_AT_ONCE_WHEN_CORE_COUNT_UNKNOWN = 4
@@ -2211,6 +2246,12 @@ def remove_old_suite_temporary_directories_left_by_killed_runners(
     return removed, failures
 
 
+def temporary_log_directories_parent_from_tmpdir_or_home_cache():
+    """Where a run given no --log-dir makes its log directory."""
+    return (Path(tempfile.gettempdir()) if os.environ.get("TMPDIR")
+            else TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET)
+
+
 def clean_up_after_earlier_runs(lock_file, previous_holder, platform=None):
     """Remove what earlier runs left, once nothing of theirs still runs; return report lines.
 
@@ -2233,12 +2274,16 @@ def clean_up_after_earlier_runs(lock_file, previous_holder, platform=None):
     runs_dir = run_records_directory_for_lock_file(lock_file)
     lines += remove_leftovers_of_ended_runs_named_in_run_records(runs_dir)
     if Path(lock_file) == DEFAULT_LOCK_FILE:
-        # Only the machine's own runs share the system temp directory with records this old.
-        removed, failures = remove_old_temporary_log_directories_without_run_records(runs_dir)
-        lines += [f"removed the log directory {log_dir}, left by a run from before run records"
-                  for log_dir in removed]
-        lines += [f"could not remove the log directory {log_dir}, left by a run from before "
-                  f"run records ({why})" for log_dir, why in failures]
+        # Only the machine's own runs share these directories with records this old.
+        parents = (Path(tempfile.gettempdir()),
+                   temporary_log_directories_parent_from_tmpdir_or_home_cache())
+        for temp_dir in dict.fromkeys(parents):
+            removed, failures = remove_old_temporary_log_directories_without_run_records(
+                runs_dir, temp_dir=temp_dir)
+            lines += [f"removed the log directory {log_dir}, left by a run no run record names"
+                      for log_dir in removed]
+            lines += [f"could not remove the log directory {log_dir}, left by a run no run "
+                      f"record names ({why})" for log_dir, why in failures]
     return lines
 
 
@@ -2355,11 +2400,13 @@ class MachineWideTestSuiteAdmission:
     the lock while it waits for room.
     A suite that cannot start waits; once a minute the run reports what the suites
     wait for. One that has waited TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS raises
-    MachineWideTestSuiteAdmissionWaitedPastCeiling."""
+    MachineWideTestSuiteAdmissionWaitedPastCeiling. With cpu_rule_skipped, as for a
+    merge-lane after-merge test run, the CPU rule alone does not hold a suite back."""
 
     def __init__(self, directory, readings, say, clock=time.monotonic, sleep=time.sleep,
-                 machine_clock=time.monotonic):
+                 machine_clock=time.monotonic, cpu_rule_skipped=False):
         self.directory = Path(directory)
+        self.cpu_rule_skipped = cpu_rule_skipped
         self.readings = readings
         self.say = say
         self.clock = clock
@@ -2410,7 +2457,7 @@ class MachineWideTestSuiteAdmission:
     def why_not_now(self):
         """What keeps a suite from starting now, or None when only a slot is needed."""
         cpu = self.readings.cpu_percent_average()
-        if cpu >= TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW:
+        if not self.cpu_rule_skipped and cpu >= TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW:
             return (f"the machine's CPU use, {cpu:.0f}% over the last "
                     f"{TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s, is not under "
                     f"{TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}%")
@@ -2593,15 +2640,15 @@ def environment_with_user_runtime_directory_when_the_user_session_bus_exists(
     return environment
 
 
-def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=shutil.which,
-                                                                        runner=subprocess.run,
-                                                                        environment=None):
+def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(
+        which=shutil.which, runner=subprocess.run, environment=None,
+        cgroup_slice=TEST_SUITE_CGROUP_SLICE, cpu_weight=TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT):
     """None when each suite can run in a cgroup scope of its own, or why it cannot.
 
     It first adds XDG_RUNTIME_DIR to environment, default this process's, as
     environment_with_user_runtime_directory_when_the_user_session_bus_exists adds it, so
     every suite started after it reaches the user manager whoever started this program.
-    Then it sets TEST_SUITE_CGROUP_SLICE's CPU weight, which lasts until the user's
+    Then it sets cgroup_slice's CPU weight, which lasts until the user's
     systemd restarts, so every run sets it again."""
     environment = os.environ if environment is None else environment
     environment.update(
@@ -2609,8 +2656,8 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
     for program in ("systemd-run", "systemctl", "setpriv", "bash"):
         if which(program) is None:
             return f"{program} is not on PATH"
-    weight_command = ("systemctl", "--user", "set-property", "--runtime", TEST_SUITE_CGROUP_SLICE,
-                      f"CPUWeight={TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT}")
+    weight_command = ("systemctl", "--user", "set-property", "--runtime", cgroup_slice,
+                      f"CPUWeight={cpu_weight}")
     try:
         weight = runner(list(weight_command), stdin=subprocess.DEVNULL, capture_output=True,
                         text=True, timeout=SIGNAL_SANDBOX_START_TIMEOUT_SECONDS, check=False)
@@ -2619,10 +2666,10 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
     if weight.returncode != 0:
         return (f"{' '.join(weight_command)} exited {weight.returncode}: "
                 f"{(weight.stderr or weight.stdout).strip()}")
-    trial_line = " ".join((*test_suite_cgroup_scope_command(),
-                           *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM))
+    trial_scope = test_suite_cgroup_scope_command(cgroup_slice=cgroup_slice)
+    trial_line = " ".join((*trial_scope, *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM))
     try:
-        trial = runner([*test_suite_cgroup_scope_command(),
+        trial = runner([*trial_scope,
                         *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM, "true"],
                        stdin=subprocess.DEVNULL,
                        capture_output=True, text=True,
@@ -2636,14 +2683,15 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
 
 
 def command_prefix_running_one_suite_in_its_cgroup_scope(statistics_descriptor, in_bwrap,
-                                                         memory_ceiling_bytes):
+                                                         memory_ceiling_bytes,
+                                                         cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """The command prefix that runs a suite in a cgroup scope of its own, under memory_ceiling_bytes,
     and keeps its counters.
 
     The counters are written to statistics_descriptor, an open file the caller passes on.
     A suite outside bwrap outlives a killed run, as before, and the shell, which waits
     for it, outlives the run with it, so the run's record still sees the suite running."""
-    return (*test_suite_cgroup_scope_command(memory_ceiling_bytes),
+    return (*test_suite_cgroup_scope_command(memory_ceiling_bytes, cgroup_slice),
             *(TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM if in_bwrap else ()),
             "bash", "-c", TEST_SUITE_CGROUP_STATISTICS_WRAPPER, str(statistics_descriptor))
 
@@ -2737,6 +2785,41 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     return text
 
 
+TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
+                                       / "general-tools"
+                                       / "nn-test-suite-verdict-line-print-and-exit-common.py")
+
+
+@functools.cache
+def test_suite_verdict_line_module():
+    """The shared module that prints a suite's verdict line."""
+    # Loaded only when asked for: test suites copy this runner into scratch trees without it.
+    specification = importlib.util.spec_from_file_location(
+        "nn_test_suite_verdict_line_print_and_exit_common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
+    """Whether the suite's log ends with a line that is, whole, its failed verdict line, counting
+    failed_count failed test cases.
+
+    The log holds the suite's standard error merged with its standard output, so a verdict line
+    written to standard error counts too, and a standard error line written after the verdict
+    line ends the log in its place: the suite is then judged to have given no verdict line.
+    One line break may end the verdict line; a blank line after it is the last line, and is not
+    the verdict line."""
+    try:
+        text = read_text_without_following_symlinks(log, errors="replace")
+    except (OSError, TypeError):
+        return False
+    last_line = text.removesuffix("\n").split("\n")[-1]
+    pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
+    verdict_line = pattern.fullmatch(last_line)
+    return verdict_line is not None and int(verdict_line["failed"]) == failed_count
+
+
 def test_suite_ran_to_the_end(result):
     """Whether the suite ended on its own, after running every case it would run.
 
@@ -2792,6 +2875,8 @@ def write_case_times_suite_resources_and_junit_xml_of_run(log_dir, results):
             failures=str(failed + failed_after_last_case if cases else int(result["exit"] != 0)),
             skipped=str(len(result["skips"])), time=f"{result['seconds']:.3f}",
             ran_to_the_end=str(test_suite_ran_to_the_end(result)).lower(),
+            exit=str(result["exit"]),
+            output_complete=str(bool(result.get("output_complete"))).lower(),
             judged=str(not (suite_not_run(result) or result.get("stopped by"))).lower())
         for line in result["skips"]:
             skipped_element = xml.etree.ElementTree.SubElement(
@@ -3470,8 +3555,11 @@ def suite_process_started(process, status_read, note_suite_process):
 
 def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefix=(),
                   note_suite_process=None, in_cgroup_scope=False, nice=False, platform=None,
-                  time_limit=None, run_stops=None):
+                  time_limit=None, run_stops=None, cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """Run one suite; return its result, on Linux with each case line it printed timed.
+
+    The result's "output_complete" is whether every process holding the suite's output had closed
+    it when the result was made. It is False on another platform, where the runner cannot tell.
 
     time_limit is (limit seconds, recorded seconds or None) from
     suite_timeout_and_the_recorded_seconds_it_came_from(); a suite still running at its limit
@@ -3486,7 +3574,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
     ended first; on another platform, where the kill cannot look below the process group,
     a killed suite's directory is kept and "output_note" says so.
 
-    With in_cgroup_scope, the suite runs in a cgroup scope of its own and its CPU seconds
+    With in_cgroup_scope, the suite runs in a cgroup scope of its own in cgroup_slice and its CPU seconds
     and peak memory are read from there; with nice, at low priority. Inside its
     nn-test-sandbox the suite may write only the checkout and its own recorded-input files: the
     run's log directory, where this program writes, stays out of its reach."""
@@ -3554,7 +3642,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         resource_prefix += command_prefix_running_one_suite_in_its_cgroup_scope(
             statistics.fileno(),
             does_signal_sandbox_report_killed_suite_as_exit_code_128_plus_signal(sandbox_prefix),
-            memory_ceiling_bytes)
+            memory_ceiling_bytes, cgroup_slice)
     if nice:
         resource_prefix += ("nice", "-n", str(TEST_SUITE_NICE_INCREMENT))
     # bwrap, and the shell that keeps the cgroup counters, exit 128+N when the suite is
@@ -3569,6 +3657,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
     cases = []
     copy_failures = []
     output_note = None
+    output_complete = False
     # Case lines are timed on Linux only; elsewhere the output goes to the log as it always did.
     time_case_lines = platform.startswith("linux")
     started = time.monotonic()
@@ -3624,7 +3713,8 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         seconds = time.monotonic() - started
         if copier is not None:
             copier.join(TEST_SUITE_OUTPUT_DRAIN_SECONDS)
-            if copier.is_alive():
+            output_complete = not copier.is_alive()
+            if not output_complete:
                 output_note = (f"a process the suite started still held its output open "
                                f"{TEST_SUITE_OUTPUT_DRAIN_SECONDS} s after the suite ended; "
                                f"its log may grow after this report")
@@ -3696,6 +3786,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
             list(cases), [skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marker(line)
                           for line in skips]),
         "output_note": output_note,
+        "output_complete": output_complete,
         "cpu_seconds": None,
         "peak_memory_bytes": None,
         "resources_note": None,
@@ -4985,6 +5076,61 @@ def run_all_test_suites_output_parse_whether_failed_suites_were_the_runs_only_pr
                 RUN_CASE_TIMES_SUITE_RESOURCES_JUNIT_XML_OR_FAILURE_HISTORY_NOT_WRITTEN_LINE_PREFIX)) for line in lines))
 
 
+def suites_on_runner_lines(lines, prefix):
+    """Each suite on a line opening with prefix, with its log when a line names one."""
+    suites = {}
+    for line in lines:
+        if line.startswith(prefix):
+            words = line[len(prefix):].split()
+            if words:
+                log = line.partition(SUITE_LINE_LOG_MARK)[2].strip() or None
+                suites[words[0]] = log or suites.get(words[0])
+    return suites
+
+
+def run_verdicts_by_suite(lines, junit_file):
+    """{suite: verdict} for each suite the run judged, and what went wrong reading junit_file, or
+    None.
+
+    A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
+    text of each SKIP line; "ran_to_the_end", whether the suite ended on its own after every
+    case it would run; "exit", the suite's own exit status as junit.xml writes it;
+    "output_complete", whether its log could no longer grow; and "test_names", every test name in
+    junit.xml, once for each time it is there. This program names each test in junit.xml, a suite that printed no case
+    line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
+    verdict."""
+    logs = suites_on_runner_lines(lines, FAILED_SUITE_LINE_PREFIX)
+    try:
+        root = xml.etree.ElementTree.parse(junit_file).getroot()
+    except FileNotFoundError:
+        return {}, f"{junit_file} does not exist"
+    except (OSError, xml.etree.ElementTree.ParseError) as caught:
+        return {}, f"{junit_file} could not be read: {caught}"
+    verdicts = {}
+    for element in root.iter("testsuite"):
+        if element.get("judged") == "false":
+            continue
+        suite = element.get("name")
+        verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
+                                              "ran_to_the_end": True, "exit": element.get("exit"),
+                                              "output_complete": True, "test_names": []})
+        verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
+                                     and element.get("ran_to_the_end") == "true")
+        verdict["output_complete"] = (verdict["output_complete"]
+                                      and element.get("output_complete") == "true")
+        for case in element.iter("testcase"):
+            verdict["test_names"].append(case.get("name"))
+            if case.find("skipped") is not None:
+                verdict["skipped"].append(case.get("name"))
+            elif case.find("failure") is not None:
+                verdict["failed"][case.get("name")] = logs.get(suite)
+            else:
+                verdict["passed"].add(case.get("name"))
+    for verdict in verdicts.values():
+        verdict["passed"] -= set(verdict["failed"])
+    return verdicts, None
+
+
 def run_all_test_suites_output_timed_out_suites_and_limits_parse(text):
     """[(suite, limit seconds)] for each suite whose FAIL line says it ran past its limit.
 
@@ -5080,6 +5226,7 @@ def parse_arguments(argv):
     parser.add_argument("--leave-out-suites-that-run-the-real-claude-cli", action="store_true")
     parser.add_argument("--run-time-limit-seconds-not-counting-admission-waits",
                         dest="run_time_limit_seconds", type=float, metavar="SECONDS")
+    parser.add_argument("--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight", action="store_true")
     arguments = parser.parse_args(argv)
     if arguments.jobs is not None and arguments.jobs < 1:
         parser.error("-j takes a whole number of at least 1")
@@ -5179,7 +5326,16 @@ def main(argv=None, platform=None):
                       f"run has finished.", file=sys.stderr)
                 return EXIT_LOCKED
         else:
-            log_dir = Path(tempfile.mkdtemp(prefix=f"{PROGRAM_FILE_NAME_STEM}-"))
+            log_dirs_parent = temporary_log_directories_parent_from_tmpdir_or_home_cache()
+            try:
+                log_dirs_parent.mkdir(parents=True, exist_ok=True)
+                log_dir = Path(tempfile.mkdtemp(prefix=f"{PROGRAM_FILE_NAME_STEM}-",
+                                                dir=log_dirs_parent))
+            except OSError as error:
+                print(f"{PROGRAM}: not run — could not make a log directory in "
+                      f"{log_dirs_parent} ({error}).\nRun this again with a --log-dir that "
+                      f"this account can create and write to.", file=sys.stderr)
+                return EXIT_COULD_NOT_RUN
         if platform.startswith("linux"):
             run_record = RunRecord(run_records_directory_for_lock_file(arguments.lock_file), log_dir,
                                    log_dir_is_temporary=not arguments.log_dir)
@@ -5254,8 +5410,13 @@ def main(argv=None, platform=None):
             files_only_strace_saw_by_suite=files_only_strace_saw_by_suite)
         chosen = suites_longest_recorded_first(
             [suite for suite, selected, _ in selection if selected], recordings)
-        jobs = suites_run_at_once(arguments.jobs, len(chosen), os.cpu_count(),
-                                  admission_decides=in_test_sandboxes)
+        # With the CPU rule skipped, nothing else keeps a flagged run from 64 suites on 16
+        # logical CPUs, which slows each about fourfold, as far as the time limit of 4 times
+        # its recorded seconds; so a flagged run starts one suite per logical CPU.
+        flagged_in_test_sandboxes = in_test_sandboxes and arguments.merge_lane_after_merge_test_run_suites_skip_admission_cpu_threshold_and_run_at_higher_cpu_weight
+        jobs = suites_run_at_once(
+            arguments.jobs, len(chosen), os.cpu_count(),
+            admission_decides=in_test_sandboxes and not flagged_in_test_sandboxes)
         if arguments.leave_records_unchanged:
             strace = recorder = None
         else:
@@ -5300,34 +5461,51 @@ def main(argv=None, platform=None):
                 report.line(uncovered)
         admission = None
         cgroup_unavailable_because = None
+        cgroup_slice, cgroup_slice_cpu_weight = (
+            (TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS,
+             TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT)
+            if arguments.merge_lane_after_merge_test_run_suites_skip_admission_cpu_threshold_and_run_at_higher_cpu_weight
+            else (TEST_SUITE_CGROUP_SLICE, TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT))
+        cpu_rule_skipped = False
         if in_test_sandboxes:
+            cgroup_unavailable_because = why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(
+                cgroup_slice=cgroup_slice, cpu_weight=cgroup_slice_cpu_weight)
+            # Skipping the CPU rule is safe only at the slice's CPU weight and memory ceilings.
+            cpu_rule_skipped = flagged_in_test_sandboxes and cgroup_unavailable_because is None
             try:
                 readings = TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler(
                     psutil, log_dir / MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME)
                 readings.start()
                 admission = MachineWideTestSuiteAdmission(
                     test_suite_admission_directory_for_lock_file(arguments.lock_file), readings,
-                    report.line)
+                    report.line, cpu_rule_skipped=cpu_rule_skipped)
             except MachineWideTestSuiteAdmissionCouldNotDecide as error:
                 report.line(f"{PROGRAM}: not run — admission could not start: {error}")
                 report.line("Fix what it names, then run this again.")
                 report.close()
                 return EXIT_COULD_NOT_RUN
+            cpu_rule = (
+                "whatever the machine's CPU use, as a merge-lane after-merge test run, while "
+                if cpu_rule_skipped else
+                f"only while the machine's CPU use over {TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s "
+                f"is under {TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}% and ")
             report.line(
-                f"each suite starts only while the machine's CPU use over "
-                f"{TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s is under "
-                f"{TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}% and its available memory is above "
+                f"each suite starts {cpu_rule}the machine's available memory is above "
                 f"{TEST_SUITE_ADMISSION_AVAILABLE_MEMORY_BYTES_ABOVE / 10**9:g} GB, at most "
                 f"{TEST_SUITE_ADMISSION_STARTS_PER_SECOND} starts a second and "
                 f"{TEST_SUITE_ADMISSION_SUITES_RUNNING_AT_ONCE_CEILING} suites at once on this "
-                f"machine, at nice {TEST_SUITE_NICE_INCREMENT} in {TEST_SUITE_CGROUP_SLICE} at CPU "
-                f"weight {TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT}; readings every "
+                f"machine, at nice {TEST_SUITE_NICE_INCREMENT} in {cgroup_slice} at CPU "
+                f"weight {cgroup_slice_cpu_weight}; readings every "
                 f"{MACHINE_READINGS_INTERVAL_SECONDS} s in "
                 f"{log_dir / MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME}")
-            cgroup_unavailable_because = why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none()
             if cgroup_unavailable_because is not None:
                 report.line(f"suites run without a cgroup scope each, so their CPU seconds "
                             f"and peak memory are not recorded: {cgroup_unavailable_because}")
+                if flagged_in_test_sandboxes:
+                    report.line(MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX
+                                + f"{cgroup_slice} could not be set up, so its suites would get "
+                                f"neither CPU weight {cgroup_slice_cpu_weight} nor their memory "
+                                f"ceilings")
         for line in clean_up_lines:
             report.line(line)
         note_suite_process = run_record.note_suite_process if run_record else None
@@ -5377,6 +5555,7 @@ def main(argv=None, platform=None):
                                        sandbox_prefix=sandbox_prefix,
                                        note_suite_process=note_suite_process,
                                        in_cgroup_scope=cgroup_unavailable_because is None,
+                                       cgroup_slice=cgroup_slice,
                                        nice=True, platform=platform, **options)
             result.update(kind=kind, admission_wait=waited, admitted=True)
             if cgroup_unavailable_because is not None:
@@ -5416,8 +5595,14 @@ def main(argv=None, platform=None):
                                     f"recording is removed, so the next run with "
                                     f"--only-suites-whose-recorded-inputs-changed-since "
                                     f"selects it.")
-            # Raw strace logs can occupy hundreds of megabytes per suite.
-            shutil.rmtree(recording_paths_for(recording_dir, suite)[1], ignore_errors=True)
+            # Raw traces can occupy hundreds of megabytes per suite, and only recording_of reads them.
+            hook_log, strace_dir = recording_paths_for(recording_dir, suite)
+            try:
+                hook_log.unlink(missing_ok=True)
+            except OSError as error:
+                # The suite's verdict stands; only the space the trace takes is lost.
+                report.line(f"raw input trace of {suite} left at {hook_log}: {error}")
+            shutil.rmtree(strace_dir, ignore_errors=True)
             return result
 
         def run_and_record_then_stop_the_run_if_first_to_fail(suite):
