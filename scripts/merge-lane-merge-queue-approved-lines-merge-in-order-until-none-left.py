@@ -7,7 +7,8 @@ Usage:
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-list-waiting
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-run-in-queue-order [--merge-only <pull request>]
   Each takes --merge-queue-file, --merge-batches-directory, --merge-program-outputs-directory,
-  --merge-program, --follow-up-program and --gh, which only tests change.
+  --merge-program, --follow-up-program and --gh, which only tests change. The two directories
+  are given together or not at all, since each one's default belongs with the other's.
 
 merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
@@ -200,9 +201,11 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--merge-queue-file", type=absolute_path, default=DEFAULT_MERGE_QUEUE_FILE)
     parser.add_argument("--merge-batches-directory", type=absolute_path,
-                        default=DEFAULT_MERGE_BATCHES_DIRECTORY)
+                        help="needs --merge-program-outputs-directory too "
+                             f"(default: {DEFAULT_MERGE_BATCHES_DIRECTORY})")
     parser.add_argument("--merge-program-outputs-directory", type=absolute_path,
-                        default=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+                        help="needs --merge-batches-directory too (default: "
+                             f"{common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY})")
     parser.add_argument("--merge-program", type=absolute_path, default=MERGE_PROGRAM)
     parser.add_argument("--follow-up-program", type=absolute_path, default=FOLLOW_UP_PROGRAM)
     parser.add_argument("--gh", default="gh")
@@ -212,7 +215,17 @@ def parse_arguments(argv):
     for name in ("merge-batch-resume", "merge-batch-run-in-queue-order"):
         subcommands.add_parser(name).add_argument("--merge-only", type=int)
     subcommands.add_parser("merge-batch-list-waiting")
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        parser.error("--merge-batches-directory and --merge-program-outputs-directory must be given "
+                     "together, because the in-progress file is in the first and the stop file in the "
+                     "second, and a merge batch reads both; nothing was read or written.\n"
+                     "  To use the default directories, give neither.\n"
+                     "  To use other directories, give both.")
+    if arguments.merge_batches_directory is None:
+        arguments.merge_batches_directory = DEFAULT_MERGE_BATCHES_DIRECTORY
+        arguments.merge_program_outputs_directory = common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    return arguments
 
 
 class MergeQueuePullRequestMergeBatchRunner:

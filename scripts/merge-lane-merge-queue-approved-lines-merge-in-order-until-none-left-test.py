@@ -833,6 +833,45 @@ def stopping_cases(scratch):
           "exited 3" in (case.stop_text() or ""), case.stop_text())
 
 
+def one_directory_alone_cases(scratch):
+    for option, kept_option in (("--merge-program-outputs-directory", "--merge-batches-directory"),
+                                ("--merge-batches-directory", "--merge-program-outputs-directory")):
+        for subcommand in ("merge-batch-start", "merge-batch-resume"):
+            case = Case(scratch, f"one-directory-alone{option}-{subcommand}", [approved(10, A)],
+                        {"10": pr(A)})
+            case.batches.mkdir()
+            in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+            in_progress.write_text("pull request 9, started 2026-11-25T10:00:00Z\n")
+            argv = case.argv(subcommand)
+            at = argv.index(kept_option)
+            del argv[at:at + 2]
+            saved_defaults = (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                              program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+            # The defaults stand for the directories a default run uses.
+            program.DEFAULT_MERGE_BATCHES_DIRECTORY = case.batches
+            program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = case.outputs
+            launched = []
+            saved_popen = program.subprocess.Popen
+            program.subprocess.Popen = lambda *arguments, **options: launched.append(arguments)
+            errors = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                    program.main(argv)
+                exit_code = "ran"
+            except SystemExit as refused:
+                exit_code = refused.code
+            finally:
+                program.subprocess.Popen = saved_popen
+                (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                 program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY) = saved_defaults
+            check(f"{subcommand} given {option} without {kept_option} exits 2, keeps the in-progress "
+                  f"file, writes no stop file and starts nothing",
+                  exit_code == 2 and "must be given together" in errors.getvalue()
+                  and in_progress.exists() and case.stop_text() is None and launched == []
+                  and case.merge_calls() == [],
+                  f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
+
+
 def next_merge_decision_cases(scratch):
     case = Case(scratch, "next-merge-decision", [approved(10, A)], {"10": pr(A)})
     queue = program.MergeQueuePullRequestMergeBatchRunner(program.parse_arguments(case.argv("merge-batch-list-waiting")))
@@ -1152,6 +1191,7 @@ def main():
         merging_cases(scratch)
         merge_order_cases(scratch)
         stopping_cases(scratch)
+        one_directory_alone_cases(scratch)
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
     finally:
