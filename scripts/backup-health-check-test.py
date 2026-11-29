@@ -147,6 +147,29 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     check("an on-demand snapshot tagged hourly does count", result.stdout.strip() == "",
           result.stdout)
 
+    for metadata in ("{", '{"created":"yesterday","tags":"hourly"}', None):
+        for newer in (True, False):
+            _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+            entry = snapshots / ("2026-08-15_12-00-01" if newer else "2026-08-13_12-00-01")
+            entry.mkdir()
+            metadata_path = entry / "info.json"
+            metadata_path.write_text(metadata or "{}", encoding="utf-8")
+            if metadata is None:
+                metadata_path.chmod(0)
+            for status_line in (True, False):
+                result = run_check(root, mounted=True, status_line=status_line)
+                check(f"unreadable metadata {metadata!r}, newer={newer}, status_line={status_line}",
+                      result.returncode == (2 if newer else 0)
+                      and (entry.name in result.stdout) == newer, result.stdout)
+
+    # Timeshift writes info.json last, so a newest entry without one is still being written.
+    _, snapshots = build_layout(root, log_age_seconds=300, snapshot_age_seconds=1800)
+    (snapshots / "2026-08-15_12-00-01" / "localhost").mkdir(parents=True)
+    for status_line in (True, False):
+        result = run_check(root, mounted=True, status_line=status_line)
+        check(f"a newest snapshot still being written is skipped, status_line={status_line}",
+              result.returncode == 0 and "UNCHECKED" not in result.stdout, result.stdout)
+
     # Nothing has ever run here.
     build_layout(root, log_age_seconds=None, snapshot_age_seconds=None)
     result = run_check(root, mounted=True)

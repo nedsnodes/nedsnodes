@@ -95,6 +95,15 @@ the home directory. That day ten files were reaped from a worktree under it,
 this script reported Time Machine UNAVAILABLE, and every one of them came back
 out of the 11:51 local snapshot with no password typed.
 
+A PATH THROUGH A SYMLINK. A path that starts with ./ or ../, and an absolute
+or ~/ path inside --repo, are searched on every surface where the symlink leads
+now; an absolute or ~/ path outside --repo is searched as written. A copy saved before the symlink was made sits under the spelling as
+written, and git and the git reflog search that spelling too, when it is inside
+--repo. The snapshot surfaces, local snapshots, Timeshift and Time Machine, do
+not handle that pre-symlink copy: every snapshot taken after the symlink holds
+the symlink itself, so testing the spelling as written inside one follows it,
+and offers the newer file as the older one.
+
 THE HONESTY CONTRACT. Every surface reports one of three outcomes, and never
 conflates the second with the third:
 
@@ -108,18 +117,20 @@ A surface that cannot be read must never render as "not found". That distinction
 is the whole point: an agent told "not in Time Machine" stops looking, and an
 agent told "Time Machine needs your password, here is the command" asks for it.
 
-READ-ONLY BY CONSTRUCTION, APART FROM ONE FOLDER. This script lists and reads,
+READ-ONLY BY CONSTRUCTION, APART FROM ONE FOLDER. A search lists and reads,
 and it writes in one place only: each version it finds is copied into
 ~/Downloads/nedschorus-found-copies/<time of the search>/ (--found-copies-root
 or FIND_DELETED_PATH_FOUND_COPIES_ROOT moves the folder), named for where it
-came from and when, so an agent opens a copy and never runs a command that
-writes a backup over a file where it stands. A copy
+came from and when, so an agent opens and compares the copies before it puts
+one back, and no search writes over a file where it stands. A copy
 never replaces a file already in that folder. A version this run can only
 reach through a mount it did not make, a Time Machine snapshot or an unmounted
 local snapshot, gets a printed command that copies it into the same folder.
 It never writes backup state, which
 agents are forbidden to do (.claude/guard-hooks/backup-and-snapshot-write-guard.py
-holds the tool path; the rule binds shell commands too). Two calls it makes
+holds the tool path; the rule binds shell commands too). Restoring is not a
+search: `--restore <copy>` searches nothing, and copies the one copy the agent
+chose to <path>, which is the only write outside that folder. Two calls a search makes
 change mount state and nothing else. `diskutil mount` on the Time Machine
 destination mounts a disk the user already attached, which is how you read a
 backup, not a modification of one; it is attempted only when the destination is
@@ -262,10 +273,19 @@ Usage:
   python3 scripts/find-deleted-path-across-backups.py <path> --log-store-root /home/nedlern/nedsnodes-logs
   python3 scripts/find-deleted-path-across-backups.py <path> --repo ~/Projects/nedsnodes
   python3 scripts/find-deleted-path-across-backups.py <path> --prompt-for-root
+  python3 scripts/find-deleted-path-across-backups.py <path> --restore <copy>
 
 Each FOUND surface says where this run copied what it found, under
 ~/Downloads/nedschorus-found-copies/<time of the search>/, or prints the command
-that copies it there when the copy needs a mount.
+that copies it there when the copy needs a mount. Once you have chosen a copy,
+`--restore <copy>` copies it to <path>, creating any missing parent directories
+and replacing any file already there. Search and --restore read <path> the same
+way: a path written from the current directory ("./x.md", "../x.md") is taken
+from the current directory; any other relative <path> is repo-relative, placed
+under the top level of the repository --repo is in, or under --repo itself
+when that is in no repository; so give the file's repo-relative or absolute
+path, not a fragment of it. --restore refuses a <path> that ends in /, . or ..,
+since it names a directory.
 
 <path> may be repo-relative ("docs/issues/46-x.md"), absolute, or any trailing
 fragment of a path ("dispositions.md"). A fragment matches whole trailing
@@ -328,6 +348,11 @@ version returned 1 for the third case too, so a wrapper branching on $? was
 told "not found" by a run that had searched nothing. Log-store candidates
 never count toward 0: the summary names them on a line of their own instead,
 because counting them told a wrapper "found" for a path that never existed.
+
+With --restore, which searches nothing: 0 when the copy was copied to <path>,
+1 when it was not, with what failed on stderr, such as a git failure that
+left a relative <path> with no top level to place it under, and 2 on a usage
+error.
 """
 
 # Deferred annotations support the Mac's system Python 3.9.
@@ -371,6 +396,13 @@ _transcript_mirror_spec = importlib.util.spec_from_file_location(
 transcript_mirror = importlib.util.module_from_spec(_transcript_mirror_spec)
 _transcript_mirror_spec.loader.exec_module(transcript_mirror)
 
+_saved_copy_put_back_spec = importlib.util.spec_from_file_location(
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+saved_copy_put_back = importlib.util.module_from_spec(_saved_copy_put_back_spec)
+_saved_copy_put_back_spec.loader.exec_module(saved_copy_put_back)
+
 FOUND = "FOUND"
 NOT_FOUND = "NOT FOUND"
 UNAVAILABLE = "UNAVAILABLE"
@@ -381,6 +413,9 @@ EXIT_USAGE = 2
 EXIT_INCOMPLETE = 3
 EXIT_FOUND_BUT_NOT_COPIED = 4
 EXIT_FOUND_COPY_COMMAND_PRINTED = 5
+
+EXIT_RESTORED = 0
+EXIT_NOT_RESTORED = 1
 
 FOUND_COPIES_ROOT_ENVIRONMENT_VARIABLE = "FIND_DELETED_PATH_FOUND_COPIES_ROOT"
 DEFAULT_FOUND_COPIES_ROOT = "~/Downloads/nedschorus-found-copies"
@@ -691,15 +726,22 @@ class CitedQueryCannotBePlaced(Exception):
     """A cited path cannot be resolved from the available host and directory information."""
 
 
-def _plain_path_from_cited_query(query, cwd=None):
-    """Resolve host, home and dot-relative forms, or raise CitedQueryCannotBePlaced."""
+def _plain_path_from_cited_query(query, cwd=None, fragment_allowed=True, place=None):
+    """Resolve host, home and dot-relative forms, or raise CitedQueryCannotBePlaced. An unknown host's bare
+    name is returned as a search fragment, or refused when fragment_allowed is False. place turns a path on
+    this machine into the one searched; os.path.normpath gives the spelling as written, symlinks unread."""
+    place = place or _placed_as_the_system_places_it
     host, path = locator.split_host(query)
     if host is not None and not path.startswith("/"):
         home = locator.KNOWN_HOST_HOMES.get(host.split(".")[0])
         inside = path[2:] if path.startswith("~/") else ("" if path == "~" else path)
         if home:
-            return os.path.normpath(home + ("/" + inside if inside else ""))
-        if "/" in inside.rstrip("/"):
+            placed = home + ("/" + inside if inside else "")
+            if _names_this_machine(host):
+                return place(placed)
+            # Another machine's symlinks cannot be read from here.
+            return os.path.normpath(placed)
+        if "/" in inside.rstrip("/") or not fragment_allowed:
             raise CitedQueryCannotBePlaced(
                 "Give the file's absolute path on %s: this program does not know that host's home directory." % host)
         return inside
@@ -715,7 +757,28 @@ def _plain_path_from_cited_query(query, cwd=None):
             raise CitedQueryCannotBePlaced(
                 "Give the file's absolute path: the current directory no longer exists, so %r cannot be placed "
                 "from it." % query)
-    return os.path.normpath(os.path.join(cwd, path))
+    return place(os.path.join(cwd, path))
+
+
+def _names_this_machine(host):
+    return host.split(".")[0] == socket.gethostname().split(".")[0]
+
+
+def _placed_as_the_system_places_it(path):
+    # realpath, not normpath: ".." must climb from the directory a symlink leads to, as the system does. The
+    # file name is kept as given, so a symlink at the path itself is replaced, not the file it leads to.
+    # ALLOW_MISSING, so a directory on the way that is a file is refused, as the system refuses it, instead
+    # of being placed somewhere the system would never write.
+    parent, name = os.path.split(path)
+    try:
+        if name in ("", ".", ".."):
+            return os.path.realpath(path, strict=os.path.ALLOW_MISSING)
+        return os.path.join(os.path.realpath(parent, strict=os.path.ALLOW_MISSING), name)
+    except OSError as error:
+        raise CitedQueryCannotBePlaced(
+            "%s cannot be placed, because the system refuses a directory on its way: %s: %s. Give a path "
+            "the system can reach, such as the file's absolute path with no symlink to a file on the way." % (
+                path, error.strerror or type(error).__name__, error.filename or path))
 
 
 
@@ -1382,13 +1445,13 @@ def _path_exists_outcome(path, runner):
 
 
 
-def search_git(wanted, repo, runner=run_command):
+def search_git(wanted, repo, runner=run_command, spelling_as_written=False):
     """Search all refs without pruning history for deleted paths."""
     report = _search_git_revisions(
         wanted, repo, runner, "git", GIT_REVISIONS_EVERY_REF,
         "no ref in %s has ever contained a path matching %r",
         "matching paths appear in history, but neither the commits that touched them nor those commits' "
-        "parents hold the content")
+        "parents hold the content", spelling_as_written=spelling_as_written)
     if report.status == FOUND:
         report.newest_date_held = max(report.dates_held) if report.dates_held else None
     return report
@@ -1399,7 +1462,7 @@ GIT_REVISIONS_REFLOG_ONLY = ("--reflog", "--not", "--all")
 
 
 def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contained_template, none_held_line,
-                          parents_outside_every_ref=False):
+                          parents_outside_every_ref=False, spelling_as_written=False):
     """Search revisions and return a report for the named surface."""
     code, _, stderr = runner(["git", "-C", repo, "rev-parse", "--git-dir"])
     if code != 0:
@@ -1409,7 +1472,7 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     versions = []
     dates_held = []
     try:
-        wanted, toplevel = _repo_relative_form(wanted, repo, runner)
+        wanted, toplevel = _repo_relative_form(wanted, repo, runner, spelling_as_written)
         if wanted.startswith("/"):
             return SurfaceReport(
                 surface,
@@ -1443,8 +1506,10 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
     return report
 
 
-def _repo_relative_form(wanted, repo, runner=run_command):
-    """Return (normalized query, repository top level or None); raises _GitCommandFailed when git fails."""
+def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=False):
+    """Return (normalized query, repository top level or None); raises _GitCommandFailed when git fails.
+    spelling_as_written keeps every symlink below the top level unread, as a commit made before it spells
+    the path."""
     # git log accepts absolute paths, but git ls-tree matches repo-relative paths only.
     if not wanted.startswith("/"):
         return wanted, None
@@ -1452,6 +1517,13 @@ def _repo_relative_form(wanted, repo, runner=run_command):
     if toplevel is None:
         return wanted, None
     toplevel = os.path.realpath(toplevel)
+    if spelling_as_written:
+        ancestor = os.path.dirname(wanted)
+        while ancestor != os.path.dirname(ancestor):
+            if os.path.realpath(ancestor) == toplevel:
+                return os.path.relpath(wanted, ancestor), toplevel
+            ancestor = os.path.dirname(ancestor)
+        return wanted, toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
         return real[len(toplevel) + 1:], toplevel
@@ -1490,8 +1562,10 @@ def _git_top_level(repo, runner):
 
     Raises _GitCommandFailed for any other git failure, such as a bare repository or a corrupt one."""
     code, out, stderr = runner(["git", "-C", repo, "rev-parse", "--show-toplevel"])
-    if code == 0 and out.strip():
-        return out.strip()
+    # Only git's newline goes: a directory name may itself end in whitespace.
+    top_level = out[:-1] if out.endswith("\n") else out
+    if code == 0 and top_level:
+        return top_level
     if code != 0 and git_output.git_stderr_says_outside_a_repository(stderr):
         return None
     raise _GitCommandFailed("git -C %s rev-parse --show-toplevel exited %s — %s"
@@ -1554,13 +1628,13 @@ def _git_some_ref_reaches(sha, repo, runner):
 
 
 
-def search_git_reflog(wanted, repo, runner=run_command):
+def search_git_reflog(wanted, repo, runner=run_command, spelling_as_written=False):
     report = _search_git_revisions(
         wanted, repo, runner, "git reflog", GIT_REVISIONS_REFLOG_ONLY,
         "no commit that only a reflog names in %s has ever contained a path matching %r",
         "commits that only a reflog names touched a matching path, but none of them, and no parent of theirs "
         "that a branch or tag does not reach, holds it; history a branch or tag reaches is the git surface's",
-        parents_outside_every_ref=True)
+        parents_outside_every_ref=True, spelling_as_written=spelling_as_written)
     if report.status == FOUND:
         report.lines.append("(no branch or tag reaches these commits, and git prunes reflog entries for "
                             "unreachable commits after 30 days by default — copy the file out now)")
@@ -2046,7 +2120,8 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             ["%r is mounted at %s but lists no snapshots" % (name, mount_point)],
         )
 
-    candidates, dated_by_git = _time_machine_candidates(snapshots, newest_date_held, snapshot_limit)
+    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held)
+    candidates = eligible[:snapshot_limit]
     can_sudo, _, _ = runner(["sudo", "-n", "true"])
 
     hits = []
@@ -2094,12 +2169,17 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
                              prints_copy_command=True, copy_command_may_ask_password=not rule_carried_it)
     if searched:
         lines.append("searched %s and did not find it" % ", ".join(searched))
+    omitted = len(eligible) - len(candidates)
+    if omitted:
+        lines.append("%d eligible snapshot(s) were outside the search limit. "
+                     "Rerun with --time-machine-snapshot-limit %d to check all eligible snapshots."
+                     % (omitted, len(eligible)))
     if unsearched:
         return SurfaceReport("time machine", UNAVAILABLE, lines,
                              _time_machine_manual_recovery(unsearched[0][0], device,
                                                            clear_first=bool(stuck)))
     # A failed release does not undo a completed search; provide the clear command for the next run.
-    return SurfaceReport("time machine", NOT_FOUND, lines,
+    return SurfaceReport("time machine", UNAVAILABLE if omitted else NOT_FOUND, lines,
                          [_time_machine_clear_mount_point_command()] if stuck else [])
 
 
@@ -2215,14 +2295,14 @@ def _time_machine_snapshots(device, runner):
     return sorted(names, reverse=True), None
 
 
-def _time_machine_candidates(snapshots, newest_date_held, limit):
+def _time_machine_candidates(snapshots, newest_date_held):
     """Prefer snapshots near the last date git held the file."""
     if newest_date_held:
         compact = newest_date_held.replace("-", "")
         before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
         if before:
-            return before[:limit], True
-    return snapshots[:limit], False
+            return before, True
+    return snapshots, False
 
 
 def _candidate_line(candidate, dated_by_git):
@@ -2397,7 +2477,7 @@ def _combine(statuses):
 
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, search_roots, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
-                 on_surface_done=None, on_ned_box=None):
+                 on_surface_done=None, on_ned_box=None, time_machine_snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT):
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2431,7 +2511,7 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, sea
     if "box" not in skip and "timeshift" not in skip:
         finished(search_timeshift(wanted, box_ssh_host, snapshot_root, search_roots, runner, on_ned_box=on_ned_box))
     if "timemachine" not in skip:
-        finished(search_time_machine(wanted, newest_date_held, runner=runner,
+        finished(search_time_machine(wanted, newest_date_held, snapshot_limit=time_machine_snapshot_limit, runner=runner,
                                      prompt_for_root=prompt_for_root))
     return reports
 
@@ -2529,12 +2609,64 @@ def main(argv=None, runner=run_command):
                         default=os.environ.get(FOUND_COPIES_ROOT_ENVIRONMENT_VARIABLE, DEFAULT_FOUND_COPIES_ROOT),
                         help="the folder each found version is copied into, under a subfolder named for the time "
                              "of the search (default: %s)" % DEFAULT_FOUND_COPIES_ROOT)
+    parser.add_argument("--restore", metavar="COPY",
+                        help="search nothing, and copy the file COPY, such as a copy whose path a search's "
+                             "'copied to' line printed, to <path> on this machine, creating any missing parent "
+                             "directories and replacing any file already there. A relative COPY is read from the "
+                             "current directory. A <path> written from the current directory, with ./ or .., is placed from "
+                             "there, as a search reads it; any other relative <path> is placed under the top level "
+                             "of the repository --repo is in, or under --repo when that is in no repository, so give "
+                             "the file's repo-relative or absolute path, not a fragment of it; a git blob id, or a "
+                             "<path> ending in /, . or .., is refused as a usage error. Exits 0 when the copy was "
+                             "made, and 1 when it was not, printing what failed on stderr")
+    parser.add_argument("--time-machine-snapshot-limit", type=int, default=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
+                        help="maximum eligible Time Machine snapshots to inspect in a path search (default: %(default)s)")
     parser.add_argument("--prompt-for-root", action="store_true",
                         help="mount the Time Machine snapshot from here, letting sudo ask for your "
                              "password in this terminal, instead of printing the command. Only ever "
                              "pass this by hand: a hook has no terminal to answer a prompt in")
     args = parser.parse_args(argv)
+    if args.time_machine_snapshot_limit < 1:
+        parser.error("--time-machine-snapshot-limit must be at least 1")
     rerun = rerun_command(sys.argv[1:] if argv is None else argv)
+
+    if args.restore is not None:
+        if is_git_blob_id(args.path):
+            parser.error("--restore needs the path the file was deleted from, not a git blob id")
+        if os.path.basename(locator.split_host(args.path)[1]) in ("", ".", ".."):
+            # Placing such a path would follow a symlink at it and overwrite the file the symlink leads to.
+            parser.error("--restore needs the path of a file, and %r ends in /, . or .., which names a directory; "
+                         "give the file's own path" % args.path)
+        try:
+            named = _plain_path_from_cited_query(args.path, fragment_allowed=False)
+        except CitedQueryCannotBePlaced as refusal:
+            parser.error(str(refusal))
+        if named == "~" or named.startswith("~/"):
+            parser.error("--restore could not expand %r to a home directory, because HOME is unset and this user "
+                         "has no passwd entry; give the file's absolute path instead" % args.path)
+        destination = named
+        if not os.path.isabs(named):
+            try:
+                top_level = _git_top_level(args.repo, runner)
+            except _GitCommandFailed as failure:
+                print("%s: could NOT restore %s to %s — the path is relative, and git could not give the top "
+                      "level of the repository it belongs under: %s"
+                      % (THIS_SCRIPT_NAME, args.restore, args.path, failure), file=sys.stderr, flush=True)
+                return EXIT_NOT_RESTORED
+            # realpath, not abspath: ".." must climb from the directory a symlink in --repo leads to, as the
+            # system does, not lexically from the link.
+            destination = os.path.join(top_level or os.path.realpath(args.repo), named)
+        destination_existed = os.path.lexists(destination)
+        try:
+            saved_copy_put_back.saved_copy_put_back_at_path(args.restore, destination, follow_symlink=False)
+        except OSError as error:
+            print("%s: could NOT restore %s to %s — %s: %s; %s"
+                  % (THIS_SCRIPT_NAME, args.restore, destination, type(error).__name__, error,
+                     "the file already there was left as it was" if destination_existed
+                     else "nothing was written there"), file=sys.stderr, flush=True)
+            return EXIT_NOT_RESTORED
+        print("restored %s to %s" % (args.restore, destination), flush=True)
+        return EXIT_RESTORED
 
     use_found_copies_folder(FoundCopiesFolder(args.found_copies_root))
     if is_git_blob_id(args.path):
@@ -2548,20 +2680,34 @@ def main(argv=None, runner=run_command):
 
     try:
         named = _plain_path_from_cited_query(args.path)
+        as_written = _plain_path_from_cited_query(args.path, place=os.path.normpath)
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
         wanted, _ = _repo_relative_form(named, args.repo, runner)
+        written_wanted = _repo_relative_form(as_written, args.repo, runner, spelling_as_written=True)[0]
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
         repo_rerun = rerun_command(["--repo", REPO_PLACEHOLDER]
                                    + arguments_without_repo(sys.argv[1:] if argv is None else argv))
         print(build_tool_message_to_agent_printed_when_git_cannot_find_the_repository_top_level_from_surfaces_skip_left_in_exit_codes_and_repo_rerun_command(args.repo, named, failure, set(args.skip), repo_rerun)
               + "\n" + git_failure_next_steps(rerun, failure), file=sys.stderr, flush=True)
-        wanted = named
+        wanted, written_wanted = named, None
     shown = wanted if wanted == args.path else "%s (given as %s)" % (wanted, args.path)
-
     print(render_header(shown) + "\n", flush=True)
+    # Only git and the git reflog search the spelling as written: a snapshot taken after the symlink was
+    # made follows it, so a snapshot surface would offer the newer file as the pre-symlink copy.
+    as_written_searched = written_wanted not in (None, wanted) and not written_wanted.startswith("/")
+    if as_written_searched:
+        print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and git "
+              "and the git reflog then also search %s, the spelling as written, under which a commit made "
+              "before the symlink holds the file. A copy that another surface saved before the symlink was "
+              "made is not searched.\n" % (args.path, wanted, written_wanted), flush=True)
+    elif written_wanted is not None and written_wanted.startswith("/") and as_written != named:
+        print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
+              "before the symlink was made, under %s, is not searched: only git and the git reflog search the "
+              "spelling as written, and only when it is inside --repo %s.\n"
+              % (args.path, wanted, as_written, args.repo), flush=True)
     reports = build_report(
         wanted,
         args.repo,
@@ -2574,7 +2720,15 @@ def main(argv=None, runner=run_command):
         prompt_for_root=args.prompt_for_root,
         log_store_root=args.log_store_root,
         on_surface_done=print_surface_as_it_finishes,
+        time_machine_snapshot_limit=args.time_machine_snapshot_limit,
     )
+    if as_written_searched:
+        print(render_header("%s (given as %s)" % (written_wanted, args.path)) + "\n", flush=True)
+        for skipped, search in (("git", search_git), ("reflog", search_git_reflog)):
+            if skipped not in args.skip:
+                report = copy_found_versions(search(written_wanted, args.repo, runner, spelling_as_written=True))
+                print_surface_as_it_finishes(report)
+                reports.append(report)
     print(render_summary(reports), flush=True)
     return exit_status(reports)
 

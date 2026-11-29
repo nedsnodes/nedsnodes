@@ -21,7 +21,7 @@ All working copies on a machine are the same repository viewed at different bran
 
 1. **The main checkout** — the machine's primary working copy, parked on `main`. This is what `git pull` updates, and what a session reads for the live `.claude/` machinery (hooks, settings). A stale main checkout means stale hooks, which is how the instruction-file guard's worktree bug outlived its fix by a day.
 2. **Agent-homes** — one permanent directory per named long-lived agent, each made on a detached HEAD. The launchers make each one a checkout with `git worktree add --detach` at `origin/main` when the directory is not already a checkout.
-3. **Task worktrees** — disposable, one per background job that edits files, each on its own branch, created by the harness when a session isolates itself and removed when the job ends. Their value leaves as pushed commits; the directory afterwards is litter.
+3. **Task worktrees** — disposable, one per piece of work that edits files, each on its own branch. `scripts/agent-seat-worktree-create-with-owner-file.py` makes each one with an owner file, which names the agent-seat or agent-session that owns it: an agent runs it, as for a topic-worktree, and Claude Code's `WorktreeCreate` hook runs it for a subagent started with isolation "worktree". `scripts/clean-worktrees.py --remove`, which each machine runs daily at 06:30 as `nn-systems/general-tools/scheduled-jobs-on-each-machine.json` lists, removes a task worktree once its work is done, as that program's docstring says. Their value leaves as pushed commits; the directory afterwards is litter.
 
 ## Ubuntu — `ned-box`, user `nedlern`
 
@@ -39,6 +39,8 @@ Verified 2026-09-14, every row checked on the box itself.
 
 The legacy checkout's absence is expected and safe: the main-gatekeeper's `--import` machinery refuses `import-invalid` ("not a readable git repository") until one exists, which is a named refusal rather than a failure. Clone it only when an import is actually needed.
 
+ned-box swaps to a 32G swap file, `/swapfile`, in the top-level subvolume of its btrfs root filesystem `/`; `swapon --show` lists it. It was made with `btrfs filesystem mkswapfile --size 32g /swapfile`, because btrfs cannot swap to a file that `fallocate` made. The line `/swapfile none swap defaults 0 0` in `/etc/fstab` turns it on at every boot.
+
 ## Mac — user `el`
 
 Verified 2026-09-14. The checkout path is also pinned by the repository's own tests (`scripts/handoff-extract-conversation-test.py`).
@@ -53,7 +55,7 @@ Verified 2026-09-14. The checkout path is also pinned by the repository's own te
 | Auto-memory | `/Users/el/.claude/projects/-Users-el-Projects-nedsnodes/memory/` |
 | Legacy reference system | `/Users/el/Projects/nedlern` |
 
-Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `-handoff-deferred` files in the same directory are markers, not handoffs. A task worktree is named for its job when a person made it and `agent-<id>` when a subagent did.
+Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `-handoff-deferred` files in the same directory are markers, not handoffs. A task worktree's directory is named after its branch, which for a subagent's worktree is `worktree-agent-a` followed by 16 hex digits.
 
 ## Commands, and the machine each runs on
 

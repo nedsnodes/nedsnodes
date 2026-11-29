@@ -70,7 +70,8 @@ def write_transcript(directory, records, name="session.jsonl"):
 
 
 def user_texts(path):
-    return [turn[2] for turn in search_module.read_turns(str(path)) if turn[1] == "user"]
+    turns, _ = search_module.read_turns(str(path))
+    return [turn[2] for turn in turns if turn[1] == "user"]
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -315,12 +316,63 @@ with tempfile.TemporaryDirectory() as directory:
           turns == whole_turns and [t for t in turns if t] == [("user", "start"), ("user", "stop"),
                                                                 ("agent", "Stopped.")], turns)
 
+for notice in ("[Request interrupted by user]", "[Request interrupted by user for tool use]\n"):
+    check(f"{notice!r} is an interrupt notice",
+          search_module.is_interrupt_notice({"type": "user", "message": {"content": [
+              {"type": "text", "text": notice}]}}))
+pasted = "[Request interrupted by user] was all I saw; please carry on."
+check("a prompt the user typed that opens with a pasted interrupt notice is not a notice, and is his turn",
+      not search_module.is_interrupt_notice(typed(pasted))
+      and search_module.TurnReader().turn(typed(pasted)) == ("user", pasted))
+check("a prompt the user typed with an interrupt notice in a later text block is not a notice",
+      not search_module.is_interrupt_notice({"type": "user", "message": {"content": [
+          {"type": "text", "text": "Please carry on."},
+          {"type": "text", "text": "[Request interrupted by user]"}]}}))
+
+
 def search(directory, *arguments):
     return subprocess.run([sys.executable, str(SEARCH_SCRIPT), "--projects-dir", directory, *arguments],
                           capture_output=True, text=True)
 
 
 with tempfile.TemporaryDirectory() as directory:
+    path = write_transcript(directory, [typed("needle")])
+    valid = path.read_text(encoding="utf-8")
+    for tail, expected_code in (("bad\n" + valid, 2), ("{broken}", 2), ('{"message":', 0)):
+        path.write_text(valid + tail, encoding="utf-8")
+        run = search(directory, "^needle$")
+        check(f"a malformed line is reported unless it is a partial final record: {tail[:12]!r}",
+              run.returncode == expected_code and "USER: needle" in run.stdout
+              and (str(path) in run.stderr) == (expected_code == 2), (run.returncode, run.stderr))
+    later = write_transcript(directory, [typed("needle")], name="z-readable.jsonl")
+    path.chmod(0)
+    try:
+        run = search(directory, "^needle$")
+        check("an unreadable transcript is named and later transcripts are still searched",
+              run.returncode == 2 and str(path) in run.stderr
+              and later.name in run.stdout and "USER: needle" in run.stdout,
+              (run.returncode, run.stderr, run.stdout))
+    finally:
+        path.chmod(0o600)
+    path.unlink()
+    later.unlink()
+    missing = str(Path(directory) / "absent-projects")
+    for argument in ("needle", "--list-seats"):
+        run = search(missing, argument)
+        check(f"{argument} reports a missing projects directory",
+              run.returncode == 2 and missing in run.stderr, (run.returncode, run.stderr))
+        run = search(directory, argument)
+        check(f"{argument} accepts an empty projects directory",
+              run.returncode == (0 if argument == "--list-seats" else 1), run.returncode)
+    unreadable = Path(directory) / "unreadable"
+    unreadable.mkdir()
+    unreadable.chmod(0)
+    try:
+        run = search(str(unreadable), "--list-seats")
+        check("an unreadable projects directory reports its path",
+              run.returncode == 2 and str(unreadable) in run.stderr, run.stderr)
+    finally:
+        unreadable.chmod(0o700)
     write_transcript(directory, [typed("the alpha plan"), agent("ok")], name="one.jsonl")
     write_transcript(directory, [typed("alpha then beta"), agent("ok")], name="two.jsonl")
     write_transcript(directory, [typed("nothing here"), agent("ok")], name="three.jsonl")

@@ -50,6 +50,10 @@ import time
 from pathlib import Path
 
 LAUNCHER = Path(__file__).with_name("launch-claude-mac")
+# The sandbox HOME's ~/Projects/nedsnodes links here, so the launcher finds a
+# reference-checkout and a case that runs the real supervisor finds its modules.
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+SUPERVISOR_WITHIN_A_CHECKOUT = Path("nn-systems") / "handoff" / "handoff-supervisor.py"
 UPDATE_LOCK_HELPER_NAME = "agent-binary-update-under-lock.py"
 # The bytes launch-claude-mac writes to colour an iTerm2 session's background:
 # iTerm2's SetColors sequence, OSC 1337 ... BEL, with the seat colour.
@@ -120,6 +124,9 @@ class MacLaunchSandbox:
     def __init__(self, root: Path):
         self.home = root / "home"
         self.home.mkdir(parents=True)
+        self.reference_checkout = self.home / "Projects" / "nedsnodes"
+        self.reference_checkout.parent.mkdir()
+        self.reference_checkout.symlink_to(REPOSITORY_ROOT)
         self.workdir = root / "workdir"
         self.workdir.mkdir()
         self.captures = root / "captures"
@@ -265,7 +272,7 @@ class MacLaunchSandbox:
             seat_github_account=None, inherited_github_token=None,
             ambient_git_identity=None, term_program=None,
             stdout_on_terminal=False, no_arguments=False,
-            tmux_socket_parent_directory=None):
+            tmux_socket_parent_directory=None, launcher_options=()):
         """Run the launcher in the sandbox. extra_arguments, when given, is
         placed in LAUNCH_CLAUDE_SUPERVISOR_EXTRA_ARGUMENTS the way
         recover-crashed-seats.py's launch_seat places it — after the strip
@@ -280,8 +287,10 @@ class MacLaunchSandbox:
         place of a pipe, and returns what it wrote there as result.stdout.
         no_arguments runs the launcher with no argument at all.
         tmux_socket_parent_directory sets TMUX_TMPDIR, so the no-name usage
-        walks the sandbox's sockets rather than this machine's."""
+        walks the sandbox's sockets rather than this machine's.
+        launcher_options are put after the seat name and --no-attach."""
         arguments = [seat_name] if attach else [seat_name, "--no-attach"]
+        arguments += list(launcher_options)
         if no_arguments:
             arguments = []
         environment = {
@@ -461,7 +470,7 @@ def main() -> int:
               sandbox.invoked_commands()[:200])
         check("tilde-user root: no directory was created",
               not any(sandbox.workdir.iterdir())
-              and not any(sandbox.home.iterdir()),
+              and list(sandbox.home.iterdir()) == [sandbox.home / "Projects"],
               (sorted(str(p) for p in sandbox.workdir.iterdir()),
                sorted(str(p) for p in sandbox.home.iterdir())))
 
@@ -812,6 +821,59 @@ def main() -> int:
               == (sandbox.home / "agents" / "seat-c").resolve(),
               sandbox.after_exit_cwd() or "no shell recorded")
 
+        # --- which checkout the supervisor runs from. It keeps that checkout's
+        # code and runs the conversation extractor from there at each
+        # session-handoff, so a launcher run from a topic-worktree must not
+        # tie the seat to that worktree. LAUNCHER lives in this checkout,
+        # never the sandbox's ~/Projects/nedsnodes, so the default case is a
+        # launcher run from another checkout. ---------------------------------
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-default")
+        result = sandbox.run("~/agents", seat_name="seat-d")
+        check("supervisor checkout: by default the supervisor runs from ~/Projects/nedsnodes, "
+              "not from the launcher's own checkout",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(sandbox.reference_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        # An apostrophe and a space in the path: it is spliced between single quotes in the pane command.
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-option")
+        other_checkout = root / "supervisor-checkout-option" / "other's checkout"
+        (other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).parent.mkdir(parents=True)
+        (other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).write_text("", encoding="utf-8")
+        result = sandbox.run("~/agents", seat_name="seat-o",
+                             launcher_options=["--supervisor-checkout", str(other_checkout)])
+        check("supervisor checkout: --supervisor-checkout <path> runs the supervisor of that checkout",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-relative")
+        relative_checkout = sandbox.workdir / "relative-checkout"
+        (relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).parent.mkdir(parents=True)
+        (relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).write_text("", encoding="utf-8")
+        result = sandbox.run("~/agents", seat_name="seat-l",
+                             launcher_options=["--supervisor-checkout", "relative-checkout"])
+        check("supervisor checkout: a relative --supervisor-checkout is resolved against the "
+              "caller's directory, since the pane starts in $HOME",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-missing")
+        missing_checkout = root / "supervisor-checkout-missing" / "no-such-checkout"
+        result = sandbox.run("~/agents", seat_name="seat-m",
+                             launcher_options=["--supervisor-checkout", str(missing_checkout)])
+        check("supervisor checkout: a path holding no handoff-supervisor.py is refused with "
+              "exit 2, naming the file, and nothing is updated, created or started",
+              result.returncode == 2
+              and f"launch-claude-mac: refused, because {missing_checkout / SUPERVISOR_WITHIN_A_CHECKOUT} "
+                  "does not exist" in result.stderr
+              and "pass the root of a nedschorus checkout that exists" in result.stderr
+              and "claude" not in sandbox.invoked_commands().replace("python3", "")
+              and not sandbox.tmux_argv()
+              and not (sandbox.home / "agents" / "seat-m").exists(),
+              (result.returncode, result.stderr[-400:], sandbox.invoked_commands()))
+
         # --- the extra-arguments hook is CONSUMED, not inherited. Measured
         # 2026-09-03: recover-crashed-seats.py launched a seat with
         # LAUNCH_CLAUDE_SUPERVISOR_EXTRA_ARGUMENTS="--handoff-dir …
@@ -917,13 +979,22 @@ def main() -> int:
               result.returncode == 0 and "new-session" in sandbox.tmux_argv()
               and "was not started" not in result.stderr,
               (result.returncode, result.stderr[-600:]))
+        sandbox = MacLaunchSandbox(root / "no-attach-tmux-fails")
+        write_stub(sandbox.stubs, "tmux",
+                   'case " $* " in *" has-session "*) exit 1;; '
+                   '*" new-session "*) echo "cannot create test socket" >&2; exit 42;; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch reports the tmux error when it cannot create the session",
+              result.returncode == 1 and "cannot create test socket" in result.stderr
+              and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
         # A running seat's launch is not a start, so it must not be refused as one.
         sandbox = MacLaunchSandbox(root / "no-attach-running-seat-missing-github-token-file")
         sandbox.github_token_check_runs_the_real_supervisor()
         sandbox.seat_already_running()
         result = sandbox.run("~/agents", seat_name="seat-t7")
         check("missing token file, seat already running: the launch is not refused as a start",
-              result.returncode == 0 and "was not started" not in result.stderr,
+              result.returncode == 0 and "already exists" in result.stdout
+              and "new-session" not in sandbox.tmux_argv() and "was not started" not in result.stderr,
               (result.returncode, result.stderr[-600:]))
 
         # --- the account override is refused, not ignored: the launcher does
@@ -1133,6 +1204,16 @@ def main() -> int:
         check("new agent-home: marked with agent-home-marker in its git directory",
               (sandbox.agent_home_git_directory / "agent-home-marker").is_file(),
               list(sandbox.agent_home_git_directory.iterdir()))
+
+        sandbox = MacLaunchSandbox(root / "new-agent-home-worktree-failed")
+        write_stub(sandbox.stubs, "git",
+                   'case "$*" in *"rev-parse --show-toplevel"*) exit 1;; '
+                   '*"worktree add"*) echo "checkout failure" >&2; exit 128;; esac\n')
+        result = sandbox.run("~/agents", seat_name="seat-j")
+        check("a failed worktree add stops the launch with the git error and agent-home",
+              result.returncode == 1 and "checkout failure" in result.stderr
+              and str(sandbox.home / "agents" / "seat-j") in result.stderr
+              and "new-session" not in sandbox.tmux_argv(), (result.returncode, result.stderr))
 
         sandbox = MacLaunchSandbox(root / "new-agent-home-marker-not-written")
         sandbox.agent_home_is_a_checkout = False

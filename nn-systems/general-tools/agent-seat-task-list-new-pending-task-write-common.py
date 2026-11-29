@@ -4,7 +4,7 @@ an agent-seat work.
 
 An agent-seat's task list is the directory `~/.claude/tasks/nedsnodes-<seat>-tasks/`; each task
 is `<id>.json` there, and `.highwatermark` holds the highest id Claude Code has used, deleted
-tasks included.
+tasks included. Every program that writes `.highwatermark` writes it with this module.
 
 Load it by path, under the snake_case form of its file name:
 
@@ -20,11 +20,15 @@ from pathlib import Path
 
 TASK_FILE_NAME_PATTERN = re.compile(r"[1-9][0-9]*\.json")
 TASK_HIGH_WATER_MARK_FILE_NAME = ".highwatermark"
+# The open-pull-request watcher writes this subject, and the idle sweep wakes merge-lane-2 on it.
+AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE = (
+    "Read the new pull-request events in the watcher's event file")
 
 
 def agent_seat_task_list_new_pending_task_write(list_directory, subject, description, metadata=None):
     """Write a new pending task into the list, with metadata when given; return its id. Raises
-    OSError.
+    OSError, and AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed, an OSError, when the
+    writer fails after linking the task and the task file still stands at its path on the list.
 
     The id is one more than the highest of the list's task ids and its .highwatermark, as
     Claude Code numbers a new task; the file is linked into place only where no file of that
@@ -48,6 +52,9 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
                                      delete=False, encoding="utf-8") as partial:
         partial_path = Path(partial.name)
     try:
+        # The partial file keeps this inode through each write and the link, so the stat
+        # tells the linked task apart from another task that has the same id.
+        task_file_stat = os.stat(partial_path)
         while True:
             task = {"id": str(task_id), "subject": subject, "description": description,
                     "status": "pending", "blocks": [], "blockedBy": []}
@@ -59,9 +66,46 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
                 break
             except FileExistsError:
                 task_id += 1
-    finally:
+    except BaseException:
         partial_path.unlink(missing_ok=True)
-    mark_partial = list_directory / (TASK_HIGH_WATER_MARK_FILE_NAME + ".partial")
-    mark_partial.write_text(str(task_id), encoding="utf-8")
-    os.replace(mark_partial, mark_path)
+        raise
+    try:
+        partial_path.unlink(missing_ok=True)
+        agent_seat_task_list_high_water_mark_write(list_directory, task_id)
+    except OSError as error:
+        # The list can be moved or replaced after the link, and then the task is not on it.
+        try:
+            linked = os.path.samestat(task_file_stat, os.stat(list_directory / f"{task_id}.json"))
+        except OSError:
+            linked = False
+        if linked:
+            raise AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(task_id, error) from error
+        raise
     return task_id
+
+
+class AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(OSError):
+    """The writer linked task task_id into the list, then failed; the task stands on the list."""
+
+    def __init__(self, task_id, error):
+        super().__init__(f"task #{task_id} stands on the list, but the writer then failed: {error}")
+        self.task_id = task_id
+
+
+def agent_seat_task_list_high_water_mark_write(list_directory, value):
+    """Replace the list's .highwatermark with value; raises OSError, leaving no partial file.
+
+    Each call writes through a partial file of its own, because writers on one list can run at
+    the same moment: the handoff writer's prune and a program handing the agent-seat a task.
+    """
+    list_directory = Path(list_directory)
+    descriptor, partial_name = tempfile.mkstemp(
+        dir=list_directory, prefix=TASK_HIGH_WATER_MARK_FILE_NAME + "-", suffix=".partial")
+    partial_path = Path(partial_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as partial:
+            partial.write(str(value))
+        os.replace(partial_path, list_directory / TASK_HIGH_WATER_MARK_FILE_NAME)
+    except OSError:
+        partial_path.unlink(missing_ok=True)
+        raise

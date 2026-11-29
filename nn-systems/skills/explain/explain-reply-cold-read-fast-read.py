@@ -6,7 +6,7 @@ Usage: nn-systems/skills/explain/explain-reply-cold-read-fast-read.py < <draft>
 Pipe a draft beginning with `The user wrote:` and containing a line
 `The reply to him:` followed by the reply. The fast read is
 nn-systems/cold-read/cold-read-fast-read.py. This program exits 0 when it
-printed a report, 1 when the fast read failed or timed out, and 64 on invalid
+printed a report, 1 when the fast read failed or timed out, and 2 on invalid
 input. The fast read may name its report and exit 1 only because its record
 did not reach the log-store, which its stderr says in a `record:` line saying
 FAILED or REFUSED. Then this program prints the report like any other, with
@@ -32,6 +32,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent.parent
 FAST_READ_PROGRAM = REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
 FAST_READ_PROGRAM_OVERRIDE_VARIABLE = "EXPLAIN_REPLY_COLD_READ_FAST_READ_PROGRAM_OVERRIDE"
 FAST_READ_TIMEOUT_SECONDS = 540
+# An /explain reply is written for the user.
+FAST_READ_TEXT_INTENDED_READER_CATEGORY_ARGUMENTS = ("--text-intended-reader-category", "human-readable")
 DRAFT_FILE_STEM = "explain-reply-draft"
 # The handoff-supervisor sets nedsnodes-<seat name>-tasks in each seat's environment.
 SEAT_NAME_ENVIRONMENT_VARIABLE = "CLAUDE_CODE_TASK_LIST_ID"
@@ -56,7 +58,7 @@ CELL_LAUNCHER_LINES_INSTRUCTION = (
     "Tell the user what the cell launcher's lines above say, remedy included, "
     "before your closing line.")
 EXIT_FAST_READ_FAILED = 1
-EXIT_BAD_INPUT = 64
+EXIT_BAD_INPUT = 2
 
 INPUT_SHAPE_INSTRUCTIONS = (
     "Nothing was run. Pipe the draft in on standard input, in this shape:",
@@ -115,7 +117,7 @@ def run_fast_read(draft_path: pathlib.Path):
     program = os.environ.get(FAST_READ_PROGRAM_OVERRIDE_VARIABLE) or str(FAST_READ_PROGRAM)
     try:
         process = subprocess.Popen(
-            [program, "--target", str(draft_path)],
+            [program, "--target", str(draft_path), *FAST_READ_TEXT_INTENDED_READER_CATEGORY_ARGUMENTS],
             cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as error:
@@ -165,16 +167,15 @@ def main() -> int:
         print(__doc__)
         return 0
     if len(sys.argv) > 1:
-        for line in INPUT_SHAPE_INSTRUCTIONS:
-            print(line)
-        print("Pass no arguments.")
-        return EXIT_BAD_INPUT
-    text = sys.stdin.read()
-    problem = input_shape_problem(text)
+        problem = "Pass no arguments."
+    else:
+        text = sys.stdin.read()
+        shape_problem = input_shape_problem(text)
+        problem = f"The draft was not read: {shape_problem}." if shape_problem is not None else None
     if problem is not None:
-        print(f"The draft was not read: {problem}.")
+        print(problem, file=sys.stderr)
         for line in INPUT_SHAPE_INSTRUCTIONS:
-            print(line)
+            print(line, file=sys.stderr)
         return EXIT_BAD_INPUT
 
     directory = pathlib.Path(tempfile.mkdtemp(prefix="explain-reply-"))
@@ -200,10 +201,12 @@ def main() -> int:
         return print_failure(report_line or last_nonempty_line(stderr), stderr)
     report_path = pathlib.Path(report_line)
     try:
-        report_text = report_path.read_text()
+        report_text = report_path.read_text(encoding="utf-8")
     except OSError as error:
         return print_failure(
             f"{report_line} (could not be read: {error.strerror})", stderr)
+    except UnicodeDecodeError as error:
+        return print_failure(f"{report_line} (could not be read as UTF-8: {error})", stderr)
     print(report_from_question_2(report_text))
     print()
     print(f"Report: {report_path}")
