@@ -520,7 +520,8 @@ def queued_text_sender_kind(text: str) -> str:
 
 def oldest_position_from_sender_of_first_delivery_record(events: list, operation_index: int, claimed: set, pending: list):
     """For a dequeue whose delivery shows no queued text, claim the first unclaimed user record before the next agent record
-    that delivers a message, and return the oldest pending position from its sender; with no such record, the oldest position.
+    that delivers a message, and return the oldest pending position from its sender; with no such record, the oldest position,
+    or None when the transcript ends first, because Claude Code may not yet have written the delivering record.
 
     Claude Code delivers some messages in another form than it queued them, such as a peer message without its hop-chain
     attribute or a slash command without arguments, but never from another sender, so a stale message from another sender
@@ -543,7 +544,7 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         claimed.add(index)
         sender = queued_text_sender_kind(event[0])
         return next((position for position, queued in enumerate(pending) if queued_text_sender_kind(queued) == sender), None)
-    return 0
+    return 0 if any(event is None for event in events[operation_index + 1:]) else None
 
 
 def claude_code_session_transcript_queued_user_messages_never_read_by_agent(transcript_path: Path) -> list:
@@ -557,8 +558,8 @@ def unread_queued_user_messages_with_enqueue_lines(raw_lines: list) -> list:
     A queue-operation "enqueue" adds a message; "remove" takes the first with its content away; "popAll"
     returns every message to the input box; "dequeue", which names no content, takes the message that a
     user record before the next agent record shows, or else the oldest from that record's sender, or, when no
-    record follows before the next agent record, the oldest. A queued_command attachment delivers
-    an absorbed remove. The record that delivers either removes no second copy; any other record showing a
+    record follows before the next agent record, the oldest; when the transcript ends first, nothing. A queued_command
+    attachment delivers an absorbed remove. The record that delivers either removes no second copy; any other record showing a
     message removes one copy. Not handled: when Claude Code sends an absorbed message again after an
     interruption, that second record removes an equal message still pending, which is then not returned.
     Messages from another sender's known tag are left out. Each is a dict of its text and its enqueue's
@@ -954,6 +955,7 @@ def main(argv=None) -> int:
             transcript_path, include_subagent_tasks_and_reports=True,
             unread_reply_lines=tuple(message["enqueue_line"] for message in queued_user_messages),
             raw_lines=raw_lines)
+        del raw_lines
         dialog = [turn for turn in turns if turn["voice"] != SUBAGENT_VOICE]
         if not dialog:
             raise TranscriptProblem(
