@@ -46,6 +46,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#new_if_d#` — the walk-document line that holds a text an approval-walk item's alternative adds, which the walk check program gives a cold-read-fast-read when the user answers D.
 - `#next_to_present#` — the walk-minutes line `#next_to_present item N of M` that names the approval-walk item the user has not yet answered; the last such line names it unless a later `#approval_walk_paused#` line pauses the walk, and `#next_to_present none, closed` closes the walk.
 - `#no_defect_fixed#` — the pull request description line saying the pull request fixes no defect.
+- `#not_asked_branch#` — the approval-walk item evidence line that names the branch on origin holding each file of the item's `#not_asked_touches#` line that does not exist in the checkout.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.
