@@ -1906,18 +1906,22 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
         recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
         return due, console.getvalue(), recorded
 
-    def open_pull_request(url, title, paths, more_files=False):
-        return {"url": url, "title": title,
-                "files": {"nodes": [{"path": path} for path in paths],
-                          "pageInfo": {"hasNextPage": more_files}}}
+    def open_pull_request(url, title, paths, files_left_out=0):
+        return {"url": url, "title": title, "changedFiles": len(paths) + files_left_out,
+                "files": {"nodes": [{"path": path} for path in paths]}}
 
     def gh_answering(*pages):
-        """Pages of pull requests, as `gh api graphql --paginate --slurp` prints them."""
-        answer = root / f"answer-{uuid.uuid4().hex}.json"
-        answer.write_text(json.dumps(
-            [{"data": {"repository": {"pullRequests": {"nodes": page}}}}
-             for page in pages]), encoding="utf-8")
-        return f"cat '{answer}'"
+        """Shell that prints the page the call's cursor asks for, the first when it has none."""
+        shell = ""
+        for index, page in enumerate(pages):
+            answer = root / f"answer-{uuid.uuid4().hex}.json"
+            answer.write_text(json.dumps({"data": {"repository": {"pullRequests": {
+                "nodes": page,
+                "pageInfo": {"hasNextPage": index + 1 < len(pages),
+                             "endCursor": f"after-page-{index}"}}}}}), encoding="utf-8")
+            wanted = f"*cursor=after-page-{index - 1}*" if index else "*"
+            shell = f"  {wanted}) cat '{answer}';;\n" + shell
+        return f'case "$*" in\n{shell}esac'
 
     widget_overview = "docs/nedsnodes-wiki/nedsnodes-widget-architecture-overview.md"
     gadget_overview = "docs/nedsnodes-wiki/nedsnodes-gadget-architecture-overview.md"
@@ -1947,11 +1951,11 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
           f"pull request \"{refresh_title}\" ({refresh_url}) already changes "
           f"{widget_overview}" in console, console)
     check("gh is asked once, for the open pull requests and the files each changes",
-          calls[:1] == ["api graphql --paginate --slurp -f query="]
+          calls[:1] == ["api graphql -f query="]
           and sum(line.startswith("api ") for line in calls) == 1
-          and any("pullRequests(states: OPEN, first: 100, after: $endCursor" in line
+          and any("pullRequests(states: OPEN, first: 100, after: $cursor" in line
                   for line in calls)
-          and any("files(first: 100)" in line for line in calls), repr(calls))
+          and any("changedFiles files(first: 100)" in line for line in calls), repr(calls))
 
     # This fake also answers `gh pr list --limit 200`, with the newest 200 as gh prints them.
     pull_requests = [
@@ -1972,9 +1976,23 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
           and f"the open pull request \"{refresh_title}\" ({refresh_url}) already "
               f"changes {widget_overview}" in console, f"{due!r}\n{console}")
 
+    first_page = [open_pull_request(refresh_url, refresh_title, [widget_overview])]
+    due, console, calls = due_with_a_fake_gh(gh_answering(first_page, pull_requests[:100]))
+    check("no later page is read once every due overview is answered",
+          due == () and sum(line.startswith("api ") for line in calls) == 1,
+          f"{due!r} {calls!r}\n{console}")
+
+    due, console, calls = due_with_a_fake_gh(
+        'case "$*" in *cursor=after*) echo "gh: HTTP 504" >&2; exit 1;; esac\n'
+        + gh_answering(pull_requests[:100], pull_requests[100:200]))
+    check("when gh fails on a later page, the line is given and the console says so",
+          due == (expected,)
+          and "so no line is withheld for a pull request: gh exited 1: gh: HTTP 504\n" in console,
+          f"{due!r}\nexpected: {expected!r}\n{console}")
+
     first_100_paths = [f"scripts/file-{index}.py" for index in range(100)]
     due, console, calls = due_with_a_fake_gh(gh_answering([
-        open_pull_request(refresh_url, refresh_title, first_100_paths, more_files=True),
+        open_pull_request(refresh_url, refresh_title, first_100_paths, files_left_out=1),
         open_pull_request("https://github.com/nedsnodes/nedsnodes/pull/9003",
                           "Exactly 100 files", first_100_paths)]))
     check("when GitHub gave only an open pull request's first 100 files, the line is given "
@@ -1986,7 +2004,7 @@ def run_overview_refresh_withheld_while_pull_request_open_cases(workspace: Path)
           f"{due!r}\nexpected: {expected!r}\n{console}")
 
     due, console, calls = due_with_a_fake_gh(gh_answering([
-        open_pull_request(refresh_url, refresh_title, [widget_overview], more_files=True)]))
+        open_pull_request(refresh_url, refresh_title, [widget_overview], files_left_out=1)]))
     check("when every line is withheld, the console says nothing of files GitHub left out",
           due == () and "read only the first 100 files" not in console,
           f"{due!r}\n{console}")

@@ -542,13 +542,13 @@ OVERVIEW_REFRESH_CHECK_GIT_TIMEOUT_SECONDS = 15
 
 OVERVIEW_REFRESH_CHECK_GH_TIMEOUT_SECONDS = 30
 
-# gh's --paginate reads every page by setting $endCursor. GitHub gives at most 100 files per pull request here.
+# 100 is GitHub's maximum for each list; changedFiles shows when a pull request's files go past it.
 OVERVIEW_REFRESH_CHECK_OPEN_PULL_REQUESTS_QUERY = """
-query($endCursor: String) {
+query($cursor: String) {
   repository(owner: "nedsnodes", name: "nedsnodes") {
-    pullRequests(states: OPEN, first: 100, after: $endCursor,
+    pullRequests(states: OPEN, first: 100, after: $cursor,
                  orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { url title files(first: 100) { nodes { path } pageInfo { hasNextPage } } }
+      nodes { url title changedFiles files(first: 100) { nodes { path } } }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -1808,26 +1808,32 @@ def overview_refresh_due_lines(working_directory: Path) -> tuple:
     if not due:
         return ()
     try:
-        answered = subprocess.run(
-            ["gh", "api", "graphql", "--paginate", "--slurp",
-             "-f", f"query={OVERVIEW_REFRESH_CHECK_OPEN_PULL_REQUESTS_QUERY}"],
-            capture_output=True, text=True, check=False,
-            timeout=OVERVIEW_REFRESH_CHECK_GH_TIMEOUT_SECONDS)
-        if answered.returncode != 0:
-            unanswered = (f"gh exited {answered.returncode}: "
-                          + ((answered.stderr.strip().splitlines() or ["no detail"])[0]))
-        else:
-            unanswered = None
-            changing_pull_request_by_path = {}
-            pull_requests_with_files_cut_off = []
-            for page in json.loads(answered.stdout):
-                for pull_request in page["data"]["repository"]["pullRequests"]["nodes"]:
-                    title_and_url = (pull_request["title"], pull_request["url"])
-                    for changed_file in pull_request["files"]["nodes"]:
-                        changing_pull_request_by_path.setdefault(
-                            changed_file["path"], title_and_url)
-                    if pull_request["files"]["pageInfo"]["hasNextPage"]:
-                        pull_requests_with_files_cut_off.append(title_and_url)
+        unanswered = None
+        changing_pull_request_by_path = {}
+        pull_requests_with_files_cut_off = []
+        cursor_arguments = []
+        # Reading every page takes about 10 seconds and can meet an HTTP 504, so stop once each due overview is answered.
+        while any(path not in changing_pull_request_by_path for _, path, _ in due):
+            answered = subprocess.run(
+                ["gh", "api", "graphql", *cursor_arguments,
+                 "-f", f"query={OVERVIEW_REFRESH_CHECK_OPEN_PULL_REQUESTS_QUERY}"],
+                capture_output=True, text=True, check=False,
+                timeout=OVERVIEW_REFRESH_CHECK_GH_TIMEOUT_SECONDS)
+            if answered.returncode != 0:
+                unanswered = (f"gh exited {answered.returncode}: "
+                              + ((answered.stderr.strip().splitlines() or ["no detail"])[0]))
+                break
+            page = json.loads(answered.stdout)["data"]["repository"]["pullRequests"]
+            for pull_request in page["nodes"]:
+                title_and_url = (pull_request["title"], pull_request["url"])
+                for changed_file in pull_request["files"]["nodes"]:
+                    changing_pull_request_by_path.setdefault(
+                        changed_file["path"], title_and_url)
+                if pull_request["changedFiles"] > len(pull_request["files"]["nodes"]):
+                    pull_requests_with_files_cut_off.append(title_and_url)
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            cursor_arguments = ["-f", f"cursor={page['pageInfo']['endCursor']}"]
     except Exception as error:
         unanswered = f"{type(error).__name__}: {error}"
     # An unavailable PR list must not suppress a needed reminder; a duplicate is preferable to silence.
