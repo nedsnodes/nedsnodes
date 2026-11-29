@@ -131,7 +131,7 @@ def agent_seat_task_list_open_task_with_subject_find(list_directory, subject):
     return None
 
 
-def agent_seat_task_list_new_pending_task_write_unless_open_task_has_subject(
+def agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
         list_directory, subject, description):
     """Write a new pending task into the list unless a task there not marked completed has the
     subject; return (that task's or the new task's id, True when written now). Raises what

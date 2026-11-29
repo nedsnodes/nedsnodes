@@ -238,7 +238,7 @@ with tempfile.TemporaryDirectory() as scratch:
     # --- A task written unless an open task has the subject ---
     find = task_list.agent_seat_task_list_open_task_with_subject_find
     write_unless = (
-        task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_subject)
+        task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject)
 
     absent = root / "absent"
     check("no open task is found on a list directory that does not exist",

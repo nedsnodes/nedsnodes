@@ -1000,7 +1000,7 @@ def owning_agent_seat_task_opened_unless_open(tasks_root, subject, description):
     """Open a task on OWNING_AGENT_SEAT's task list unless one with the subject that is not marked
     completed is there; return the new task's id, or None. Raises OSError."""
     task_id, opened = (
-        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_subject(
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
             tasks_root / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks", subject, description))
     return task_id if opened else None
 

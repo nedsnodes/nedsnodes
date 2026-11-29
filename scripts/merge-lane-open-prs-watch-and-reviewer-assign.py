@@ -1135,7 +1135,7 @@ def failure_reported(task_list_directory, kind, detail):
     warn(f"merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
     subject = FAILURE_TASK_SUBJECT_PREFIX + kind
     try:
-        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_subject(
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
             task_list_directory, subject, redact_secrets(detail))
     except OSError as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: could not open a task in {task_list_directory}: {error}")
