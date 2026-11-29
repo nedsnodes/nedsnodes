@@ -21,6 +21,9 @@
 # 1 and 2 are distinguished because the fleet's near-miss shape is a gate
 # that could not run being read as a gate that passed.
 #
+# Every read from GitHub goes through gh_read, which runs a read that fails with
+# HTTP 502 or 504 once more, at once; only the last try's output and error remain.
+#
 # Deliberately: no gating command is piped, because a pipeline's exit status is
 # its last command's and that has cost this fleet three separate near-misses.
 # Where a page of JSON must be combined, the capture and the jq run are separate
@@ -239,9 +242,12 @@ token=$(cat "$TOKEN_FILE" 2>/dev/null)
 [ -n "$token" ] || cannot "the token file $TOKEN_FILE is empty" "$TOKEN_ONLY_MERGE_ACCOUNT" "$TOKEN_TELL_THE_USER"
 export GH_TOKEN="$token"
 
+GH_READ_COMMAND_PROGRAM="$(dirname "${BASH_SOURCE[0]}")/../nn-systems/general-tools/gh-read-command-run-once-more-on-http-502-or-504.py"
+gh_read() { python3 "$GH_READ_COMMAND_PROGRAM" "$@"; }
+
 # The functions' bodies keep the gate's own indentation, so merge-gate-test.py's mutations find each line.
 read_review_channel() {
-reviews_raw=$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate)
+reviews_raw=$(gh_read api "repos/$REPO/pulls/$PR/reviews" --paginate)
 [ $? -eq 0 ] || cannot "could not read the reviews of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
 }
 
@@ -272,9 +278,9 @@ bound_at=$(jq -s -r --arg merge_account "$MERGE_ACCOUNT" --arg approved "$approv
 
 # Counts what was posted or edited after SINCE, on each channel, into inline, issue and reviews.
 count_channel_activity_since() {
-inline_raw=$(gh api "repos/$REPO/pulls/$PR/comments" --paginate)
+inline_raw=$(gh_read api "repos/$REPO/pulls/$PR/comments" --paginate)
 [ $? -eq 0 ] || cannot "could not read the inline comments of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
-issue_raw=$(gh api "repos/$REPO/issues/$PR/comments" --paginate)
+issue_raw=$(gh_read api "repos/$REPO/issues/$PR/comments" --paginate)
 [ $? -eq 0 ] || cannot "could not read the issue comments of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
 
 # The reviews whose inline comments are read at the review's own time, by id:
@@ -326,7 +332,7 @@ if [ "$1" = "$NEW_ACTIVITY_COUNT_OPTION" ]; then
   exit 0
 fi
 
-state=$(gh pr view "$PR" --repo "$REPO" --json headRefOid,mergeStateStatus,reviewDecision,isDraft)
+state=$(gh_read pr view "$PR" --repo "$REPO" --json headRefOid,mergeStateStatus,reviewDecision,isDraft)
 [ $? -eq 0 ] || cannot "could not read pull request $PR's state; any error gh printed is just above this line." \
   "If gh's error says the pull request was not found, check the number you passed, then run the gate again." \
   "Otherwise run the gate again once; if it fails the same way, tell the user this message and gh's error."
@@ -368,7 +374,7 @@ if [ -n "$verdict_review" ]; then
   verdict_review_comments='[]'
   # An approval's marks are all in its body; only a request for changes carries marked comments.
   if [ "$verdict_review_state" = "CHANGES_REQUESTED" ]; then
-    verdict_review_comments_raw=$(gh api "repos/$REPO/pulls/$PR/reviews/$verdict_review_id/comments" --paginate)
+    verdict_review_comments_raw=$(gh_read api "repos/$REPO/pulls/$PR/reviews/$verdict_review_id/comments" --paginate)
     [ $? -eq 0 ] || cannot "could not read the inline comments of review $verdict_review_id on pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
     verdict_review_comments=$(jq -s -c 'add // []' <<<"$verdict_review_comments_raw")
     [ $? -eq 0 ] || cannot "could not parse the inline comments of review $verdict_review_id" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -480,7 +486,7 @@ NEW_ACTIVITY_RECORD="When nothing is left open, post a review as the merge accou
 # is a reviewer's judgement, not the gate's. Which lines are defect lines, and
 # which link a not-fixed line names, the description reader decides.
 DESCRIPTION_UNPARSABLE="could not parse pull request $PR's description"
-body_read=$(gh pr view "$PR" --repo "$REPO" --json body)
+body_read=$(gh_read pr view "$PR" --repo "$REPO" --json body)
 [ $? -eq 0 ] || cannot "could not read pull request $PR's description; any error gh printed is just above this line." "$RERUN_ONCE_GH"
 description=$(jq -er '.body | strings' <<<"$body_read")
 [ $? -eq 0 ] || cannot "$DESCRIPTION_UNPARSABLE" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -528,7 +534,7 @@ for ((line_index = 0; line_index < not_fixed_count; line_index++)); do
   # The issues endpoint answers for a pull request too, with its merged_at, and
   # says which of the two the number is; the pulls endpoint would answer an
   # issue's number only with Not Found.
-  linked=$(gh api "repos/$link_repo/issues/$link_number")
+  linked=$(gh_read api "repos/$link_repo/issues/$link_number")
   [ $? -eq 0 ] || cannot "could not read $link, which the description's line \`$line\` names after \`#follow_up\`; any error gh printed is just above this line." \
     "If gh's error says Not Found, the link names no issue or pull request the merge account can see: have the pull request's author correct the link in the description, then run the gate again." \
     "Otherwise run the gate again once; if it fails the same way, tell the user this message and gh's error."

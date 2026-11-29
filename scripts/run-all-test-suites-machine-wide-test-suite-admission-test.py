@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest.mock
 import xml.etree.ElementTree
 
 # Before anything runs git, so the scratch repository is built where this suite says.
@@ -1738,10 +1739,10 @@ with tempfile.TemporaryDirectory() as scratch_name:
               and "PASS a-test.py" not in printed and "Traceback" not in printed,
               (code, printed[-800:]))
 
-        class RunClockMovedOnlyByAdmissionWaits:
-            """The runner's time module, its monotonic clock moved only by admission's sleeps,
-            so the real time a loaded machine takes outside the wait, which has no bound,
-            never counts toward the run time limit."""
+        class RunClockMovedOnlyByTheCase:
+            """The runner's time module, its monotonic clock moved only by the case, as by
+            admission's sleeps, so the real time a loaded machine takes never counts toward
+            the run time limit."""
 
             def __init__(self):
                 self.now = time.monotonic()
@@ -1750,14 +1751,32 @@ with tempfile.TemporaryDirectory() as scratch_name:
                 return self.now
 
             def admission_sleep(self, seconds):
-                # Really slept, so the run loop checks the limit many times during the wait.
-                time.sleep(seconds)
+                # Time the clock moves before the run loop's timer starts never counts against
+                # the limit, so the case would pass even if the runner did not subtract the wait.
+                wait_for_run_loop(run_loop_timer_started, "started its timer")
                 self.now += seconds
 
             def __getattr__(self, name):
                 return getattr(time, name)
 
-        run_clock = RunClockMovedOnlyByAdmissionWaits()
+        run_clock = RunClockMovedOnlyByTheCase()
+        run_loop_timer_started = threading.Event()
+        run_loop_checked_limit_after_more_than_2_s = threading.Event()
+        run_clock_at_run_loop_waits = []
+        real_futures_wait = runner.concurrent.futures.wait
+
+        def wait_for_run_loop(event, what):
+            if not event.wait(60):
+                raise RuntimeError(f"the run loop has not {what} within 60 s of real time")
+
+        def futures_wait_noting_run_loop_progress(*arguments, **options):
+            # The run loop calls this right after it starts its timer, then after each check.
+            if run_clock_at_run_loop_waits \
+                    and run_clock_at_run_loop_waits[-1] - run_clock_at_run_loop_waits[0] > 2:
+                run_loop_checked_limit_after_more_than_2_s.set()
+            run_clock_at_run_loop_waits.append(run_clock.now)
+            run_loop_timer_started.set()
+            return real_futures_wait(*arguments, **options)
 
         class AdmissionBusyForThreeSeconds(runner.MachineWideTestSuiteAdmission):
             busy_until = None
@@ -1771,22 +1790,33 @@ with tempfile.TemporaryDirectory() as scratch_name:
                     AdmissionBusyForThreeSeconds.busy_until = run_clock.now + 3
                 if run_clock.now < AdmissionBusyForThreeSeconds.busy_until:
                     return "the machine is busy in this test"
-                return super().why_not_now()
+                wait_for_run_loop(run_loop_checked_limit_after_more_than_2_s,
+                                  "checked the limit after more than 2 s on its clock")
+                # Not the machine's own readings: waiting for them, admission would move the
+                # clock to its wait ceiling in an instant.
+                return None
 
-        def suite_passes_on_a_slow_machine(*arguments, **options):
-            time.sleep(3)
-            return suite_passes(*arguments, **options)
+        def suite_passes_without_a_subprocess(top, interpreter, suite, log_dir, **options):
+            # run_one_suite's own deadline would be on the runner's swapped clock, which stands
+            # still once the suite is admitted, so a child that hung would never be killed.
+            log_file = runner.log_path_for(log_dir, suite)
+            log_file.write_text("PASS  only case\n")
+            return {"suite": suite, "exit": 0, "seconds": 0.0, "log": log_file, "skips": [],
+                    "cases": [], "output_note": None, "cpu_seconds": None,
+                    "peak_memory_bytes": None, "resources_note": None}
 
         run_clock_started = run_clock.now
-        code, printed, _ = main_given(
-            "admission-wait-not-counted", run_repository,
-            "--run-time-limit-seconds-not-counting-admission-waits", "2",
-            run_one_suite=suite_passes_on_a_slow_machine,
-            MachineWideTestSuiteAdmission=AdmissionBusyForThreeSeconds, time=run_clock,
-            **as_if_bwrap)
+        with unittest.mock.patch.object(runner.concurrent.futures, "wait",
+                                        futures_wait_noting_run_loop_progress):
+            code, printed, _ = main_given(
+                "admission-wait-not-counted", run_repository,
+                "--run-time-limit-seconds-not-counting-admission-waits", "2",
+                run_one_suite=suite_passes_without_a_subprocess,
+                MachineWideTestSuiteAdmission=AdmissionBusyForThreeSeconds, time=run_clock,
+                **as_if_bwrap)
         check("a run whose suite waits 3 s for admission is not stopped by a run time limit of "
-              "2 s, which does not count that wait, even when the suite then takes 3 s of real "
-              "time on a slow machine",
+              "2 s, which does not count that wait, when the run loop checks the limit while "
+              "the suite still waits",
               code == runner.EXIT_ALL_PASSED and run_clock.now - run_clock_started >= 3
               and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
               not in printed, (code, run_clock.now - run_clock_started, printed[-800:]))
@@ -1882,6 +1912,37 @@ with tempfile.TemporaryDirectory() as scratch_name:
               code == runner.EXIT_ALL_PASSED
               and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
               not in printed, (code, printed[-800:]))
+
+        run_stops_seen = []
+        run_clock_past_limit_once_suite_ended = RunClockMovedOnlyByTheCase()
+
+        def suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run(
+                *arguments, **options):
+            result = suite_passes_without_a_subprocess(*arguments, **options)
+            given_up_at = time.monotonic() + 30
+            while not options["run_stops"] and time.monotonic() < given_up_at:
+                # The run subtracts admission's wait, on the real clock, so the clock moves by
+                # more than the longest wait admission allows; and it moves again each time
+                # round, because a move before the run loop starts its timer does not count.
+                run_clock_past_limit_once_suite_ended.now += \
+                    runner.TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS + 1
+                time.sleep(0.05)
+            run_stops_seen.extend(options["run_stops"])
+            return result
+
+        code, printed, _ = main_given(
+            "run-time-limit-while-last-suite-is-recorded", run_repository,
+            "--run-time-limit-seconds-not-counting-admission-waits", "0.01",
+            run_one_suite=suite_ended_but_its_thread_returns_only_once_the_limit_stopped_the_run,
+            time=run_clock_past_limit_once_suite_ended, **as_if_bwrap)
+        check("a run that passes its run time limit after its last suite ended, while that "
+              "suite's thread still works, is not reported as stopped by anything: every suite "
+              "passed, so it exits 0",
+              run_stops_seen == ["the run time limit of 0.01 s"]
+              and code == runner.EXIT_ALL_PASSED
+              and runner.RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX
+              not in printed and "stopped at" not in printed and " stopped," not in printed,
+              (code, run_stops_seen, printed[-800:]))
 
         two_suites_repository = scratch / "two-suites-wait-ceiling-repository"
         two_suites_repository.mkdir()

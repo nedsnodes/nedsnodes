@@ -81,7 +81,7 @@ def _parser():
     parser.add_argument("--effort")
     parser.add_argument("--writable-root", action="append", default=[])
     parser.add_argument("--network", action="store_true")
-    parser.add_argument("--deadline-minutes", type=codex_task.positive_deadline_minutes, default=60)
+    parser.add_argument("--deadline-minutes", type=codex_task.deadline_minutes_argparse_type_refuse_nonpositive_or_nonfinite, default=60)
     parser.add_argument("--run-log")
     return parser
 

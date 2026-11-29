@@ -2383,6 +2383,67 @@ def failed_suites_kept_in_view_cases(scratch):
           verdicts == {} and error is None, f"{verdicts} {error}")
 
 
+def gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch):
+    gateway_errors = ({"exit": 1, "stdout": "[cut", "stderr": "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)\n"},
+                      {"exit": 1, "stdout": "[cut", "stderr": "gh: Bad Gateway (HTTP 502)\n"})
+    not_found = {"exit": 1, "stderr": "gh: Branch not found (HTTP 404)\n"}
+    branch_on_github = {"stdout": json.dumps({"name": BRANCH})}
+    merge_failed = {"exit": 1, "stderr": "non-200 OK status code: 502 Bad Gateway\n"}
+
+    def calls_of(gh_calls, *prefix):
+        return [argv for argv in argvs(gh_calls) if argv[:len(prefix)] == list(prefix)]
+
+    for number, error in enumerate(gateway_errors):
+        for route, what, answers, other_routes, command, expected in (
+                ("view-branches", "the pull request's branch", lambda routes: [error, routes["view-branches"]], {},
+                 ["pr", "view"], 3),
+                ("pr list", "the open pull requests", lambda routes: [error, routes["pr list"]], {},
+                 ["pr", "list"], 2),
+                ("view-state", "the state after the merge", lambda routes: [error, routes["view-state"]], {},
+                 ["pr", "view"], 3),
+                ("api-read-branch", "the merged branch", lambda routes: [error, not_found],
+                 {"pr merge": merge_failed}, ["api"], 2),
+                ("api-read-branch", "the merged branch after its delete failed",
+                 lambda routes: [branch_on_github, error, not_found],
+                 {"pr merge": merge_failed, "api-delete-branch": {"exit": 1, "stderr": "HTTP 422\n"}}, ["api"], 4)):
+            routes = {**default_routes(STACKED_AND_NOT), **other_routes}
+            routes[route] = answers(routes)
+            exit_code, output, gh_calls, _, _ = run_case(
+                scratch, f"gateway-error-{number}-{what.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+            calls = calls_of(gh_calls, *command)
+            check(f"a read of {what} that fails once with `{error['stderr'].strip()}` is run once more, "
+                  f"and the program exits 0",
+                  exit_code == 0 and len(calls) == expected and len(calls_of(gh_calls, "pr", "merge")) == 1
+                  and "STOP" not in output, f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+
+    for name, error, tries in (("twice with HTTP 504", gateway_errors[0]["stderr"], 2),
+                               ("with HTTP 401", "HTTP 401: Bad credentials (https://api.github.com/graphql)\n", 1)):
+        routes = default_routes(STACKED_AND_NOT)
+        routes["pr list"] = {"exit": 1, "stderr": error}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"list-fails-{name.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"an open pull request list that fails {name} is run {tries} time(s) in all and stops before the "
+              f"merge, exit 2, quoting gh's error",
+              exit_code == 2 and len(calls_of(gh_calls, "pr", "list")) == tries
+              and not calls_of(gh_calls, "pr", "merge")
+              and f"could not be found: {error}{RERUN_ONCE_THEN}{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
+              f"exit {exit_code}\n{output}")
+
+    for write, prefix, other_routes, code, message in (
+            ("pr edit", ["pr", "edit"], {}, 2, "could not retarget pull request #20"),
+            ("pr merge", ["pr", "merge"], {"view-state": {"stdout": '{"state":"OPEN","mc":null}\n'}}, 1,
+             "STOP: not merged: pull request 10 is OPEN after the merge command ran"),
+            ("api-delete-branch", ["api", f"repos/nedsnodes/nedsnodes/git/refs/heads/{BRANCH}"],
+             {"pr merge": merge_failed, "api-read-branch": branch_on_github}, 3,
+             f"STOP: merged, but the branch {BRANCH} is still on GitHub and could not be deleted")):
+        routes = {**default_routes(STACKED_AND_NOT), **other_routes, write: gateway_errors[0]}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"write-gateway-error-{write.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"a write, {write}, that fails with HTTP 504 is not run again, exit {code}",
+              exit_code == code and len(calls_of(gh_calls, *prefix)) == 1 and message in output
+              and gateway_errors[0]["stderr"].strip() in output, f"exit {exit_code}\n{output}")
+
+
 def main():
     # Every other case runs a fake go-ahead program in its place.
     check("the go-ahead program the merge script runs after a merge is a file",
@@ -2567,6 +2628,8 @@ def main():
               and f"could not be found: HTTP 502\n{RERUN_ONCE_THEN}"
                   f"{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
               f"exit {exit_code}\n{output}")
+
+        gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch)
 
         routes = default_routes(STACKED_AND_NOT, merge_exit=1)
         routes["view-state"] = {"stdout": '{"state":"OPEN","mc":null}\n'}

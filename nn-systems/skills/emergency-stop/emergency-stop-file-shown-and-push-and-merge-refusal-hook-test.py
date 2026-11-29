@@ -180,12 +180,12 @@ def main():
             released.wait(30)
             return hook.common.NoStop(_folder)
 
-        with mock.patch.object(hook.common, "READ_DEADLINE_SECONDS", 0.5):
+        with mock.patch.object(hook.common, "READ_DEADLINE_SECONDS", 0.5), \
+                mock.patch.object(hook.common, "read_state", hung_read):
             started = time.monotonic()
-            state = hook.common.read_state_within_deadline(folder, hung_read)
+            state = hook.common.read_state_within_deadline(folder)
             waited = time.monotonic() - started
-            with mock.patch.object(hook.common, "read_state", hung_read):
-                hung = decoded(hook.output_for(payload(session=hung_session), environment))
+            hung = decoded(hook.output_for(payload(session=hung_session), environment))
         released.set()
         check("hung folder read: given up at the deadline, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
@@ -199,7 +199,8 @@ def main():
             raise RuntimeError("injected")
 
         try:
-            hook.common.read_state_within_deadline(folder, failing_read)
+            with mock.patch.object(hook.common, "read_state", failing_read):
+                hook.common.read_state_within_deadline(folder)
             raised = None
         except RuntimeError as error:
             raised = error
