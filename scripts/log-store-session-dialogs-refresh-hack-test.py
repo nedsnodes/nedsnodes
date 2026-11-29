@@ -375,6 +375,31 @@ with tempfile.TemporaryDirectory() as workspace:
           and "wrote 0 session dialogs" in common_after.stdout,
           (common_rewritten.stdout, common_after.stdout))
 
+    # One transcript that cannot be read when the extractor changes must not have every later pass rewrite the rest.
+    stale_store = Path(workspace) / "unreadable-transcript-store"
+    stale_transcript = write_transcript(stale_store, "ned-box", "project", "unreadable", conversation("hidden"))
+    write_transcript(stale_store, "ned-box", "project", "healthy", conversation("independent question"))
+    stale_transcript.chmod(0)
+    try:
+        first_stale = run(stale_store, script_path=script_copy)
+        next_stale = run(stale_store, script_path=script_copy)
+    finally:
+        stale_transcript.chmod(0o644)
+    if os.geteuid() == 0:
+        print("SKIP  a transcript that cannot be read keeps the digest: root reads every file")
+    else:
+        check("while one transcript cannot be read, the pass after the first rewrites no other dialog",
+              first_stale.returncode == 1 and "wrote 1 session dialogs, 0 already current, 1 failed" in first_stale.stdout
+              and next_stale.returncode == 1
+              and "wrote 0 session dialogs, 1 already current, 1 failed" in next_stale.stdout,
+              (first_stale.stdout, next_stale.stdout))
+    stale_recovered = run(stale_store, script_path=script_copy)
+    check("a transcript that can be read again is written with the digest kept, and only it is",
+          stale_recovered.returncode == 0
+          and "hidden" in dialog_path(stale_store, "ned-box", "project", "unreadable").read_text(encoding="utf-8")
+          and (os.geteuid() == 0 or "wrote 1 session dialogs, 1 already current, 0 failed" in stale_recovered.stdout),
+          stale_recovered.stdout)
+
     # A tracker that cannot be read still lets every dialog be written, without subagent turns and saying so.
     tracker_copy = programs / SUBAGENT_TRACKER_PATH.name
     # Fail only on one transcript, without changing the extractor between retry passes.

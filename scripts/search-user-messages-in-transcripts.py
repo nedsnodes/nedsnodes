@@ -265,8 +265,7 @@ def read_turns(path):
 
 def transcripts(projects_dir, seats, since_hours, unlisted):
     """Return the transcripts' paths, adding to unlisted each OSError met in examining a project directory or a transcript."""
-    paths = []
-    floor = None if since_hours is None else time.time() - since_hours * 3600
+    listed = []
     with os.scandir(projects_dir) as projects:
         for project in projects:
             if project.name.startswith("."):
@@ -277,18 +276,20 @@ def transcripts(projects_dir, seats, since_hours, unlisted):
                 if not project.is_dir():
                     continue
                 with os.scandir(project.path) as entries:
-                    listed = [entry.path for entry in entries
-                              if not entry.name.startswith(".") and entry.name.endswith(".jsonl")]
+                    for entry in entries:
+                        if not entry.name.startswith(".") and entry.name.endswith(".jsonl"):
+                            listed.append(entry.path)
             except OSError as error:
                 unlisted.append(error)
-                continue
-            for path in listed:
-                try:
-                    if floor is None or os.path.getmtime(path) >= floor:
-                        paths.append(path)
-                except OSError as error:
-                    # One transcript deleted since the listing must not drop the rest of its directory.
-                    unlisted.append(error)
+    paths = []
+    floor = None if since_hours is None else time.time() - since_hours * 3600
+    for path in listed:
+        try:
+            if floor is None or os.path.getmtime(path) >= floor:
+                paths.append(path)
+        except OSError as error:
+            # One transcript deleted since the listing must not drop the rest.
+            unlisted.append(error)
     paths.sort()
     return paths
 
