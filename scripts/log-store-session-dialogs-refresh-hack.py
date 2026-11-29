@@ -34,8 +34,8 @@ program last recorded, so a dialog it writes is one this program would.
 
 WHEN A DIALOG IS WRITTEN. When there is none yet, when its modification
 time differs from its transcript's change time (st_ctime), or when the
-extractor has changed since the last pass that wrote every dialog it needed
-to. Each dialog written is given, as its modification time, its transcript's
+extractor has changed since the last pass that kept its digest, as below.
+Each dialog written is given, as its modification time, its transcript's
 change time as read before the transcript was read, so a transcript that
 grows while it is being read is written again on the next pass, and an
 unchanged one is never read twice. The change time, not the modification
@@ -50,8 +50,9 @@ the module the tracker loads
 and of scripts/log-store-session-dialogs-refresh-common.py, which writes it as
 the last line of each dialog, kept in session-dialogs/ after each pass whose
 only failures, if any, were dialogs written without their subagent turns
-because the tracker failed on their transcript: such a dialog is given
-modification time 0, so the next pass writes it again by itself. A pass that
+because the tracker failed on their transcript, and dialogs given the
+stale-dialog warning below: each is given modification time 0, so the next
+pass tries it again by itself. A pass that
 finds any of the four files changed rewrites every dialog, so one change
 rewrites every dialog once. Not handled: a search that checked the recorded
 digest before a pass recorded a new one can write a dialog in the old
@@ -149,7 +150,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
     extractor, extractor_sha256, tracker_failure = refresh_common.load_extractor()
     dialogs_directory = root / refresh_common.SESSION_DIALOGS_DIRECTORY_NAME
     extractor_sha256_file = dialogs_directory / refresh_common.EXTRACTOR_SHA256_FILE_NAME
-    written = current = failed = partial_dialogs_retried_next_pass = 0
+    written = current = failed = dialogs_with_modification_time_0_retried_next_pass = 0
     if tracker_failure is not None:
         unreadable_tracker_path, tracker_error = tracker_failure
         # Counted as a failure, so the digest is not kept and every dialog is written again once the tracker is back.
@@ -186,7 +187,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
             written += 1
             if tracker_failure is None:  # A missing tracker was already reported for the whole pass.
                 failed += 1
-                partial_dialogs_retried_next_pass += 1
+                dialogs_with_modification_time_0_retried_next_pass += 1
                 print(f"FAILED: {transcript} — {error}")
         except Exception as error:
             # One unreadable transcript must not keep every other session's dialog stale.
@@ -194,6 +195,7 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
             print(f"FAILED: {transcript} — {type(error).__name__}: {error}")
             try:
                 mark_dialog_stale(dialog, error)
+                dialogs_with_modification_time_0_retried_next_pass += 1
             except Exception as marking_error:
                 print(f"FAILED: could not warn in {dialog} that it is stale — "
                       f"{type(marking_error).__name__}: {marking_error}")
@@ -201,9 +203,9 @@ def refresh_all(root: pathlib.Path, failures_only: bool) -> int:
         failed += 1
         print(f"FAILED: cannot read {path}, so the sessions under it get no dialog — "
               f"{type(error).__name__}: {error}; make it readable by this user, and each directory on its path searchable")
-    if failed == partial_dialogs_retried_next_pass and not extractor_unchanged:
-        # Kept only when every failure is a partial dialog, whose modification time of 0 has it retried by itself; after any
-        # other failure, a dialog the new extractor could not write is retried because the digest is not kept.
+    if failed == dialogs_with_modification_time_0_retried_next_pass and not extractor_unchanged:
+        # Kept only when every failure left a partial or stale-marked dialog, whose modification time of 0 has it retried by
+        # itself; after any other failure, a dialog the new extractor could not write is retried because the digest is not kept.
         try:
             extractor_sha256_file.write_text(extractor_sha256 + "\n", encoding="utf-8")
         except OSError as error:
