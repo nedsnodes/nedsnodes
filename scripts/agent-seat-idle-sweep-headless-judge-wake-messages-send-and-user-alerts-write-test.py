@@ -879,6 +879,27 @@ check("rule 5: a message its sender reports failed that the transcript holds: fo
       and machine.owner_task_subjects() == [HEADLESS_FAILED_TASK_SUBJECT]
       and not machine.claude_calls(), (machine.events(), machine.claude_calls()))
 
+# The sender rewrites the message without naming the command, and reports a failure, but the rewrite
+# arrived.
+machine = Machine()
+machine.seat("alpha", [
+    user("go"),
+    *background_bash_launch("bk1", "python3 scripts/a.py", at(-30), "tb1", description="A"),
+    assistant("Waiting."), turn_end()])
+machine.script(judged(True, BK1_ASKED), {"sends": [send_to("alpha", "Are you still working?",
+                                                           is_error=True)],
+                                         "answer": {"sent": False, "reason": "r"}})
+machine.run(0)
+machine.append("alpha", cross_session("Are you still working?", at(0.5)))
+answered_with_a_tool_call_and_idle_again(machine, 1)
+machine.script(judged(False, reason="r"))
+machine.run(8)
+calls, judge_facts = rule_five_judge_facts(machine)
+check("rule 5: a command the text sent does not name, though code's text did, is handed to the judge "
+      "again", [event["found"] for event in machine.events("delivery_checked")] == [True]
+      and machine.events("judge_answer")[0]["running_work_asked_about"] == []
+      and ids_handed_to_judge(judge_facts) == ["bk1"], (calls, machine.events()))
+
 # The send succeeded, but to a stale agent-session of the same name, so the transcript the delivery
 # check reads never holds the message.
 machine = Machine()
@@ -2240,10 +2261,12 @@ machine.seat("alpha", [user("go"), usage_limit(RESET_PASSED + 86400)])
 machine.script()
 machine.run(0)
 machine.account("account-2")
-machine.script({"answer": {"sent": True, "reason": "r"}})
+machine.script({"answer": {"sent": True, "reason": "r"}}, sent_ok())
 machine.run(1)
-check("a notice the headless agent-session did not send: no second wake at the limit",
-      len(machine.claude_calls()) == 1 and len(machine.events("limit_wake")) == 1, machine.events())
+check("a notice the headless agent-session did not send: the limit wake itself follows in the same run",
+      len(machine.claude_calls()) == 2
+      and [event["why"] == "the account-change notice is its wake"
+           for event in machine.events("limit_wake")] == [False], machine.events())
 code, _ = machine.run(3)
 check("a notice missing from a listed agent-seat's transcript: a task for reboot-test, exit 1",
       code == 1 and not machine.alerts() and machine.owner_task_subjects() == [DELIVERY_TASK_SUBJECT]
@@ -3036,6 +3059,13 @@ check("an account notice whose sender failed: a send to every agent-seat is logg
       [event["agent_seat"] for event in notices] == ["alpha", "beta"]
       and not [event for event in machine.events("limit_wake")
                if event["why"] == "the account-change notice is its wake"], machine.events())
+
+machine = account_notice_whose_sender({"sends": [send_to("alpha", is_error=True), send_to("beta")],
+                                       "answer": {"sent": False, "reason": "r"}})
+check("an account notice whose send to an agent-seat idle at a limit failed is no limit wake for it, "
+      "though its sender ended without an error",
+      [event["why"] == "the account-change notice is its wake"
+       for event in machine.events("limit_wake")] == [False], machine.events())
 
 machine = account_notice_whose_sender({"exit": 1})
 check("an account notice whose sender called no SendMessage: no send for the delivery check",
