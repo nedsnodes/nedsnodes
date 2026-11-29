@@ -47,6 +47,7 @@ Prints one line per case and exits non-zero if any case fails.
 
 import datetime
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -105,6 +106,8 @@ log.write_text(json.dumps({
     "target_text": target.read_text(),
     "target_directory": str(target.parent),
 }))
+if plan.get("stderr_before_hang"):
+    print(plan["stderr_before_hang"], file=sys.stderr, flush=True)
 if plan.get("start_child_then_hang"):
     child = subprocess.Popen(
         [sys.executable, "-c", f"import time; time.sleep({plan['child_seconds']})"],
@@ -626,6 +629,28 @@ def main() -> int:
         finally:
             os.environ.clear()
             os.environ.update(saved_environment)
+        # Red: the failure text leaves out what the stopped read had printed.
+        saved_environment = dict(os.environ)
+        saved_streams = sys.stdin, sys.stdout, sys.argv
+        os.environ[OVERRIDE_VARIABLE] = str(stand_in)
+        os.environ["STAND_IN_PLAN"] = json.dumps(
+            {"start_child_then_hang": True, "child_pid_file": str(scratch / "message-child.pid"),
+             "hang_seconds": 30, "child_seconds": 60,
+             "stderr_before_hang": "cold-read-agy-cell: 12 agy runs; waiting for one to end"})
+        os.environ["STAND_IN_LOG"] = str(scratch / "timeout-message-log.json")
+        sys.stdin, sys.stdout, sys.argv = io.StringIO(GOOD_INPUT), io.StringIO(), [str(PROGRAM)]
+        try:
+            stopped_exit_code = module.main()
+            stopped_message = sys.stdout.getvalue()
+        finally:
+            sys.stdin, sys.stdout, sys.argv = saved_streams
+            os.environ.clear()
+            os.environ.update(saved_environment)
+        check("a fast read stopped at the limit gives the last line it printed on standard error",
+              stopped_exit_code == module.EXIT_FAST_READ_FAILED
+              and "stopped after 2 seconds" in stopped_message
+              and "The last line it had printed on standard error: cold-read-agy-cell: 12 agy runs; "
+                  "waiting for one to end" in stopped_message, stopped_message)
         check("a fast read past the timeout is reported as a timeout",
               exit_code is None, f"exit code {exit_code}")
         check("the timeout returns within seconds of the limit",
