@@ -6,7 +6,7 @@ issue: "[Give the weekly hook-count program options to count one rule from a giv
 
 ## What the program does, and what it cannot answer
 
-Each hook starts its message to an agent with its rule's ID, as in `[rule checkout-freshness-branch-behind-main-update]`. `nn-systems/general-tools/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py` runs on ned-box every Monday. It reads the copies the log-store keeps of both machines' transcripts, counts each firing of a registered hook's rule once, and writes one report, which lists the rules not seen and gives every rule's count. The section "A thirty-fifth job: a weekly report of hook rules not seen since their rule IDs were added" of `docs/issues/1058-daily-maintenance-in-one-daily-step-starting-with.md`, the GHI-MD of GHI [Daily maintenance](https://github.com/nedsnodes/nedsnodes/issues/1058), describes it.
+Each hook starts its message to an agent with its rule's ID, as in `[rule checkout-freshness-branch-behind-main-update]`. `nn-systems/general-tools/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py` runs on ned-box every Monday. It reads the copies the log-store keeps of both machines' transcripts, counts each firing of a registered hook's rule once, and writes one report, which lists the rules not seen and gives every rule's count. The section "A thirty-fifth job: a weekly report of hook rules not seen since their rule IDs were added" of `docs/issues/1058-daily-maintenance-in-one-daily-step-starting-with.md`, the GHI-MD of GHI [Regular maintenance: the list of maintenance jobs, how often each runs, and how each reaches the user](https://github.com/nedsnodes/nedsnodes/issues/1058), describes it.
 
 It counts each rule from the commit that added the rule's ID, and prints no count, only the path of the report it wrote. So it cannot answer "how often did this rule fire in the last 30 days?"
 
@@ -37,6 +37,7 @@ None of these was in the item the user was shown:
 - Whether `--since` is a UTC date, and whether that day is counted.
 - Whether it prints the date it really counted from when that is later than `--since`, because the rule's ID is newer, so that a partial count is not taken for a full one.
 - What it prints, and its exit status, when a transcript cannot be read.
+- How its output line is written, and whether the program's own `--transcript-directory` and `--report-directory` options work beside the two new ones.
 - How an agent finds the rule ID, which a message shows after `[rule `, and where in the repository it runs the command.
 
 ## The companion change to `CLAUDE.md`
@@ -53,4 +54,4 @@ The options were item 26 of 30 of approval-walk cold-read-research-refreshed-ope
 
 ## Next action
 
-After pull request [Weekly hook rule report: each rule's hint rating rate, review and worth-a-look flags, and a headless spot-check](https://github.com/nedsnodes/nedsnodes/pull/5516), which edits the same program, merges, and when the user wants to take this up, ask him in an approval-walk to approve or disapprove adding the two options. Build nothing before he approves.
+When the user wants to take this up, ask him in an approval-walk to approve or disapprove adding the two options. Build nothing before he approves.
