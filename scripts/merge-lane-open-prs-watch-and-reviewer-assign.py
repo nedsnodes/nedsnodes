@@ -1218,18 +1218,16 @@ def merge_queue_program_module():
     return module
 
 
-def merge_batch_start_inputs(queue_file, queue_lines, waiting, pull_requests):
-    """What the merge queue program decides each waiting line by: the line and its place in the
-    file, so that the same line appended again counts as new, and its pull request's
-    nn-head-commit and base branch while it is open, with the count of open pull requests
-    whose branch is that base, which makes the line stacked when it is one."""
-    line_numbers = {line: number for number, line in enumerate(queue_lines, start=1)}
+def merge_batch_start_inputs(queue_file, waiting, pull_requests):
+    """What the merge queue program decides each waiting line by: the line, and its pull
+    request's nn-head-commit and base branch while it is open, with the count of open pull
+    requests whose branch is that base, which makes the line stacked when it is one."""
     by_number = pull_requests_by_number(pull_requests)
     inputs = []
     for line in waiting:
         pull_request = by_number.get(int(line["pr"]))
         base = pull_request["base_branch"] if pull_request else None
-        inputs.append([line.string, line_numbers[line.string], pull_request and pull_request["head_sha"], base,
+        inputs.append([line.string, pull_request and pull_request["head_sha"], base,
                        sum(other["head_branch"] == base for other in pull_requests)])
     return [str(queue_file), inputs]
 
@@ -1240,9 +1238,10 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     a waiting line and what the batch decides that line by has changed since the last batch
     started, or a merge batch left its in-progress file, and return the exit status. Nothing
     waiting, nothing changed, a merge batch already running and a stop file all print nothing
-    and write no task, so merge-lane-2 hears only of a failure. Not handled: a merge batches
-    directory that cannot be read. Python 3.14 then takes its in-progress file as absent, and
-    Python 3.13 raises PermissionError."""
+    and write no task, so merge-lane-2 hears only of a failure. Not handled: a line held and
+    released between two polls, which no poll sees held; and a merge batches directory whose
+    permissions deny the lookup of its in-progress file, which Python 3.14 then takes as
+    absent, while Python 3.13 raises PermissionError."""
     try:
         queue = merge_queue_program_module()
     except Exception as error:
@@ -1255,20 +1254,25 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     try:
         runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
-        queue_lines = runner.queue_lines()
-        waiting = runner.waiting(queue_lines)
+        waiting = runner.waiting(runner.queue_lines())
     except (queue.Stop, OSError, ValueError) as error:
         return failure_reported(task_list_directory, "the merge queue file cannot be read",
                                 f"{arguments.merge_queue_file}: {error}. No merge batch starts "
                                 f"until it can be read; repair it, and the next run starts one.")
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
                    / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
+    started_for_these_inputs = state.get("merge_batch_started_for") == inputs
+    # Inputs that come back after a poll saw others, as when a hold clears, must start a batch again.
+    if not started_for_these_inputs and state.pop("merge_batch_started_for", None) is not None:
+        try:
+            poll_state_write(state_path, state)
+        except OSError as error:
+            return failure_reported(task_list_directory, "it could not forget the last merge batch start",
+                                    f"{state_path}: {error}. No merge batch starts until it can.")
     # A batch that died after its last waiting line merged leaves only its in-progress file;
     # merge-batch-start is what reports DIED MID-MERGE for it.
-    if not waiting and not in_progress:
-        return 0
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, queue_lines, waiting, pull_requests)
-    if state.get("merge_batch_started_for") == inputs and not in_progress:
+    if not in_progress and (not waiting or started_for_these_inputs):
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),
