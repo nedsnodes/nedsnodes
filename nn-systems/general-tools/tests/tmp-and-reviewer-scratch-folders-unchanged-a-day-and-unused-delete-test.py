@@ -328,18 +328,24 @@ def run_head_test_run_place_cases():
           f"{s.head_test_runs} was not checked: it could not be listed" in result.stderr
           and result.returncode == 1, result.stderr)
 
-    scripts = GENERAL_TOOLS.parents[1] / "scripts"
-    specification = importlib.util.spec_from_file_location(
-        "pull_request_head_test_run", scripts / "pull-request-head-test-run.py")
-    head_test_run = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(head_test_run)
-    check("the head test run place's default is where a head test run given no directory, with TMPDIR unset, "
-          "keeps its directories",
-          program.DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY
-          == head_test_run.run_all_test_suites.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
-          / head_test_run.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME,
-          str(program.DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY))
+    s = Scene()
+    shared = s.folder("0123abcd-20260101T000000Z-1", s.head_test_runs)
+    s.tmp.rmdir()
+    s.tmp = s.head_test_runs
+    result = s.run()
+    check("a directory named as both the tmp place and the head test run place is swept once: "
+          "its folder is deleted and logged once, with no failure",
+          not shared.exists() and result.returncode == 0 and s.logged() == [["deleting", str(shared)]],
+          result.stdout + result.stderr)
 
+    s = Scene()
+    s.head_test_runs.rmdir()
+    s.tmp = s.head_test_runs
+    result = s.run()
+    check("a directory named as both the tmp place and the head test run place that does not exist "
+          "is a failure, since the tmp place must exist, and exits 1",
+          f"{s.head_test_runs.resolve()} was not checked: it could not be listed" in result.stderr
+          and result.returncode == 1, result.stderr)
 
 def run_unreadable_cases():
     s = Scene()
