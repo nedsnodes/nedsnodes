@@ -24,7 +24,7 @@ foreground command at its time limit. In order, it:
    machine's test lock where the runner takes one, and refuses when any fails, unless every
    failing test case is main's: main's failed suites record, which
    scripts/merge-lane-failed-after-merge-test-suites-on-main-record.py reads, holds it, and the
-   nn-head-commit holds the main commit whose after-merge test run first failed it, as the merge
+   nn-head-commit holds the earliest main commit known to fail it, as the merge
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
    each failing suite exited with status 1 and left no process holding its output
@@ -233,11 +233,11 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
         on_record = recorded.get(suite, {}).get("failed_tests", {})
         for test, log in sorted(verdict["failed"].items()):
             name = suite if test == suite else f"{suite}: {test}"
-            first_failed = on_record.get(test, {}).get("commit")
+            first_failed = on_record.get(test, {}).get("earliest_failed_commit")
             if first_failed and git_answers_yes(
                     ["git", "merge-base", "--is-ancestor", first_failed, head], runner,
-                    f"asking git whether {head[:12]} holds {first_failed[:12]}, the main commit "
-                    f"whose after-merge test run first failed {name}", git_failed):
+                    f"asking git whether {head[:12]} holds {first_failed[:12]}, the earliest "
+                    f"main commit known to fail {name}", git_failed):
                 mains.append(name)
             else:
                 not_mains.append(f"{name} (log {log})" if log else name)
