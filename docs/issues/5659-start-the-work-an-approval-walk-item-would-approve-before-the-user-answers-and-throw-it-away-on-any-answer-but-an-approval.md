@@ -70,6 +70,7 @@ None of these is decided.
 - How are the limits kept, rather than remembered? For example, the push hook handles only worktrees with a branch checked out, so a worktree on a detached HEAD would not be pushed even if the early work made a commit.
 - Which parts run as a program and which need judgment? Deciding whether an item's work is safe to start early seems to need judgment; finding files that two pieces of work both change, and throwing work away on a recorded answer, do not. Does the program part wait for the runner of GHI 5227?
 - How many tokens would thrown-away work cost, and what limit, if any, does the user want on it?
+- The approval page, `docs/nedsnodes-wiki/nedsnodes-which-changes-need-the-users-approval.md`, section "How to ask, and how to make a change", says to "put the change to him and leave it unmade until he answers". How does starting an item's work before he answers fit that rule?
 
 ## Next action
 
