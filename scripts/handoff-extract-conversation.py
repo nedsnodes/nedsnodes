@@ -794,6 +794,7 @@ def render_extraction(turns, report: ExtractionReport) -> str:
         )
     # The tail holds no subagent turn, so a tracker-failure note is carried here, where the successor reads it.
     lines += [note["text"] for note in report.left_out_notes]
+    lines += render_pointers(report)
 
     lines += ["", "---", ""]
 
@@ -811,9 +812,6 @@ def render_extraction(turns, report: ExtractionReport) -> str:
         lines += render_turn(turn)
     lines += rendered_unread_queued_messages(unread)
 
-    lines += ["---", "", "Need more than this?"]
-    lines += render_pointers(report)
-    lines.append("")
     return "\n".join(lines)
 
 
