@@ -323,18 +323,16 @@ def slot_files_cannot_be_made():
             one.slot_directory().write_text("a file where the directory goes\n")
             cwd = None
             if name == "print":
-                command, code, words = ([sys.executable, str(PRINT_PROGRAM), "--model", "m", "prompt"], 1,
-                                        "its run slot could not be taken, so agy was not run")
+                command = [sys.executable, str(PRINT_PROGRAM), "--model", "m", "prompt"]
             elif name == "gemini":
-                command, code, words = gemini_command(one, 1), 1, "failed while taking an agy run slot"
+                command = gemini_command(one, 1)
             else:
                 cwd, command = cell_in_scratch_repository(one, 60)
-                code, words = 1, "its run slot could not be taken"
             run = one.start(command, "report", cwd=cwd)
             run.wait(timeout=WAIT_SECONDS)
             text = run.error_path.read_text()
             check(f"slot files that cannot be made: the {name} program fails, says so and starts no agy",
-                  run.returncode == code and words in text and one.started_pids() == []
+                  run.returncode == 1 and str(one.slot_directory()) in text and one.started_pids() == []
                   and "Traceback" not in text and "agent-binary-missing" not in text,
                   repr((run.returncode, text, one.started_pids())))
 
