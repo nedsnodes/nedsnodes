@@ -76,6 +76,13 @@ CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 
+# cold-read-fast-read.py runs several --target reads through this module, which loads the second.
+REPEATABLE_COMMAND_LINE_OPTION_MODULES = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py",
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
+
 
 def git(repository, *arguments):
     environment = git_redirecting_removal.environment_without_git_redirecting_variables()
@@ -109,6 +116,8 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(GIT_REDIRECTING_REMOVAL_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(NED_BOX_HOME_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE, repository / "nn-systems" / "general-tools")
+    for module in REPEATABLE_COMMAND_LINE_OPTION_MODULES:
+        shutil.copy2(module, repository / "nn-systems" / "general-tools")
     (repository / "scripts").mkdir(exist_ok=True)
     shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")
     # The records tree is gitignored in the real repository, which is what

@@ -1792,6 +1792,33 @@ with tempfile.TemporaryDirectory() as scratch:
           and "Traceback" not in result.stderr,
           f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
 
+    # --- --target given twice: each document gets its own read ------------
+    # The stub writes one report path, so the walk draft is the one read that
+    # launches; the second target is no file and is refused, exit 64.
+    repository = build_scratch_repository(scratch)
+    walk_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    missing_target = "docs/walk/no-such-item-draft.md"
+    result = run_fast_read(
+        repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
+        walk_suggestions, "docs/walk/a-walk-item-draft.md", counter,
+        options=("--without-question-4", "--target", missing_target))
+    walk_header = "==> --target docs/walk/a-walk-item-draft.md <=="
+    missing_header = f"==> --target {missing_target} <=="
+    check("--target given twice reads each document, each read's one stdout line under its header, in the "
+          "order given, and exits with the highest exit code, the refused target's 64",
+          result.returncode == 64
+          and result.stdout.splitlines() == [walk_header, str(walk_suggestions), missing_header,
+                                             f"FAILED (target not found: {repository / missing_target})"]
+          and walk_suggestions.is_file() and launches_counted(counter) == 1,
+          f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr[-600:]!r}")
+    check("--target given twice prints each read's stderr under its header, the shared options applied to "
+          "each read",
+          result.stderr.startswith(walk_header + "\n")
+          and result.stderr.index(missing_header) > result.stderr.index(walk_header)
+          and "target not found" in result.stderr.split(missing_header, 1)[1]
+          and launches_counted(question_4_counter_path(counter)) == 0,
+          f"stderr={result.stderr[-600:]!r}")
+
     # --- A relative --target is the current directory's file ---------------
     # Run with the current directory in another checkout, the read must review
     # that checkout's file, not the one at the same path in its own checkout.
