@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import datetime
 import errno
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -35,6 +36,7 @@ import threading
 import time
 import traceback
 import types
+import unittest.mock
 from pathlib import Path
 
 # Before anything runs git: a GIT_DIR or similar variable inherited from the
@@ -7077,10 +7079,10 @@ def test_a_read_ahead_that_cannot_find_its_item_never_stops_close_or_the_read_st
           and marker(case) == "#next_to_present item 3 of 5" and times_read(case, "## Item") == 0, described(closed))
     read = case.run(WAITING_ITEM_READ)
     check("the read step reads its own item when the read ahead of the item after it cannot find that item, and says "
-          "to build no page ahead for it",
+          "to prepare none ahead",
           read.stdout.startswith(not_started)
           and "item 3 of 5: its cold-read-fast-read, of its text as it stands, had to be run now: " in read.stdout
-          and times_read(case, "## Item 3 of 5: three") == 1 and PAGE_AHEAD not in read.stdout, described(read))
+          and times_read(case, "## Item 3 of 5: three") == 1 and PREPARE not in read.stdout, described(read))
 
 
 def test_a_read_that_fails_in_the_read_step_says_not_to_present_the_item():
@@ -7411,11 +7413,14 @@ def test_an_unshown_item_rated_none_or_holding_a_sub_step_is_not_read_ahead():
           described(closed) + case.calls.read_text())
 
 
-PAGE_AHEAD = "approval-walk-item-after-waiting-item-page-build-ahead"
+PREPARE = ("approval-walk-next-item-cold-read-fast-read-and-page-publish-instructions-print-while-current-item-waits-"
+           "for-user-answer")
 PAGE_AHEAD_LINK = "--approval-walk-item-page-built-ahead-artifact-link"
 PAGE_AHEAD_FAILED = "--approval-walk-item-page-built-ahead-publish-failure-message-to-record"
+JUDGEMENTS = "--approval-walk-next-item-judgements"
 THREE_PAGE = "https://claude.ai/artifact/item-three"
 FOUR_PAGE = "https://claude.ai/artifact/item-four"
+FOUR_HEADING = "## Item 4 of 5: four\n"
 
 
 def item_three_shown_case():
@@ -7429,32 +7434,85 @@ def item_three_shown_case():
     return case, read
 
 
-def test_the_read_step_says_to_build_the_next_items_page_ahead_and_the_step_builds_it():
+def walk_document_path(case):
+    return case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+
+
+def item_four_changed(case, text):
+    """Put text right under item 4's heading."""
+    document = walk_document_path(case)
+    document.write_text(document.read_text().replace(FOUR_HEADING, FOUR_HEADING + "\n" + text, 1))
+
+
+def judged(case, prepared, show="show", independent="independent"):
+    """Record the judgements with the key the prepare step printed."""
+    key = re.search(re.escape(JUDGEMENTS) + r" ([0-9a-f]{64}) ", prepared.stdout)[1]
+    return case.run(PREPARE, JUDGEMENTS, key, show, independent)
+
+
+def ready_case():
+    """(case, its last step's result) of an item_three_shown_case walk whose item 4 is ready."""
+    case, _ = item_three_shown_case()
+    prepared = case.run(PREPARE)
+    case.run(PREPARE, PAGE_AHEAD_LINK, FOUR_PAGE)
+    return case, judged(case, prepared)
+
+
+READY = "item 4 of 5 is ready: it can be shown at once when the user answers item 3 of 5."
+NOT_READY = "item 4 of 5 is not ready yet:"
+
+
+def not_ready_for(result, *reasons):
+    """Whether result's last lines say that item 4 is not ready, for exactly these reasons."""
+    lines = result.stdout.rstrip("\n").split("\n")
+    return (NOT_READY in lines and READY not in lines
+            and [line for line in lines[lines.index(NOT_READY) + 1:]] and len(lines) - lines.index(NOT_READY) - 1
+            == len(reasons) and all(reason in line for reason, line in zip(reasons, lines[lines.index(NOT_READY) + 1:])))
+
+
+def test_the_prepare_step_reads_the_next_item_builds_its_page_and_says_what_to_record():
     case, read = item_three_shown_case()
-    check("the read step that hands an item over says to build the page of the item after it ahead, after the "
-          "item's text and before its closing line",
+    minutes_before, document_before = case.minutes.read_text(), walk_document_path(case).read_text()
+    check("the read step that hands an item over says to prepare the item after it, after the item's text and before "
+          "its closing line",
           read.returncode == 0
           and f"When your message has shown item 3 of 5's text, and before its closing line, run `python3 "
-              f"{shlex.quote(str(PROGRAM))} {PAGE_AHEAD} --cwd {shlex.quote(str(case.checkout.resolve()))}`" in read.stdout,
+              f"{shlex.quote(str(PROGRAM))} {PREPARE} --cwd {shlex.quote(str(case.checkout.resolve()))}`" in read.stdout,
           described(read))
-    built = case.run(PAGE_AHEAD)
+    built = case.run(PREPARE)
     lines = built.stdout.rstrip("\n").split("\n")
-    page = Path(re.search(r"ahead, in (.+?); its title", lines[0])[1]) if built.returncode == 0 else Path("/none")
-    check("the page-ahead step builds the page of the item after the waiting one, linking back to the waiting item's "
-          "page, and says how to publish it and record the link",
-          built.returncode == 0
-          and lines[0].startswith("Built the page of item 4 of 5, the item the walk shows after item 3 of 5, ahead, ")
-          and lines[0].endswith('its title is "Item 4 of 5: poem-page-2026-10-12".')
+    page = Path(re.search(r"ahead, in (.+?); its title", built.stdout)[1]) if built.returncode == 0 else Path("/none")
+    check("the prepare step uses the read ahead of the next item, and runs no second read",
+          built.returncode == 0 and lines[0].startswith(
+              "item 4 of 5: its cold-read-fast-read, of its text as it stands, was done earlier: ")
+          and times_read(case, FOUR_HEADING) == 1, described(built))
+    check("the prepare step builds the next item's page, linking back to the waiting item's page, and says how to "
+          "publish it and record the link",
+          "Built the page of item 4 of 5, the item the walk shows after item 3 of 5, ahead, " in built.stdout
+          and 'its title is "Item 4 of 5: poem-page-2026-10-12".' in built.stdout
           and page.is_file() and "four</h1>" in page.read_text() and THREE_PAGE in page.read_text()
-          and f"{PAGE_AHEAD} --cwd {shlex.quote(str(case.checkout.resolve()))} {PAGE_AHEAD_LINK} <link>`"
+          and f"{PREPARE} --cwd {shlex.quote(str(case.checkout.resolve()))} {PAGE_AHEAD_LINK} <link>`"
           in built.stdout
-          and f"{PAGE_AHEAD} --cwd {shlex.quote(str(case.checkout.resolve()))} {PAGE_AHEAD_FAILED} '<what the" in built.stdout,
+          and f"{PREPARE} --cwd {shlex.quote(str(case.checkout.resolve()))} {PAGE_AHEAD_FAILED} '<what the" in built.stdout,
           described(built))
-    recorded = case.run(PAGE_AHEAD, PAGE_AHEAD_LINK, FOUR_PAGE)
-    check("the page-ahead step records the link the page was published to",
+    check("the prepare step leaves the waiting item waiting and writes neither the minutes nor the walk-document",
+          case.minutes.read_text() == minutes_before and walk_document_path(case).read_text() == document_before
+          and not case.left_in_temporary_directory(), described(built))
+    check("the next item is not ready while its page is unpublished and it has no judgements",
+          not_ready_for(built, "no page is published for its text and number as they stand",
+                        "it has no judgements for its text and item 3 of 5's text as they stand"), described(built))
+    recorded = case.run(PREPARE, PAGE_AHEAD_LINK, FOUR_PAGE)
+    check("the prepare step records the link the page was published to",
           recorded.returncode == 0 and recorded.stdout.startswith(
               f"Recorded that the page of item 4 of 5 was published to {FOUR_PAGE}, which the read step of item 4 of 5 "
               "records as its page."), described(recorded))
+    ready = judged(case, built)
+    check("with the read done, the page published and the judgements recorded, the next item is ready",
+          ready.returncode == 0 and ready.stdout.rstrip("\n").split("\n") == [
+              "Recorded for item 4 of 5: show, independent.", READY], described(ready))
+    again = case.run(PREPARE)
+    check("a later run builds no page again for the item it published", "Built the page" not in again.stdout
+          and again.stdout.rstrip("\n").endswith(READY), described(again))
     answered_and_closed(case)
     four = case.run(WAITING_ITEM_READ)
     check("the read step of the item whose page was published ahead writes its `#item_page` line and says it needs no "
@@ -7473,13 +7531,35 @@ def test_the_read_step_says_to_build_the_next_items_page_ahead_and_the_step_buil
           and "was published ahead" not in again.stdout, described(again))
 
 
-def test_a_page_built_ahead_for_an_older_text_is_recorded_and_built_again():
-    case, _ = item_three_shown_case()
-    case.run(PAGE_AHEAD)
-    case.run(PAGE_AHEAD, PAGE_AHEAD_LINK, FOUR_PAGE)
+def test_an_edit_after_the_next_item_is_ready_makes_it_not_ready_until_it_is_prepared_again():
+    case, ready = ready_case()
+    item_four_changed(case, "It names 7 more files.\n")
+    missing = case.run(PREPARE, PAGE_AHEAD_FAILED, "no")
+    check("recording a publish of a page built for a text the item no longer has is refused, naming the step",
+          READY in ready.stdout and missing.returncode == 1
+          and "nothing recorded: no page of item 4 of 5, as its text stands now, was built ahead" in missing.stderr
+          and f"Run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} --cwd" in missing.stderr, described(missing))
+    prepared = case.run(PREPARE, AFTER_FIXES)
+    check("an edit that touches a fact is read again, and its page and judgements are missing",
+          prepared.returncode == 0 and "had to be run now, because your changes since its last" in prepared.stdout
+          and not_ready_for(prepared, "no page is published", "it has no judgements"), described(prepared))
+    reads_before = times_read(case, FOUR_HEADING)
+    item_four_changed(case, "One more word.\n")
+    worded = case.run(PREPARE, AFTER_FIXES)
+    check("an edit that touches no fact is not read again",
+          worded.returncode == 0 and worded.stdout.startswith("item 4 of 5: no new cold-read-fast-read: ")
+          and times_read(case, FOUR_HEADING) == reads_before, described(worded))
     answered_and_closed(case)
-    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
-    document.write_text(document.read_text().replace("## Item 4 of 5: four\n", "## Item 4 of 5: four\n\nA fix.\n"))
+    four = case.run(WAITING_ITEM_READ)
+    check("the read step that shows the item uses the read the fix did not void, and runs none",
+          four.returncode == 0 and "item 4 of 5: its cold-read-fast-read, of its text as it stands, was done earlier"
+          in four.stdout and times_read(case, FOUR_HEADING) == reads_before, described(four))
+
+
+def test_an_item_that_changed_since_its_page_was_published_ahead_is_built_again_when_it_is_shown():
+    case, _ = ready_case()
+    answered_and_closed(case)
+    item_four_changed(case, "A fix.\n")
     four = case.run(WAITING_ITEM_READ)
     check("the read step of an item changed since its page was published ahead records that link and says to build "
           "the page again as version 2 and republish it there",
@@ -7492,33 +7572,236 @@ def test_a_page_built_ahead_for_an_older_text_is_recorded_and_built_again():
           and f"\n#item_page item 4 of 5 {FOUR_PAGE}\n" in case.minutes.read_text(), described(four))
 
 
-def test_a_publish_ahead_that_failed_or_finds_its_page_changed_leaves_the_page_step_to_the_items_turn():
+def test_a_page_that_fails_to_publish_leaves_the_next_item_not_ready_and_its_page_step_to_its_own_turn():
     case, _ = item_three_shown_case()
-    case.run(PAGE_AHEAD)
-    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
-    document.write_text(document.read_text().replace("## Item 4 of 5: four\n", "## Item 4 of 5: four\n\nA fix.\n"))
-    refused = case.run(PAGE_AHEAD, PAGE_AHEAD_LINK, FOUR_PAGE)
-    check("recording a publish of a page built for a text the item no longer has is refused, naming the build step",
-          refused.returncode == 1 and "nothing recorded: no page of item 4 of 5, as its text stands now, was built ahead"
-          in refused.stderr and f"Run `python3 {shlex.quote(str(PROGRAM))} {PAGE_AHEAD} --cwd" in refused.stderr,
-          described(refused))
-    case.run(PAGE_AHEAD)
-    failed = case.run(PAGE_AHEAD, PAGE_AHEAD_FAILED, "the Artifact tool timed out")
+    judged(case, case.run(PREPARE))
+    failed = case.run(PREPARE, PAGE_AHEAD_FAILED, "the Artifact tool timed out")
+    check("a failed publish is recorded, and the next item is not ready",
+          failed.returncode == 0 and "was not published: the Artifact tool timed out; item 4 of 5's page is built and "
+          "published when item 4 of 5 comes" in failed.stdout and not_ready_for(failed, "no page is published"),
+          described(failed))
     answered_and_closed(case)
     four = case.run(WAITING_ITEM_READ)
-    check("a failed publish ahead is recorded, and the item's read step then writes no `#item_page` line for it",
-          failed.returncode == 0 and "was not published: the Artifact tool timed out; item 4 of 5's page is built and "
-          "published when item 4 of 5 comes" in failed.stdout
-          and four.returncode == 0 and "was published ahead" not in four.stdout
-          and "#item_page item 4" not in case.minutes.read_text(), described(failed) + described(four))
+    check("after a failed publish ahead the item's read step writes no `#item_page` line for it",
+          four.returncode == 0 and "was published ahead" not in four.stdout
+          and "#item_page item 4" not in case.minutes.read_text(), described(four))
 
 
-def test_the_page_ahead_step_builds_nothing_when_no_item_comes_after_and_reports_a_page_it_cannot_build():
+def test_a_next_item_whose_page_number_changed_is_not_ready():
+    case = Case(next_to_present="item 1 of 4", document=UNNUMBERED_ITEMS_DOCUMENT)
+    prepared = case.run(PREPARE)
+    case.run(PREPARE, PAGE_AHEAD_LINK, FOUR_PAGE)
+    ready = judged(case, prepared)
+    document = walk_document_path(case)
+    document.write_text(document.read_text().replace("## Summary", FOUR_ITEM + "## Summary", 1))
+    renumbered = case.run(PREPARE)
+    check("an unnumbered next item is prepared as close will number it, and adding an item, which changes that count, "
+          "leaves its read and judgements and takes its page away",
+          "item 2 of 4 is ready: it can be shown at once when the user answers item 1 of 4." in ready.stdout
+          and "item 2 of 5: its cold-read-fast-read, of its text as it stands, was done earlier" in renumbered.stdout
+          and "\nitem 2 of 5 is not ready yet:\n- no page is published for its text and number as they stand"
+          in renumbered.stdout and "judgements for its text" not in renumbered.stdout
+          and times_read(case, ": two\n") == 1 and "## two\n" in document.read_text(),
+          described(ready) + described(renumbered))
+
+
+def test_a_read_of_the_next_item_that_fails_is_reported_and_a_rerun_reads_it():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "It names 7 more files.\n")
+    failed = case.run(PREPARE, mode="failed")
+    check("a read of the next item that fails prints the read step's failure lines, naming the prepare step, with "
+          "exit 1, and no page is built",
+          failed.returncode == 1 and failed.stdout.startswith("FAILED: the stand-in cold-read-cell failed twice\n")
+          and "item 4 of 5 has had no cold-read-fast-read of its text as it stands" in failed.stdout
+          and f"Run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} --cwd" in failed.stdout
+          and "ask the user whether to present item 4 of 5 without its cold-read-fast-read" in failed.stdout
+          and "Built the page" not in failed.stdout, described(failed))
+    record = case.run(PREPARE, JUDGEMENTS, "0" * 64, "show", "independent")
+    again = case.run(PREPARE)
+    check("a rerun reads the item, naming the failed read",
+          again.returncode == 0 and "had to be run now, because the read started ahead of it failed: FAILED: the stand-in"
+          in again.stdout and "Built the page" in again.stdout and record.returncode == 1, described(again))
+
+
+def test_the_prepare_step_withholds_the_next_item_until_its_findings_have_outcomes():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "It names 7 more files.\n")
+    withheld = case.run(PREPARE, mode=FINDINGS_MODE)
+    check("the prepare step lists the findings of the next item's read with the command that records their outcomes, "
+          "and builds no page",
+          withheld.returncode == 1 and "has findings with no recorded outcome, 2 of 2." in withheld.stdout
+          and f"Then run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} {AFTER_FIXES} --cwd" in withheld.stdout
+          and "Built the page" not in withheld.stdout, described(withheld))
+    finding_outcomes_recorded(item_read_report(withheld))
+    handed = case.run(PREPARE)
+    check("once each finding has an outcome the page is built", handed.returncode == 0
+          and "Built the page" in handed.stdout, described(handed))
+    report = item_read_report(withheld)
+    finding_outcomes.finding_outcomes_file_path(report.parent).unlink()
+    judgement = judged(case, handed)
+    check("a finding whose outcome is gone makes the item not ready",
+          not_ready_for(judgement, f"findings of {report} have no recorded outcome", "no page is published"),
+          described(judgement))
+
+
+def test_each_text_an_answer_to_the_next_item_adds_is_read_on_its_own_unless_a_record_holds_it():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, '#new "One line."\n\n#new_if_d "The other line."\n\n#new_start_7\nRow one.\nRow two.\n'
+                            '#new_end_7\n')
+    prepared = case.run(PREPARE)
+    report = re.search(r"item 4 of 5's `#new` text 2, \"`Row one\. Row two\.`\": its cold-read-fast-read is (\S+?)\.\n",
+                       prepared.stdout)
+    check("the item's own read is the read of each one-line text, and a `#new_start_N` block is read on its own",
+          prepared.returncode == 0 and report is not None and Path(report[1]).is_file()
+          and "text 1, " not in prepared.stdout.split("Read that report")[1]
+          and case.calls.read_text().count("Row one.\nRow two.\n") == 2
+          and times_read(case, "\nRow one.\nRow two.\n#new_end_7") == 1, described(prepared) + case.calls.read_text())
+    again = case.run(PREPARE)
+    check("a later run reads no text again", "`#new` text 2" not in again.stdout
+          and case.calls.read_text().count("Row one.") == 2, described(again))
+    shutil.rmtree(Path(report[1]).parent)
+    judgement = judged(case, prepared)
+    check("a text whose record is gone makes the item not ready",
+          not_ready_for(judgement, "its `#new` text 2, \"`Row one. Row two.`\", has had no cold-read-fast-read",
+                        "no page is published"), described(judgement))
+    read_again = case.run(PREPARE)
+    check("the prepare step reads that text again", case.calls.read_text().count("Row one.") == 3
+          and read_again.returncode == 0, described(read_again))
+
+
+def test_a_text_of_the_next_item_whose_read_fails_stops_its_preparation_and_is_read_by_a_rerun():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "#new_start_7\nRow one.\nRow two.\n#new_end_7\n")
+    case.run(PREPARE)
+    shutil.rmtree(next(path for path in case.records.iterdir() if "-new-1-" in path.name))
+    failed = case.run(PREPARE, mode="failed")
+    check("a text whose read fails is named with the FAILED line and the command to run again once, with exit 1",
+          failed.returncode == 1 and "item 4 of 5's `#new` text 1, \"`Row one. Row two.`\", has had no "
+          "cold-read-fast-read: FAILED: the stand-in cold-read-cell failed twice" in failed.stdout
+          and f"Run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} {AFTER_FIXES} --cwd" in failed.stdout,
+          described(failed))
+    ended = case.run(PREPARE, mode="stopped SIGTERM")
+    check("a text whose worker ended without an outcome is named with its log", ended.returncode == 1
+          and "its worker ended without writing an outcome; its output is in " in ended.stdout, described(ended))
+    again = case.run(PREPARE)
+    check("a rerun reads the text", again.returncode == 0 and "its cold-read-fast-read is " in again.stdout,
+          described(again))
+
+
+def test_findings_of_a_read_of_a_next_items_text_need_outcomes():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "#new_start_7\nRow one.\nRow two.\n#new_end_7\n")
+    withheld = case.run(PREPARE, mode=FINDINGS_MODE)
+    finding_outcomes_recorded(item_read_report(withheld))
+    text_withheld = case.run(PREPARE)
+    report = Path(re.search(r"text 1, .*: its cold-read-fast-read is (\S+?)\.\n", withheld.stdout)[1])
+    check("with the item's findings handled, the prepare step still withholds it for those of its text's read",
+          text_withheld.returncode == 1 and str(report) in text_withheld.stdout
+          and "Built the page" not in text_withheld.stdout, described(text_withheld))
+    finding_outcomes_recorded(report)
+    handed = case.run(PREPARE)
+    check("with those handled too, the page is built", handed.returncode == 0 and "Built the page" in handed.stdout,
+          described(handed))
+
+
+def test_judgements_that_settle_or_depend_make_the_next_item_not_ready():
+    case, _ = item_three_shown_case()
+    prepared = case.run(PREPARE)
+    case.run(PREPARE, PAGE_AHEAD_LINK, FOUR_PAGE)
+    settle = judged(case, prepared, "settle", "depends")
+    check("an item judged `settle` and `depends` is not ready, for both",
+          not_ready_for(settle, "judged `settle`", "you judged it `depends`"), described(settle))
+    refused = case.run(PREPARE, JUDGEMENTS, "0" * 64, "show", "independent")
+    check("judgements of another text are refused, writing nothing",
+          refused.returncode == 1 and "nothing recorded: item 4 of 5, as its text stands now, is not the text you judged"
+          in refused.stderr and "judged `settle`" in case.run(PREPARE).stdout, described(refused))
+    words = case.run(PREPARE, JUDGEMENTS, "0" * 64, "maybe", "independent")
+    other = case.run(PREPARE, JUDGEMENTS, "0" * 64, "show", "maybe")
+    check("a judgement word outside the fixed list is refused",
+          all(result.returncode == 1 and "nothing recorded: " + JUDGEMENTS + " takes a text key" in result.stderr
+              for result in (words, other)), described(words) + described(other))
+    judged(case, prepared)
+    document = walk_document_path(case)
+    document.write_text(document.read_text().replace("## Item 3 of 5: three\n", "## Item 3 of 5: three\n\nA fix.\n"))
+    stale = case.run(PREPARE)
+    check("an edit to the waiting item makes the judgements missing",
+          not_ready_for(stale, "it has no judgements for its text and item 3 of 5's text as they stand"),
+          described(stale))
+
+
+def test_a_next_item_that_names_the_waiting_item_is_not_ready_whatever_was_judged():
+    for text, how in (("It follows item 3.\n", "names item 3 of 5 in its text"),
+                      ("It follows items 3 and 2.\n", "names item 3 of 5 in its text"),
+                      ("#approval_walk_item_waits_on three\n", "waits on item 3 of 5")):
+        case, _ = item_three_shown_case()
+        item_four_changed(case, text)
+        prepared = case.run(PREPARE)
+        case.run(PREPARE, PAGE_AHEAD_LINK, FOUR_PAGE)
+        result = judged(case, prepared)
+        check(f"a next item holding {text.strip()!r} is not ready", not_ready_for(
+            result, f"an answer to item 3 of 5 may change it: item 4 of 5 {how}"), described(result))
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "It follows item 33 and item 3.1.\n")
+    prepared = case.run(PREPARE)
+    check("a next item naming items 33 and 3.1 names not item 3", "names item 3 of 5" not in prepared.stdout,
+          described(prepared))
+
+
+def test_the_prepare_step_refuses_what_the_read_step_refuses_naming_the_walks_own_document():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, '#new "The page lists\none poem."\n')
+    document = walk_document_path(case)
+    refused = case.run(PREPARE)
+    check("a mark whose text would not be read whole is refused, naming the walk's own document and the prepare step",
+          refused.returncode == 1 and "the text of `#new` runs onto line" in refused.stderr
+          and str(document) in refused.stderr and f"Then run `python3 {shlex.quote(str(PROGRAM))} {PREPARE} {AFTER_FIXES}"
+          in refused.stderr and str(case.temporary_directory) not in refused.stderr, described(refused))
+    document.write_text(document.read_text().replace('#new "The page lists\none poem."\n', "word " * 501 + "\n"))
+    refused = case.run(PREPARE)
+    check("a next item over the word limit is refused", refused.returncode == 1 and "words" in refused.stderr
+          and str(case.temporary_directory) not in refused.stderr, described(refused))
+    document.write_text(document.read_text().replace("word " * 501, "The agent-seat is offline.", 1))
+    refused = case.run(PREPARE)
+    flag = "--possibly-stale-system-status-claims-rechecked"
+    rechecked = case.run(PREPARE, flag, "I ran x at 14:02Z")
+    empty = case.run(PREPARE, flag, " ")
+    check("a next item stating a current status is refused until it is rechecked, and its recheck is repeated in the "
+          "commands",
+          refused.returncode == 1 and flag in refused.stderr and rechecked.returncode == 0
+          and f"{flag} 'I ran x at 14:02Z'" in rechecked.stdout and empty.returncode == 1,
+          described(refused) + described(rechecked))
+
+
+def test_a_next_item_with_sub_steps_or_rated_none_is_not_prepared():
+    case, _ = item_three_shown_case()
+    item_four_changed(case, "### the first half\n\nOne.\n\n### the second half\n\n")
+    result = case.run(PREPARE)
+    check("a next item holding `###` sub-steps is left to its own turn",
+          result.returncode == 0 and result.stdout == (
+              "item 4 of 5, the item after item 3 of 5, holds `###` sub-steps, which are read one at a time when "
+              "item 4 of 5 comes, so nothing is prepared ahead.\n"), described(result))
+    key = hashlib.sha256(("four\n" + walk_document_path(case).read_text().split(FOUR_HEADING)[1].split("## Item 5")[0].rstrip()
+                          ).encode()).hexdigest()
+    judgement = case.run(PREPARE, JUDGEMENTS, key, "show", "independent")
+    check("such an item is not ready", "- it holds `###` sub-steps, which are prepared when it comes"
+          in judgement.stdout, described(judgement))
+    case, _ = item_three_shown_case()
+    document = walk_document_path(case)
+    head, tail = document.read_text().split(FOUR_HEADING)
+    document.write_text(head + FOUR_HEADING + tail.replace("#case_against weak.", "#case_against none.", 1))
+    result = case.run(PREPARE)
+    check("a next item rated none is not prepared, and the step says how to settle it",
+          result.returncode == 0 and result.stdout.startswith("item 4 of 5 is not to be shown to the user: it asks a")
+          and "Built the page" not in result.stdout and str(document) in result.stdout
+          and str(case.temporary_directory) not in result.stdout, described(result))
+
+
+def test_the_prepare_step_prepares_nothing_when_no_item_comes_after_and_reports_a_page_it_cannot_build():
     recorded = "".join(approved_line(f"item {number} of 5") for number in (1, 2, 3, 4))
     case = summary_case(next_to_present="item 5 of 5", recorded=recorded, rating="weak.")
-    result = case.run(PAGE_AHEAD)
-    check("the page-ahead step of the last item builds nothing and says so",
-          result.returncode == 0 and result.stdout == "No item comes after item 5 of 5, so no page is built ahead.\n",
+    result = case.run(PREPARE)
+    check("the prepare step of the last item prepares nothing and says so",
+          result.returncode == 0 and result.stdout == "No item comes after item 5 of 5, so none is prepared ahead.\n",
           described(result))
     case, _ = item_three_shown_case()
     program = load_program()
@@ -7531,8 +7814,11 @@ def test_the_page_ahead_step_builds_nothing_when_no_item_comes_after_and_reports
     program.load_module = lambda name, path: builder if path == program.PAGE_BUILDER else real_load_module(name,
                                                                                                                 path)
     errors = io.StringIO()
-    with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
-        status = program.main([PAGE_AHEAD, *case_paths(case)])
+    overrides = {LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE: str(case.log_store),
+                 AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE: str(case.agent_homes)}
+    with unittest.mock.patch.dict(os.environ, overrides), contextlib.redirect_stderr(errors), \
+            contextlib.redirect_stdout(io.StringIO()):
+        status = program.main([PREPARE, *case_paths(case)])
     check("a page the builder refuses is reported with the builder's refusal, with exit 1",
           status == 1 and "a stand-in refusal" in errors.getvalue(), f"status {status}, stderr {errors.getvalue()!r}")
 
@@ -8991,9 +9277,9 @@ def check_every_printed_command_from_a_path_holding_a_space():
           and ran[3] == "--without-question-4", described(silent))
 
     ahead_case, _ = item_three_shown_case()
-    ahead = ahead_case.run(PAGE_AHEAD)
+    ahead = ahead_case.run(PREPARE)
     record = run_printed_command(ahead_case, printed_command_with(ahead, PAGE_AHEAD_LINK).replace("<link>", FOUR_PAGE))
-    check("from a path holding a space, the page-ahead step's commands name the program, and the one that records "
+    check("from a path holding a space, the prepare step's commands name the program, and the one that records "
           "the link runs",
           ahead.returncode == 0 and each_printed_command_names_a_file(ahead) and record.returncode == 0,
           described(ahead) + described(record))
