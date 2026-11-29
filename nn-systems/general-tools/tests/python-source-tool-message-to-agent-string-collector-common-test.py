@@ -342,6 +342,9 @@ LOCAL_NAME_FORMS_NOT_RECOGNIZED = (
      'def build_prompt():\n    state = "internal data"\n    return "Resume" if state else "Stop"\n'),
     ("an empty local string that is printed", 'def main():\n    text = ""\n    print(text)\n'),
     ("a local string returned in a tuple", 'def main():\n    text = "tuple text"\n    return text, 1\n'),
+    ("a local string in a + chain with a list operand, which builds a list, as a command's arguments",
+     'FLAG = "--check"\ndef command(args, short):\n    cmd = "git status"\n    if short:\n        cmd = ["git"]\n'
+     '    return cmd + [FLAG] + args\n'),
     ("a local string returned only when a condition holds, as a name",
      'def main(flag):\n    text = "chosen text"\n    return text if flag else None\n'),
     ("a local built with a string method other than join, such as format",

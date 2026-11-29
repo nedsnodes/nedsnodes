@@ -601,14 +601,18 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
 
     def is_addition_chain_holding_a_local_string(self, expression):
         """True for a + chain one of whose operands is a local name of the innermost function that
-        local_string_bindings binds to a string built from a literal, as in instruction + END."""
+        local_string_bindings binds to a string built from a literal, as in instruction + END. A chain
+        with a list or tuple operand builds a list, as in cmd + [FLAG] + args, so it is not one."""
         if not (self.enclosing_local_string_bindings and isinstance(expression, ast.BinOp)
                 and isinstance(expression.op, ast.Add)):
             return False
         bindings = self.enclosing_local_string_bindings[-1]
+        operands = addition_chain_operands(expression)
+        if any(isinstance(operand, (ast.List, ast.Tuple)) for operand in operands):
+            return False
         return any(isinstance(operand, ast.Name) and operand.id in bindings
                    and operand.id not in self.hidden_names_stack[-1]
-                   for operand in addition_chain_operands(expression))
+                   for operand in operands)
 
 
 def is_string_expression(expression):
