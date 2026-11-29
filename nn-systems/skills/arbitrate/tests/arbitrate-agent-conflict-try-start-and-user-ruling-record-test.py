@@ -87,7 +87,7 @@ class Fixture:
             (binaries / name).chmod(0o755)
         self.prompt = root / "prompt.md"
         self.prompt.write_text("points: {points_file}\nschema: {verdict_schema}\n", encoding="utf-8")
-        arbitrate.PROMPT_FILE = self.prompt
+        arbitrate.AGENT_ARBITRATOR_PROMPT_FILE_PATH = self.prompt
         os.environ[CONTROL_VARIABLE] = str(self.control)
         os.environ["PATH"] = f"{binaries}{os.pathsep}{os.environ['PATH']}"
         self.plan(verdicts={})
@@ -148,7 +148,7 @@ def settled_and_to_the_user_cases(fixture):
           [(e["kind"], e.get("point")) for e in record] == [("try", None), ("verdict", "p1"), ("verdict", "p2")], record)
     check("the try line names its model family, id and effort",
           (record[0]["model_family"], record[0]["model_id"], record[0]["effort"])
-          == ("astra", arbitrate.current_model_id("astra"), "xhigh"), record[0])
+          == ("astra", arbitrate.read_current_model_id_of_model_family_from_json_file("astra"), "xhigh"), record[0])
     check("a verdict line holds both sides' answers",
           (record[1]["side_a_answer"], record[1]["side_b_answer"]) == ("a of p1", "b of p1"), record[1])
     call = fixture.calls()[-1]
@@ -167,7 +167,7 @@ def settled_and_to_the_user_cases(fixture):
     point = result["points"][1]
     check("a to-the-user point has both sides, the verdict and why",
           (point["side_a_answer"], point["side_b_answer"], point["verdict"], point["reason"])
-          == ("a of p2", "b of p2", "needs-the-user", arbitrate.POINT_REASON_NEEDS_THE_USER), point)
+          == ("a of p2", "b of p2", "needs-the-user", arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER), point)
     check("to-the-user prints the user-ruling command of this conflict",
           "user-ruling --conflict one-to-the-user" in result["next"], result["next"])
     command = next(line for line in result["next"].splitlines() if "user-ruling" in line)
@@ -184,7 +184,7 @@ def tries_cases(fixture):
           (code, outcomes(result), fixture.calls(), result["tries_spent"]) == (1, {"p1": "to-the-user"}, [], 1), result)
     check("a point disputed again keeps its earlier verdict and evidence",
           (result["points"][0]["verdict"], result["points"][0]["evidence"], result["points"][0]["reason"])
-          == ("side-a", "file.py:1 shows it", arbitrate.POINT_REASON_DISPUTED_AGAIN), result)
+          == ("side-a", "file.py:1 shows it", arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT), result)
     code, result = fixture.arbitrate("counted", "p1", "p2")
     check("a second try takes only the new point",
           [p["id"] for p in fixture.calls()[-1]["points"]["points"]] == ["p2"]
@@ -193,7 +193,7 @@ def tries_cases(fixture):
     code, result = fixture.arbitrate("counted", "p3")
     check("a third try is refused and its points go to the user",
           (code, result["state"], fixture.calls(), result["points"][0]["reason"])
-          == (1, "to-the-user", [], arbitrate.POINT_REASON_TRIES_SPENT), result)
+          == (1, "to-the-user", [], arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT), result)
     check("a refused try is not recorded", sum(e["kind"] == "try" for e in fixture.record("counted")) == 2)
     code, result = fixture.arbitrate("another", "p3")
     check("tries are counted per conflict id", (code, result["tries_spent"]) == (0, 1), result)
@@ -203,16 +203,16 @@ def tries_cases(fixture):
     check("user-ruling records the words, exit 0",
           (code, result["state"], result["point_had_a_verdict"], fixture.record("ruled")[-1]["kind"],
            fixture.record("ruled")[-1]["words"])
-          == (0, "user-ruling-recorded", True, "user-ruling", "B, with a change"), result)
+          == (0, "user-ruling-on-conflict-point-record-succeeded", True, "user-ruling", "B, with a change"), result)
     code, result = fixture.arbitrate("ruled", "p1")
     check("after the ruling the point takes part in the second try", (code, result["tries_spent"]) == (0, 2), result)
     code, result = fixture.arbitrate("ruled", "p1")
     check("a verdict given after the ruling counts again",
-          result["points"][0]["reason"] == arbitrate.POINT_REASON_DISPUTED_AGAIN, result)
+          result["points"][0]["reason"] == arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT, result)
     fixture.rule("ruled", "p1")
     code, result = fixture.arbitrate("ruled", "p1")
     check("a ruling does not give a conflict a third try",
-          (code, result["points"][0]["reason"]) == (1, arbitrate.POINT_REASON_TRIES_SPENT), result)
+          (code, result["points"][0]["reason"]) == (1, arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT), result)
     code, result = fixture.rule("ruled", "never-seen")
     check("a ruling on a point with no verdict says so", (code, result["point_had_a_verdict"]) == (0, False), result)
 
@@ -230,7 +230,7 @@ def model_cases(fixture):
         words = " ".join(call["argv"])
         check(f"sides on {a} and {b}: the try runs on {family} at {effort}",
               (code, result["model_family"], call["name"]) == (0, family, name)
-              and arbitrate.current_model_id(family) in call["argv"]
+              and arbitrate.read_current_model_id_of_model_family_from_json_file(family) in call["argv"]
               and (f"--effort {effort}" in words or f"model_reasoning_effort={effort}" in words), (result, words))
         if name == "claude":
             check(f"{family} can only read",
@@ -241,10 +241,10 @@ def model_cases(fixture):
     code, result = fixture.arbitrate("m5", "p1", a=["astra", "opus"], b=["fable"])
     check("sides on every family: the points go to the user with no try",
           (code, result["points"][0]["reason"], fixture.calls(), fixture.record("m5"))
-          == (1, arbitrate.POINT_REASON_NO_MODEL_FAMILY, [], []), result)
+          == (1, arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_NO_MODEL_FAMILY_LEFT_FOR_AGENT_ARBITRATOR, [], []), result)
     ids_file = fixture.root / "ids.json"
     ids_file.write_text(json.dumps({"opus": "claude-opus-5-5", "fable": ""}), encoding="utf-8")
-    original, arbitrate.MODEL_IDS_FILE = arbitrate.MODEL_IDS_FILE, ids_file
+    original, arbitrate.ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH = arbitrate.ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH, ids_file
     try:
         code, result = fixture.arbitrate("m6", "p1")
         check("a missing model id line fails and names the family",
@@ -253,9 +253,9 @@ def model_cases(fixture):
         code, result = fixture.arbitrate("m6", "p1", a=["astra"], b=["opus"])
         check("an empty model id fails and names the family", code == 2 and "family fable" in result["cause"], result)
     finally:
-        arbitrate.MODEL_IDS_FILE = original
+        arbitrate.ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH = original
     check("the model id file has one line for each family",
-          set(json.loads(original.read_text(encoding="utf-8"))) == set(arbitrate.MODEL_FAMILIES_IN_ORDER))
+          set(json.loads(original.read_text(encoding="utf-8"))) == set(arbitrate.AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER))
 
 
 def failing_arbitrator_cases(fixture):
@@ -282,13 +282,13 @@ def failing_arbitrator_cases(fixture):
                   (code, result["state"], [e["kind"] for e in record]) == (2, "arbitrator-failed", ["failed-attempt"])
                   and expected in result["cause"] and result["cause"] in record[0]["cause"], (result, record))
         check(f"{runner}: the cause goes to stderr too", "usage limit reached" in fixture.stderr, fixture.stderr)
-        original, arbitrate.ARBITRATOR_TIMEOUT_MINUTES = arbitrate.ARBITRATOR_TIMEOUT_MINUTES, 0.02
+        original, arbitrate.AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES = arbitrate.AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES, 0.02
         try:
             fixture.plan(verdicts={"p1": "side-a"}, sleep_seconds=20)
             code, result = fixture.arbitrate(f"timeout-{runner}", "p1", **sides)
             check(f"{runner} runs past its time: arbitrator-failed", code == 2 and "still running" in result["cause"], result)
         finally:
-            arbitrate.ARBITRATOR_TIMEOUT_MINUTES = original
+            arbitrate.AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES = original
         path = os.environ["PATH"]
         empty = fixture.root / f"no-programs-{runner}"
         empty.mkdir()
@@ -307,12 +307,12 @@ def failing_arbitrator_cases(fixture):
     fixture.plan(verdicts={"p1": "side-a"})
     code, result = fixture.arbitrate("fails-schema", "p1")
     check("the next attempt after a failure is the first try", (code, result["tries_spent"]) == (0, 1), result)
-    original, arbitrate.RUN_CODEX_TASK = arbitrate.RUN_CODEX_TASK, fixture.root / "missing.py"
+    original, arbitrate.RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH = arbitrate.RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH, fixture.root / "missing.py"
     try:
         code, result = fixture.arbitrate("no-runner", "p1")
         check("a missing Codex runner fails", code == 2 and "missing.py" in result["cause"], result)
     finally:
-        arbitrate.RUN_CODEX_TASK = original
+        arbitrate.RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH = original
 
 
 def wrong_call_cases(fixture):
@@ -330,7 +330,7 @@ def wrong_call_cases(fixture):
             ("a file that is not there", {"side_a": {**side, "files": ["docs/no-such-file.md"]}}, "no-such-file.md")):
         code, result = fixture.arbitrate("wrong", "p1", **changes)
         check(f"a package with {name} is refused", (code, result["state"]) == (2, "arbitrator-failed")
-              and expected in result["cause"] and result["next"] == arbitrate.NEXT_CORRECT_THE_CALL, result)
+              and expected in result["cause"] and result["next"] == arbitrate.ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_CORRECT_WRONG_PROGRAM_CALL_AND_RUN_AGAIN, result)
     records = ["--records-directory", str(fixture.records)]
     code, result = fixture.run("arbitrate", "--conflict", "c", "--package", str(fixture.root / "none.json"), *records)
     check("a missing package file is refused", code == 2 and "none.json" in result["cause"], result)
@@ -345,17 +345,17 @@ def wrong_call_cases(fixture):
     code, result = fixture.run()
     check("no subcommand still prints the JSON object", code == 2 and "subcommand" in result["cause"], result)
     code, result = fixture.run("user-ruling", "--conflict", "c")
-    check("a wrong user-ruling call is user-ruling-failed", (code, result["state"]) == (2, "user-ruling-failed"), result)
+    check("a wrong user-ruling call fails", (code, result["state"]) == (2, "user-ruling-on-conflict-point-record-failed"), result)
     code, result = fixture.rule("c", "p1", words="  ")
     check("a ruling with no words is refused",
-          (code, result["state"], fixture.record("c")) == (2, "user-ruling-failed", []), result)
+          (code, result["state"], fixture.record("c")) == (2, "user-ruling-on-conflict-point-record-failed", []), result)
     fixture.records.mkdir(exist_ok=True)
     (fixture.records / "broken.jsonl").write_text("not json\n", encoding="utf-8")
     code, result = fixture.arbitrate("broken", "p1")
     check("a record that cannot be read is reported", code == 2 and "broken.jsonl" in result["cause"], result)
-    arbitrate.PROMPT_FILE = fixture.root / "no-prompt.md"
+    arbitrate.AGENT_ARBITRATOR_PROMPT_FILE_PATH = fixture.root / "no-prompt.md"
     code, result = fixture.arbitrate("no-prompt", "p1")
-    arbitrate.PROMPT_FILE = fixture.prompt
+    arbitrate.AGENT_ARBITRATOR_PROMPT_FILE_PATH = fixture.prompt
     check("a missing prompt is reported and starts nothing",
           code == 2 and "no-prompt.md" in result["cause"] and fixture.record("no-prompt") == [], result)
     check("no wrong call starts an agent", fixture.calls() == [], fixture.calls())
@@ -373,7 +373,7 @@ def wrong_call_cases(fixture):
     (fixture.root / "a-file").write_text("", encoding="utf-8")
     for name, argv, state in (
             ("arbitrate", ["arbitrate", "--conflict", "c", "--package", fixture.package("p1")], "arbitrator-failed"),
-            ("user-ruling", ["user-ruling", "--conflict", "c", "--point", "p1", "--words", "w"], "user-ruling-failed")):
+            ("user-ruling", ["user-ruling", "--conflict", "c", "--point", "p1", "--words", "w"], "user-ruling-on-conflict-point-record-failed")):
         code, result = fixture.run(*argv, "--records-directory", str(fixture.root / "a-file"))
         check(f"{name}: a record that cannot be written still prints the JSON object, exit 2",
               (code, result["state"]) == (2, state) and "a-file" in result["cause"], result)

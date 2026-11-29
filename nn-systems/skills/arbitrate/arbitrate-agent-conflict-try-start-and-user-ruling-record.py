@@ -9,9 +9,9 @@ Usage, on ned-box, from the top of a checkout of this repository:
 
 arbitrate reads the package file, whose form is
 arbitrate-agent-conflict-points-and-both-sides-answers-package-schema.json beside this
-program, and gives the points that may be ruled on, in one batch, to one fresh-agent, the
+program, and gives every point that has no verdict yet, in one batch, to one fresh-agent, the
 agent-arbitrator. One run of it is a try. The try runs on the first model family of
-MODEL_FAMILIES_IN_ORDER that neither side ran on, with the family's current model id from
+AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER that neither side ran on, with the family's current model id from
 arbitrate-model-family-to-current-model-id.json. The agent-arbitrator can only read, and
 answers as arbitrate-agent-arbitrator-verdict-schema.json says, one verdict for each point.
 
@@ -27,10 +27,10 @@ Prints one JSON object on stdout, whose `state` is one of:
   arbitrator-failed      exit 2: no verdict, because the call or the package was wrong, or
                          the agent-arbitrator could not be started, failed or timed out, or
                          its answer does not fit its schema. `cause` says which.
-  user-ruling-recorded   exit 0: the ruling is recorded.
-  user-ruling-failed     exit 2: it is not; `cause` says why.
+  user-ruling-on-conflict-point-record-succeeded   exit 0: the ruling is recorded.
+  user-ruling-on-conflict-point-record-failed      exit 2: it is not; `cause` says why.
 `next` says what the calling agent does. Progress and causes go to stderr. A try can take up
-to ARBITRATOR_TIMEOUT_MINUTES, so run it as a background task.
+to AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES, so run it as a background task.
 
 Does not handle: counting the rounds of disagreement before the first try; two calls for
 one conflict at the same time, which could both start a try; a calling agent that gives a
@@ -78,28 +78,28 @@ LOG_STORE_DIRECTORY = Path(ned_box_home_path_constants.NED_BOX_HOME) / "nedsnode
 RECORDS_DIRECTORY_NAME = "arbitrate-agent-conflict-records"
 PACKAGE_SCHEMA_FILE = SKILL_DIRECTORY / "arbitrate-agent-conflict-points-and-both-sides-answers-package-schema.json"
 VERDICT_SCHEMA_FILE = SKILL_DIRECTORY / "arbitrate-agent-arbitrator-verdict-schema.json"
-PROMPT_FILE = SKILL_DIRECTORY / "arbitrate-agent-arbitrator-verdict-per-conflict-point-prompt.md"
-MODEL_IDS_FILE = SKILL_DIRECTORY / "arbitrate-model-family-to-current-model-id.json"
-RUN_CODEX_TASK = REPOSITORY_ROOT / "scripts" / "run-codex-task-from-brief.py"
+AGENT_ARBITRATOR_PROMPT_FILE_PATH = SKILL_DIRECTORY / "arbitrate-agent-arbitrator-verdict-per-conflict-point-prompt.md"
+ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH = SKILL_DIRECTORY / "arbitrate-model-family-to-current-model-id.json"
+RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH = REPOSITORY_ROOT / "scripts" / "run-codex-task-from-brief.py"
 
-MODEL_FAMILIES_IN_ORDER = ("astra", "opus", "fable")
+AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER = ("astra", "opus", "fable")
 MODEL_FAMILY_TO_EFFORT = {"astra": "xhigh", "opus": "max", "fable": "high"}
 MODEL_FAMILY_RUN_BY_CODEX = "astra"
 TRIES_PER_CONFLICT = 2
-ARBITRATOR_TIMEOUT_MINUTES = 120
+AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES = 120
 CLAUDE_TOOLS = "Read,Grep,Glob"
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 QUOTED_OUTPUT_CHARACTERS = 4000
 
 SIDE_VERDICTS = ("side-a", "side-b")
 STATE_SETTLED, STATE_TO_THE_USER, STATE_FAILED = "settled", "to-the-user", "arbitrator-failed"
-STATE_RULING_RECORDED, STATE_RULING_FAILED = "user-ruling-recorded", "user-ruling-failed"
+STATE_RULING_RECORDED, STATE_RULING_FAILED = "user-ruling-on-conflict-point-record-succeeded", "user-ruling-on-conflict-point-record-failed"
 EXIT_CODE_BY_STATE = {STATE_SETTLED: 0, STATE_TO_THE_USER: 1, STATE_FAILED: 2,
                       STATE_RULING_RECORDED: 0, STATE_RULING_FAILED: 2}
-POINT_REASON_NEEDS_THE_USER = "the agent-arbitrator answered needs-the-user"
-POINT_REASON_DISPUTED_AGAIN = "the point already has a verdict, and was disputed again"
-POINT_REASON_TRIES_SPENT = f"the conflict has had its {TRIES_PER_CONFLICT} tries"
-POINT_REASON_NO_MODEL_FAMILY = "the sides ran on every model family an agent-arbitrator may run on"
+ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER = "the agent-arbitrator answered needs-the-user"
+ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT = "the point already has a verdict, and was disputed again"
+ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT = f"the conflict has had its {TRIES_PER_CONFLICT} tries"
+ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_NO_MODEL_FAMILY_LEFT_FOR_AGENT_ARBITRATOR = "the sides ran on every model family an agent-arbitrator may run on"
 
 NEXT_SETTLED = ("Act on each point's verdict: side-a means side a's answer holds, side-b means side b's. "
                 "Do not ask the user about these points.")
@@ -111,7 +111,7 @@ NEXT_TO_THE_USER = (
     "When the user rules on a point, record his ruling, then act on it: {command}\n"
     "If you are a subagent, give the points whose outcome is to-the-user to the agent that dispatched you instead of the "
     "user.")
-NEXT_CORRECT_THE_CALL = "Nothing was started or recorded. Correct what `cause` names and run the same command again."
+ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_CORRECT_WRONG_PROGRAM_CALL_AND_RUN_AGAIN = "Nothing was started or recorded. Correct what `cause` names and run the same command again."
 NEXT_FAILED = (
     "No try was spent. If `cause` says that `claude` or Codex is logged out, or that a usage limit is reached: tell the "
     "user so, and run the same command again once that is fixed.\n"
@@ -223,22 +223,22 @@ def point_id_to_verdict_with_no_user_ruling_after_it(record):
 
 def first_model_family_no_side_ran_on(package):
     used = {*package["side_a"]["model_families"], *package["side_b"]["model_families"]}
-    return next((family for family in MODEL_FAMILIES_IN_ORDER if family not in used), None)
+    return next((family for family in AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER if family not in used), None)
 
 
-def current_model_id(family):
-    model_ids = read_json_file(MODEL_IDS_FILE, "the model id file")
+def read_current_model_id_of_model_family_from_json_file(family):
+    model_ids = read_json_file(ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH, "the model id file")
     model_id = model_ids.get(family) if isinstance(model_ids, dict) else None
     if not isinstance(model_id, str) or not model_id.strip():
-        raise WrongCall(f"{MODEL_IDS_FILE} has no line for the model family {family}; add the family's current model id")
+        raise WrongCall(f"{ARBITRATE_MODEL_FAMILY_TO_CURRENT_MODEL_ID_JSON_FILE_PATH} has no line for the model family {family}; add the family's current model id")
     return model_id
 
 
 def arbitrator_prompt(points_file):
     try:
-        template = PROMPT_FILE.read_text(encoding="utf-8")
+        template = AGENT_ARBITRATOR_PROMPT_FILE_PATH.read_text(encoding="utf-8")
     except OSError as error:
-        raise WrongCall(f"could not read the agent-arbitrator's prompt {PROMPT_FILE}: {error}") from error
+        raise WrongCall(f"could not read the agent-arbitrator's prompt {AGENT_ARBITRATOR_PROMPT_FILE_PATH}: {error}") from error
     # str.replace, not str.format: the schema holds braces.
     return template.replace("{points_file}", str(points_file)).replace(
         "{verdict_schema}", VERDICT_SCHEMA_FILE.read_text(encoding="utf-8").strip())
@@ -249,12 +249,12 @@ def run_codex_arbitrator(model_id, effort, prompt, scratch):
     brief.write_text(prompt, encoding="utf-8")
     try:
         run = subprocess.run(
-            [sys.executable, str(RUN_CODEX_TASK), "-C", str(REPOSITORY_ROOT), "--brief", str(brief), "-o", str(report),
+            [sys.executable, str(RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH), "-C", str(REPOSITORY_ROOT), "--brief", str(brief), "-o", str(report),
              "--sandbox", "read-only", "-m", model_id, "--effort", effort,
-             "--deadline-minutes", str(ARBITRATOR_TIMEOUT_MINUTES)],
+             "--deadline-minutes", str(AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES)],
             stdin=subprocess.DEVNULL, capture_output=True, text=True)
     except OSError as error:
-        raise ArbitratorFailure(f"could not start {RUN_CODEX_TASK}: {error}") from error
+        raise ArbitratorFailure(f"could not start {RUN_CODEX_TASK_FROM_BRIEF_PROGRAM_PATH}: {error}") from error
     if run.returncode:
         run_log = report.with_name(report.name + ".run.log")
         log_text = run_log.read_text(encoding="utf-8", errors="replace").strip() if run_log.exists() else ""
@@ -272,9 +272,9 @@ def run_claude_arbitrator(model_id, effort, prompt, scratch):
     try:
         # The prompt goes on stdin: variadic --allowedTools can swallow a trailing positional argument.
         run = subprocess.run(command, input=prompt, cwd=REPOSITORY_ROOT, capture_output=True, text=True,
-                             timeout=ARBITRATOR_TIMEOUT_MINUTES * 60)
+                             timeout=AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES * 60)
     except subprocess.TimeoutExpired as error:
-        raise ArbitratorFailure(f"claude was still running after {ARBITRATOR_TIMEOUT_MINUTES} minutes and was "
+        raise ArbitratorFailure(f"claude was still running after {AGENT_ARBITRATOR_RUN_TIMEOUT_MINUTES} minutes and was "
                                 "stopped") from error
     except OSError as error:
         raise ArbitratorFailure(f"could not start claude: {error}") from error
@@ -345,13 +345,13 @@ def arbitrate(arguments):
     open_points = [point for point in package["points"] if point["id"] not in disputed_again]
     verdicts, reason_not_tried, family, model_id = {}, None, None, None
     if tries >= TRIES_PER_CONFLICT:
-        reason_not_tried = POINT_REASON_TRIES_SPENT
+        reason_not_tried = ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT
     elif open_points:
         family = first_model_family_no_side_ran_on(package)
         if family is None:
-            reason_not_tried = POINT_REASON_NO_MODEL_FAMILY
+            reason_not_tried = ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_NO_MODEL_FAMILY_LEFT_FOR_AGENT_ARBITRATOR
         else:
-            model_id = current_model_id(family)
+            model_id = read_current_model_id_of_model_family_from_json_file(family)
             open_point_ids = [point["id"] for point in open_points]
             try:
                 verdicts = verdicts_from_one_try(package, open_points, family, model_id)
@@ -369,13 +369,13 @@ def arbitrate(arguments):
     points = []
     for point in package["points"]:
         if point["id"] in disputed_again:
-            points.append(reported_point(point, STATE_TO_THE_USER, earlier_verdicts[point["id"]], POINT_REASON_DISPUTED_AGAIN))
+            points.append(reported_point(point, STATE_TO_THE_USER, earlier_verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT))
         elif reason_not_tried:
             points.append(reported_point(point, STATE_TO_THE_USER, reason=reason_not_tried))
         elif verdicts[point["id"]]["verdict"] in SIDE_VERDICTS:
             points.append(reported_point(point, STATE_SETTLED, verdicts[point["id"]]))
         else:
-            points.append(reported_point(point, STATE_TO_THE_USER, verdicts[point["id"]], POINT_REASON_NEEDS_THE_USER))
+            points.append(reported_point(point, STATE_TO_THE_USER, verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER))
     settled = all(point["outcome"] == STATE_SETTLED for point in points)
     return {"state": STATE_SETTLED if settled else STATE_TO_THE_USER, "conflict": arguments.conflict,
             "tries_spent": tries, "model_family": family, "model_id": model_id, "points": points, "record": str(path),
@@ -419,7 +419,7 @@ def main(argv=None):
         arguments = build_argument_parser().parse_args(argv)
         result = arguments.run(arguments)
     except WrongCall as failure:
-        result = {"state": failed_state, "cause": str(failure), "next": NEXT_CORRECT_THE_CALL}
+        result = {"state": failed_state, "cause": str(failure), "next": ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_CORRECT_WRONG_PROGRAM_CALL_AND_RUN_AGAIN}
     except ArbitratorFailure as failure:
         result = {"state": failed_state, "cause": str(failure), "next": NEXT_FAILED}
     except Exception as failure:
