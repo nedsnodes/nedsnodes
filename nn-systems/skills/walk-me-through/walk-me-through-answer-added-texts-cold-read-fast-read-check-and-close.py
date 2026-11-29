@@ -1702,9 +1702,11 @@ FRESH_AGENT_REWRITE_FLAG = "--approval-walk-item-fresh-agent-rewrite-file"
 PROPOSED_TEXT_REVISIONS_BEFORE_FRESH_AGENT_REWRITE = 3
 PROPOSED_TEXT_REVISIONS_FILE = "item-{number}-proposed-text-revisions.json"
 FRESH_AGENT_REWRITE_FILE = "item-{number}-fresh-agent-rewrite.md"
-# The forms a walk-minutes line quotes the user in: the program's "in his words", and an agent's "the user said" or a
-# line opening "User", as in `User on item 3: “one poem per job”`, which names the item between "User" and the quote.
-USER_WORDS_IN_MINUTES = re.compile(r'(?P<phrase>his words|\b[Uu]ser said\b)|^\W*User\b[^"“`]*(?=["“`])')
+# Matches up to where a walk-minutes line starts quoting the user: at "his words" where the line has it, since a quote
+# may come before it, as in `User, with his "next" on item 3, his words: "..."`; else at an agent's "the user said", or
+# at the first quote of a line opening "User", as in `User on item 3: “one poem per job”`.
+USER_WORDS_IN_MINUTES = re.compile(
+    r'(?=his words)|(?!.*his words)(?:(?=\b[Uu]ser said\b)|^\W*User\b[^"“`]*(?=["“`]))')
 MARKDOWN_LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)|<([A-Za-z][A-Za-z0-9+.-]*:[^>\s]+)>")
 PROPOSED_TEXT_REVISIONS_UNREADABLE = (
     "{item} is not read: {path}, this program's count of the revisions of the `#new` lines of item {whole_number} and its "
@@ -3516,7 +3518,7 @@ def approval_walk_item_user_words_in_minutes(walk_finder, parser, minutes_text, 
         words = USER_WORDS_IN_MINUTES.search(line)
         if not words:
             continue
-        naming = line[:words.start()] if words["phrase"] else line[:words.end()]
+        naming = line[:words.end()]
         named = set()
         for numbers in walk_finder.WITHDRAWN_HEADING_ITEMS.finditer(naming):
             with contextlib.suppress(walk_finder.UnusableRange):

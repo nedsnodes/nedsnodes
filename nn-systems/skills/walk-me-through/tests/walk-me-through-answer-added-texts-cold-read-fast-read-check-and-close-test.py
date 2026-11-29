@@ -9161,15 +9161,16 @@ def test_the_fresh_agent_brief_holds_the_bumped_item_s_raising_reply_and_not_a_n
 
 def test_the_fresh_agent_brief_holds_the_user_s_words_an_agent_recorded_without_the_words_his_words():
     """Agents record the user's words in the walk-minutes as `User on item 3: “...”` or `on item 3, the user said
-    ...: "..."`, as well as the program's "in his words"."""
+    ...: "..."`, as well as the program's "in his words", which can come after a quote."""
     user_line = "User on item 3: “one poem per job”"
     said_line = 'On item 3, the user said (2026-11-25 10:00Z): "keep it short"'
+    quote_before_line = 'User direction, with his "next" on item 3 (2026-11-25 10:05Z), his words: "no more than one"'
     other = "User on item 4: “a word on item 4”"
     original = revised_item_case
 
     def recorded_by_hand_case():
         case = original()
-        case.minutes.write_text("# Minutes\n\n" + "\n".join((user_line, said_line, other,
+        case.minutes.write_text("# Minutes\n\n" + "\n".join((user_line, said_line, quote_before_line, other,
                                                               "#next_to_present item 3 of 9", "")))
         return case
     globals()["revised_item_case"] = recorded_by_hand_case
@@ -9184,13 +9185,15 @@ def test_the_fresh_agent_brief_holds_the_user_s_words_an_agent_recorded_without_
           "times" in last.stdout, "".join(described(result) for result in results))
     check("the brief holds the user's words on item 3 in both forms an agent records them in",
           f"- {user_line}" in brief and f"- {said_line}" in brief, brief)
+    check("the brief holds a line that names item 3 after a quote and before \"his words\"",
+          f"- {quote_before_line}" in brief, brief)
     check("the brief leaves out his words on item 4", "a word on item 4" not in brief, brief)
 
 
 def test_the_printed_fresh_agent_rewrite_command_leaves_out_the_status_claims_rechecked_evidence():
     case, _, _ = revised_item_case_revised_three_times_across_a_split()
     again = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change",
-                     "--possibly-stale-system-status-claims-rechecked", "ran gh pr view 1 at 10:00Z")
+                     "--possibly-stale-system-status-claims-rechecked", "ran gh pr view 1 at 10:00Z", expected_exit=1)
     rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
     command = next((line for line in again.stdout.split("\n") if shlex.join([FRESH_AGENT_REWRITE_FLAG, str(rewrite)])
                     in line), "")
