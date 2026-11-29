@@ -1479,11 +1479,11 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                       held, main_blobs,
                       repository, at_base, base_versions])
         if stocking:
+            # The reflog position and stat data stay unsaved until the store work has succeeded;
+            # only the versions found are saved now.
             started_state = dict(state)
             if repository is not None:
                 started_state[FIRST_RUN_VERSIONS_KEY] = {path: changed[path][2] for path in at_base}
-                started_state["reflog"] = new_position
-                started_state["stopped"] = quiet
             write_state(state_path, started_state)
 
     nothing_to_do = all(not plan[4] and not plan[5] and not plan[6] and plan[9] is None

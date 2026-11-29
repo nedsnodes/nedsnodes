@@ -3115,10 +3115,15 @@ def first_run_cut_off_cases(scratch):
 
     hook.with_store = cut_off_before_store_work
     run_hook_in_this_process(world, hook, "session-a", "owner-a")
+    check("a first run cut off before its store work saves no reflog position",
+          json.loads(state_file_of_checkout(world).read_text()).get("reflog") is None,
+          state_file_of_checkout(world).read_text())
     world.git("checkout", "-q", "topic")
     message = world.run()
-    check("a branch switch between a cut-off first run and the next run is not asked about",
-          message == "" and world.key(claude) in world.store_file(claude, "approved"), message)
+    check("a version git wrote between a first run cut off before its store work and the next "
+          "run is asked about, not approved as git's own work",
+          str(claude) in message and "has not approved" in message
+          and world.key(claude) not in world.store_file(claude, "approved"), message)
 
 
 if __name__ == "__main__":
