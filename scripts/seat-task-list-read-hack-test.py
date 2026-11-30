@@ -372,6 +372,18 @@ for arguments in (["--seats"], ["--every-task-list"], ["--seat", "list-a"]):
               and reader.unreadable_files_notice(["list-a"]) in output, (code, output, message))
 
 with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {"list-a": [task(1, "Unlistable")]})
+    (store / "list-a").chmod(0o000)
+    try:
+        output, message, code = run_and_code(["--seat", "list-a", "--task", "1", "--store", str(store)])
+    finally:
+        (store / "list-a").chmod(0o755)
+    check("--seat with --task names a task list directory that cannot be listed and exits 1",
+          code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
+          and reader.unreadable_files_notice(["list-a"]) in output + message
+          and "Unlistable" not in output, (code, output, message))
+
+with tempfile.TemporaryDirectory() as root:
     store = build_store(root, {"list-a": []})
     (store / "list-a" / ".json").write_text(json.dumps(task(1, "Named only .json")))
     output, message, code = run_and_code(["--seat", "list-a", "--store", str(store)])
