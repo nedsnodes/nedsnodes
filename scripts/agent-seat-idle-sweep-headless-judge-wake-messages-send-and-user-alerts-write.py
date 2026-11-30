@@ -102,9 +102,10 @@ with a tool call and a fresh promise is escalated, unless the re-check finds eve
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
 and never escalated. An agent-seat whose agent-session runs on after its handoff-supervisor ended,
-with no session record or with one that names no socket, is taken for down, so the missed send is
-only logged. A run that meets a handoff-supervisor between two launches opens a task, though the next
-agent-session is about to start.
+with no session record or with one that names no socket, is taken for down when the
+handoff-supervisor is known not to run, so the missed send is only logged. A run that tries to reach
+an agent-seat while its handoff-supervisor is between two launches, and finds no entry, opens a task,
+though the next agent-session is about to start.
 
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat

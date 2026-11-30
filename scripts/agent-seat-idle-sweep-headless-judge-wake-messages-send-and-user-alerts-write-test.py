@@ -2707,17 +2707,23 @@ check("no running agent-session, and a garbled lock, so whether the handoff-supe
       and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
       (code, machine.events(), machine.owner_tasks(), machine.alerts()))
 
-# The supervisor state becomes unreadable after the verdicts read it.
+# The supervisor state becomes unreadable after the verdicts read it. The read fails by
+# injection, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
 STATE_UNREADABLE_AFTER_VERDICT = """
-import importlib.util, os, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)
 read = sweep.verdicts_print.verdict_for_seat
+read_text = pathlib.Path.read_text
+def read_text_denied_for_state(path, *arguments, **keywords):
+    if str(path) == state:
+        raise PermissionError(13, "Permission denied", state)
+    return read_text(path, *arguments, **keywords)
 def read_then_make_unreadable(seat, *arguments):
     verdict = read(seat, *arguments)
     if seat == "alpha":
-        os.chmod(state, 0)
+        pathlib.Path.read_text = read_text_denied_for_state
     return verdict
 sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
 sys.exit(sweep.main(sys.argv[2:]))
@@ -2733,7 +2739,6 @@ state_path = machine.handoffs / "alpha-supervisor-state.json"
 with handoff_supervisor_running(machine, "alpha"):
     code, output = machine.run(0, runner_source=(
         f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
-state_path.chmod(0o600)
 check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
       "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
       code == 1 and "Traceback" not in output and not machine.alerts()
