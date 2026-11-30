@@ -1446,8 +1446,8 @@ def earlier_ruling_question(prefix: str, text: str, runner, report):
     return earlier
 
 
-def ruling_question_block_opening(number, operation_done: str,
-                                  finished: bool) -> str:
+def ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+        number, operation_done: str, finished: bool) -> str:
     """The first words of a ruling question's block. `number` is None only
     when a create stopped on an error before GitHub gave the issue one."""
     if finished:
@@ -1473,8 +1473,9 @@ def report_ruling_question(number, operation_done: str, recorded,
     if GHI_GUIDE_AGENT_OPEN_STATE_LINE not in text.splitlines():
         return
     problem, question = ruling_question_lines(text)
-    lines = [f"{ruling_question_block_opening(number, operation_done, finished)}"
-             " ghi-guide-agent thinks "
+    opening = ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+        number, operation_done, finished)
+    lines = [f"{opening} ghi-guide-agent thinks "
              f"{problem or 'the GHI-MD may go against a user-ruling'}."]
     if question:
         lines.append(f"{GHI_GUIDE_AGENT_QUESTION_LINE_OPENING}{question}")
