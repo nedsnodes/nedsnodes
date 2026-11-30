@@ -133,7 +133,7 @@ Pair staleness is swept in one direction only — issue moved, GHI-MD not. The r
 
 **Overtaken by the link-only-GHI ruling of 2026-09-15.** No author performs the cite step: the tool writes the body, and a failure between its steps is resumable. The residual below is kept for the reader who remembers it.
 
-**Accepted residual:** an author who lands the MD but never completes the cite step goes uncaught by this sweep; the link-integrity scan does not catch it either (a never-added link resolves vacuously). Which model and runtime serve each role best — `ghi-guide-agent`, fixers, adjudication; Claude or Codex; fable, opus, sonnet — is an open question, settled empirically as this build proceeds.
+**Accepted residual:** an author who lands the MD but never completes the cite step goes uncaught by this sweep; the link-integrity scan does not catch it either (a never-added link resolves vacuously). Which model and agent-binary serve each role best — `ghi-guide-agent`, fixers, adjudication; Claude or Codex; fable, opus, sonnet — is an open question, settled empirically as this build proceeds.
 
 ## The three-layer stack
 
