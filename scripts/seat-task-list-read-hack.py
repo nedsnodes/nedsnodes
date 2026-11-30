@@ -11,8 +11,11 @@ Not handled, for the store copied from the other machine:
 - A task list that is a symlink there is reported and not read, because tar
   sends the link alone.
 - A task file that is a symlink there, a FIFO, a device or a directory, or a
-  hard link to one of these, is reported and not read; the list's other task
-  files are read.
+  hard link to one of these, is reported with its list and not read; the
+  reader still tries the list's other task files.
+- Two task files whose names differ only in case, when the scratch copy is
+  on a case-insensitive volume, as a Mac's is by default: one overwrites the
+  other, and nothing is reported.
 - An OSError while unpacking the copied store, or while listing the copied
   store itself, ends the run with a traceback, and neither machine's task
   lists are shown; a child of it that cannot be examined is reported, and the
@@ -65,7 +68,8 @@ EXIT_EVERYTHING_ASKED_FOR_WAS_READ = 0
 EXIT_SOMETHING_COULD_NOT_BE_READ = 1
 TRANSFER_TIMEOUT_SECONDS = 120
 
-TaskListLocation = namedtuple("TaskListLocation", "machine directory")
+TaskListLocation = namedtuple("TaskListLocation", "machine directory notices",
+                              defaults=((),))
 
 
 def this_machine_name():
@@ -143,6 +147,15 @@ class MacWarning(str):
 
     It says nothing about whether the Mac's lists were read, which the run
     does not know until it has opened the task files."""
+
+
+class TaskFileNotice(str):
+    """A copied task file that was not read, reported with its own list only."""
+
+    def __new__(cls, text, list_name):
+        notice = super().__new__(cls, text)
+        notice.list_name = list_name
+        return notice
 
 
 def mac_warning_notice(what_the_mac_said):
@@ -264,23 +277,23 @@ def unpack_task_store_members(archive, store, machine):
         elif not member.isfile():
             # tar sends a symlinked task file as the link alone, without the task behind it.
             kind = not_plain_file_kind(member)
+        (store / parts[0]).mkdir(exist_ok=True)
         if kind is not None:
-            problems.append(
+            problems.append(TaskFileNotice(
                 f"{member.name} in {machine}'s task store, "
                 f"~/{STORE_UNDER_HOME}, {kind}, so it was not read. The "
-                f"list's other task files were read.\n"
+                f"reader still tries the list's other task files.\n"
                 f"Read it on {machine} itself if the task you want is "
-                f"in it.")
+                f"in it.", parts[0]))
             continue
         extracted = None if data_member is None else archive.extractfile(data_member)
         if extracted is None:
-            problems.append(
+            problems.append(TaskFileNotice(
                 f"{member.name} on {machine} could not be read out of "
                 f"the archive.\n"
                 f"Read that file on {machine} itself if the task you "
-                f"want is in it.")
+                f"want is in it.", parts[0]))
             continue
-        (store / parts[0]).mkdir(exist_ok=True)
         (store / parts[0] / parts[1]).write_bytes(extracted.read())
     return problems
 
@@ -305,15 +318,23 @@ def read_task_lists(machines, store, scratch, runner):
             continue
         archive_bytes, fetch_problems = fetch_task_store_archive(
             machine, runner)
-        unpacked, unpack_problems = (None, []) if archive_bytes is None else (
+        unpacked, unpacked_problems = (None, []) if archive_bytes is None else (
             unpack_task_store_archive(archive_bytes, scratch, machine))
+        notices_by_list = {}
+        for problem in unpacked_problems:
+            if isinstance(problem, TaskFileNotice):
+                notices_by_list.setdefault(problem.list_name, []).append(problem)
+        unpack_problems = [problem for problem in unpacked_problems
+                           if not isinstance(problem, TaskFileNotice)]
         problems.extend(fetch_problems + unpack_problems)
         if unpacked is None:
             continue
         found, store_problems = task_lists_in_store(unpacked, machine)
         if found or not (unpack_problems or store_problems):
             machines_read.append(machine)
-        locations.extend(found)
+        locations.extend(location._replace(notices=tuple(
+            notices_by_list.get(location.directory.name, ())))
+            for location in found)
         problems.extend(store_problems)
     return sorted(locations), problems, machines_read
 
@@ -402,6 +423,13 @@ def read_tasks(directory):
         else:
             unreadable.append(path.name)
     return sorted(tasks, key=sort_key), unreadable
+
+
+def list_notice(location, unreadable):
+    """Return everything left out of one task list's answer, or an empty string."""
+    return "\n".join(part for part in
+                     (*location.notices, unreadable_files_notice(unreadable))
+                     if part)
 
 
 def unreadable_files_notice(unreadable):
@@ -495,7 +523,7 @@ def report_seats(locations):
         print(f"{seat_of(location.directory.name):<26}"
               f"{location.machine:<9}{open_count:>4} open  "
               f"{len(tasks):>4} total   {location.directory.name}")
-        notice = unreadable_files_notice(unreadable)
+        notice = list_notice(location, unreadable)
         if notice:
             unreadable_seen = True
             print(notice)
@@ -516,7 +544,7 @@ def report_every_task_list(locations, arguments):
               f"  —  {len(shown)} of {len(tasks)} task(s)")
         print("-" * 70)
         print_tasks(shown, location, arguments.in_full)
-        notice = unreadable_files_notice(unreadable)
+        notice = list_notice(location, unreadable)
         if notice:
             unreadable_seen = True
             print(notice)
@@ -528,7 +556,7 @@ def report_every_task_list(locations, arguments):
 
 def report_one_task_list(location, arguments):
     tasks, unreadable = read_tasks(location.directory)
-    notice = unreadable_files_notice(unreadable)
+    notice = list_notice(location, unreadable)
 
     if arguments.task:
         for task in tasks:
