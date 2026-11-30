@@ -54,7 +54,9 @@ Options that widen what Codex may do, each off by default:
                           ends with a list of them.
 
 --deadline-minutes bounds the whole run: the --prefetch-github commands and
-Codex together.
+Codex together. A deadline longer than the selector's millisecond timeout can
+hold, about 24 days, is not handled: writing the brief to Codex's stdin then
+raises OverflowError.
 
 --resume <session-id> sends the brief as a follow-up to that Codex session.
 The id is on the `session id:` line near the top of the earlier run's run
