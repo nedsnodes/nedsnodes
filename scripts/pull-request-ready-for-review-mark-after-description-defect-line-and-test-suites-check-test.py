@@ -8,8 +8,8 @@ main() is called with a fake runner standing in for gh, git and the test suite r
 answer and each failure is injected and nothing reaches GitHub. A fake test suite run writes its
 report and junit.xml into a log directory it names on its report's first line, as the runner does,
 and HOME points at a scratch directory, so
-main's failed suites record is one each case writes. One case runs the program as a command, to
-show it starts and reads its argument.
+main's failed suites record is one each case writes. Three cases run the program as a command: one
+shows it starts and reads its argument, and two send it a stop signal while its test run runs.
 """
 
 import importlib.util
@@ -17,9 +17,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 _removal_spec = importlib.util.spec_from_file_location(
@@ -141,10 +143,20 @@ class FakeRunner:
         return self.behaviours[kind](command)
 
 
+def lines_run_by(runner):
+    """The test suite run answered by runner, its whole output given line by line at its end."""
+    def lines_runner(command, cwd, line_received):
+        answer = runner(command, cwd=cwd)
+        for line in (answer.stdout or "").splitlines(keepends=True):
+            line_received(line)
+        return answer.returncode
+    return lines_runner
+
+
 def run(runner, argv=("77",)):
     output, errors = io.StringIO(), io.StringIO()
     try:
-        status = program.main(list(argv), runner, output, errors)
+        status = program.main(list(argv), runner, output, errors, lines_run_by(runner))
     except Exception as error:  # A crash is this case's failure, not the suite's.
         status = repr(error)
     return status, output.getvalue(), errors.getvalue()
@@ -171,13 +183,15 @@ def exits(status, stderr=""):
 
 
 RECORDED_COMMIT = "d" * 40
+EARLIEST_FAILED_COMMIT = "9" * 40
 SUITE = "scripts/example-test.py"
 RECORDED_CASE = "a case main fails"
 NEW_CASE = "a case this pull request breaks"
 
 
-def record_written(home, suites):
-    """main's failed suites record under home, holding each (suite, case, first failing commit)."""
+def record_written(home, suites, earliest_failed_commit=None, written_before_earliest_failed_commit=False):
+    """main's failed suites record under home, holding each (suite, case, commit); the earliest
+    failing commit is commit unless given, and absent from a record written before the field."""
     path = Path(home) / ".local" / "state" / "nedsnodes" / "failed-after-merge-test-suites-on-main.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     record = {}
@@ -186,6 +200,8 @@ def record_written(home, suites):
             "commit": commit, "last_failed_commit": commit, "pull_request": "1", "log": None,
             "failed_at": "2026-11-26T00:00:00Z", "repair_task_agent_seat": None,
             "repair_task_id": None}
+        if not written_before_earliest_failed_commit:
+            record[suite]["failed_tests"][case]["earliest_failed_commit"] = earliest_failed_commit or commit
     path.write_text(json.dumps(record))
     return path
 
@@ -210,7 +226,7 @@ def run_completed_naming_log_directory(command, status, log_dir):
                      f"{log_dir}\n")
 
 
-def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True,
+def suites_failing(cases, report_extra="", write_junit=True,
                    verdict_line=True, footer="", fail_line_extra="",
                    verdict_line_text=VERDICT_LINE.test_suite_verdict_line(1, 1), suite_exit=1,
                    output_complete=True, passing_case="a passing case"):
@@ -236,7 +252,7 @@ def suites_failing(cases, ran_to_the_end=True, report_extra="", write_junit=True
             (log_dir / program.test_suite_runner.JUNIT_XML_FILE_NAME).write_text(
                 "<testsuites>" + "".join(
                     f'<testsuite name="{suite}" judged="true" '
-                    f'ran_to_the_end="{str(ran_to_the_end).lower()}" exit="{suite_exit}" '
+                    f'ran_to_the_end="true" exit="{suite_exit}" '
                     f'output_complete="{str(output_complete).lower()}">'
                     + "".join(f'<testcase name="{case}"><failure message="x"/></testcase>'
                               for named, case in cases if named == suite)
@@ -363,6 +379,32 @@ def main():
           and not LOG_DIRECTORIES_MADE[-1].exists(),
           (status, runner.calls, output, errors))
 
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+                   earliest_failed_commit=EARLIEST_FAILED_COMMIT)
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((EARLIEST_FAILED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a recorded failing test case whose recorded commit the head lacks is waived when the "
+          "head holds the earliest main commit known to fail it",
+          status == program.EXIT_MARKED_READY
+          and runner.commands["ancestor"] == ["git", "merge-base", "--is-ancestor",
+                                              EARLIEST_FAILED_COMMIT, HEAD]
+          and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, runner.calls, output, errors))
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
+                   written_before_earliest_failed_commit=True)
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a failing test case on a record written before earliest_failed_commit existed is "
+          "waived when the head holds its recorded commit",
+          status == program.EXIT_MARKED_READY
+          and runner.commands["ancestor"] == ["git", "merge-base", "--is-ancestor",
+                                              RECORDED_COMMIT, HEAD]
+          and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, runner.calls, output, errors))
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)])
+
     # Whatever footer a suite prints, or none, its verdict line shows it ran to the end.
     for footer in ["FAILED: 1 failure(s)\n", "FAILED (failures=1)\n", ""]:
         runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], footer=footer),
@@ -381,6 +423,107 @@ def main():
           status == program.EXIT_MARKED_READY and f"  {SUITE}: {RECORDED_CASE}\n" in output
           and not LOG_DIRECTORIES_MADE[-1].exists(),
           (status, output, errors))
+
+    runner = FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
+                                        "Traceback (most recent call last):",
+                                        VERDICT_LINE.test_suite_verdict_line(0, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    status, output, errors = run(runner)
+    check("a recorded failing test case in a real suite that prints a traceback as its detail, "
+          "then its failed verdict line, is waived",
+          status == program.EXIT_MARKED_READY and f"  {SUITE}: {RECORDED_CASE}\n" in output,
+          (status, output, errors))
+
+    # A log directory that cannot be removed after gh pr ready: its parent refuses the removal.
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    remove_tree = program.shutil.rmtree
+
+    def removal_refused(path, *arguments, **options):
+        if path in LOG_DIRECTORIES_MADE:
+            raise PermissionError(13, "Permission denied", str(path))
+        return remove_tree(path, *arguments, **options)
+
+    program.shutil.rmtree = removal_refused
+    try:
+        status, output, errors = run(runner)
+    finally:
+        program.shutil.rmtree = remove_tree
+    check("a log directory that cannot be removed after gh pr ready is named with the error, the "
+          "pull request already marked ready",
+          status == program.EXIT_MARKED_READY and runner.calls[-1] == "ready"
+          and f"#77 ({URL}) is already marked ready for review, but the test run's log directory "
+              f"{LOG_DIRECTORIES_MADE[-1]} was not removed: " in output
+          and "Permission denied" in output and LOG_DIRECTORIES_MADE[-1].is_dir(),
+          (status, output, errors))
+
+    # The test run's lines arrive while it runs: the child waits for the first to be received.
+    with tempfile.TemporaryDirectory() as scratch:
+        received = Path(scratch, "received")
+        lines = []
+
+        def first_line_marks_received(line):
+            lines.append(line)
+            received.touch()
+
+        status = program.run_passing_on_each_output_line(
+            [sys.executable, "-c",
+             "import pathlib, sys, time\n"
+             "print('first', flush=True)\n"
+             "deadline = time.monotonic() + 30\n"
+             f"while not pathlib.Path({str(received)!r}).exists() and time.monotonic() < deadline:\n"
+             "    time.sleep(0.01)\n"
+             f"print('seen' if pathlib.Path({str(received)!r}).exists() else 'not seen')\n"
+             "sys.exit(3)\n"], scratch, first_line_marks_received)
+        check("each line of the test run's output is received while the run is still going, and its "
+              "exit status is returned", (status, lines) == (3, ["first\n", "seen\n"]),
+              (status, lines))
+
+        started = Path(scratch, "pid")
+
+        def stop_at_first_line(line):
+            started.write_text(line)
+            raise RuntimeError("stopped")
+
+        try:
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); "
+                                       "time.sleep(60)"], scratch, stop_at_first_line)
+            stopped = None
+        except RuntimeError as error:
+            stopped = str(error)
+        check("an error while a line is received ends the test run and is raised",
+              stopped == "stopped" and not Path("/proc", started.read_text().strip()).exists(),
+              stopped)
+
+        try:
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c", "import os, signal, time; "
+                                       "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                       "print(os.getpid(), flush=True); time.sleep(60)"],
+                scratch, stop_at_first_line)
+            stopped = None
+        except RuntimeError as error:
+            stopped = str(error)
+        check("an error while a line is received ends a test run that ignores SIGTERM too",
+              stopped == "stopped" and not Path("/proc", started.read_text().strip()).exists(),
+              stopped)
+
+        stopped_by = Path(scratch, "stopped-by")
+        try:
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c",
+                 "import os, pathlib, signal, sys, time\n"
+                 "def stop(number, frame):\n"
+                 f"    pathlib.Path({str(stopped_by)!r}).write_text(signal.Signals(number).name)\n"
+                 "    sys.exit(1)\n"
+                 "signal.signal(signal.SIGTERM, stop)\n"
+                 "print(os.getpid(), flush=True)\n"
+                 "time.sleep(60)\n"], scratch, stop_at_first_line)
+        except RuntimeError:
+            pass
+        check("the test run is stopped with SIGTERM, on which the runner kills its suites",
+              stopped_by.exists() and stopped_by.read_text() == "SIGTERM", "SIGTERM not received")
 
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.
     for label, runner in [
@@ -415,11 +558,25 @@ def main():
              FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)])),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"main commit the nn-head-commit holds: {SUITE}: {RECORDED_CASE} (log ", f"{SUITE}.log)."]),
-            ("a recorded failing test case in a suite that did not run to the end",
-             FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], ran_to_the_end=False),
+            ("a real suite with no case line the runner reads, the suite's own name on the record",
+             FakeRunner(suites=sh_suite("not a case line", VERDICT_LINE.test_suite_verdict_line(0, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
-             [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
-             [f"{SUITE} did not run to the end, so its later cases have no verdict."]),
+             [(SUITE, SUITE, RECORDED_COMMIT)],
+             [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
+            ("a real suite with a PASS line and no FAIL line, the suite's exit on the record",
+             FakeRunner(suites=sh_suite("PASS: a passing case",
+                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, f"{SUITE} exit", RECORDED_COMMIT)],
+             [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
+            ("a failing test case in a real suite whose recorded name starts with a passing case's "
+             "name",
+             FakeRunner(suites=sh_suite("PASS: timeout", "FAIL: timeout: fast",
+                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD))),
+             [(SUITE, "timeout: fast", RECORDED_COMMIT)],
+             [f"shares the name of {SUITE}: timeout: fast, so which of them",
+              "which no other case's name starts with, followed by \": \""]),
             ("a recorded failing test case in a suite whose log does not end with its failed "
              "verdict line",
              FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], verdict_line=False,
@@ -938,6 +1095,44 @@ def main():
               "the checkout during the run, and the scratch worktree is gone after",
               status == program.EXIT_MARKED_READY and seen.read_text() == "committed\n"
               and len(worktrees) == 1, (status, output, errors, worktrees))
+
+    # With real git and the program as a command: a stop signal during the test run.
+    for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+        with tempfile.TemporaryDirectory() as parent:
+            clone, bin_directory, temporary_directory = (
+                Path(parent, name) for name in ("clone", "bin", "program-temporary-directory"))
+            (clone / "scripts").mkdir(parents=True)
+            bin_directory.mkdir()
+            temporary_directory.mkdir()
+            (clone / "scripts" / "run-all-test-suites.py").write_text(
+                "import os, time\n"
+                f"os.kill(os.getppid(), {int(stop_signal)})\n"
+                "time.sleep(20)\n")
+            for setup in (["git", "init", "-q", "-b", BRANCH], ["git", "add", "."],
+                          ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
+                           "commit.gpgsign=false", "commit", "-q", "-m", "base"],
+                          ["git", "update-ref", "refs/remotes/origin/main", "HEAD"]):
+                subprocess.run(setup, cwd=clone, check=True, timeout=60, capture_output=True)
+            real_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, text=True, check=True,
+                                       timeout=60, stdout=subprocess.PIPE).stdout.strip()
+            (bin_directory / "gh").write_text(
+                f"#!{sys.executable}\nprint({view_answer(headRefOid=real_head)!r})\n")
+            (bin_directory / "gh").chmod(0o755)
+            started_at = time.monotonic()
+            command = subprocess.run(
+                [sys.executable, str(PROGRAM_PATH), "77"], cwd=clone, text=True, timeout=60,
+                check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=dict(os.environ, TMPDIR=str(temporary_directory),
+                         PATH=f"{bin_directory}{os.pathsep}{os.environ['PATH']}"))
+            seconds = time.monotonic() - started_at
+            worktrees = subprocess.run(["git", "worktree", "list"], cwd=clone, text=True, check=True,
+                                       timeout=60, stdout=subprocess.PIPE).stdout.splitlines()
+            check(f"run as a command, {stop_signal.name} during the test run stops the runner, removes "
+                  f"the scratch worktree and its directory, and exits {128 + stop_signal}",
+                  command.returncode == 128 + stop_signal and "running, in a scratch worktree" in command.stdout
+                  and len(worktrees) == 1 and list(temporary_directory.iterdir()) == [] and seconds < 15,
+                  (command.returncode, seconds, worktrees, list(temporary_directory.iterdir()),
+                   command.stdout, command.stderr))
 
     # The uncommitted-changes command with real git: an untracked file is listed even when the
     # clone's settings hide untracked files from git status.

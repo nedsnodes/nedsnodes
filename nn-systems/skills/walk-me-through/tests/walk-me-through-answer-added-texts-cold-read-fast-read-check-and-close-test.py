@@ -230,6 +230,11 @@ def check(case_name, condition, detail=""):
         failures.append(case_name)
 
 
+class WaitingItemReadExitedOtherThanExpected(Exception):
+    """A waiting-item read's wrong exit, already counted as a failed check; raised so that the case does not go on to
+    parse output the read never printed."""
+
+
 class Case:
     """One case's own checkout, walk files, record directories and stand-in."""
 
@@ -305,9 +310,9 @@ class Case:
             stdout_closed=False, keep_printed_overrides=False, expected_exit=0):
         """Run the program; a check gets `--user-reply-as-typed reply` unless reply is None or the flags
         hold --not-asked or a reply of their own. Unless told not to, wait for the reads ahead it started.
-        A waiting-item read that exits other than expected_exit fails a check here, so that no case can pass on a
-        read that failed before printing what the case looks for; a case that means to see a refusal passes its
-        exit status.
+        A waiting-item read that exits other than expected_exit fails a check here and ends the case, so that no case
+        can pass on a read that failed before printing what the case looks for; a case that means to see a refusal
+        passes its exit status.
         The program runs as agent-session agent_session_id, or with none set when it is None. With stdout_closed,
         its stdout is a pipe whose reading end is closed, and the result's stdout is empty.
         The test doubles' path overrides, which every printed command repeats, are taken out of its output unless
@@ -327,6 +332,8 @@ class Case:
                   described(result))
         if wait_for_reads_ahead:
             self.wait_for_reads_ahead()
+        if step == WAITING_ITEM_READ_STEP_NAME and result.returncode != expected_exit:
+            raise WaitingItemReadExitedOtherThanExpected
         return result
 
     def run_only(self, step, *flags, mode, counts_log, fast_read_program, environment, ignored_signal, reply,
@@ -652,6 +659,53 @@ UNREADABLE_MARK_CASES = (
     ("a mark with no text above a fenced block", "#new\n\n```\nThe page lists\none poem.\n```\n",
      ["- line 5: `#new` has no text after it on its line. The mark's line with its text joined onto it: "
       "#new The page lists one poem."]),
+    ("a start mark with no end mark", "#new_start_3\nThe page lists\none poem.\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item."]),
+    ("an end mark with no start mark", "The page lists\none poem.\n#new_end_3\n",
+     ["- line 7: `#new_end_3` has no `#new_start_3` before it in the item."]),
+    ("an end mark whose number is not its start mark's", "#new_start_3\nThe page lists one poem.\n#new_end_4\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item.",
+      "- line 7: `#new_end_4` has no `#new_start_4` before it in the item."]),
+    ("an end mark of the other kind", "#new_start_3\nThe page lists one poem.\n#new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` has no `#new_end_3` after it in the item.",
+      "- line 7: `#new_if_d_end_3` has no `#new_if_d_start_3` before it in the item."]),
+    ("a number used by two pairs", "#new_start_3\nOne.\n#new_end_3\n\n#new_if_d_start_3\nTwo.\n#new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 9.",
+      "- line 9: `#new_if_d_start_3` uses number 3, which another pair in the walk-document also uses, on line 5."]),
+    ("a number used by two pairs, written with a leading zero in one",
+     "#new_start_3\nOne.\n#new_end_3\n\n#new_start_03\nTwo.\n#new_end_03\n",
+     ["- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 9.",
+      "- line 9: `#new_start_03` uses number 03, which another pair in the walk-document also uses, on line 5."]),
+    ("a pair in a quotation", "> #new_start_3\n> One row.\n> #new_end_3\n",
+     ["- line 5: `#new_start_3` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` has no number or is not alone on its line, so it is not read as a pair mark."]),
+    ("a pair in a list and after a part's opening", "- #new_start_3\n  One row.\n\nPart 1. #new_if_d_end_3\n",
+     ["- line 5: `#new_start_3` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 8: `#new_if_d_end_3` has no number or is not alone on its line, so it is not read as a pair mark."]),
+    ("a pair with words after its start mark", "#new_start_3 One row.\nTwo rows.\n#new_end_3\n",
+     ["- line 5: `#new_start_3` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` has no `#new_start_3` before it in the item."]),
+    ("a pair in a quotation without a space", ">#new_start_3\n> One row.\n>#new_end_3\n",
+     ["- line 5: `#new_start_3` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` has no number or is not alone on its line, so it is not read as a pair mark."]),
+    ("pair marks with no number", "#new_start\nOne row.\n#new_if_d_end\n",
+     ["- line 5: `#new_start` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_if_d_end` has no number or is not alone on its line, so it is not read as a pair mark."]),
+    ("bold pair marks and one amid words", "**#new_start_3**\n\nOne row. #new_end_3\n",
+     ["- line 5: `#new_start_3` has no number or is not alone on its line, so it is not read as a pair mark.",
+      "- line 7: `#new_end_3` has no number or is not alone on its line, so it is not read as a pair mark."]),
+    ("an empty pair", "#new_start_3\n#new_end_3\nOne row.\n",
+     ["- line 5: the pair that `#new_start_3` starts has only blank lines, or none, between its marks."]),
+    ("a pair of blank lines", "#new_if_d_start_3\n\n  \n#new_if_d_end_3\n",
+     ["- line 5: the pair that `#new_if_d_start_3` starts has only blank lines, or none, between its marks."]),
+    ("a quoted or numberless pair mark inside fenced code", "```\n>#new_start_3\n#new_end\n```\n",
+     ["- line 6: `#new_start_3` is inside fenced code, where no pair mark is read.",
+      "- line 7: `#new_end` is inside fenced code, where no pair mark is read."]),
+    ("a pair inside fenced code", "```\n#new_start_3\nOne row.\n#new_end_3\n```\n",
+     ["- line 6: `#new_start_3` is inside fenced code, where no pair mark is read.",
+      "- line 8: `#new_end_3` is inside fenced code, where no pair mark is read."]),
+    ("a pair inside another pair", "#new_start_1\nOne.\n#new_start_2\nTwo.\n#new_end_2\n#new_end_1\n",
+     ["- line 7: `#new_start_2` starts inside the pair that `#new_start_1` on line 5 starts."]),
     ("a mark with no text whose text runs on right below it", '#new\n"The page lists\none poem."\n',
      ["- line 5: `#new` has no text after it on its line. The mark's line with its text joined onto it: "
       '#new "The page lists one poem."']),
@@ -733,6 +787,100 @@ def test_a_mark_whose_text_would_not_be_read_whole_is_refused_for_every_answer_t
               result.returncode == 0 and "item 3 of 9: " in case.minutes.read_text(), described(result))
 
 
+def test_a_numbered_pair_marks_every_line_between_its_marks_as_one_text_kept_as_written():
+    body = "#new_start_3\n```\nif a:\n    b\n\nelse:\n    c\n```\n#new_end_3\n\nThe end.\n"
+    case = Case(document=marks_document(body))
+    result = case.run("check")
+    check("a numbered pair is not refused, and the fast read gets every line between its marks, fences, line breaks, "
+          "indents and blank line kept",
+          result.returncode == 0
+          and case.calls.read_text() == "```\nif a:\n    b\n\nelse:\n    c\n```\n", described(result))
+    check("the minutes' excerpt of the paired text stays on one line",
+          all("if a:" not in line or "else:" in line for line in case.minutes.read_text().split("\n")),
+          case.minutes.read_text())
+    case = Case(document=marks_document("#new_if_d_start_1\nOne row.\n\nTwo rows.\n#new_if_d_end_1\n"))
+    result = case.run("check", "--disapproved")
+    check("a `#new_if_d` pair is read on D, its paragraphs kept",
+          result.returncode == 0 and case.calls.read_text() == "One row.\n\nTwo rows.\n", described(result))
+    case = Case(document=marks_document("#new_if_d_start_1\nOne row.\n#new_if_d_end_1\n"))
+    result = case.run("check")
+    check("a `#new_if_d` pair is not read on A", result.returncode == 0 and case.calls.read_text() == "",
+          described(result))
+    case = Case(document=marks_document("#new_start_2\n#new A line inside.\n#new_end_2\n"))
+    result = case.run("check")
+    check("a `#new` line inside a pair is part of the pair's text, not a mark of its own",
+          result.returncode == 0 and case.calls.read_text() == "#new A line inside.\n", described(result))
+    case = Case(document=marks_document("    #new_start_2\n    shown as an example\n    #new_end_2\n"))
+    result = case.run("check")
+    check("pair marks inside indented code are an example, neither read nor refused",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+
+
+def test_a_paired_text_keeps_its_blank_first_and_last_lines():
+    case = Case(document=marks_document("#new_start_2\n\nOne row.\n\n#new_end_2\n"))
+    result = case.run("check")
+    check("a pair's blank first and last lines are part of its text",
+          result.returncode == 0 and case.calls.read_text() == "\nOne row.\n\n", described(result))
+
+
+def test_a_pair_mark_the_user_is_not_shown_or_that_is_a_pair_s_text_is_neither_read_nor_refused():
+    case = Case(document=marks_document("<!--\n> #new_start_3\n\n#new_start_4\n-->\n"))
+    result = case.run("check")
+    check("pair marks in an HTML comment are neither read nor refused",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+    text = "> #new_start_4\n\n```\n#new_end_4\n```\n"
+    case = Case(document=marks_document(f"#new_start_3\n{text}#new_end_3\n"))
+    result = case.run("check")
+    check("a quoted or fenced pair mark inside a pair is part of that pair's text",
+          result.returncode == 0 and case.calls.read_text() == text, described(result))
+
+
+def test_a_pair_mark_word_in_a_code_span_or_amid_a_fenced_example_is_neither_read_nor_refused():
+    case = Case(document=marks_document("The marks `#new_start_3` and `#new_end`.\n\n```\nExample: #new_start_N\n```\n"))
+    result = case.run("check")
+    check("a pair mark word in a code span, or amid words in fenced code, is neither read nor refused",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+
+
+def test_an_end_mark_s_number_is_compared_as_a_whole_number():
+    case = Case(document=marks_document("#new_start_3\nOne row.\n#new_end_03\n"))
+    result = case.run("check")
+    check("an end mark's 03 ends the pair its start mark's 3 started",
+          result.returncode == 0 and case.calls.read_text() == "One row.\n", described(result))
+
+
+def test_a_paired_text_s_fast_read_counts_only_for_its_lines_as_written():
+    def record_of(case, target_content):
+        record = case.record_holding("")
+        (record / "target" / "docs" / "walk" / "item.md").write_text(target_content)
+        return record
+
+    text = "if a:\n    b\nc\n"
+    document = marks_document(f"#new_start_2\n{text}#new_end_2\n")
+    for changed, earlier in (("an indent", "if a:\n    b\n    c\n"), ("a line break", "if a: b\nc\n"),
+                             ("its first line's indent", "    if a:\n    b\nc\n"),
+                             ("a blank line before it", "\n" + text), ("a blank line after it", text + "\n"),
+                             ("lines above and below it", f"Words above.\n{text}Words below.\n")):
+        case = Case(document=document)
+        record_of(case, earlier)
+        result = case.run("check")
+        check(f"a paired text whose earlier read differs only in {changed} is fast-read again",
+              result.returncode == 0 and "fast read had to be run" in result.stdout
+              and case.calls.read_text() == text, described(result))
+    for edge, longer in (("first", f"\n{text}"), ("last", f"{text}\n")):
+        case = Case(document=marks_document(f"#new_start_2\n{longer}#new_end_2\n"))
+        record_of(case, text)
+        result = case.run("check")
+        check(f"a paired text with a blank {edge} line added since its read is fast-read again",
+              result.returncode == 0 and case.calls.read_text() == longer, described(result))
+    case = Case(document=document)
+    record = record_of(case, text)
+    result = case.run("check")
+    check("a record of exactly what a paired text's fast read is given counts as done",
+          result.returncode == 0 and f"fast read already done ({record})." in result.stdout
+          and case.calls.read_text() == "", described(result))
+
+
 def test_marks_whose_texts_are_read_whole_are_not_refused():
     body = ('- #new "Row one."\n- #new "Row two."\n\n> #new "A quoted row."\n\n'
             '<!--\n#new\n-->\n\n```\nExample: #new "a fenced example"\n```\n\n#new "The last row."\n```\ncode right below\n```\n')
@@ -785,36 +933,10 @@ def test_the_waiting_item_read_step_refuses_a_mark_whose_text_would_not_be_read_
           in again.stdout, described(again))
 
 
-# marks_document's heading, `#case_against` line and recommendation: 7 + 5 + 3 words.
-MARKS_DOCUMENT_WORDS_OUTSIDE_BODY = 15
-
-
 def words_of_body(count):
     """A body of count words, ten to a line."""
     words = [f"word{number}" for number in range(count)]
     return "\n".join(" ".join(words[start:start + 10]) for start in range(0, count, 10)) + "\n"
-
-
-def test_the_waiting_item_read_step_refuses_an_item_over_500_words_and_reads_it_once_split_into_sub_steps():
-    # Two words of the body follow a `###` that is no sub-step heading: one in fenced code, one in a quotation.
-    body = (words_of_body(501 - MARKS_DOCUMENT_WORDS_OUTSIDE_BODY - 2) + "\n```\n### code\n```\n\n> ### quoted\n")
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    command = (f"python3 {shlex.quote(str(PROGRAM))} {WAITING_ITEM_READ_STEP_NAME} --after-fixes-reread-only-when-facts-change "
-               f"--cwd {shlex.quote(str(case.checkout.resolve()))}")
-    check("the read step refuses an item of 501 words, counting code and marker lines, before any read",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "`## Item 3 of 9: the opening sentence`, has 501 words, over the limit of 500 words" in result.stderr
-          and "\nSplit that text into `###` sub-steps, each within 500 words" in result.stderr
-          and "paragraph opening \"Limit each item to 500 words\" says" in result.stderr
-          and f"\nThen run `{command}` again.\n" in result.stderr
-          and case.calls.read_text() == "" and not case.reads().exists(), described(result))
-    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
-    document.write_text(document.read_text().replace(
-        "word250 ", "\n### The second half\n\nword250 ").replace("word0 ", "### The first half\n\nword0 "))
-    again = case.run(*shlex.split(command)[2:-2])
-    check("once the item is split into `###` sub-steps, each counted on its own, the command the refusal gave reads it",
-          "had to be run now" in again.stdout, described(again))
 
 
 def test_the_waiting_item_read_step_refuses_an_item_stating_a_system_status_until_the_agent_says_how_it_rechecked():
@@ -1316,12 +1438,18 @@ def test_the_waiting_item_read_step_searches_a_title_that_opens_with_a_dash():
 
 
 def test_the_waiting_item_read_step_saves_no_title_search_when_writing_it_out_fails():
-    """Run with PYTHONUNBUFFERED unset, so that the write to the closed pipe fails when Python flushes stdout at
-    exit, which ends the read with Python's exit status 120 whatever the suite's own environment holds; unbuffered,
-    the write fails at the print and the read exits 1."""
+    """Give the read step a stdout buffer larger than it can fill, so that the print succeeds and the step's own
+    flush before saving is what fails, whatever PYTHONUNBUFFERED and the lengths of the paths printed. The
+    unwritten output fails again when Python flushes stdout at exit, which ends the read with Python's exit status
+    120. Unbuffered, the print itself would fail, and the case would pass with that flush gone."""
     case, _ = case_with_a_session_dialog_naming_the_item_title()
-    buffered = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, stdout_closed=True, environment=buffered, expected_exit=120)
+    planted = case.root / "planted-modules"
+    planted.mkdir()
+    # Python imports sitecustomize at startup, before the program's own code.
+    (planted / "sitecustomize.py").write_text(
+        "import sys\nsys.stdout = open(1, 'w', buffering=1 << 20, closefd=False)\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, stdout_closed=True, expected_exit=120,
+                      environment=dict(os.environ, PYTHONPATH=str(planted)))
     check("when stdout is a pipe nobody reads, the read step saves no title search, since none of it was printed",
           "BrokenPipeError" in result.stderr
           and not title_search_cache_file(case).exists(), described(result))
@@ -1371,13 +1499,15 @@ def test_the_waiting_item_read_step_offers_no_settling_while_an_earlier_items_se
 
 def test_the_waiting_item_read_step_names_and_reads_the_first_undecided_numbered_sub_step_of_the_item_named():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
         "word0 ", "### Item 3.1 of 9: the first half\n\nword0 "))
+    read_before = set(case.reads().glob("*-outcome.json"))
     result = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change")
-    items_read = [json.loads(outcome.read_text())["item"] for outcome in case.reads().glob("*-outcome.json")]
+    items_read = [json.loads(outcome.read_text())["item"] for outcome in case.reads().glob("*-outcome.json")
+                  if outcome not in read_before]
     check("with `#next_to_present item 3 of 9` left naming an item split into numbered sub-steps, the read step names "
           "sub-step 3.1 in the walk-minutes, reads it and says to present it, and gives item 3's heading no read",
           marker(case) == "#next_to_present item 3.1 of 9"
@@ -1490,24 +1620,8 @@ def test_an_answer_to_the_first_of_two_unnumbered_sub_steps_with_parts_decides_o
           described(closed) + minutes)
 
 
-def test_a_sub_step_its_new_running_count_takes_over_the_word_limit_is_refused_with_its_heading_numbered():
-    # 500 words unnumbered: `first` and 499 body words; `Item 2.1 of 2:` adds four.
-    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
-                "## Item 2 of 2: two\n\n### first\n\n" + words_of_body(499)
-                + "\n### second\n\n#case_against none.\n\nRecommendation: approve.\n")
-    case = Case(next_to_present="item 2 of 2", document=document)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    minutes = case.minutes.read_text()
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("a sub-step of 500 words that its new running count takes to 504 is refused, its heading numbered and the "
-          "walk-minutes as they were",
-          "has 504 words, over the limit of 500 words" in result.stderr
-          and "\n### Item 2.1 of 2: first\n" in walk_document(case) and case.minutes.read_text() == minutes
-          and case.calls.read_text() == "", described(result) + walk_document(case))
-
-
 def test_an_unnumbered_sub_step_beside_numbered_ones_is_refused_with_nothing_written():
-    # As after a running-count refusal: the agent splits sub-step 2.1 and adds an unnumbered sibling.
+    # The agent splits sub-step 2.1 and adds an unnumbered sibling.
     document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
                 "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\n#new \"First text.\"\n\n"
                 "### middle\n\n#new \"Middle text.\"\n\n"
@@ -1756,7 +1870,7 @@ def test_a_sub_step_count_another_heading_already_holds_is_refused_with_nothing_
 
 def test_the_waiting_item_read_step_leaves_the_walk_minutes_as_they_were_when_the_sub_step_it_moves_to_is_refused():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
@@ -1936,70 +2050,6 @@ def test_the_waiting_item_read_step_keeps_the_text_read_before_the_item_was_spli
     again = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("naming item 3 again keeps no second copy of the same earlier text",
           document.read_text().count("Withdrawn version") == 1, described(again))
-
-
-def test_the_waiting_item_read_step_reads_an_item_of_500_words_leaving_out_its_approval_walk_item_lines():
-    body = ("#approval_walk_item_first_entered 2026-11-12\n- #approval_walk_item_waits_on the opening paragraph\n\n"
-            + words_of_body(500 - MARKS_DOCUMENT_WORDS_OUTSIDE_BODY))
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("the read step reads an item of exactly 500 words, its `#approval_walk_item_` lines not counted",
-          "had to be run now" in result.stdout
-          and "word484" in case.calls.read_text(), described(result))
-
-
-def test_the_waiting_item_read_step_counts_each_numbered_sub_step_of_the_item_the_minutes_name():
-    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\n### Item 3.1 of 9: the first half\n\n"
-                + words_of_body(520) + "\n### Item 3.2 of 9: the second half\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("with `#next_to_present item 3 of 9`, the read step refuses the item's over-long numbered sub-step 3.1",
-          "the text from line 5 of the walk-document" in result.stderr
-          and "`### Item 3.1 of 9: the first half`, has 527 words" in result.stderr
-          and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_a_detail_heading_below_a_sub_step_as_part_of_its_text():
-    body = words_of_body(260) + "\n#### Details\n\n" + words_of_body(260)
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("a `####` heading starts no sub-step, so 260 words, `#### Details` and 260 words are refused as one text",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "has 536 words" in result.stderr and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_each_item_of_a_shared_heading_on_its_own():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n**Item 6 of 9:** the first.\n\n"
-                + words_of_body(200) + "\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\n" + words_of_body(200)
-                + "\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("items 6 and 7 of 9 under one heading, of about 200 words each, are counted on their own and read",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_text_of_a_shared_heading_above_its_first_item():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n" + words_of_body(600)
-                + "\n**Item 6 of 9:** the first.\n\nShort.\n\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("600 words between a shared heading and its first item are counted as one more text, and refused",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "has 609 words" in result.stderr and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_leaves_out_an_older_version_sub_step_of_the_same_number():
-    document = ("# A walk\n\n## Item 3 of 9: the older version\n\nOld.\n\n### Item 3.1 of 9: the older first half\n\n"
-                + words_of_body(520) + "\n## Item 3 of 10: the opening sentence\n\nNew.\n\n"
-                "### Item 3.1 of 10: the first half\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(next_to_present="item 3 of 10", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("with `#next_to_present item 3 of 10`, an older `3.1 of 9` of 520 words elsewhere is not counted",
-          "had to be run now" in result.stdout, described(result))
 
 
 def decided_item_numbers_of(name, document, approved):
@@ -2512,51 +2562,6 @@ def test_an_item_is_not_decided_through_a_sub_step_past_a_later_reuse_of_its_par
         items, {"3.1.1": "approved"}, program.approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(walk_finder, units, {}))
     check("approving a 3.1.1 that stands past a later `Item 3 of 12` decides neither 3.1 nor 3", inferred == {},
           repr(inferred))
-
-
-def test_the_waiting_item_read_step_leaves_out_an_older_sub_step_below_a_later_item():
-    document = ("# A walk\n\n## Item 3 of 10: the opening sentence\n\nNew.\n\n### Item 3.1 of 10: the first half\n\n"
-                "Short.\n\n#case_against weak: the page grows.\n\nRecommendation: change it.\n\n"
-                "## Item 4 of 10: the next item\n\nNext.\n\n### Item 3.1 of 9: the older first half\n\n"
-                + words_of_body(520))
-    case = Case(next_to_present="item 3 of 10", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("the sub-steps of item 3 end at item 4, so an older `3.1 of 9` of 520 words below item 4 is not counted",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_leaves_out_the_text_of_a_shared_heading_when_one_item_of_it_is_named():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n" + words_of_body(600)
-                + "\n**Item 6 of 9:** the first.\n\nShort.\n\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="item 6 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("with only item 6 named, the 600 words above its opening are not shown, so are not counted",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_sub_steps_of_each_item_of_a_shared_heading():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n**Item 6 of 9:** the first.\n\nShort.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n### Item 6.1 of 9: the first's detail\n\nShort.\n\n"
-                "### Item 7.1 of 9: the second's detail\n\n" + words_of_body(520)
-                + "\n#case_against weak: two.\n\nRecommendation: do both.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("with items 6 and 7 named, sub-step 7.1 after sub-step 6.1 is counted, and its 520 words refused",
-          "`### Item 7.1 of 9: the second's detail`, has 5" in result.stderr
-          and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_text_of_a_heading_shared_by_sub_steps_above_the_first():
-    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\nShort.\n\n### Items 3.1 and 3.2 of 9: both halves\n\n"
-                + words_of_body(600) + "\n**Item 3.1 of 9:** the first half.\n\nShort.\n\n"
-                "**Item 3.2 of 9:** the second half.\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("600 words between a heading shared by sub-steps 3.1 and 3.2 and the first of them are refused",
-          "`### Items 3.1 and 3.2 of 9: both halves`, has 60" in result.stderr
-          and case.calls.read_text() == "", described(result))
 
 
 def test_a_failed_fast_read_stops_the_check():
@@ -5702,6 +5707,68 @@ def test_a_not_asked_refusal_prints_a_retry_command_that_checks_the_walks_checko
           f"printed {printed!r}; " + (described(retry) if retry else described(result)))
 
 
+BRANCH_ONLY_PATH = "docs/nodes-design.md"
+
+
+def branch_case(path=BRANCH_ONLY_PATH, branch="nodes-design", rating=WEAK_COST_ONLY):
+    """A rated_none_case whose item touches path and names branch, where origin's branch nodes-design alone holds
+    BRANCH_ONLY_PATH."""
+    case = rated_none_case(touches=f"#not_asked_touches {path}\n\n#not_asked_branch {branch}\n\n", rating=rating)
+    origin = case.root / "origin"
+    for command in (["init", "-q", "-b", "nodes-design", str(origin)],
+                    ["-C", str(case.checkout), "remote", "add", "origin", str(origin)]):
+        subprocess.run(["git", *command], check=True)
+    (origin / BRANCH_ONLY_PATH).parent.mkdir()
+    (origin / BRANCH_ONLY_PATH).write_text("The design.\n")
+    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "design"]):
+        subprocess.run(["git", "-C", str(origin), *command], check=True)
+    return case
+
+
+def test_a_touched_file_only_on_the_branch_the_item_names_settles_and_one_nowhere_is_refused():
+    read = branch_case().run(WAITING_ITEM_READ)
+    check("the read step offers the cost-only row for an item whose file is only on its named branch",
+          any(row.startswith("- case against weak, cost only:") and "Its evidence passes" in row
+              for row in no_answer_rows_printed(read)), described(read))
+    settled = branch_case().run("check", "--not-asked", "weak-cost-only")
+    check("an item whose file is only on its named branch settles",
+          settled.returncode == 0 and WEAK_COST_ONLY_SETTLED in settled.stdout, described(settled))
+    for value in ("none", "8"):
+        result = branch_case(rating="none.").run("check", "--not-asked", value)
+        check(f"an item whose file is only on its named branch settles as {value}", result.returncode == 0,
+              described(result))
+    case = branch_case(path="docs/nowhere.md", rating="none.")
+    check("a path neither in the checkout nor on the named branch is refused, writing nothing",
+          *refused_as_rated_none(case, "`#not_asked_touches` names docs/nowhere.md, which is not in the checkout "
+                                       f"{case.checkout}, nor on a branch a `#not_asked_branch` line names"))
+    case = branch_case(rating="none.")
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_text(document.read_text().replace("#not_asked_branch nodes-design\n\n", ""))
+    check("a path only on a branch no line names is refused, naming the line to add",
+          *refused_as_rated_none(case, "name that branch on a `#not_asked_branch` line"))
+
+
+def test_a_git_fetch_of_the_named_branch_that_fails_is_reported_and_writes_nothing():
+    for name, case, failing in (
+            ("fails", branch_case(rating="none."), "stub fetch failure"),
+            ("finds no such branch on origin", branch_case(branch="no-such-branch", rating="none."),
+             "couldn't find remote ref refs/heads/no-such-branch")):
+        environment = stubbed_git_failing_on(case, "fetch") if name == "fails" else None
+        before = case.minutes.read_text()
+        result, printed, retry = check_and_its_printed_retry_run_outside_the_checkout(
+            case, ["--not-asked", "none"], environment)
+        check(f"a `git fetch` that {name} fails the check and its printed retry, naming git's error, writing nothing",
+              result.returncode == 1 and failing in result.stderr and retry is not None and failing in retry.stderr
+              and "correct the `#not_asked_branch` line" in result.stderr
+              and case.minutes.read_text() == before and case.calls.read_text() == "",
+              f"printed {printed!r}; " + described(result))
+    case = branch_case(branch="no-such-branch", rating="none.")
+    read = case.run(WAITING_ITEM_READ)
+    check("the read step reads an item rated none whose branch cannot be fetched, and reports the fetch",
+          read.returncode == 0 and case.calls.read_text() != "" and "its evidence could not be checked" in read.stdout
+          and "couldn't find remote ref" in read.stdout, described(read))
+
+
 def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown():
     case = Case(next_to_present="item 3 of 9")
     checked = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})")
@@ -6474,16 +6541,23 @@ def no_answer_rows_printed(result):
                                           or "needs correcting" in line or "could not be checked" in line)]
 
 
-def test_a_waiting_item_read_that_exits_other_than_expected_fails_a_check():
+def test_a_waiting_item_read_that_exits_other_than_expected_fails_a_check_and_ends_only_its_own_case():
     case = Case(document=marks_document("cold-read-research is offline.\n#not_asked_touches\n"))
     for expected_exit, failed_checks in ((0, 1), (1, 0), (None, 1)):
+        went_on = []
+
+        def reading_case():
+            went_on.append(case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=expected_exit).returncode)
+
         before = len(failures)
         with contextlib.redirect_stdout(io.StringIO()):
-            result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=expected_exit)
+            run_cases([reading_case, lambda: went_on.append("next case")])
         caught = failures[before:]
         del failures[before:]
-        check(f"a read refused for its status claim, exit {result.returncode}, run expecting exit {expected_exit}, "
-              f"fails {failed_checks} check(s)", result.returncode == 1 and len(caught) == failed_checks, caught)
+        check(f"a read refused for its status claim, exit 1, run expecting exit {expected_exit}, fails "
+              f"{failed_checks} check(s), and the next case still runs",
+              len(caught) == failed_checks and went_on == ([1] if not failed_checks else []) + ["next case"],
+              f"failed checks {caught}, went on {went_on}")
 
 
 def test_help_prints_every_row_of_the_no_answer_table():
@@ -7004,8 +7078,7 @@ def test_a_fix_that_touches_no_fact_is_not_read_again():
     case, result = after_fixes_case(ITEM_3_HEADING, ITEM_3_HEADING + "\nThis item, e.g. this one, asks little.\n")
     check(f"{AFTER_FIXES} after a wording fix runs no read and says to present the item, or to settle it as now "
           "over later",
-          result.returncode == 0
-          and without_kept_lines(result.stdout).startswith(
+          without_kept_lines(result.stdout).startswith(
               "item 3 of 5: no new cold-read-fast-read: your changes since its last one (")
           and result.stdout.rstrip("\n").split("\n")[-2:] == [
               "Present item 3 of 5, unless its only choice is whether to build something now or later and it "
@@ -7664,6 +7737,31 @@ def test_an_item_can_wait_on_a_numbered_item_whose_title_starts_with_hyphens():
         check(f"`{heading}` has the title `--help`, the separator after its count taken out and the title's own "
               "hyphens kept", title == "--help", repr(title))
 
+
+def test_an_en_or_em_dash_against_a_title_after_its_count_is_a_separator():
+    program = load_program()
+    finder = program.load_walk_finder()
+    for heading in ("## Item 2 of 9\u2014Fix the wording", "## Item 2 of 9\u2013Fix the wording"):
+        title = program.heading_title(finder, heading)
+        check(f"`{heading}` has the title `fix the wording`, the dash against it taken as the separator",
+              title == "fix the wording", repr(title))
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        "## Item 2 of 9\u2014Fix the wording\n\n#case_against none.\n\nRecommendation: approve.\n\n",
+        unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now",
+                     "#approval_walk_item_waits_on Fix the wording")))
+    shown = titles_shown_in_turn(case)
+    check("a waits-on line naming a numbered item whose count an em dash joins to its title finds that item",
+          shown[-2:] == ["the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
+
+
+def test_an_item_can_wait_on_an_item_whose_title_starts_with_colons():
+    for waits_on in ("#approval_walk_item_waits_on ::before example", "#approval_walk_item_waits_on: ::before example"):
+        case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+            unshown_item("the waiting one", f"{CATEGORY_TAG}must_fix_now", waits_on),
+            unshown_item("::before example", f"{CATEGORY_TAG}fix_next")))
+        shown = titles_shown_in_turn(case)
+        check(f"`{waits_on}` keeps the title's own leading colons, as the heading does, and finds that item",
+              shown == ["::before example", "the waiting one", "Summary"], f"{shown}\n{walk_document(case)}")
 
 def test_a_category_tag_in_underscore_emphasis_is_read_without_the_closing_underscores():
     for tag in (f"_{CATEGORY_TAG}must_fix_now_", f"__{CATEGORY_TAG}must_fix_now__"):
@@ -9311,6 +9409,18 @@ def test_the_fresh_agent_brief_holds_the_bumped_item_s_raising_reply_and_not_a_n
           brief)
 
 
+def test_the_printed_fresh_agent_rewrite_command_leaves_out_the_status_claims_rechecked_evidence():
+    case, _, _ = revised_item_case_revised_three_times_across_a_split()
+    again = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change",
+                     "--possibly-stale-system-status-claims-rechecked", "ran gh pr view 1 at 10:00Z", expected_exit=1)
+    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
+    command = next((line for line in again.stdout.split("\n") if shlex.join([FRESH_AGENT_REWRITE_FLAG, str(rewrite)])
+                    in line), "")
+    check("a read run with the rechecked evidence prints the rewrite command without it, since nothing has rechecked "
+          "the rewrite's own text", again.returncode == 1 and command
+          and "--possibly-stale-system-status-claims-rechecked" not in command, described(again))
+
+
 def test_the_fresh_agent_rewrite_takes_the_place_of_the_item_s_text_and_starts_the_count_again():
     case, _, _ = revised_item_case_revised_three_times_across_a_split()
     rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
@@ -9637,41 +9747,6 @@ def test_a_fresh_agent_rewrite_holding_a_bold_count_paragraph_is_refused_writing
           after == before and "would change which items" in refusal and "bold running count" in refusal, after + "\n---\n" + repr(refusal))
 
 
-def test_a_rerun_after_an_over_limit_rewrite_whose_count_write_failed_starts_the_count_again():
-    case, _, _ = revised_item_case_revised_three_times_across_a_split()
-    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
-    rewrite.write_text(f'#new "{REVISED_ITEM_TEXTS[4]}"\n\n' + "word " * 600 + "\n")
-    case.reads().chmod(0o500)
-    try:
-        failed = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    finally:
-        case.reads().chmod(0o700)
-    again = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    check("after an over-limit rewrite whose count could not be written, the command it names, run again, starts "
-          "the count again before refusing the item for its length",
-          "could not be written" in failed.stderr
-          and "over the limit" in again.stderr and revised_item_revisions(case) == 0,
-          described(failed) + described(again))
-
-
-def test_a_fresh_agent_rewrite_read_from_the_whole_item_is_refused_when_another_sub_step_is_over_the_limit():
-    case, _, _ = revised_item_case_revised_three_times_across_a_split()
-    document = revised_item_document(case)
-    document.write_text(document.read_text().rstrip("\n") + "\n\n### Item 3.2 of 9: the long half\n\n"
-                        + "word " * 600 + "\n")
-    case.minutes.write_text(case.minutes.read_text() + "#next_to_present item 3 of 9\n")
-    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
-    rewrite.write_text(f'The page lists each job once.\n\n#new "{REVISED_ITEM_TEXTS[4]}"\n\n'
-                       "#case_against weak: the page grows.\n\nThe alternative: leave it.\n\nRecommendation: do it.\n")
-    before = document.read_text()
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    check("a rewrite read from the whole item 3 is refused when its sibling sub-step 3.2 is over the word limit, as "
-          "the read without a rewrite is", "over the limit" in result.stderr
-          and "the long half" in result.stderr, described(result))
-    check("that refusal comes before the rewrite is written, so the walk-document is left as it was",
-          document.read_text() == before, document.read_text())
-
-
 def test_the_count_of_proposed_text_revisions_passes_over_an_unnumbered_item_between_sub_steps():
     document = ("# A walk\n\n## Item 3: the plan\n\n### Item 3.1 of 10: first\n\n#new \"First.\"\n\n"
                 "## A point the user raised\n\n#approval_walk_item_in_category_fix_next\n\nWhy.\n\n"
@@ -9741,12 +9816,20 @@ def test_an_earlier_text_whose_source_matches_a_kept_version_is_not_kept_again()
           "again", "Withdrawn version 2" not in after, after)
 
 
+def run_cases(functions):
+    """Run each case; a waiting-item read's unexpected exit, a failed check by then, ends only its own case."""
+    for function in functions:
+        try:
+            function()
+        except WaitingItemReadExitedOtherThanExpected:
+            pass
+
+
 def main():
     signal.signal(signal.SIGTERM, stopped_by_sigterm)
     try:
-        for name, function in sorted(globals().items()):
-            if name.startswith("test_") and callable(function):
-                function()
+        run_cases([function for name, function in sorted(globals().items())
+                   if name.startswith("test_") and callable(function)])
     finally:
         shutil.rmtree(SUITE_ROOT, ignore_errors=True)
     if failures:
