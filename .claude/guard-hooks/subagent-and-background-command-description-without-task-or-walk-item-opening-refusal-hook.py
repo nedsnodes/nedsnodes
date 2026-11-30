@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -27,11 +26,17 @@ _crash_notice_spec = importlib.util.spec_from_file_location(
 _crash_notice = importlib.util.module_from_spec(_crash_notice_spec)
 _crash_notice_spec.loader.exec_module(_crash_notice)
 
+# The idle sweep reads the opening with this same parser, so the hook and the sweep hold one grammar.
+_opening_parser_spec = importlib.util.spec_from_file_location(
+    "claude_code_agent_or_background_bash_call_description_required_prefix_parse_common",
+    Path(__file__).resolve().parents[2] / "nn-systems" / "general-tools"
+    / "claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py")
+_opening_parser = importlib.util.module_from_spec(_opening_parser_spec)
+_opening_parser_spec.loader.exec_module(_opening_parser)
+parse_description_opening = _opening_parser.description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse
+
 # "Task" is the Agent tool's earlier name, which older Claude Code versions still send.
 AGENT_TOOL_NAMES = ("Agent", "Task")
-
-_WORK_NAME = r"(?:task #\d+|walk item \d+(?:\.\d+)*)"
-DESCRIPTION_OPENING = re.compile(rf"(?:none|{_WORK_NAME}(?:, {_WORK_NAME})*): \S")
 
 DESCRIPTION_WITHOUT_TASK_OR_WALK_ITEM_REFUSAL_REASON = (
     "[rule subagent-and-background-command-description-names-task-or-walk-item] "
@@ -67,7 +72,7 @@ def refusal_for_payload(payload):
     else:
         return None
     description = tool_input.get("description")
-    if isinstance(description, str) and DESCRIPTION_OPENING.match(description):
+    if parse_description_opening(description) is not None:
         return None
     shown = json.dumps(description) if isinstance(description, str) else "(none given)"
     return DESCRIPTION_WITHOUT_TASK_OR_WALK_ITEM_REFUSAL_REASON.format(call_kind=call_kind, description=shown)
