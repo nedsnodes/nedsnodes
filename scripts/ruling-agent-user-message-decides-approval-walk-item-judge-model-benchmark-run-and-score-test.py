@@ -183,6 +183,20 @@ class BenchmarkTest(unittest.TestCase):
         [row] = self.rows_written()
         self.assertEqual((row["state"], row["found"]), (BENCHMARK.BENCHMARK_ROW_STATE_MODEL_ANSWERED, True))
 
+    def test_a_cell_launcher_prompt_asks_for_the_answer_in_the_report_file_and_a_claude_prompt_does_not(self):
+        prompts = {}
+        def cell_stub(runtime, model, effort, prompt_file, report_file):
+            prompts[runtime] = prompt_file.read_text()
+            return [sys.executable, "-c", f"open({str(report_file)!r}, 'w').write('m1: NO\\nm2: NO\\nm3: NO\\n')"], \
+                None, None, report_file
+        self.run_agy(cell_stub, self.root / "case-set")
+        self.assertTrue(prompts["agy"].endswith(
+            "write those 3 lines, and nothing else, to the file {REPORT_PATH} with a single file write."))
+        stub = StubModel("m1: NO\nm2: NO\nm3: NO\n")
+        self.rows.unlink()
+        self.run_benchmark(stub)
+        self.assertNotIn("{REPORT_PATH}", stub.prompts[0])
+
     def agy_cell_stub_refusing(self, refused_case_ids, exit_code=64, stderr=None):
         """A stand-in for the agy cell launcher that refuses the prompts of refused_case_ids as it refuses one longer
         than agy reads whole, and answers the rest; it records the case ids it was run on."""
@@ -234,8 +248,6 @@ class BenchmarkTest(unittest.TestCase):
             "cold_read_agy_cell", HERE.parent / "nn-systems" / "cold-read" / "cold-read-agy-cell.py")
         cell = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cell)
-        if not hasattr(cell, "AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER"):
-            self.skipTest("this checkout's agy cell launcher does not refuse a prompt too long for agy yet")
         self.assertEqual(BENCHMARK.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER,
                          cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER)
 
@@ -369,7 +381,7 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual((stdin_text, directory, place), ("PROMPT", self.root / "empty-working-directory", "stdout"))
 
-    def test_codex_invocation_runs_the_codex_cell_in_its_fast_mode_tier(self):
+    def test_codex_invocation_runs_the_codex_cell_in_its_deep_tier(self):
         argv, stdin_text, _, place = self.original_invocation("codex", "gpt-6", "low", self.root / "p.md", self.root / "r.md")
         self.assertTrue(argv[1].endswith("cold-read-codex-cell.py"))
         self.assertEqual(argv[argv.index("--tier") + 1], "deep")

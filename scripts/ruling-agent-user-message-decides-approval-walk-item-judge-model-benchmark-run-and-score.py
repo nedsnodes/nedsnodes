@@ -24,8 +24,8 @@ whose prompt the agy cell launcher refuses as longer than agy reads whole gets a
 for agy", and the run goes on with the next case.
 
 claude runs `claude -p` with no tools in an empty directory. agy and codex run through their cold-read cell
-launchers (nn-systems/cold-read/), which sandbox them; codex in the launcher's "deep" tier, its fast mode. Those
-launchers run the model in the repository with its tools on, so only the prompt keeps it from opening files, and
+launchers (nn-systems/cold-read/), which sandbox them; codex in the launcher's "deep" tier, which sets no
+service_tier, so codex runs without its fast mode. Those launchers run the model in the repository with its tools on, so only the prompt keeps it from opening files, and
 they take efforts low to max only.
 
 Messages to agents follow docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
@@ -89,8 +89,8 @@ BENCHMARK_ROW_STATE_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE = "prompt too large fo
 AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER = "agy-prompt-too-long-for-agy-to-read-whole-refusal"
 
 # The cold-read cell launchers already run agy and codex inside the credential sandbox the project requires, and
-# write the model's answer to the report file. Codex's fast mode is that launcher's "deep" tier, whose
-# service_tier is "priority".
+# write the model's answer to the report file. The codex cell passes no service_tier, so codex runs without its fast
+# mode; --model and --effort override the tier's own model and effort.
 CELL_LAUNCHERS = {"agy": ("cold-read-agy-cell.py", "fast"), "codex": ("cold-read-codex-cell.py", "deep")}
 
 PROMPT_TEMPLATE = """You judge whether messages the user once typed decide an approval-walk item that an agent is about to show him. A message decides the item when it already settles the question the item asks, so that showing the item again would ask him to decide what he has decided. Every file you need is given in full below; open no file and run no tool.
@@ -109,6 +109,12 @@ m2: DECIDES
 # The user's messages
 {messages}
 Answer now with the {count} lines only."""
+
+# A cold-read cell launcher accepts only a report file as the model's answer, and fills in {REPORT_PATH} in the prompt
+# file with that file's path; without this paragraph the model answers in chat and the cell fails as "no-report".
+CELL_LAUNCHER_ANSWER_REPORT_FILE_INSTRUCTION = """
+
+The one exception to opening no file and running no tool: write those {count} lines, and nothing else, to the file {{REPORT_PATH}} with a single file write."""
 
 MESSAGE_TEMPLATE = """
 ## {message_id}, said {said_at_utc}
@@ -258,6 +264,8 @@ def known_ruling_ids(case):
 def run_one_case(case, entries, arguments, files, repeat, work):
     hits = case_hits(case, arguments.hits_from)[:arguments.first_n]
     prompt, message_ids = build_prompt(case, entries, hits, files)
+    if arguments.runtime in CELL_LAUNCHERS:
+        prompt += CELL_LAUNCHER_ANSWER_REPORT_FILE_INSTRUCTION.format(count=len(message_ids))
     prompt_file = work / f"{case['case_id']}-prompt.md"
     prompt_file.write_text(prompt, encoding="utf-8")
     report_file = work / f"{case['case_id']}-repeat-{repeat}-answer.md"
