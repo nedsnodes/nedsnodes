@@ -409,12 +409,12 @@ def agy_run_with_stubs(platform):
         seen["env"] = environment
         return (0, ""), [], None
 
-    saved = (sys.platform, sys.argv, program.shutil.which, program.agy_run_until_its_result_line,
+    saved = (sys.platform, sys.argv, program.shutil.which, program.agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group,
              program.load_cold_read_skill_agy_cell_launcher_program_module)
     sys.platform = platform
     sys.argv = [str(SCRIPT_PATH), "--model", "m", "prompt"]
     program.shutil.which = lambda name: f"/stub/{name}"
-    program.agy_run_until_its_result_line = fake_run
+    program.agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group = fake_run
     program.load_cold_read_skill_agy_cell_launcher_program_module = lambda: StubGeminiLauncher
     os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE] = "x"
     saved_home = os.environ["HOME"]
@@ -425,7 +425,7 @@ def agy_run_with_stubs(platform):
             exit_code = program.main()
     finally:
         os.environ["HOME"] = saved_home
-        (sys.platform, sys.argv, program.shutil.which, program.agy_run_until_its_result_line,
+        (sys.platform, sys.argv, program.shutil.which, program.agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group,
          program.load_cold_read_skill_agy_cell_launcher_program_module) = saved
         del os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE]
     return exit_code, seen.get("cwd"), seen.get("existed"), seen.get("env")

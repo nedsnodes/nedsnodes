@@ -147,7 +147,7 @@ def agy_process_group_kill(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def agy_run_until_its_result_line(command, stdin_text, cwd, environment, pass_fds, parse_result_line):
+def agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(command, stdin_text, cwd, environment, pass_fds, parse_result_line):
     """Run command in a session of its own, writing stdin_text to its stdin, and
     return (the first (exit code, response) parse_result_line gives for a stdout
     line, or None; the stdout lines read; its exit code, or None when the result
@@ -235,7 +235,7 @@ def main() -> int:
                   file=sys.stderr)
             return 1
         try:
-            result, stdout_lines, exit_code = agy_run_until_its_result_line(
+            result, stdout_lines, exit_code = agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(
                 command, stdin_text, working_directory, environment, slot.pass_fds,
                 launcher.agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none)
         finally:
