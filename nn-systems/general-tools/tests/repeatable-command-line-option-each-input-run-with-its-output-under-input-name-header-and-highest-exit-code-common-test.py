@@ -379,31 +379,50 @@ plan = json.loads""", 1), encoding="utf-8")
           parent.returncode == 128 + signal.SIGTERM and early_lines[1:] == ["early first\n", "early second\n"]
           and "Did not finish: --item early, --item late. " in err, (parent.returncode, early_lines, err))
 
-    # The stop comes once a has been handed to a worker and has ended, before the loop records anything
-    # more: a ran, so its output is printed, and only b, never handed out, is named as never started.
-    stopped_after_hand_out_program = scratch / "stopped-after-hand-out-parent.py"
-    stopped_after_hand_out_program.write_text(PARENT.replace("plan = json.loads", f"""
+    # The stop comes just after a worker thread was started and its input a has begun, before the runner
+    # has recorded the thread: a ran, so what it printed is shown, and only b, never begun, is named as
+    # never started. a either ignores SIGTERM and ends by itself 2 seconds after it says it began, well
+    # after the stop, or is still running and is stopped.
+    def stopped_just_after_thread_start(name, a_command, a_started):
+        program = scratch / f"stopped-after-thread-start-{name}-parent.py"
+        program.write_text(PARENT.replace("plan = json.loads", f"""
 import os, signal, time
-real_submit = many_inputs.concurrent.futures.ThreadPoolExecutor.submit
-def submit(self, function, *arguments, **keywords):
-    future = real_submit(self, function, *arguments, **keywords)
-    future.result()
+real_start = many_inputs.threading.Thread.start
+def start(self):
+    real_start(self)
+    deadline = time.monotonic() + {CHILD_WAIT_SECONDS}
+    while not os.path.exists({str(a_started)!r}) and time.monotonic() < deadline:
+        time.sleep(0.05)
     os.kill(os.getpid(), signal.SIGTERM)
     time.sleep({CHILD_WAIT_SECONDS})
-    return future
-many_inputs.concurrent.futures.ThreadPoolExecutor.submit = submit
+many_inputs.threading.Thread.start = start
 plan = json.loads""", 1), encoding="utf-8")
-    stopped_after_hand_out = subprocess.run(
-        [sys.executable, str(stopped_after_hand_out_program), str(MODULE_PATH), json.dumps({"commands": {
-            "a": child("a", 0), "b": child("b", 0)}, "at_most_at_once": 2})],
-        capture_output=True, text=True, env=environment, timeout=120)
-    check("at once, a stop that comes just after an input was handed to a worker still prints that input's "
-          "result, and names as never started only the input not yet handed out",
-          stopped_after_hand_out.returncode == 128 + signal.SIGTERM
-          and stopped_after_hand_out.stdout == f"{header('a')}\na first\na second\n"
-          and "Never started: --item b.\n" in stopped_after_hand_out.stderr
-          and "--item a" not in stopped_after_hand_out.stderr.split("This run was stopped", 1)[1],
-          stopped_after_hand_out)
+        return subprocess.run(
+            [sys.executable, str(program), str(MODULE_PATH), json.dumps({"commands": {
+                "a": a_command, "b": child("b", 0)}, "at_most_at_once": 1})],
+            capture_output=True, text=True, env=environment, timeout=120)
+
+    a_ended_started = scratch / "a-ended-started"
+    ends_by_itself = stopped_just_after_thread_start("ended", [sys.executable, "-c", (
+        "import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('a first', flush=True)\n"
+        "open(sys.argv[1], 'w').close()\ntime.sleep(2)\nprint('a second')\n"), str(a_ended_started)],
+        a_ended_started)
+    check("at once, a stop that comes just after a worker thread started, with its input ended, still prints "
+          "that input's result, and names as never started only the input not yet begun",
+          ends_by_itself.returncode == 128 + signal.SIGTERM
+          and ends_by_itself.stdout == f"{header('a')}\na first\na second\n"
+          and "Never started: --item b.\n" in ends_by_itself.stderr
+          and "--item a" not in ends_by_itself.stderr.split("This run was stopped", 1)[1], ends_by_itself)
+
+    a_running_started = scratch / "a-running-started"
+    still_running = stopped_just_after_thread_start(
+        "running", child("a", 0, own_file=a_running_started, wait_for=scratch / "never"), a_running_started)
+    check("at once, a stop that comes just after a worker thread started, with its input's child still running, "
+          "waits for that child, prints what it printed, and names it as not finished",
+          still_running.returncode == 128 + signal.SIGTERM
+          and still_running.stdout == f"{header('a')}\na first\n"
+          and "Did not finish: --item a. " in still_running.stderr
+          and "Never started: --item b.\n" in still_running.stderr, still_running)
 
     no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
                              "b": child("b", 0)}, 2)

@@ -25,7 +25,6 @@ exit_code_when_input_did_not_finish, with the cause on stderr, and the other inp
 runner returns the highest exit code any input gave.
 """
 
-import concurrent.futures
 import importlib.util
 import signal
 import subprocess
@@ -139,8 +138,11 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
     running = {}
     stopping = threading.Event()
     killed_by_signal = set()
-    # Each worker records its own input's result and marks it done, so that a stop at any moment of the
-    # loop that hands out the inputs still finds the result of every input a worker took.
+    # Each worker takes the next input and records that it began under running_lock, and records its
+    # result and marks it done itself, so that a stop at any moment finds every input that began, without
+    # relying on which worker threads had finished starting.
+    next_input = [0]
+    began = set()
     results = {}
     done = [threading.Event() for _ in inputs]
 
@@ -182,23 +184,36 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
         finally:
             done[index].set()
 
+    def worker():
+        while True:
+            with running_lock:
+                if stopping.is_set() or next_input[0] == len(inputs):
+                    return
+                index = next_input[0]
+                next_input[0] += 1
+                began.add(index)
+            run_child_and_record_result(index, inputs[index])
+
     def result_print(index):
         _, stdout_bytes, stderr_bytes = results[index]
         _input_output_print(option, inputs[index], stdout_bytes, stderr_bytes)
 
     next_to_print = 0
-    with (stop_signals.stop_signals_raise_system_exit_so_cleanup_runs(),
-          concurrent.futures.ThreadPoolExecutor(max_workers=at_most_at_once) as executor):
+    threads = []
+    with stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
         try:
-            for index, value in enumerate(inputs):
-                executor.submit(run_child_and_record_result, index, value)
+            for _ in range(min(at_most_at_once, len(inputs))):
+                thread = threading.Thread(target=worker)
+                thread.start()
+                threads.append(thread)
             while next_to_print < len(inputs):
                 done[next_to_print].wait()
                 result_print(next_to_print)
                 next_to_print += 1
         except BaseException as error:
-            stopping.set()
             with running_lock:
+                stopping.set()
+                began_before_stop = set(began)
                 told_to_stop = set(running)
                 for child in running.values():
                     child.terminate()
@@ -209,7 +224,10 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                     if index in results:
                         result_print(index)
             finally:
-                executor.shutdown()
+                for index in began_before_stop:
+                    done[index].wait()
+                for thread in threads:
+                    thread.join()
             for index in range(next_to_print, len(inputs)):
                 if index not in in_hand:
                     if index in results:
@@ -222,4 +240,6 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                 _stream_bytes_write(sys.stderr, _text_bytes(
                     _run_stopped_lines(option, error, not_finished, never_started)))
             raise
+    for thread in threads:
+        thread.join()
     return max(exit_code for exit_code, _, _ in results.values())
