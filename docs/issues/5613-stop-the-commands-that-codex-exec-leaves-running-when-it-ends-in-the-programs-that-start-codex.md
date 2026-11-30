@@ -42,3 +42,26 @@ The program exited 0 with the report `finished`, and the sleep was still running
 5. Correct the task runner's docstring, line 21, if the fix does not make it true.
 
 This is done when the reproduction, whose `sleep` is seen running before Codex ends, leaves no `sleep` running just after Codex ends, and the tests pass. The agent-seat merge-lane-2 assigns it. Codex leaving its commands running is outside this project's control, so what this project can change is how its programs start Codex.
+
+## Outcome
+
+PR [Codex runs: on Linux, the programs that start codex exec kill what it leaves running](https://github.com/nedsnodes/nedsnodes/pull/5861) built the fix. It merged at 09:01:27Z on 2026-11-30 as `84d2363c28ff3b81fa2a63cc0e8bf03f2daf55a1`. It replaces the closed PR [5832](https://github.com/nedsnodes/nedsnodes/pull/5832).
+
+How it differs from "What to do":
+- **Steps 1 and 3.** All five programs start Codex through the new `nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py`. On Linux, that module puts a variable unique to the run into Codex's environment, and when Codex ends, by itself or at the time limit, it kills every process that holds the variable. It does not use a child subreaper. Its first stop comes when it sees Codex exit through a pidfd; if it cannot watch Codex, it says so and kills when the block ends. It prints each killed process's id and command line to stderr. If a process survives the kill, the program exits 75 in place of 0 and keeps Codex's result, and the three programs that read those exits treat 75 as a valid result.
+- **Step 2.** No Codex option covers this. The pull request's "Root cause" section explains why: Codex runs each command under `bwrap --as-pid-1`, and AppArmor's label change clears bwrap's parent-death signal. `--disable unified_exec` has no effect. The evidence is in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-1/ghi-5613-root-cause/`.
+- **Step 4.** The new suite `nn-systems/general-tools/tests/codex-run-processes-left-running-kill-by-environment-marker-common-test.py` runs a fake `codex` that leaves a command in a session of its own, and it runs that fake through the module and through each of the five programs. Two paid runs on the new code are recorded in `.../ghi-5613-root-cause/new-code/`: the reproduction's brief, and a run in which the model sent its command Ctrl-C, as in the second case. Each left no `sleep`.
+- **Step 5.** The task runner's docstring no longer says the deadline stops "every process Codex started".
+
+This meets the done condition: the reproduction leaves no command running after Codex ends, and the tests pass.
+
+Left as it is, each named in the module's docstring under "What it does not handle":
+- The launching program killed outright.
+- A command that Codex recorded as ended, as after a Ctrl-C, and that runs on. The module kills it when Codex ends, not before.
+- An unsandboxed command that cleared its environment.
+- A process that forks and exits between the `/proc` listing and the read of its environment.
+- macOS, where nothing changes.
+
+Also left as it is:
+- A raw `codex` exit 75 is not told apart from a survivor's 75. The docstring of `scripts/merge-lane-code-review-codex-cell-run-on-pull-request-head.py` names it, at line 47. No Codex exit 75 is known.
+- merge-lane-3's round-1 review suggested waiting on the Codex process each launcher started, in place of the pidfd watcher. It was not done: three launchers read Codex's output through pipes with `subprocess.run`, which returns only once the pipes close, so the change would mean moving every launcher to file output. The reason is in the fix-round commit `6a79405b90ae4207bc231ce81c15b8c6096ad18a`.
