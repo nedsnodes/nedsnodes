@@ -18,6 +18,7 @@ Usage, from the agent-session's checkout, each command run as
                                       --now-over-later-already-decided and --moved-on)
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check --bump ITEM
       [--user-reply-as-typed REPLY]
+  walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check --bump-oldest-unshown-item-blocking-work
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py close
       [--hold-answer-until-new-item-answered]
   walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py approval-walk-waiting-item-cold-read-fast-read
@@ -67,6 +68,22 @@ nothing, an ITEM no item heading has, and one already shown, which is every
 numbered item, decided or not; and it refuses, writing nothing, while close
 has not yet recorded the last answer check wrote, since close would then take
 that answer as the answer to ITEM too.
+--bump-oldest-unshown-item-blocking-work, which the Stop hook
+walk-me-through-approval-walk-unshown-item-blocking-work-made-next-shown-and-turn-end-refused-once-stop-hook.py
+beside this program runs at the end of each turn, bumps as --bump does the
+oldest item not yet shown whose lines, outside code, hold a line
+`#approval_walk_item_blocks_work [<agent-seat>: ]<what is stopped>`, the
+agent-seat named when its work is the work stopped; an agent-seat name is a
+run of lower-case letters, digits and single hyphens right before a colon and
+a space. Oldest is by its
+`#approval_walk_item_first_entered` date, today when it has none, then in
+walk-document order. Its bump line says the item blocks work and what it
+stops, and holds no words of the user's. It prints, as its first line, exactly
+one of these output states, and the hook branches on it: `BUMPED <item>`, then
+what --bump prints; `NOTHING_TO_BUMP` when no unshown item holds the line; or
+`HELD <reason>`, bumping nothing, while close has not yet recorded the last
+answer check wrote, or while a waiting item, or the item a waiting sub-step
+belongs to, holds the line itself. An item the user deferred is numbered, so it is never bumped.
 --moved-on-no-decision records that the user moved on from an
 item that asks for no decision, such as a summary item: it needs no
 `#case_against` line, runs no fast read, and close records the item as `<moved on, no
@@ -313,6 +330,14 @@ user's decision on the item appends to its metadata.prerequisites, giving the
 walk-minutes' absolute path and the unit's heading line as the walk-document
 holds it then. It comes after the lines the agent must pass on to the user,
 so that it is not passed on.
+
+BLOCKED AGENT-SEAT TOLD. When an item CLOSE records a ruling for, as RULING
+GIVEN below lists them, holds an `#approval_walk_item_blocks_work` line that
+names an agent-seat, CLOSE prints, before the line that names the next item,
+the message the agent sends that agent-seat with Claude Code's SendMessage
+tool: the walk, the item, what is stopped, the walk-minutes' last answer line,
+which quotes the user's answer and its time, and the walk-minutes' path. A held
+answer records no ruling, so it prints none.
 
 RULING GIVEN. Once CLOSE has written the minutes for an answer that is not
 held, it lists the open pull requests with `gh pr list`, run in the checkout,
@@ -1072,8 +1097,26 @@ BUMP_ANSWER_NOT_CLOSED = (
     "it names next: in place of that, run `{bump_command}` and do what it prints, so that the item the user "
     "bumped is shown next.")
 BUMP_MINUTES = "Bumped by the user: {bumped} is shown next, before {waiting}, which waits again after it.{words}"
-BUMP_MINUTES_LINE = re.compile(r"^Bumped by the user: (?P<bumped>items? .+?) is shown next, before "
-                               r"(?P<waiting>items? .+?), which waits again after it\.")
+BUMP_BLOCKS_WORK_MINUTES = ("Bumped because it blocks work: {bumped} is shown next, before {waiting}, which waits "
+                            "again after it. It stops {stopped}.")
+BUMP_MINUTES_LINE = re.compile(r"^Bumped (?:by the user|because it blocks work): (?P<bumped>items? .+?) is shown "
+                               r"next, before (?P<waiting>items? .+?), which waits again after it\.")
+BLOCKING_BUMP_FLAG = "--bump-oldest-unshown-item-blocking-work"
+BLOCKING_BUMP_BUMPED_STATE = "BUMPED {bumped}"
+BLOCKING_BUMP_NOTHING_STATE = "NOTHING_TO_BUMP"
+BLOCKING_BUMP_HELD_UNCLOSED_STATE = ("HELD the walk-minutes {minutes} hold the user's answer to {item}, which check "
+                                     "wrote and close has not yet recorded")
+BLOCKING_BUMP_HELD_ON_SCREEN_STATE = "HELD {waiting}, the waiting item, blocks work itself"
+BLOCKING_BUMP_WITH_USER_WORDS = (
+    "check " + BLOCKING_BUMP_FLAG + " refused: it takes no --user-reply-as-typed, since the bump it makes is no "
+    "answer of the user's; nothing was bumped and nothing was written.\n"
+    "Run it again without --user-reply-as-typed. If the user himself said bump, run check --bump with the item's "
+    "title instead.")
+BLOCKED_AGENT_SEAT_MESSAGE = (
+    "{seat}'s work waits on {item}, whose `#approval_walk_item_blocks_work` line names it. Send {seat} this message "
+    "with the SendMessage tool, using the name ListAgents shows for it, word for word:\n"
+    "{walk}, {item}, which stops {stopped}: {answer} The walk-minutes {minutes} record it.")
+ANSWER_LINE_TRAILER = re.compile(r", which makes (?:its change\. Fast reads:|no change\.)$")
 BUMP_DONE = (
     "{bumped} is now the waiting item, and {waiting} comes right after it.\n"
     "Then run `{command}`, which gives {bumped} its cold-read-fast-read, and do what it prints before you "
@@ -1293,6 +1336,9 @@ WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_T
                                 + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
+WALK_BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
+WALK_BLOCKS_WORK_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_BLOCKS_WORK_TAG) + MARKER_END
+                                   + r"[*_`]*[:\s]*(?:(?P<seat>[a-z0-9]+(?:-[a-z0-9]+)*):\s+)?(?P<stopped>.*?)[*_`\s]*$")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
 # `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
 NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
@@ -1304,7 +1350,8 @@ NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(rf"^(?:Part\b|[\W\d])*?({NEW
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
 MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
                                   NEW_TEXT_PAIR_MARK_LINE, CASE_AGAINST_LINE,
-                                  EVIDENCE_LINE, WALK_CATEGORY_LINE, WALK_WAITS_ON_LINE, WALK_FIRST_ENTERED_LINE)
+                                  EVIDENCE_LINE, WALK_CATEGORY_LINE, WALK_WAITS_ON_LINE, WALK_FIRST_ENTERED_LINE,
+                                  WALK_BLOCKS_WORK_LINE)
 WALK_ORDER_REFUSED = (
     "nothing written: {problem}\n"
     "Every item of the walk-document not yet shown to the user, headed `## <the point>` with no number, needs "
@@ -2896,6 +2943,8 @@ def refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(c
 
 
 def check(arguments):
+    if arguments.bump_oldest_unshown_item_blocking_work:
+        return bump_oldest_unshown_item_blocking_work(arguments)
     if arguments.bump is not None:
         return bump(arguments)
     if arguments.now_over_later_already_decided:
@@ -5132,7 +5181,21 @@ def bump(arguments):
         example = next((lines[first].strip().lstrip("#").strip() for first in placing), "the point of the item")
         raise Failure(BUMP_NOT_FOUND.format(document=document, title=arguments.bump.strip(),
                                             command=check_command_with_cwd(top, "--bump", example)))
-    first, end = unshown[0][3], unshown[0][4]
+    bumped = unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, lines, value, numbers, total,
+                                                                parser, units, unshown[0], count)
+    words = " ".join((arguments.user_reply_as_typed or "").split())
+    append_to_minutes(minutes, [BUMP_MINUTES.format(bumped=bumped, waiting=waiting,
+                                                    words=USER_WORDS.format(words=words) if words else ""),
+                                NEXT_MARKER_LINE.format(value=bumped)])
+    print(BUMP_DONE.format(bumped=bumped, waiting=waiting, command=read_step_command_with_cwd(top)))
+    return 0
+
+
+def unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, lines, value, numbers, total, parser,
+                                                        units, unit, count):
+    """Number the unshown unit and move it to stand right before the waiting item in the walk-document, as the
+    docstring's --bump paragraph says; return its running count, as in `item 23 of 85`."""
+    first, end = unit[3], unit[4]
     _, waiting_units = walk_finder.waiting_item_units(document, value, numbers, total, parser, units)
     before = waiting_units[0][3]
     number = walk_finder.approval_walk_next_unnumbered_item_number(units)
@@ -5142,15 +5205,81 @@ def bump(arguments):
         block.pop()
     rest = lines[:first] + lines[end:]
     at = before if before < first else before - (end - first)
-    text = "\n".join(rest[:at] + block + [""] + rest[at:])
-    document.write_text(text, encoding="utf-8")
-    bumped = items_named([str(number)], count)
-    words = " ".join((arguments.user_reply_as_typed or "").split())
-    append_to_minutes(minutes, [BUMP_MINUTES.format(bumped=bumped, waiting=waiting,
-                                                    words=USER_WORDS.format(words=words) if words else ""),
+    document.write_text("\n".join(rest[:at] + block + [""] + rest[at:]), encoding="utf-8")
+    return items_named([str(number)], count)
+
+
+def unit_blocks_work_line(prose, unit):
+    """The WALK_BLOCKS_WORK_LINE match of the first such line among unit's own lines, prose as the walk finder's
+    prose_lines gives them, or None."""
+    return next(filter(None, map(WALK_BLOCKS_WORK_LINE.match, prose[unit[3] + 1:unit[4]])), None)
+
+
+def units_holding_items(units, numbers):
+    """The units whose numbers hold any of numbers, or the whole number a dotted one belongs to, as 4 for 4.1."""
+    wanted = {prefix for number in numbers for prefix in
+              (".".join(number.split(".")[:length]) for length in range(1, number.count(".") + 2))}
+    return [unit for unit in units if set(unit[0]) & wanted]
+
+
+def bump_oldest_unshown_item_blocking_work(arguments):
+    """Bump the oldest unshown item holding an `#approval_walk_item_blocks_work` line, as the docstring's
+    --bump-oldest-unshown-item-blocking-work paragraph says, printing its output state first."""
+    # argparse keeps the answer flags apart; the user's words are the one input it would still take.
+    if arguments.user_reply_as_typed:
+        raise Failure(BLOCKING_BUMP_WITH_USER_WORDS)
+    walk_finder = load_walk_finder()
+    top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
+    pending = unclosed_last_answer(walk_finder, minutes, parser)
+    if pending:
+        print(BLOCKING_BUMP_HELD_UNCLOSED_STATE.format(minutes=minutes, item=pending["item"]))
+        return 0
+    waiting, numbers, total = waiting_items(walk_finder, value, minutes)
+    count, _, _, units, placing = walk_document_items(walk_finder, minutes, value, numbers, total, parser,
+                                                      "check " + BLOCKING_BUMP_FLAG, top, stamp=False)
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    text = document.read_text(encoding="utf-8")
+    prose = walk_finder.prose_lines(text, parser)
+    if any(unit_blocks_work_line(prose, unit) for unit in units_holding_items(units, numbers)):
+        print(BLOCKING_BUMP_HELD_ON_SCREEN_STATE.format(waiting=waiting))
+        return 0
+    # The placing key leads with the category, which this order leaves out: (first-entered date, heading line).
+    blocking = sorted((placing[unit[3]][0][1:], unit) for unit in units
+                      if unit[3] in placing and unit_blocks_work_line(prose, unit))
+    if not blocking:
+        print(BLOCKING_BUMP_NOTHING_STATE)
+        return 0
+    unit = blocking[0][1]
+    stopped = unit_blocks_work_line(prose, unit)
+    bumped = unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, text.split("\n"), value,
+                                                                numbers, total, parser, units, unit, count)
+    what = f"{stopped['seat']}'s work: {stopped['stopped']}" if stopped["seat"] else stopped["stopped"]
+    append_to_minutes(minutes, [BUMP_BLOCKS_WORK_MINUTES.format(bumped=bumped, waiting=waiting,
+                                                                stopped=what.rstrip(".")),
                                 NEXT_MARKER_LINE.format(value=bumped)])
+    print(BLOCKING_BUMP_BUMPED_STATE.format(bumped=bumped))
     print(BUMP_DONE.format(bumped=bumped, waiting=waiting, command=read_step_command_with_cwd(top)))
     return 0
+
+
+def blocked_agent_seat_messages(walk_finder, minutes, parser, numbers, total):
+    """The BLOCKED_AGENT_SEAT_MESSAGE lines for each of numbers whose own unit holds an
+    `#approval_walk_item_blocks_work` line naming an agent-seat, quoting the walk-minutes' last answer line."""
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    text = document.read_text(encoding="utf-8")
+    prose = walk_finder.prose_lines(text, parser)
+    units = walk_finder.item_unit_spans(text, parser)
+    found = last_answer_line(walk_finder, minutes, parser)
+    answer = ANSWER_LINE_TRAILER.sub(".", found[0].string.strip()) if found else ""
+    messages = []
+    for unit in units:
+        line = unit_blocks_work_line(prose, unit)
+        named = [number for number in unit[0] if number in numbers]
+        if line and line["seat"] and named:
+            messages.append(BLOCKED_AGENT_SEAT_MESSAGE.format(
+                seat=line["seat"], item=items_named(named, total), stopped=line["stopped"].rstrip("."),
+                walk=minutes.name[:-len(walk_finder.MINUTES_SUFFIX)], answer=answer, minutes=minutes))
+    return messages
 
 
 def close(arguments):
@@ -5287,6 +5416,8 @@ def close(arguments):
         not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, shown_total,
                                                      arguments.fast_read_program)
         output += [not_started] if not_started else []
+    output += blocked_agent_seat_messages(walk_finder, minutes, parser,
+                                          [str(number) for number, _ in rulings], total)
     output.append(CLOSE_READ_NEXT_ITEM.format(next_item=named, command=read_step_command_with_cwd(top))
                   if numbers else CLOSE_NO_NEXT_ITEM)
     # After the lines the agent must pass on to the user, so it is not passed on.
@@ -5333,6 +5464,10 @@ def main(argv=None):
     answer.add_argument("--bump", metavar="ITEM",
                         help="check: the user said bump and named ITEM, an item not yet shown, by its heading's title; "
                              "show it next, before the waiting item")
+    answer.add_argument(BLOCKING_BUMP_FLAG, action="store_true",
+                        help="check: run by the Stop hook at the end of each turn; bump the oldest unshown item "
+                             "holding an `#approval_walk_item_blocks_work` line, printing BUMPED, NOTHING_TO_BUMP "
+                             "or HELD first")
     answer.add_argument("--not-asked", type=not_asked_kind, metavar="KIND",
                         help="check: the user is not asked; settle the item as the row KIND of the no-answer "
                              "table at the end of this help, if its evidence lines pass")
