@@ -5243,7 +5243,9 @@ def test_an_item_deferring_work_until_a_prerequisite_is_ready_settles_at_any_rat
               "<accepted>\n" in case.minutes.read_text()
           and marker(case).startswith("#next_to_present item 2 of "), described(closed) + case.minutes.read_text())
     for prerequisite in ("pull request 5741", "task #879", "GHI 940",
-                         "item `Write a task for reboot-test when the idle sweep gives up`"):
+                         "item `Write a task for reboot-test when the idle sweep gives up`",
+                         "PR [Idle sweep: a rule 2 wait ends from reply lines](https://github.com/nedsnodes/nedsnodes/pull/5741)",
+                         "GHI [Tasks raise themselves](https://github.com/nedsnodes/nedsnodes/issues/940)"):
         case = deferral_case(prerequisite=f"#not_asked_prerequisite {prerequisite}\n\n")
         result = case.run("check", "--not-asked", DEFERRAL)
         check(f"a prerequisite line naming {prerequisite} settles the item", result.returncode == 0, described(result))

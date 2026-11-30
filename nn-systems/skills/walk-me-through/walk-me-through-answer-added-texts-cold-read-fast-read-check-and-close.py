@@ -137,8 +137,8 @@ dropped proposal guarded against, the count of cases found and the places
 searched, after `places:`, as in `#not_asked_search YYYY-MM-DD to YYYY-MM-DD, 0 cases,
 places: the log-store's session dialogs and user messages and the commits on main`;
 `#not_asked_prerequisite` names what deferred work waits for: a pull request, as
-`PR 5741` or `pull request 5741`, a task, as `task #879`, a GHI, as `GHI 940`, or
-an approval-walk item, as `item` and its heading. An unused or old name is searched for as written and,
+`PR 5741`, `pull request 5741` or a link to it, a task, as `task #879`, a GHI, as
+`GHI 940` or a link to it, or an approval-walk item, as `item` and its heading. An unused or old name is searched for as written and,
 when it has two or more words, with its words joined by hyphens, by underscores
 and by nothing, a run of digits both kept with the letters before it and
 split off as a word of its own; every
@@ -977,8 +977,8 @@ NO_ANSWER_CASES = (
                  "recommends waiting; an item that recommends building now is not this row's",
                  EVERY_RATING, (PREREQUISITE,), (deferral_problems,),
                  "a `#not_asked_prerequisite` line for each pull request, task, GHI or approval-walk item the work "
-                 "waits for, written as `PR 5741`, `pull request 5741`, `task #879`, `GHI 940` or `item` and its "
-                 "heading; no `#new` text, `Part N.` paragraph or `Option N` line", None, NOT_ASKED_FLAG,
+                 "waits for, written as `PR 5741`, `pull request 5741`, `task #879`, `GHI 940`, a link to the pull "
+                 "request or GHI, or `item` and its heading; no `#new` text, `Part N.` paragraph or `Option N` line", None, NOT_ASKED_FLAG,
                  "whether the item's only choice is to wait for what its `#not_asked_prerequisite` lines name, "
                  "whether that is still not met, whether the item recommends waiting, and whether its case against "
                  "names nothing besides " + DEFERRAL_GROUND),
@@ -1594,11 +1594,13 @@ NOT_ASKED_DROPPED_PROPOSAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A 
 NOT_ASKED_DEFERRAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would add; an item that only defers work adds "
                                        "no text, so it decides more than when the work is done and is shown.")
 NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM = ("- its line `{line}` opens a `Part N.` paragraph or an `Option N` line, a "
-                                           "choice besides deferring, which the user makes, so it is shown.")
+                                           "choice besides waiting, which the user makes, so it is shown.")
 NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM = ("- its `{marker}` line `{value}` names no pull request, task, GHI or "
                                         "approval-walk item, written as `PR 5741`, `pull request 5741`, `task #879`, "
-                                        "`GHI 940` or `item` and its heading.")
-PREREQUISITE_NAMED = re.compile(r"\b(?:PR|pull request|task|GHI)\s+#?\d+|\bitem\s+\S", re.I)
+                                        "`GHI 940`, a link to the pull request or GHI, or `item` and its heading.")
+# A pull request or GHI cited as a link, `PR [title](url)`, is named by its URL.
+PREREQUISITE_NAMED = re.compile(r"\b(?:PR|pull request|task|GHI)\s+#?\d+|\bitem\s+\S"
+                                r"|github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/\d+", re.I)
 # Fixed fields, not prose: a tally phrase such as `0 cases in total; will look in ...` holds an `in` that names no
 # place searched, so the places are only what follows `places:`.
 SEARCH_LINE = re.compile(r"(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2}), (\d+) cases?, places: *(.*[A-Za-z].*)",
