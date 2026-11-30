@@ -556,6 +556,28 @@ def main():
           and RETRY_LINE in errors.getvalue() and "could not be run" not in errors.getvalue(),
           (status, runner.calls, errors.getvalue()))
 
+    # The same failure on a real pipe: the bytes left in standard output's buffer must not make
+    # the interpreter's flush at exit fail again and change the exit status to 120.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        ended = subprocess.run(
+            [sys.executable, "-c",
+             "import importlib.util, sys\n"
+             f"spec = importlib.util.spec_from_file_location('program', {str(PROGRAM_PATH)!r})\n"
+             "program = importlib.util.module_from_spec(spec)\n"
+             "spec.loader.exec_module(program)\n"
+             "sys.stdout.write('test run line\\n')\n"
+             "sys.exit(program.exit_status_with_standard_output_flushed("
+             "program.EXIT_MARK_READY_REFUSED_OR_FAILED))\n"],
+            stdout=write_end, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+    finally:
+        os.close(write_end)
+    check("when this command's standard output is a pipe closed before the end, it exits with its "
+          "own status, 1, and the interpreter prints no second flush failure",
+          ended.returncode == program.EXIT_MARK_READY_REFUSED_OR_FAILED
+          and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
+
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.
     for label, runner in [
             ("gh pr ready fails", FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)]),
