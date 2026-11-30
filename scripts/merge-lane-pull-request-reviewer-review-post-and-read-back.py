@@ -34,7 +34,13 @@ which restates every finding the round's reviewers raised, each comment with
 exactly "path", "line", "body" and "finding_category", one of FINDING_CATEGORIES, the
 four categories of the goals and philosophy page, and may carry "nit": true, which marks a
 fix-in-maintenance finding as a nit for the fix-round program to carry; "nit" with any other
-value, or on a comment of any other category, is refused. It is posted with the merge
+value, or on a comment of any other category, is refused. A comment may instead carry
+"dropped": true, which marks a fix-in-maintenance finding that merge-lane-2's seat-brief drops:
+no one is asked to fix it, so the follow-up program leaves it out of what it sends. "dropped" with
+any other value, on a comment of any other category, or beside "nit" is refused, and so is a
+dropped comment naming a Codex finding whose hashtag lines in Codex's report answer
+`#false_report_of_success_on_failure` yes or `#defect_evidence` record, since such a finding has
+happened or reports a failure as success. It is posted with the merge
 account's token, read as
 merge-lane-pull-request-helpers-common-options-paths-and-token.py reads it.
 Its event is the verdict, except on a pull request ned-review-merge opened,
@@ -53,8 +59,9 @@ reads non-blocking findings by:
 - each comment is posted opening with review_comment_opening_mark_for_finding_category() of its
   category: "**Blocks** " for must-fix-now, and the category in bold, as in
   "**fix-next** ", for the other three, and NIT_MARK,
-  "**fix-in-maintenance, nit** ", for a nit; a comment whose body already opens
-  with a blocking mark, a category mark or the nit mark is refused;
+  "**fix-in-maintenance, nit** ", for a nit, and DROPPED_MARK, "**fix-in-maintenance, dropped** ",
+  for a dropped finding; a comment whose body already opens with a blocking mark, a category mark,
+  the nit mark or the dropped mark is refused;
 - a comment with the same path, line and posted body as an earlier one is
   dropped, since the fix-round program counts such a repost once;
 - when N comments are must-fix-now, N at least 1, the body carries
@@ -238,6 +245,14 @@ FINDING_CATEGORIES = ("must-fix-now", "fix-next", "fix-in-maintenance", "file-fo
 BLOCKING_CATEGORY = "must-fix-now"
 # The only category a finding marked "nit" may have; the fix-round program carries its nits.
 NIT_CATEGORY = "fix-in-maintenance"
+# The only category a dropped finding may have; the follow-up program skips a comment with this mark.
+DROPPED_CATEGORY = "fix-in-maintenance"
+DROPPED_MARK = "**fix-in-maintenance, dropped** "
+# A Codex finding whose fact lines give one of these answers is not dropped: it has happened, or a failure
+# reports success. Answers are read as codex_finding_fact_line_answers() normalizes them, by their start,
+# since a record answer goes on to cite the record.
+DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS = (("#false_report_of_success_on_failure", "yes"),
+                                              ("#defect_evidence", "record"))
 BLOCKING_MARK = "**Blocks** "
 NON_BLOCKING_CATEGORY_MARK_FORMAT = "**{category}** "
 BLOCKING_COUNT_FORMAT = "**Blocking: {count}**"
@@ -545,7 +560,8 @@ def read_review_file(path, account):
     categorized = account == MERGE_LANE_ACCOUNT  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
     keys = {"path", "line", "body", "finding_category"} if categorized else {"path", "line", "body"}
     if not isinstance(comments, list) or not all(
-            isinstance(comment, dict) and (set(comment) == keys or categorized and set(comment) == keys | {"nit"})
+            isinstance(comment, dict) and (set(comment) == keys or categorized and set(comment) in (
+                keys | {"nit"}, keys | {"dropped"}, keys | {"nit", "dropped"}))
             and isinstance(comment["path"], str)
             and isinstance(comment["line"], int) and not isinstance(comment["line"], bool)
             and isinstance(comment["body"], str)
@@ -553,7 +569,7 @@ def read_review_file(path, account):
         raise ReviewFileUnusable(
             "has a \"comments\" entry that is not exactly a text \"path\", a number \"line\" and "
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
-            + " with no other keys" + (" but an optional \"nit\": true" if categorized else ""))
+            + " with no other keys" + (" but an optional \"nit\": true or \"dropped\": true" if categorized else ""))
     if not categorized:
         return verdict, body, comments, codex_answers, sha256
     for comment in comments:
@@ -572,6 +588,20 @@ def read_review_file(path, account):
                 f"has a comment on {where} with \"nit\": true whose \"finding_category\" is "
                 f"{comment['finding_category']!r}; only a {NIT_CATEGORY} finding can be a nit, so make its "
                 f"category {NIT_CATEGORY} or omit the \"nit\" key")
+        if "dropped" in comment and comment["dropped"] is not True:
+            raise ReviewFileUnusable(
+                f"has a comment on {where} whose \"dropped\" is {comment['dropped']!r}; give \"dropped\" only "
+                f"as the JSON value true, on a finding your seat-brief drops, and omit the \"dropped\" key from "
+                f"any other comment")
+        if "dropped" in comment and comment["finding_category"] != DROPPED_CATEGORY:
+            raise ReviewFileUnusable(
+                f"has a comment on {where} with \"dropped\": true whose \"finding_category\" is "
+                f"{comment['finding_category']!r}; only a {DROPPED_CATEGORY} finding can be dropped, so make its "
+                f"category {DROPPED_CATEGORY} or omit the \"dropped\" key")
+        if "dropped" in comment and "nit" in comment:
+            raise ReviewFileUnusable(
+                f"has a comment on {where} with both \"nit\": true and \"dropped\": true; a nit is carried by "
+                f"the fix-round and a dropped finding by no one, so keep the one that holds and remove the other")
         mark = fix_round.BLOCKING_MARKER_PATTERN.match(comment["body"].lstrip())
         if mark:
             raise ReviewFileUnusable(
@@ -582,9 +612,9 @@ def read_review_file(path, account):
         if marked:
             raise ReviewFileUnusable(
                 f"has a comment on {where} whose body already opens with the category mark "
-                f"{review_comment_opening_mark_for_finding_category(marked[0], marked[2]).strip()}, the bold "
-                f"opening that names the finding's category; this program writes that mark from the comment's "
-                f"\"finding_category\" and \"nit\", so remove the mark from the start of its \"body\"")
+                f"{review_comment_opening_mark_for_finding_category(marked[0], marked[2], marked[3]).strip()}, the "
+                f"bold opening that names the finding's category; this program writes that mark from the comment's "
+                f"\"finding_category\", \"nit\" and \"dropped\", so remove the mark from the start of its \"body\"")
     if verdict == "REQUEST_CHANGES" and not any(  # pragma: no mutate, the verdict is APPROVE or REQUEST_CHANGES by now, and APPROVE sorts first, so >= gives what == gives
             comment["finding_category"] == BLOCKING_CATEGORY for comment in comments):  # pragma: no mutate, every category is one of FINDING_CATEGORIES by now, and the other three sort before must-fix-now, so >= gives what == gives
         raise ReviewFileUnusable(
@@ -828,6 +858,15 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} grades {', '.join(unknown)}, which no Codex "
             f"report on commit {head} holds.\nRemove or correct each, then run the same command again.")
+    not_droppable = codex_findings_named_by_dropped_comments_that_cannot_be_dropped(comments, findings)
+    if not_droppable:
+        raise CodexRunRecordUnusable(
+            f"review not posted: the review file {review_file} has \"dropped\": true on a comment naming Codex "
+            f"finding(s) that cannot be dropped, since Codex's report answers a hashtag line of each so:\n"
+            + "\n".join(f"- {finding}: {hashtag} {answer}: {findings[finding][1]}"
+                        for finding, (hashtag, answer) in not_droppable.items())
+            + "\nA finding whose failure has happened, or that reports a failure as success, is not dropped. "
+              "Remove \"dropped\" from each such comment, then run the same command again.")
     ungraded = [finding for finding in findings if finding not in grades]
     earlier = earlier_grades_read() if (ungraded or settled_or_open) and earlier_grades_read else {}
     graded_before = {finding: earlier[finding] for finding in ungraded if finding in earlier
@@ -941,6 +980,21 @@ def findings_record_summary(matched, added):
             + "".join(f"; {note}" for note in notes))
 
 
+def codex_findings_named_by_dropped_comments_that_cannot_be_dropped(comments, findings):
+    """{finding id: (hashtag, refusing answer)} for each Codex finding a dropped comment names whose entries answer a
+    line of DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS with its refusing answer."""
+    named = [finding for comment in comments if comment.get("dropped")
+             for finding in CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(comment["body"])
+             if finding in findings]
+    refused = {}
+    for finding in named:
+        for hashtag, refusing in DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS:
+            if finding not in refused and any(answer.startswith(refusing) for answer in
+                                              codex_finding_fact_line_answers(findings[finding][3], hashtag)):
+                refused[finding] = (hashtag, refusing)
+    return refused
+
+
 def codex_finding_fact_line_answers(texts, hashtag_wanted):
     """Every answer the entries of a Codex finding give its hashtag_wanted line, or the older label's, lowercased with
     marks and spaces removed, so that "not checked" reads as "notchecked", never as "no"."""
@@ -1034,29 +1088,35 @@ def findings_record_add(program, number, head, findings, matched, answers, earli
         lambda answer: isinstance(answer["record_id"], int) and isinstance(answer["possible_miss_of"], list))
 
 
-def review_comment_opening_mark_for_finding_category(category, nit=False):
-    """The mark a comment of this finding_category opens with when posted, the nit mark for a nit."""
+def review_comment_opening_mark_for_finding_category(category, nit=False, dropped=False):
+    """The mark a comment of this finding_category opens with when posted, the nit mark for a nit and the
+    dropped mark for a dropped finding."""
     if nit:
         return fix_round.NIT_MARK
+    if dropped:
+        return DROPPED_MARK
     if category == BLOCKING_CATEGORY:  # pragma: no mutate, every caller passes one of FINDING_CATEGORIES, and the other three sort before must-fix-now, so >= gives what == gives
         return BLOCKING_MARK
     return NON_BLOCKING_CATEGORY_MARK_FORMAT.format(category=category)
 
 
 def finding_category_and_text_read_from_review_comment_opening_mark(body):
-    """(finding_category, text, nit) of a posted merge-lane-2 comment, read by the mark it opens with,
-    nit True only for the nit mark, which reads as NIT_CATEGORY; or None when it opens with none.
-    A blocking mark is read as the fix-round program reads it."""
+    """(finding_category, text, nit, dropped) of a posted merge-lane-2 comment, read by the mark it opens with,
+    nit True only for the nit mark, which reads as NIT_CATEGORY, and dropped True only for the dropped mark,
+    which reads as DROPPED_CATEGORY; or None when it opens with none. A blocking mark is read as the fix-round
+    program reads it."""
     stripped = body.lstrip()
     blocking = fix_round.BLOCKING_MARKER_PATTERN.match(stripped)
     if blocking:
-        return BLOCKING_CATEGORY, stripped[blocking.end():].strip(), False
+        return BLOCKING_CATEGORY, stripped[blocking.end():].strip(), False, False
     if stripped.startswith(fix_round.NIT_MARK):
-        return NIT_CATEGORY, stripped[len(fix_round.NIT_MARK):].strip(), True
+        return NIT_CATEGORY, stripped[len(fix_round.NIT_MARK):].strip(), True, False
+    if stripped.startswith(DROPPED_MARK):
+        return DROPPED_CATEGORY, stripped[len(DROPPED_MARK):].strip(), False, True
     for category in FINDING_CATEGORIES:
         mark = review_comment_opening_mark_for_finding_category(category)
         if category != BLOCKING_CATEGORY and stripped.startswith(mark):
-            return category, stripped[len(mark):].strip(), False
+            return category, stripped[len(mark):].strip(), False, False
     return None
 
 
@@ -1074,12 +1134,14 @@ def outside_the_diff_line(comment):
 
 def with_finding_category_marks(body, comments, merge_lane):
     """Return (verdict, body, comments) as posted for categorized comments: each opened with its
-    category's mark, or the nit mark for a nit, no finding_category or nit key left, a comment repeating an earlier one's path, line
+    category's mark, or the nit mark for a nit and the dropped mark for a dropped finding, no finding_category,
+    nit or dropped key left, a comment repeating an earlier one's path, line
     and posted body dropped, as the fix-round program counts it once, and the verdict, the body's
     count and its merge-lane name line set by the must-fix-now ones left."""
     comments = fix_round.without_reposts([
         {"path": comment["path"], "line": comment["line"],
-         "body": review_comment_opening_mark_for_finding_category(comment["finding_category"], comment.get("nit", False))
+         "body": review_comment_opening_mark_for_finding_category(
+             comment["finding_category"], comment.get("nit", False), comment.get("dropped", False))
          + comment["body"]}
         for comment in comments])
     count = len(fix_round.marked(comments))

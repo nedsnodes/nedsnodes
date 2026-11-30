@@ -113,7 +113,7 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with; then print the request line and one numbered line for each fix-next,
 fix-in-maintenance or file-for-later finding, "<n>. <category>: `<path>:<line>`: <text>", its text joined onto one
-line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -1182,7 +1182,10 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                     f"with a category mark, such as **fix-next**, so its category cannot be read and no "
                     f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                     f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
-            category, text, _nit = marked
+            category, text, _nit, dropped = marked
+            # A dropped finding is asked of no one.
+            if dropped:
+                continue
             parsed.append({
                 "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
                 "compared": (category, comment["path"],
