@@ -6,7 +6,9 @@ answers from a routes file the case writes, keyed by its arguments joined with s
 prefix of them when the key ends with "*"; it exits 1 on an unarranged call, and appends each
 call's arguments to the calls file. A fake `git` beside it answers `git ls-remote` with FAKE_GIT_LS_REMOTE_STDOUT,
 FAKE_GIT_LS_REMOTE_STDERR and FAKE_GIT_LS_REMOTE_EXIT, by default origin's branch at the head and branch the case's gh pr view route
-names; FAKE_GIT_MERGE_TREE_EXIT makes `git merge-tree` fail with that exit code; it hands every other git command to the real git.
+names; FAKE_GIT_MERGE_TREE_EXIT makes `git merge-tree` fail with that exit code, and FAKE_GIT_MERGE_EXIT makes `git merge`
+exit with that code without merging, FAKE_GIT_MERGE_RESET_TO makes it reset FAKE_GIT_MERGE_RESET_IN's branch
+to that commit instead; it hands every other git command to the real git.
 
 Run: python3 scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check-test.py
 """
@@ -87,6 +89,14 @@ for argument in "$@"; do
         printf 'fatal: the fake merge-tree failed\n' >&2
         exit "$FAKE_GIT_MERGE_TREE_EXIT"
     fi
+    if [ "$argument" = merge ] && [ -n "$FAKE_GIT_MERGE_RESET_TO" ]; then
+        REAL_GIT -C "$FAKE_GIT_MERGE_RESET_IN" reset -q --hard "$FAKE_GIT_MERGE_RESET_TO"
+        exit 0
+    fi
+    if [ "$argument" = merge ] && [ -n "$FAKE_GIT_MERGE_EXIT" ]; then
+        printf 'fatal: the fake merge failed\n' >&2
+        exit "$FAKE_GIT_MERGE_EXIT"
+    fi
     if [ "$argument" = ls-remote ]; then
         printf '%s\n' "$*" >> "$FAKE_GIT_LS_REMOTE_CALLS"
         printf '%s' "$FAKE_GIT_LS_REMOTE_STDOUT"
@@ -156,7 +166,7 @@ sys.exit(1 if failing else 2 if not_run else 0)
 '''
 
 # Stands in for scripts/branch-conflict-check.py in every scratch repository's base commit. FAKE_CONFLICT_CHECK
-# picks its report: unset or "clean" for no conflict, "replace" or "rebase" for a conflict with that answer,
+# picks its report: unset or "clean" for no conflict, "merge-main-into-its-branch-at-next-fix-round", "none" or "rebase" for a conflict with that answer,
 # "fail" for a run that could not answer, "crash" for an uncaught exception, which Python ends with exit 1 and no
 # verdict, "killed" for a run a signal ended before it printed anything, and "replace-then-exit-2" and
 # "replace-then-killed" for a run that printed a replace answer and then failed. FAKE_CONFLICT_CHECK_CALLS records its arguments.
@@ -458,23 +468,25 @@ def brief_cases(root, repository, base, frozen_head):
     check("brief: rule 2 says a fix that carries out a user ruling in a guarded-file is a user-approved-change",
           "\n   " + paragraph + "\n3. Change nothing else" in out
           and out.index("2. Check each finding") < out.index(paragraph), out)
-    check("brief: a replace answer found during the round stops the subagent, which hands it back to the author",
-          "If it reports VERDICT: CONFLICT with ANSWER: replace, stop and tell the agent that dispatched you what "
-          f"it printed: that agent runs python3 {PROGRAM.resolve()} {NUMBER} again" in out
-          and out.index("ANSWER: replace") < out.index("2. Check each finding")
-          and "take none of steps 2 to 8" not in out, out)
-    check("brief: a conflict defers to the conflict check's report",
-          "If it reports VERDICT: CONFLICT with any other answer, do what its report says." in out
-          and "merge origin/main as its report says" not in out and "--after-conflict-merge" not in out, out)
+    check("brief: a conflict found during the round stops the subagent, whose dispatching agent's rerun starts the "
+          "round's merge",
+          "If it reports VERDICT: CONFLICT, stop and tell the agent that dispatched you what it printed: that agent "
+          f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which starts the round's merge of origin/main." in out
+          and out.index("If it reports VERDICT: CONFLICT") < out.index("2. Check each finding")
+          and "ANSWER: replace" not in out and "do what its report says" not in out, out)
+    check("brief: with no conflict, the brief names no hand-merge and prints no conflict report",
+          "started the round's hand-merge" not in out and "The conflict check's report:" not in out
+          and "aborted the merge" not in out, out)
     check("brief: step 1 says when to merge origin/main, with the command, and that a conflict stops the "
-          "round for the replace route, after the conflict check and before any change",
+          "round for a rerun that starts the merge, after the conflict check and before any change",
           "Then, if a finding can be fixed or tested only with what origin/main has and the branch lacks" in out
           and f"before changing anything: {in_worktree}git fetch origin && git merge --no-edit origin/main\n" in out
           and "Resolve nothing by hand and change nothing in the merge's commit" in out
           and f"If git stops on a conflict, run {in_worktree}git merge --abort, then stop" in out
-          and f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which prints the replace route." in out
+          and f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which starts that merge for the round, its "
+              "conflicts for you to resolve." in out
           and "Merge nothing but origin/main." in out
-          and out.index("If it reports VERDICT: CONFLICT with any other answer") < out.index("git merge --no-edit")
+          and out.index("If it reports VERDICT: CONFLICT") < out.index("git merge --no-edit")
           < out.index("2. Check each finding"), out)
     check("brief: step 4 puts the one commit after the merge, and lets the merge alone be the fix",
           "4. Put every change in one commit on top of the branch as step 1 left it, after the merge when step 1 "
@@ -1598,9 +1610,8 @@ def merge_of_origin_main_cases(root, repository, base, frozen_head):
     commit_file(repository, "hook.py", "five\n", "a third commit")
     code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
     check("merge check: a merge and two commits refuse", code == 1 and "has 3 commits" in err
-          and "a merge of origin/main that git makes without a conflict, alone or followed by one non-merge "
-          "commit; either may be followed by one non-merge commit that changes only nn-architecture-overview "
-          "pages." in err, err)
+          and "a merge of origin/main, alone or followed by one non-merge commit; either may be followed by one "
+          "non-merge commit that changes only nn-architecture-overview pages." in err, err)
 
     git(repository, "reset", "-q", "--hard", frozen_head)
     commit_file(repository, "hook.py", "early\n", "fix before the merge")
@@ -1630,17 +1641,16 @@ def merge_of_origin_main_cases(root, repository, base, frozen_head):
 
     git(repository, "reset", "-q", "--hard", frozen_head)
     git(repository, "checkout", "-q", "main-line")
-    main_tip = commit_file(repository, "hook.py", "main's own\n", "main adds hook.py too")
+    main_tip = commit_file(repository, "hook.py", "# main's own\n", "main adds hook.py too")
     git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
     git(repository, "checkout", "-q", BRANCH)
     subprocess.run(["git", "-C", str(repository), "merge", "-q", "--no-edit", "origin/main"], capture_output=True)
-    (repository / "hook.py").write_text("resolved by hand\n")
+    (repository / "hook.py").write_text("# resolved by hand\n")
     git(repository, "add", "hook.py")
     git(repository, "commit", "-q", "--no-edit")
     code, out, err = run(root, repository, routes_for(frozen_head, reviews), "--check", "--answers", answers)
-    check("merge check: a merge of origin/main whose conflict was resolved by hand refuses, sending the pull "
-          "request to the replace route", code == 1 and "has conflicts in hook.py, resolved by hand" in err
-          and f"runs python3 {PROGRAM.resolve()} {NUMBER} again, which prints the replace route" in err, err)
+    check("merge check: a merge of origin/main whose conflict was resolved by hand passes as the round's "
+          "hand-merge", code == 0 and "Not pushed yet" in out, out + err)
 
 
 def commissioned_reviewer_cases(root, repository, base, frozen_head):
@@ -3081,7 +3091,7 @@ def fix_commit_range_two_commit_round_cases(_root, repository, _base, _frozen_he
         original_directory = os.getcwd()
         os.chdir(repository)
         try:
-            return program.fix_commit_range(NUMBER, program.MERGE_LANE_2_REVIEWER_LOGIN, frozen_head,
+            return program.fix_commit_range(frozen_head,
                                             program.commits_since(frozen_head, head), "merge-lane-2")
         except program.Refused as refusal:
             return refusal
@@ -3426,21 +3436,21 @@ def conflict_check_cases(root, repository, _base, frozen_head):
           err + out)
     check("conflict check: no conflict prints the brief", "1. Before changing anything" in out, out)
 
-    code, out, err = run(root, repository, routes, environment_extra={"FAKE_CONFLICT_CHECK": "replace"})
-    check("conflict check: a replace answer prints the check's report and the replace steps, and exits 0",
-          code == 0 and "ANSWER: replace -- the fake's answer." in out
-          and "Cut a new nn-topic-branch from current origin/main." in out
-          and f"No fix-round runs: pull request {NUMBER} conflicts with main" in out
-          and "tell merge-lane-2 with SendMessage that this round stopped on a conflict with main" in out
-          and f"Frozen-head: {frozen_head}" in out, err + out)
-    check("conflict check: a replace answer prints none of the round's rules, dispatch or check command",
-          "For the subagent" not in out and "For the author" not in out and "0. Make a local branch" not in out
-          and "2. Check each finding" not in out and "--check" not in out
-          and "hook.py swallows" not in out, out)
+    code, out, err = run(root, repository, routes, environment_extra={"FAKE_CONFLICT_CHECK": "none"})
+    check("conflict check: a conflict the check cannot say how to clear fails with exit 2, its report quoted, "
+          "and starts no merge",
+          code == 2 and err.startswith("FAILED: ") and "could not say how it is cleared" in err
+          and "ANSWER: none -- the fake's answer." in err and out == ""
+          and git(repository, "rev-parse", "HEAD") == frozen_head, err + out)
 
-    code, out, err = run(root, repository, routes, environment_extra={"FAKE_CONFLICT_CHECK": "rebase"})
-    check("conflict check: a conflict with another answer still prints the brief, whose step 1 handles it",
-          code == 0 and "1. Before changing anything" in out and "No fix-round runs" not in out, err + out)
+    code, out, err = run(root, repository, routes,
+                         environment_extra={"FAKE_CONFLICT_CHECK": "merge-main-into-its-branch-at-next-fix-round"})
+    check("conflict check: a conflict whose merge git makes by itself is the round's first commit, and step 1 "
+          "says so", code == 0 and "1. The round's merge of origin/main is already its first commit" in out
+          and git(repository, "rev-parse", "HEAD^1") == frozen_head
+          and git(repository, "rev-parse", "HEAD^2") == git(repository, "rev-parse", "origin/main")
+          and "The conflict check's report:\nVERDICT: CONFLICT -- abc conflicts with origin/main." in out, err + out)
+    git(repository, "reset", "-q", "--hard", frozen_head)
 
     code, out, err = run(root, repository, routes, environment_extra={"FAKE_CONFLICT_CHECK": "fail"})
     check("conflict check: a check that cannot answer fails with exit 2, its output quoted, and prints no brief",
@@ -3476,6 +3486,212 @@ def conflict_check_cases(root, repository, _base, frozen_head):
     check("conflict check: a checkout without the conflict check fails with exit 2 and prints no brief",
           code == 2 and err.startswith("FAILED: ") and out == "", err + out)
     git(repository, "checkout", "-q", "--", "scripts/branch-conflict-check.py")
+
+
+def hand_merge_cases(root, repository, _base, frozen_head):
+    """A pull request that conflicts with main gets its hand-merge started by the brief: main changes the
+    frozen-head's hook.py too."""
+    git(repository, "checkout", "-q", "main-line")
+    main_tip = commit_file(repository, "hook.py", "# main's own\n", "main changes hook.py")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    routes = routes_for(frozen_head, [review(commit_id=frozen_head)])
+    conflict = {"FAKE_CONFLICT_CHECK": "merge-main-into-its-branch-at-next-fix-round"}
+    in_worktree = f"cd {repository} && "
+
+    for exit_code, said in (("128", "the fake merge failed"), ("1", "left neither a merge nor a conflict")):
+        code, out, err = run(root, repository, routes, environment_extra={**conflict, "FAKE_GIT_MERGE_EXIT": exit_code})
+        check(f"hand-merge: git merge exiting {exit_code} without merging fails with exit 2, saying why, and prints "
+              "no brief", code == 2 and err.startswith("FAILED: ") and said in err and out == "", err + out)
+
+    code, out, err = run(root, repository, routes, environment_extra={
+        **conflict, "FAKE_GIT_MERGE_RESET_TO": main_tip, "FAKE_GIT_MERGE_RESET_IN": str(repository)})
+    check("hand-merge: a merge that moves the branch to a commit that is no merge puts the topic-worktree back at "
+          "the frozen-head and says to run the command again",
+          code == 2 and git(repository, "rev-parse", "HEAD") == frozen_head
+          and f"put {repository} back at the frozen-head {frozen_head}" in err
+          and "Run this same command again, which runs the conflict check afresh" in err, err + out)
+
+    code, out, err = run(root, repository, routes, environment_extra=conflict)
+    check("hand-merge: the brief starts the merge of origin/main in the topic-worktree and leaves its conflict",
+          code == 0 and subprocess.run(["git", "-C", str(repository), "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                                       capture_output=True).returncode == 0
+          and git(repository, "diff", "--name-only", "--diff-filter=U") == "hook.py", err + out)
+    check("hand-merge: the brief prints the conflict check's report before the findings",
+          "The conflict check's report:\nVERDICT: CONFLICT -- abc conflicts with origin/main.\n"
+          "ANSWER: merge-main-into-its-branch-at-next-fix-round -- the fake's answer." in out
+          and out.index("The conflict check's report:") < out.index("Blocking findings"), out)
+    abort_command = f"{in_worktree}python3 {PROGRAM.resolve()} {NUMBER} --abort-merge"
+    check("hand-merge: step 1 has the subagent resolve and commit the merge first, or abort it with --abort-merge",
+          "1. This program started the round's hand-merge, its first commit: it ran git merge --no-edit origin/main "
+          f"in {repository}, which stopped on conflicts in hook.py." in out
+          and f"{in_worktree}git add <each resolved file> && git commit --no-edit" in out
+          and f"If you cannot make both changes work, run this command and do what it says: {abort_command}\n" in out
+          and "git merge --abort" not in out
+          and "branch-conflict-check.py --pull-request" not in out.split("1. This program")[1].split("2. Check")[0],
+          out)
+    check("hand-merge: the author is told nothing about replacing the pull request, which a rerun says when it is due",
+          "replace pull request" not in out and "aborted the merge" not in out, out)
+
+    def rerun_refusal():
+        code, out, err = run(root, repository, routes, environment_extra=conflict)
+        return code == 1 and out == "" and err
+
+    under_way = f"Pull request {NUMBER}'s topic-worktree {repository} has a merge under way"
+    wait = "If a fix-round subagent is still working there, wait for it to finish.\n"
+    err = rerun_refusal()
+    check("hand-merge: a rerun while files are still in conflict refuses, names them, says to wait for a subagent, "
+          "and gives the command that aborts the merge",
+          err and under_way in err and "These files are still in conflict: hook.py.\n" in err and wait in err
+          and f"git -C {repository} add <each resolved file>\n" in err and f"\n{abort_command}\n" in err + "\n"
+          and "git merge --abort" not in err and "commit --no-edit" not in err, err or "no refusal")
+    (repository / "hook.py").write_text("# one and main's own\n")
+    err = rerun_refusal()
+    check("hand-merge: a file resolved but not staged still counts as in conflict, and the refusal gives the "
+          "command that stages it", err and "These files are still in conflict: hook.py.\n" in err
+          and f"git -C {repository} add <each resolved file>\n" in err, err or "no refusal")
+    (repository / "a b.txt").write_text("another\n")
+    git(repository, "add", "hook.py", "a b.txt")
+    err = rerun_refusal()
+    commit_command = f"git -C {repository} commit --no-edit"
+    check("hand-merge: a rerun when no file is still in conflict refuses with the command that commits the merge and "
+          "the rerun after it, says to wait for a subagent, and offers no abort",
+          err and under_way in err and "No file is still in conflict." in err and wait in err
+          and f"\n{commit_command}\n{in_worktree}python3 {PROGRAM.resolve()} {NUMBER}\n" in err + "\n"
+          and "--abort-merge" not in err and "<each resolved file>" not in err, err or "no refusal")
+    git(repository, "rm", "-q", "--cached", "a b.txt")
+    (repository / "a b.txt").unlink()
+    check("hand-merge: the printed command commits the merge",
+          printed_commands_exit_codes([commit_command], repository, repository) == [0]
+          and git(repository, "rev-parse", "HEAD^2") == main_tip)
+    merge = git(repository, "rev-parse", "HEAD")
+    code, out, err = run(root, repository, routes, environment_extra=conflict)
+    check("hand-merge: a rerun after the merge is committed briefs the round on top of it, starting no second merge",
+          code == 0 and "1. The round's merge of origin/main is already its first commit" in out
+          and git(repository, "rev-parse", "HEAD") == merge, err + out)
+
+    answers = answers_file(root, GOOD_ANSWERS)
+    code, out, err = run(root, repository, routes, "--check", "--answers", answers)
+    check("hand-merge: --check passes the merge whose conflict was resolved by hand, not pushed",
+          code == 0 and "Not pushed yet" in out, out + err)
+    fix = commit_file(repository, "hook.py", "# one and main's own, fixed\n", "the round's fix")
+    code, out, err = run(root, repository, routes, "--check", "--answers", answers)
+    check("hand-merge: --check passes the hand-merge followed by one fix commit, not pushed",
+          code == 0 and "Not pushed yet" in out, out + err)
+    code, out, err = run(root, repository, routes_for(fix, [review(commit_id=frozen_head)]), "--check",
+                         "--answers", answers)
+    check("hand-merge: once pushed, the message tells the merge-lane the merge's conflicts were resolved by hand",
+          code == 0 and f"a merge {merge} of origin/main's {main_tip} whose conflicts with main were resolved by "
+          f"hand, so its resolution is for review, then one fix commit {fix}." in out, out + err)
+
+    (repository / ANSWERS_NAME).write_text(GOOD_ANSWERS)
+    submitted = routes_for(frozen_head, [dict(review(commit_id=frozen_head), submitted_at="2020-01-01T00:00:00Z")])
+    code, out, err = run(root, repository, submitted, environment_extra=conflict)
+    check("hand-merge: a rerun at a fix commit on the merge, every finding answered, says to finish with --check",
+          code == 1 and "answers every finding of this round" in err and f"{NUMBER} --check" in err, err + out)
+
+
+def merge_is_under_way(repository):
+    return subprocess.run(["git", "-C", str(repository), "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                          capture_output=True).returncode == 0
+
+
+def abort_merge_cases(root, repository, _base, frozen_head):
+    """--abort-merge aborts the round's merge and records the frozen-head, at which the next brief prints the steps
+    for replacing the pull request instead of starting the merge again."""
+    git(repository, "checkout", "-q", "main-line")
+    main_tip = commit_file(repository, "hook.py", "# main's own\n", "main changes hook.py")
+    git(repository, "update-ref", "refs/remotes/origin/main", main_tip)
+    git(repository, "checkout", "-q", BRANCH)
+    routes = routes_for(frozen_head, [review(commit_id=frozen_head)])
+    conflict = {"FAKE_CONFLICT_CHECK": "merge-main-into-its-branch-at-next-fix-round"}
+    rerun = f"cd {repository} && python3 {PROGRAM.resolve()} {NUMBER}"
+    record = repository / ".git" / f"fix-round-hand-merge-given-up-frozen-head-commit-hash-pr-{NUMBER}.txt"
+
+    code, out, err = run(root, repository, routes, "--abort-merge")
+    check("--abort-merge: no merge under way refuses with exit 1, records nothing and gives the next command",
+          code == 1 and err.startswith("REFUSED: ") and f"topic-worktree {repository} has no merge under way" in err
+          and "If you are the fix-round subagent" in err and err.rstrip().endswith(rerun) and out == ""
+          and not record.exists(), err + out)
+
+    code, out, err = run(root, repository, routes, environment_extra=conflict)
+    index_lock = repository / ".git" / "index.lock"
+    index_lock.write_text("")
+    code, out, err = run(root, repository, routes, "--abort-merge")
+    check("--abort-merge: a git merge --abort that fails exits 2, quoting git, and leaves the merge under way",
+          code == 2 and err.startswith("FAILED: ") and "merge --abort failed" in err and "index.lock" in err
+          and out == "" and merge_is_under_way(repository), err + out)
+    index_lock.unlink()
+    record.unlink(missing_ok=True)
+
+    record.mkdir()
+    code, out, err = run(root, repository, routes, "--abort-merge")
+    check("--abort-merge: a record that cannot be written exits 2 and aborts nothing",
+          code == 2 and err.startswith("FAILED: ") and f"could not write {record}" in err
+          and "the merge was not aborted" in err and out == "" and merge_is_under_way(repository), err + out)
+    git(repository, "merge", "--abort")
+    code, out, err = run(root, repository, routes, environment_extra=conflict)
+    check("--abort-merge: a record that cannot be read fails the next run with exit 2 and starts no merge",
+          code == 2 and err.startswith("FAILED: ") and f"could not read {record}" in err and out == ""
+          and not merge_is_under_way(repository), err + out)
+    record.rmdir()
+    run(root, repository, routes, environment_extra=conflict)
+
+    code, out, err = run(root, root, routes, "--abort-merge")
+    check("--abort-merge: run outside this clone exits 2 and aborts nothing",
+          code == 2 and merge_is_under_way(repository), err + out)
+
+    before_answers = (repository / ANSWERS_NAME).read_text()
+    code, out, err = run(root, repository, routes, "--abort-merge")
+    check("--abort-merge: aborts the merge, records the frozen-head, keeps the answers file, and says what the "
+          "subagent and its dispatching agent do next",
+          code == 0 and not merge_is_under_way(repository) and git(repository, "rev-parse", "HEAD") == frozen_head
+          and git(repository, "status", "--porcelain") == "" and record.read_text() == frozen_head + "\n"
+          and (repository / ANSWERS_NAME).read_text() == before_answers
+          and f"Aborted the merge in {repository}" in out
+          and "tell the agent that dispatched you which file and what you could not reconcile" in out
+          and out.rstrip().endswith(rerun), err + out)
+
+    code, out, err = run(root, repository, routes, environment_extra=conflict)
+    check("--abort-merge: the next run at that frozen-head prints the steps for replacing the pull request, starts no "
+          "merge and prints no brief",
+          code == 0 and not merge_is_under_way(repository) and git(repository, "rev-parse", "HEAD") == frozen_head
+          and "VERDICT: CONFLICT -- abc conflicts with origin/main." in out and "ANSWER:" not in out
+          and "Cut a new nn-topic-branch from current origin/main" in out
+          and f"followed by pull request #{NUMBER}'s URL" in out
+          and "Read each pull request a MAIN'S SIDE line names" in out
+          and "carries this round's findings into its first round" in out
+          and "Then tell merge-lane-2 with SendMessage that this round stopped on a conflict with main" in out
+          and f"Frozen-head: {frozen_head}" in out and "For the subagent" not in out
+          and "hook.py swallows" not in out, err + out)
+    code, out, err = run(root, repository, routes, environment_extra={"FAKE_CONFLICT_CHECK": "clean"})
+    check("--abort-merge: at that frozen-head, a pull request that no longer conflicts gets its brief",
+          code == 0 and "For the subagent" in out and "Cut a new nn-topic-branch" not in out, err + out)
+
+    later_head = commit_file(repository, "hook.py", "# one, later\n", "a later round's commit")
+    code, out, err = run(root, repository, routes_for(later_head, [review(commit_id=later_head)]),
+                         environment_extra=conflict)
+    check("--abort-merge: at another frozen-head the merge is started",
+          code == 0 and "This program started the round's hand-merge" in out and merge_is_under_way(repository),
+          err + out)
+    git(repository, "merge", "--abort")
+
+    git(repository, "checkout", "-q", "main-line")
+    code, out, err = run(root, repository, routes, "--abort-merge")
+    check("--abort-merge: no worktree on the pull request's branch refuses, saying so",
+          code == 1 and f"no worktree of this clone has its branch {BRANCH} checked out" in err and out == "", err + out)
+    git(repository, "checkout", "-q", BRANCH)
+
+
+def review_with_blocking_count_0_cases(root, repository, _base, frozen_head):
+    """A review that requests changes with no finding opens no fix-round, even when it states **Blocking: 0**."""
+    stated = review(commit_id=frozen_head, body="REQUEST_CHANGES\n\n**Blocking: 0**\n\n"
+                                               "**Merge-lane: merge-lane-2**\n\nConflicts with main.")
+    code, out, err = run(root, repository, routes_for(frozen_head, [stated], comments=[]),
+                         environment_extra={"FAKE_CONFLICT_CHECK": "merge-main-into-its-branch-at-next-fix-round"})
+    check("blocking count 0: a review with no finding that states **Blocking: 0** is refused and starts no merge",
+          code == 1 and "none of its 0 inline comments starts with" in err and out == ""
+          and not merge_is_under_way(repository), err + out)
 
 
 def merge_lane_name_line_cases(root, repository, _base, frozen_head):
@@ -3540,6 +3756,9 @@ case("move pre-push hook output", move_pre_push_hook_output_cases)
 case("brief", brief_cases)
 case("topic-worktree", topic_worktree_cases)
 case("conflict check", conflict_check_cases)
+case("hand-merge", hand_merge_cases)
+case("abort merge", abort_merge_cases)
+case("review with blocking count 0", review_with_blocking_count_0_cases)
 case("check", check_cases)
 case("merge of origin/main", merge_of_origin_main_cases)
 case("pushed head read from origin", pushed_head_read_from_origin_cases)

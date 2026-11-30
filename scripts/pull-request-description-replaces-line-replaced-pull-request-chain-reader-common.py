@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read the #replaces lines of a pull request's description and follow them to every pull request it replaces.
 
-A pull request that replaces another, as scripts/branch-conflict-check.py says to do when an open pull
-request conflicts with main, carries a line in its description that begins, after optional indentation,
+A pull request that replaces another, as scripts/branch-conflict-check.py says to do when main cannot be
+merged into an open pull request so that both changes work, carries a line in its description that begins, after optional indentation,
 an optional bullet and optional bold markers, with #replaces followed by the old pull request's full
 https://github.com/<owner>/<repo>/pull/<number> link. A description may carry more than one such line.
 
