@@ -145,6 +145,7 @@ Run: python3 nn-systems/cold-read/tests/cold-read-cell-common-test.py
 """
 
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -214,8 +215,10 @@ CONCURRENT_RUN_REVIEW_TEXT = (
 # agent-binary's own words on each stream, "dump_prompt" is a path to write the
 # prompt the stub received to -- the whole of stdin on the Claude leg, which
 # is how a case reads what the cell composed -- "dump_argv" is a path to
-# write the argv the cell built, as JSON, and "exit" is the code to
-# exit with.
+# write the argv the cell built, as JSON, "dump_environment" a path to write
+# the variables "dump_environment_names" lists from the environment the stub
+# was started with, as JSON, and "exit" is the code
+# to exit with.
 # The report path arrives by environment rather than by parsing the prompt,
 # so a change to the prompt templates cannot silently unhook the stub.
 STUB_MODEL_RUNTIME = """#!/usr/bin/env python3
@@ -223,7 +226,7 @@ import json, os, pathlib, subprocess, sys
 
 received_prompt = ""
 try:
-    received_prompt = sys.stdin.read()  # the Claude leg feeds the prompt on stdin
+    received_prompt = sys.stdin.read()  # every leg feeds the prompt on stdin
 except OSError:
     pass
 argv = sys.argv
@@ -295,6 +298,11 @@ if "dump_argv" in step:
     # Bash are one pair, and a joined string could not tell that from a
     # single argument that happens to contain both.
     pathlib.Path(step["dump_argv"]).write_text(json.dumps(argv), encoding="utf-8")
+if "dump_environment" in step:
+    # Only the variables a case names, so no credential the shell exports is written to disk.
+    names = step["dump_environment_names"]
+    pathlib.Path(step["dump_environment"]).write_text(
+        json.dumps({name: os.environ[name] for name in names if name in os.environ}), encoding="utf-8")
 if "dump_record_directory_descriptor_count" in step:
     # How many of the stub's descriptors are open on the record directory: one when the cell passed
     # its being-written lock on to the reviewer program, none when the cell closed it.
@@ -804,7 +812,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("an Opus failure fails the `deep`-tier cell",
           result.returncode == 1, f"exit {result.returncode}; stderr={result.stderr!r}")
     check("no other model is tried in Opus's place",
-          not report.exists() and "claude-fable-5-1" not in result.stderr
+          not report.exists() and "claude-fable-5-2" not in result.stderr
           and "fell back to" not in result.stderr,
           f"stderr={result.stderr!r}")
     check("the failure names the one attempt",
@@ -980,44 +988,49 @@ with tempfile.TemporaryDirectory() as scratch:
     PERMISSION_NOISE = ("Permission allow rule (/Users/el/.claude/settings.json): "
                         "Glob(//Users/el/agents/**) is not matched by file permission checks\n")
 
-    def classify(stdout="", stderr="", exit_code=1, model="claude-fable-5-1", start_error=""):
+    def classify(stdout="", stderr="", exit_code=1, start_error=None):
         return common_module.classify_failed_attempt(
             stdout=stdout, stderr=stderr, exit_code=exit_code,
-            recognised_texts=claude_module.recognised_failure_texts_for_model(model),
+            recognised_texts=claude_module.RECOGNISED_FAILURE_TEXTS,
             start_error=start_error)
 
-    check("the weekly limit line is account-limit, the limit and its reset as detail",
+    check("the weekly limit line is no recognised text: exit-N, the line as detail",
           classify(stdout=PERMISSION_NOISE + WEEKLY_LIMIT_LINE + "\n")
-          == ("account-limit", "weekly limit · resets Nov 7, 3am (America/Los_Angeles)"),
+          == ("exit-1", WEEKLY_LIMIT_LINE),
           repr(classify(stdout=PERMISSION_NOISE + WEEKLY_LIMIT_LINE + "\n")))
-    check("a line starting \"You've hit your \" whose next words do not end in limit is exit-N",
-          classify(stdout="You've hit your limitless quota · resets Nov 7\n")[0] == "exit-1",
-          repr(classify(stdout="You've hit your limitless quota · resets Nov 7\n")))
-    check("three words before limit is still account-limit",
-          classify(stdout="You've hit your Opus weekly usage limit · resets Nov 7\n")
-          == ("account-limit", "Opus weekly usage limit · resets Nov 7"),
-          repr(classify(stdout="You've hit your Opus weekly usage limit · resets Nov 7\n")))
-    check("exactly four words before limit is exit-N",
-          classify(stdout="You've hit your a b c d limit\n")[0] == "exit-1",
-          repr(classify(stdout="You've hit your a b c d limit\n")))
-    check("a line whose \"limit\" comes five or more words after \"You've hit your \" is exit-N",
-          classify(stdout="You've hit your stride and now the speed limit\n")[0] == "exit-1",
-          repr(classify(stdout="You've hit your stride and now the speed limit\n")))
-    check("the Fable limit line is model-limit for a Fable attempt, the family as detail",
-          classify(stdout=PERMISSION_NOISE + FABLE_LIMIT_LINE + "\n") == ("model-limit", "Fable"),
+    check("the Fable limit line is no recognised text: exit-N, the line as detail",
+          classify(stdout=PERMISSION_NOISE + FABLE_LIMIT_LINE + "\n")
+          == ("exit-1", FABLE_LIMIT_LINE[:120]),
           repr(classify(stdout=PERMISSION_NOISE + FABLE_LIMIT_LINE + "\n")))
-    check("the same line on an Opus attempt is not that model's limit: exit-N",
-          classify(stdout=FABLE_LIMIT_LINE + "\n", model="claude-opus-5")[0] == "exit-1",
-          repr(classify(stdout=FABLE_LIMIT_LINE + "\n", model="claude-opus-5")))
     check("the logged-out capture is logged-out with the whole line as detail",
           classify(stdout=LOGGED_OUT_LINE + "\n") == ("logged-out", LOGGED_OUT_LINE),
           repr(classify(stdout=LOGGED_OUT_LINE + "\n")))
-    check("a limit text inside a line, not at its start, is not recognised",
-          classify(stdout=f"The document quotes: {WEEKLY_LIMIT_LINE}\n")[0] == "exit-1",
-          repr(classify(stdout=f"The document quotes: {WEEKLY_LIMIT_LINE}\n")))
-    check("an agent-binary that could not be started is agent-binary-missing with the error",
-          classify(exit_code=None, start_error="[Errno 2] No such file or directory: 'claude'")
+    check("a recognised text inside a line, not at its start, is not recognised",
+          classify(stdout=f"The document quotes: {LOGGED_OUT_LINE}\n")[0] == "exit-1",
+          repr(classify(stdout=f"The document quotes: {LOGGED_OUT_LINE}\n")))
+    check("an agent-binary that was not found is agent-binary-missing with the error",
+          classify(exit_code=None, start_error=FileNotFoundError(
+              errno.ENOENT, "No such file or directory", "claude"))
           == ("agent-binary-missing", "[Errno 2] No such file or directory: 'claude'"))
+    # A real E2BIG where the operating system caps one argument (Linux: 131,072 bytes).
+    try:
+        subprocess.run(["true", "x" * 200_000], check=False)
+        too_long = OSError(errno.E2BIG, "Argument list too long", "true")
+    except OSError as error:
+        too_long = error
+    check("a command line the operating system refused as too long (E2BIG) is "
+          "agent-binary-argument-list-too-long, not agent-binary-missing",
+          classify(exit_code=None, start_error=too_long)
+          == ("agent-binary-argument-list-too-long", str(too_long))
+          and too_long.errno == errno.E2BIG,
+          repr(classify(exit_code=None, start_error=too_long)))
+    not_executable = PermissionError(errno.EACCES, "Permission denied", "claude")
+    check("an agent-binary found but not executable is still agent-binary-missing",
+          classify(exit_code=None, start_error=not_executable)
+          == ("agent-binary-missing", "[Errno 13] Permission denied: 'claude'"),
+          repr(classify(exit_code=None, start_error=not_executable)))
+    check("agent-binary-argument-list-too-long is not user-clearable, so not agent-binary-wide",
+          "agent-binary-argument-list-too-long" not in common_module.USER_CLEARABLE_CAUSE_CLASSES)
     check("exit 0 with no report is no-report, with the reviewer's last line as the reason",
           classify(stdout="I read it.\n\nI wrote nothing.\n\n", exit_code=0)
           == ("no-report", "no report written; the reviewer's last line: I wrote nothing."),
@@ -1034,10 +1047,10 @@ with tempfile.TemporaryDirectory() as scratch:
           classify(stdout="only stdout\n", exit_code=64) == ("exit-64", "only stdout")
           and classify(stdout="only stdout\n", stderr=" \n\n", exit_code=64) == ("exit-64", "only stdout")
           and classify(exit_code=-9) == ("exit--9", "no output"))
-    check("a Codex attempt recognises no text, so the Claude limit line is exit-1 there",
+    check("an attempt given no recognised texts makes the Claude logged-out line exit-1",
           common_module.classify_failed_attempt(
-              stdout=WEEKLY_LIMIT_LINE + "\n", stderr="", exit_code=1, recognised_texts=[])
-          == ("exit-1", WEEKLY_LIMIT_LINE))
+              stdout=LOGGED_OUT_LINE + "\n", stderr="", exit_code=1, recognised_texts=[])
+          == ("exit-1", LOGGED_OUT_LINE))
 
     # The Codex logged-out line carries the tracing logger's timestamp, which
     # the classifier skips before matching by how the line starts; the
@@ -1045,7 +1058,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def classify_codex(stdout="", stderr="", exit_code=1):
         return common_module.classify_failed_attempt(
             stdout=stdout, stderr=stderr, exit_code=exit_code,
-            recognised_texts=codex_module.recognised_failure_texts_for_model("gpt-5-codex"))
+            recognised_texts=codex_module.RECOGNISED_FAILURE_TEXTS)
 
     check("the Codex 401 capture on stderr is logged-out, the line after its timestamp as detail",
           classify_codex(stderr=CODEX_LOGGED_OUT_LINE + "\n")
@@ -1066,19 +1079,6 @@ with tempfile.TemporaryDirectory() as scratch:
           repr(classify_codex(stderr=f"{CODEX_LOGGED_OUT_TIMESTAMP} {WEEKLY_LIMIT_LINE}\n")))
     check("the Claude logged-out line still matches at column 0 with no timestamp",
           classify(stdout=LOGGED_OUT_LINE + "\n") == ("logged-out", LOGGED_OUT_LINE))
-    check("the family name is the model id's second word, capitalised",
-          claude_module.model_family_name("claude-fable-5-1") == "Fable"
-          and claude_module.model_family_name("claude-opus-5") == "Opus")
-    check("a one-word alias such as haiku is capitalised too, as Claude's model-limit message spells it",
-          claude_module.model_family_name("haiku") == "Haiku",
-          repr(claude_module.model_family_name("haiku")))
-    check("a two-word model id such as claude-haiku gives its second word",
-          claude_module.model_family_name("claude-haiku") == "Haiku",
-          repr(claude_module.model_family_name("claude-haiku")))
-    check("a model id whose second word is empty is capitalised whole",
-          claude_module.model_family_name("claude--x") == "Claude--x",
-          repr(claude_module.model_family_name("claude--x")))
-
     # Through the real cells: the cause line is the last line of the attempt
     # in the log the grid reads, in the form the grid parses.
     shutil.rmtree(repository)
@@ -1086,29 +1086,29 @@ with tempfile.TemporaryDirectory() as scratch:
     report = repository / "cold-read-records" / "run-cause-a" / "claude-defect-hunt-second-strongest-model.md"
     result = run_claude_cell(
         repository, stubs,
-        {"claude-fable-5-1": {"exit": 1, "stdout": FABLE_LIMIT_LINE + "\n"}},
+        {"claude-fable-5-2": {"exit": 1, "stdout": FABLE_LIMIT_LINE + "\n"}},
         report, "--tier", "second-strongest-model",
     )
-    check("a Claude cell that hit the Fable limit prints cause: model-limit — Fable",
+    check("a Claude cell that hit the Fable limit prints cause: exit-1 with the line as detail",
           result.returncode == 1
-          and "cold-read-claude-cell: cause: model-limit — Fable" in result.stderr,
+          and f"cold-read-claude-cell: cause: exit-1 — {FABLE_LIMIT_LINE[:120]}" in result.stderr,
           repr(result.stderr))
     cause_lines = [line for line in result.stderr.splitlines()
                    if line.startswith("cold-read-claude-cell: cause:")]
     check("the cause line is the last line of its own about the attempt",
           len(cause_lines) == 1
-          and result.stderr.index("failed (exit 1)") < result.stderr.index("cause: model-limit"),
+          and result.stderr.index("failed (exit 1)") < result.stderr.index("cause: exit-1"),
           repr(result.stderr))
     shutil.rmtree(repository)
     repository = build_scratch_repository(scratch)
     report = repository / "cold-read-records" / "run-cause-b" / "codex-defect-hunt-second-strongest-model.md"
     result = run_codex_cell(
         repository, stubs,
-        {"*": {"exit": 1, "stdout": WEEKLY_LIMIT_LINE + "\n"}},
+        {"*": {"exit": 1, "stdout": LOGGED_OUT_LINE + "\n"}},
         report,
     )
-    check("a Codex cell printing the Claude limit text names exit-1, the line as detail",
-          f"cold-read-codex-cell: cause: exit-1 — {WEEKLY_LIMIT_LINE}" in result.stderr,
+    check("a Codex cell printing the Claude logged-out text names exit-1, the line as detail",
+          f"cold-read-codex-cell: cause: exit-1 — {LOGGED_OUT_LINE}" in result.stderr,
           repr(result.stderr))
     shutil.rmtree(repository)
     repository = build_scratch_repository(scratch)
@@ -1643,6 +1643,7 @@ with tempfile.TemporaryDirectory() as scratch:
     repository = build_scratch_repository(scratch)
     report = report_path_for(repository, "claude-denies-bash", "claude")
     received_argv_path = scratch / "claude-denies-bash-argv.json"
+    received_environment_path = scratch / "claude-denies-bash-environment.json"
     # HOME is a scratch home, so the login-file rules below name paths in it
     # and no real login path reaches a failure line.
     claude_scratch_home = scratch / "claude-scratch-home"
@@ -1650,10 +1651,14 @@ with tempfile.TemporaryDirectory() as scratch:
     result = run_claude_cell(
         repository, stubs,
         {"*": {"report": "STUB REVIEW: one finding\n",
-               "dump_argv": str(received_argv_path)}},
-        report, environment_overrides={"HOME": str(claude_scratch_home)},
+               "dump_argv": str(received_argv_path),
+               "dump_environment": str(received_environment_path),
+               "dump_environment_names": ["CLAUDE_CODE_TASK_LIST_ID"]}},
+        report, environment_overrides={"HOME": str(claude_scratch_home),
+                                       "CLAUDE_CODE_TASK_LIST_ID": "launching-agent-seat-task-list"},
     )
     claude_argv = json.loads(received_argv_path.read_text(encoding="utf-8"))
+    claude_environment = json.loads(received_environment_path.read_text(encoding="utf-8"))
     check("a Claude cell's run reaches the runtime at all",
           result.returncode == 0, f"exit {result.returncode}; stderr={result.stderr!r}")
     # Monitor runs shell commands too, so it is denied beside Bash
@@ -1673,16 +1678,32 @@ with tempfile.TemporaryDirectory() as scratch:
     # Every hook off, for the reviewer's session only (user-ruled
     # 2026-09-18): the project's write guard refused a reviewer's report and
     # its Stop hook rebased the author's branch mid-run, both on 2026-09-16.
-    # Hooks only: CLAUDE.md must still load, so --setting-sources, which
-    # would drop it along with the hooks, must not be passed.
     passed_settings = (claude_argv[claude_argv.index("--settings") + 1]
                        if "--settings" in claude_argv else "")
     check("the Claude cell switches every hook off by --settings",
           passed_settings.startswith("{")
           and json.loads(passed_settings).get("disableAllHooks") is True,
           repr(claude_argv))
-    check("the Claude cell keeps CLAUDE.md: no --setting-sources",
-          "--setting-sources" not in claude_argv, repr(claude_argv))
+    check("the Claude cell turns Claude Code's auto-memory off by --settings",
+          passed_settings.startswith("{")
+          and json.loads(passed_settings).get("autoMemoryEnabled") is False,
+          repr(claude_argv))
+    # A cell knows only CLAUDE.md, the glossaries and the text: user,project
+    # leaves out the local source, which carries the launching agent-seat's
+    # CLAUDE.local.md, and still loads CLAUDE.md.
+    check("the Claude cell loads only the user and project setting sources, so CLAUDE.md still loads",
+          "--setting-sources" in claude_argv
+          and claude_argv[claude_argv.index("--setting-sources") + 1] == "user,project",
+          repr(claude_argv))
+    check("the Claude cell is offered no slash commands or skill listing",
+          "--disable-slash-commands" in claude_argv, repr(claude_argv))
+    check("the Claude cell is offered only the five tools it is allowed",
+          "--tools" in claude_argv
+          and claude_argv[claude_argv.index("--tools") + 1] == "Read,Grep,Glob,Write,WebFetch",
+          repr(claude_argv))
+    check("the Claude cell starts without the launching agent-seat's task list",
+          "CLAUDE_CODE_TASK_LIST_ID" not in claude_environment,
+          claude_environment.get("CLAUDE_CODE_TASK_LIST_ID"))
 
     # No credential file is readable (user-ruled 2026-09-28): Claude Code's
     # own deny rules, in the absolute `//` form -- a rule without it is
@@ -2096,22 +2117,20 @@ with tempfile.TemporaryDirectory() as scratch:
     (scratch_prompts / "terminology.codex.md").write_text(
         "CODEX COPY MARKER. Read {TARGET_PATH}; write to {REPORT_PATH}.\n",
         encoding="utf-8")
-    # The Codex leg passes the prompt as an argument, not on stdin, so the
-    # case reads the argv the stub was given.
     report = report_path_for(repository, "sibling-copy-codex", "codex")
-    received_argv_path = scratch / "sibling-copy-codex-argv.json"
+    received_prompt_path = scratch / "sibling-copy-codex-received.txt"
     result = run_codex_cell(
         repository, stubs,
         {"*": {"report": "STUB REVIEW: one term\n",
-               "dump_argv": str(received_argv_path)}},
+               "dump_prompt": str(received_prompt_path)}},
         report, cell="terminology",
     )
-    received_argv = (" ".join(json.loads(received_argv_path.read_text(encoding="utf-8")))
-                     if received_argv_path.is_file() else "")
+    received_prompt = (received_prompt_path.read_text(encoding="utf-8")
+                       if received_prompt_path.is_file() else "")
     check("a sibling terminology.codex.md is ignored: the Codex cell reads the shared file",
-          result.returncode == 0 and "CODEX COPY MARKER" not in received_argv
-          and str(report) in received_argv and "{REPORT_PATH}" not in received_argv,
-          f"exit {result.returncode}; prompt={received_argv[:200]!r}")
+          result.returncode == 0 and "CODEX COPY MARKER" not in received_prompt
+          and str(report) in received_prompt and "{REPORT_PATH}" not in received_prompt,
+          f"exit {result.returncode}; prompt={received_prompt[:200]!r}")
     stamp = provenance_stamp_of(report)
     check("no prompt= field names a per-runtime copy any more",
           " prompt=" not in stamp and "prompt_file=" not in stamp, repr(stamp))
@@ -2153,21 +2172,21 @@ with tempfile.TemporaryDirectory() as scratch:
         "DRAFT PROMPT MARKER. Read {TARGET_PATH}; write to {REPORT_PATH}.\n",
         encoding="utf-8")
     report = report_path_for(repository, "draft-under-prompt-file", "codex")
-    received_argv_path = scratch / "draft-under-prompt-file-argv.json"
+    received_prompt_path = scratch / "draft-under-prompt-file-received.txt"
     result = run_codex_cell(
         repository, stubs,
         {"*": {"report": "STUB REVIEW: one term\n",
-               "dump_argv": str(received_argv_path)}},
+               "dump_prompt": str(received_prompt_path)}},
         report, "--prompt-file", draft_prompt_relative_path, cell="terminology",
     )
-    received_argv = (" ".join(json.loads(received_argv_path.read_text(encoding="utf-8")))
-                     if received_argv_path.is_file() else "")
+    received_prompt = (received_prompt_path.read_text(encoding="utf-8")
+                       if received_prompt_path.is_file() else "")
     stamp = provenance_stamp_of(report)
     check("--prompt-file reads the draft, not the pass's own prompt",
-          result.returncode == 0 and "DRAFT PROMPT MARKER" in received_argv
+          result.returncode == 0 and "DRAFT PROMPT MARKER" in received_prompt
           and f"prompt_file={draft_prompt_relative_path} " in stamp
           and " prompt=" not in stamp,
-          f"exit {result.returncode}; prompt={received_argv[:120]!r}; stamp={stamp!r}")
+          f"exit {result.returncode}; prompt={received_prompt[:120]!r}; stamp={stamp!r}")
 
     # A path naming no file is a bad invocation, refused before any model
     # runs, with the path it looked for -- the trial that mistypes its

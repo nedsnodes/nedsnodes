@@ -2,8 +2,10 @@
 """Cases for nn-systems/cold-read/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.py,
 each run as a subprocess with a scratch HOME, so its state and the user-alerts it writes stay in the scratch
 directory: the first run starts the 14 days; a run before they pass waits; the run after writes the count as one
-user-alert and every later run writes none; and each failure, a count that cannot be made, a state file that cannot
-be read, an alert that cannot be written and a state file that cannot be written after it, exits 1.
+user-alert and every later run writes none; a count that cannot be made becomes one pending task for
+cold-read-improvement, or a user-alert when the task cannot be written, and the run that then makes the count marks
+the task completed; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
+cannot be written and a state file that cannot be written after it, exits 1.
 
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run-test.py
 Prints one line per case and exits non-zero if any case fails.
@@ -43,6 +45,11 @@ def run(home, now, records):
 
 def state(home):
     return home / ".local" / "state" / "nedsnodes" / JOB_NAME
+
+
+def tasks(home):
+    task_list = home / ".claude" / "tasks" / "nedsnodes-cold-read-improvement-tasks"
+    return [json.loads(path.read_text()) for path in sorted(task_list.glob("*.json"))] if task_list.is_dir() else []
 
 
 def pending_alerts(home):
@@ -87,21 +94,63 @@ with tempfile.TemporaryDirectory() as scratch:
     home = scratch / "home-count-fails"
     run(home, FIRST_RUN, records)
     failed = run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    written = tasks(home)
+    check("a count that cannot be made writes one pending task for cold-read-improvement, whose subject holds no "
+          "date or error, and no user-alert; it records no count, and exits 1, so the next run tries again",
+          failed.returncode == 1 and len(written) == 1 and written[0]["status"] == "pending"
+          and written[0]["subject"].startswith(
+              "The two-week count of cold-read-fast-read finding outcomes could not be made")
+          and "2026" not in written[0]["subject"] and "cannot be listed" not in written[0]["subject"]
+          and "cannot be listed" in written[0]["description"]
+          and pending_alerts(home) == [] and not (state(home) / "user-alert-written.json").exists(),
+          described(failed))
+    again = run(home, "2026-12-16T08:15:00+00:00", scratch / "no-such-records")
+    check("a second day's failed count leaves the open task as it is, writing no second task and no alert, exit 1",
+          again.returncode == 1 and len(tasks(home)) == 1 and pending_alerts(home) == []
+          and "Left open task #1" in again.stderr, described(again))
+    recovered = run(home, "2026-12-17T08:15:00+00:00", records)
+    check("the run that then makes the count marks the open task completed and writes the count's user-alert",
+          recovered.returncode == 0 and [task["status"] for task in tasks(home)] == ["completed"]
+          and len(pending_alerts(home)) == 1 and "Marked task #1" in recovered.stdout, described(recovered))
+
+    home = scratch / "home-count-fails-and-task-unwritable"
+    run(home, FIRST_RUN, records)
+    (home / ".claude").mkdir()
+    (home / ".claude" / "tasks").write_text("a file where the folder should be")
+    no_task = run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
     alerts = pending_alerts(home)
-    check("a count that cannot be made writes a user-alert saying so, records no count, and exits 1, so the next "
-          "run tries again",
-          failed.returncode == 1 and len(alerts) == 1
+    check("a count that cannot be made, whose task cannot be written, writes a user-alert saying so instead, exit 1",
+          no_task.returncode == 1 and len(alerts) == 1
           and alerts[0]["title"] == "The two-week count of cold-read-fast-read finding outcomes could not be made"
           and "cannot be listed" in alerts[0]["alert_text"]
-          and not (state(home) / "user-alert-written.json").exists(), described(failed))
+          and "could not be written, so a user-alert is written instead" in no_task.stderr, described(no_task))
 
-    home = scratch / "home-count-fails-and-alert-unwritable"
+    home = scratch / "home-count-fails-and-task-and-alert-unwritable"
     run(home, FIRST_RUN, records)
+    (home / ".claude").mkdir()
+    (home / ".claude" / "tasks").write_text("a file where the folder should be")
     (home / ".local" / "state" / "nedsnodes" / "user-alerts").write_text("a file where the folder should be")
     neither = run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
-    check("a count that cannot be made, whose alert cannot be written either, says both on stderr, exit 1",
+    check("a count that cannot be made, whose task and alert cannot be written either, says all three on stderr, "
+          "exit 1",
           neither.returncode == 1 and "No finding outcomes were counted" in neither.stderr
+          and "could not be written, so a user-alert is written instead" in neither.stderr
           and "The user-alert saying so could not be written either" in neither.stderr, described(neither))
+
+    home = scratch / "home-open-task-unmarkable"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    task_list = home / ".claude" / "tasks" / "nedsnodes-cold-read-improvement-tasks"
+    task_list.chmod(0o500)
+    try:
+        unmarked = run(home, "2026-12-16T08:15:00+00:00", records)
+    finally:
+        task_list.chmod(0o700)
+    check("a count made whose earlier failure's open task cannot be marked completed says so on stderr, writes no "
+          "count alert yet, and exits 1, so the next run tries again",
+          unmarked.returncode == 1 and "could not be marked completed" in unmarked.stderr
+          and pending_alerts(home) == [] and [task["status"] for task in tasks(home)] == ["pending"],
+          described(unmarked))
 
     home = scratch / "home-state-unreadable"
     state(home).mkdir(parents=True)

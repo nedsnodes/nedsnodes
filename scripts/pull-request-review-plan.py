@@ -6,9 +6,10 @@ limited to docstrings, comments and tool-message-to-agent strings get codex-revi
 A tool-message-to-agent string is one that tool_message_to_agent_string_nodes_in_source,
 in nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py, finds;
 any other string, such as a regular expression, a command's argument or a path,
-carries behaviour, so a change to it is a behaviour change; so does a module constant's value
-the collector marks collected_string_is_module_constant_whose_value_also_steers_the_program, such as MODE in print(MODE) and
-if requested_mode == MODE:.
+carries behaviour, so a change to it is a behaviour change; so does any string in the value of
+an assignment at module level, such as MODE's in MODE = "fast" with print(MODE), even when the
+collector lists it for its cold-read-fast-read, because the program may also compare or look up
+that value elsewhere.
 Python behaviour changes and other code get claude-and-codex-review-and-head-tests-tier. Prose gets
 no-reviewer-tier. Settings, Bash guards and registered hooks always get
 claude-and-codex-review-and-head-tests-tier; all of .claude/guard-hooks/ does too,
@@ -143,8 +144,18 @@ Exit 3: the plan is printed, but a listed message has neither a
 cold-read-fast-read command nor a cold-read-record, so that a caller notices
 the missing reads.
 
+--pull-request may be given more than once, as in --pull-request 5238
+--pull-request 5309: each pull request's plan is computed and printed, in the
+order given, under a line `==> --pull-request <number> <==`, the others still
+run when one is refused or stops on a defect, and the exit code is the highest
+any pull request gave. The line is printed with --json too, so standard output
+is then not one JSON document. With one --pull-request there is no such line.
+--brief-skeleton names one file, so it is refused with more than one
+--pull-request, with no plan.
+
 Usage:
-  scripts/pull-request-review-plan.py --pull-request N [--repository DIR]
+  scripts/pull-request-review-plan.py --pull-request N [--pull-request N ...]
+      [--repository DIR]
       [--github-repository OWNER/NAME] [--json] [--brief-skeleton PATH]
       [--overview-write-architecture-overview-claim-check-report-directory DIR]
 """
@@ -160,6 +171,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from urllib.parse import quote
@@ -170,6 +182,11 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[1] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
     "git_redirecting_environment_variables_removal_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
@@ -196,6 +213,12 @@ _message_reminder_hook_spec = importlib.util.spec_from_file_location(
     / "python-edit-changed-tool-message-to-agent-strings-check-reminder-hook.py")
 _message_reminder_hook = importlib.util.module_from_spec(_message_reminder_hook_spec)
 _message_reminder_hook_spec.loader.exec_module(_message_reminder_hook)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 _replaces_reader_spec = importlib.util.spec_from_file_location(
     "pull_request_description_replaces_line_replaced_pull_request_chain_reader_common",
     Path(__file__).resolve().with_name("pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py"))
@@ -511,17 +534,34 @@ def nearest_call_prints_its_argument(node, parents, helper_printers):
 
 def tool_message_to_agent_string_literal_positions(tree, source):
     """The positions of the literal pieces of each tool-message-to-agent string whose change is graded
-    as a message change; a module constant's value that also steers the program, as
-    collected_string_is_module_constant_whose_value_also_steers_the_program says, is left out, so a change to it is a behaviour change."""
+    as a message change. A string in the value of an assignment at module level is left out, so a change
+    to it is a behaviour change: the program may also compare or look up a module constant's value."""
     entry_positions = {(entry["line"], entry["column"], entry["end_line"], entry["end_column"])
-                       for entry in tool_message_to_agent_string_nodes_in_source(source)
-                       if not entry["collected_string_is_module_constant_whose_value_also_steers_the_program"]}
+                       for entry in tool_message_to_agent_string_nodes_in_source(source)}
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     helper_printers = helper_printers_in_tree(tree)
+    module_constant_value_node_ids = module_level_assignment_value_node_ids(tree)
     return set().union(*(literal_piece_positions(node) for node in ast.walk(tree)
                          if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp))
+                         and id(node) not in module_constant_value_node_ids
                          and source_position(node) in entry_positions
                          and nearest_call_prints_its_argument(node, parents, helper_printers)))
+
+
+def module_level_assignment_value_node_ids(tree):
+    """The ids of every node inside the value of an assignment, annotated assignment or += made in the
+    module's own scope, outside any function or class body, as in MODE = "fast"."""
+    ids = set()
+    pending = list(tree.body)
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and statement.value is not None:
+            ids.update(id(node) for node in ast.walk(statement.value))
+        pending.extend(child for child in ast.iter_child_nodes(statement)
+                       if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)))
+    return ids
 
 
 class SyntaxTreeWithoutDocstringsOrToolMessageToAgentStringValues(ast.NodeTransformer):
@@ -570,7 +610,34 @@ def registered_hook_paths_at_revision(repository, revision):
                 command = hook_entry.get("command") if isinstance(hook_entry, dict) else None
                 if isinstance(command, str):
                     registered_paths.update(REGISTERED_HOOK_PATH_PATTERN.findall(command))
+    if bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in registered_paths:
+        # The dispatcher runs each guard its guard list names, so each is a registered hook too.
+        registered_paths.update(bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision))
     return registered_paths
+
+
+def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    listed = read_revision_blob_or_none(repository, revision, list_path)
+    problem = "that revision has no such file"
+    if listed is not None:
+        with tempfile.TemporaryDirectory() as directory:
+            # The dispatcher's reader reads a file, and a revision's list is not one.
+            list_file = Path(directory) / Path(list_path).name
+            list_file.write_text(listed, encoding="utf-8")
+            try:
+                return [path for path, _ in
+                        bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)]
+            except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+                problem = f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
+    raise ReviewPlanRefusal(
+        f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
+        "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
+        "computed.\n"
+        f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, which owns "
+        "the Bash guards, because then no Bash guard runs.\n"
+        "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull request's branch; "
+        "then run this again.")
 
 
 def hook_path_rule_reason(path, registered_paths):
@@ -1383,7 +1450,9 @@ def write_brief_skeleton_exclusively(path, text):
 
 def build_review_plan_argument_parser():
     parser = RefusingArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pull-request", type=int, required=True, metavar="N")
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--pull-request", type=int, required=True, metavar="N",
+        help="the pull request to plan; give it once for each of several to plan them in turn")
     parser.add_argument("--repository", type=Path, default=Path.cwd(), metavar="DIR")
     parser.add_argument("--github-repository", default="nedsnodes/nedsnodes", metavar="OWNER/NAME")
     parser.add_argument("--json", action="store_true")
@@ -1393,15 +1462,13 @@ def build_review_plan_argument_parser():
     return parser
 
 
-def main(argv=None):
+def review_plan_of_one_pull_request_print(arguments, number):
+    """Print the plan of pull request `number`, as the module docstring says; its exit code."""
+    arguments = argparse.Namespace(**{**vars(arguments), "pull_request": number})
     try:
-        arguments = build_review_plan_argument_parser().parse_args(argv)
         if arguments.pull_request <= 0:
             raise ReviewPlanRefusal(f"--pull-request is not positive ({arguments.pull_request}), so no plan was computed.\n"
                                     "To select a pull request: use a positive integer, then run this again.")
-        if re.fullmatch(r"[^/\s]+/[^/\s]+", arguments.github_repository) is None:
-            raise ReviewPlanRefusal("--github-repository is not OWNER/NAME, so no plan was computed.\n"
-                                    "To select a GitHub repository: pass OWNER/NAME, then run this again.")
         if arguments.brief_skeleton is not None:
             if os.path.lexists(arguments.brief_skeleton):
                 raise ReviewPlanRefusal(f"the brief skeleton at {arguments.brief_skeleton} already exists, so writing it was stopped to preserve the seat's checks.\n"
@@ -1422,6 +1489,25 @@ def main(argv=None):
     except ReviewPlanRefusal as refusal:
         print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
         return 1
+
+
+def main(argv=None):
+    try:
+        arguments = build_review_plan_argument_parser().parse_args(argv)
+        if re.fullmatch(r"[^/\s]+/[^/\s]+", arguments.github_repository) is None:
+            raise ReviewPlanRefusal("--github-repository is not OWNER/NAME, so no plan was computed.\n"
+                                    "To select a GitHub repository: pass OWNER/NAME, then run this again.")
+        if arguments.brief_skeleton is not None and len(arguments.pull_request) > 1:
+            raise ReviewPlanRefusal("--brief-skeleton names one file, and more than one --pull-request was given, so no plan was computed.\n"
+                                    "To write a skeleton: run this again for one --pull-request at a time, each with its own --brief-skeleton path.\n"
+                                    "To print the plans without a skeleton: run this again without --brief-skeleton.")
+    except ReviewPlanRefusal as refusal:
+        print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
+        return 1
+    return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+        "--pull-request", arguments.pull_request,
+        lambda number: review_plan_of_one_pull_request_print(arguments, number),
+        exit_code_when_input_did_not_finish=2)
 
 
 if __name__ == "__main__":
