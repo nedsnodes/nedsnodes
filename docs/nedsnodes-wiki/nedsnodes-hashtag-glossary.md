@@ -49,6 +49,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#not_asked_branch#` — the approval-walk item evidence line that names the branch on origin holding each file of the item's `#not_asked_touches#` line that does not exist in the checkout.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
+- `#not_asked_prerequisite#` — the approval-walk item evidence line that names a pull request, task, GHI or approval-walk item the item's work waits for, as in `#not_asked_prerequisite PR 5741`, one line for each, so an item that only defers that work can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.
 - `#not_asked_search#` — the approval-walk item evidence line that gives the first and last day of a search for a problem, its count of cases and the places searched.
 - `#not_asked_source#` — the approval-walk item evidence line that cites the ruling, merged code or command a change rests on.
