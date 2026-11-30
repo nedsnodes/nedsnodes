@@ -1459,7 +1459,9 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
             # Loading the in-progress check costs more than a whole quiet run, so it is asked
             # only when there is something it could change. An unknown window (None) approves
             # nothing as git's own work.
-            if changed or unsettled or window or state.get("stopped"):
+            # A retry of a cut-off first run checks too, so it saves no position while an
+            # operation is stopped, even when no guarded file is left to check.
+            if changed or unsettled or window or state.get("stopped") or unfinished is not None:
                 quiet = git_operation_in_progress(checkout)
             if quiet:
                 new_position = state.get("reflog")
@@ -1519,6 +1521,15 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                     continue
                 store.copy(path, blob, data)
                 first.append((path, blob, HOW_STOCK, UNLESS_SEEN))
+            for path, (_, _, key, _) in changed.items():
+                # A cut-off first run that copied a version and changed since is approved from
+                # its copy, so the replacement is asked about against it, and --restore keeps it.
+                found = (unfinished or {}).get(path)
+                if found is None or found == key or found in store.approved(path):
+                    continue
+                log = store.log(path)
+                if store.copied_version(path, copy_of(log, found), log) is not None:
+                    first.append((path, found, HOW_STOCK, UNLESS_SEEN))
             skipped = set()
             if at_base:
                 # One failed open of the checkout's directory tells the store that every path
@@ -1557,7 +1568,7 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
             approvals = first + approvals + renames(
                 store, changed, state["files"],
                 {path: blob for path, blob, _, rule in first
-                 if approval_takes(store, path, blob, rule)})
+                 if approval_takes(store, path, blob, rule)}, unfinished)
             # A deletion needs no approval, wherever it came from, an unsettled one an older state
             # file holds included; listed after the renames so a rename's old path is logged as
             # the rename.
@@ -1618,13 +1629,21 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                          checkout, sorted(unapproved))
 
 
-def renames(store, changed, state_files, approved_first):
+def renames(store, changed, state_files, approved_first, unfinished=None):
     """A path that disappeared and a path that appeared in one run with the same content: when
     the content was approved under the old path, both are settled. approved_first: {path: key}
-    of the versions this run approves before these, which the store does not yet hold."""
+    of the versions this run approves before these, which the store does not yet hold.
+    unfinished: {path: key} of the versions a cut-off first run found, which the stock rule
+    approves though no state records them."""
     approvals = []
     gone = {path: state_files[path][4] for path, value in changed.items()
             if value[2] == DELETED and path in state_files}
+    approved_first = dict(approved_first)
+    for path, key in (unfinished or {}).items():
+        if (path not in state_files and path not in changed and stat_data(path) is None
+                and approval_takes(store, path, key, UNLESS_SEEN)):
+            gone[path] = key
+            approved_first.setdefault(path, key)
     for path, (now, _, key, _) in changed.items():
         if now is None or path in state_files:
             continue
