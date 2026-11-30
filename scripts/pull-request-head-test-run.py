@@ -84,7 +84,7 @@ except Exception:
 
 PULL_REQUEST_HEAD_TEST_RUNS_KIND_DIRECTORY_NAME = "pull-request-head-test-runs"
 
-PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = "nedschorus-pull-request-head-test-run"
+PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = run_all_test_suites.test_run_log_places.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME
 PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME = "logs"
 PULL_REQUEST_HEAD_TEST_RUN_RECORD_LOCAL_COPY_FILE_NAME = "pull-request-head-test-run-record.txt"
 

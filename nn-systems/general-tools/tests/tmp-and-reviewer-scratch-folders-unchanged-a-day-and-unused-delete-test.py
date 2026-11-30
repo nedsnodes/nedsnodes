@@ -347,6 +347,43 @@ def run_head_test_run_place_cases():
           f"{s.head_test_runs.resolve()} was not checked: it could not be listed" in result.stderr
           and result.returncode == 1, result.stderr)
 
+    s = Scene()
+    s.head_test_runs.rmdir()
+    s.head_test_runs = s.tmp / "nedschorus-pull-request-head-test-run"
+    old_run = s.folder("0123abcd-20260101T000000Z-1", s.head_test_runs)
+    age(s.head_test_runs)
+    result = s.run()
+    check("a head test run place inside the tmp place is left to its own scan: its old run is "
+          "deleted and logged once, the place itself is kept, and there is no failure",
+          not old_run.exists() and s.head_test_runs.is_dir() and result.returncode == 0
+          and s.logged() == [["deleting", str(old_run)]], result.stdout + result.stderr)
+
+    s = Scene()
+    s.head_test_runs.rmdir()
+    s.head_test_runs = s.tmp / "head-test-runs"
+    s.head_test_runs.mkdir()
+    age(s.head_test_runs)
+    result = s.run()
+    check("a head test run place that is itself an entry of the tmp place is not deleted by the tmp place's scan",
+          s.head_test_runs.is_dir() and result.returncode == 0 and s.logged() == [],
+          result.stdout + result.stderr)
+
+
+def run_sweep_loads_without_the_test_run_writers_cases():
+    s = Scene()
+    copied_tools = s.base / "copy" / "nn-systems" / "general-tools"
+    copied_tools.mkdir(parents=True)
+    for name in (PROGRAM.name, "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py",
+                 "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py"):
+        shutil.copy(GENERAL_TOOLS / name, copied_tools / name)
+    folder = s.folder("pymp-a1b2c3d4")
+    environment = dict(os.environ, HOME=str(s.home), PATH=f"{s.bin}:{os.environ['PATH']}")
+    result = subprocess.run([sys.executable, str(copied_tools / PROGRAM.name), *s.arguments()[2:]],
+                            capture_output=True, text=True, timeout=120, env=environment)
+    check("the sweep runs in a copy that has none of the test run writers, so an error in one of them "
+          "cannot stop it", not folder.exists() and result.returncode == 0, result.stdout + result.stderr)
+
+
 def run_unreadable_cases():
     s = Scene()
     unreadable = s.folder("pymp-a1b2c3d4")
@@ -497,6 +534,7 @@ try:
     run_tmp_place_cases()
     run_reviewer_cases()
     run_head_test_run_place_cases()
+    run_sweep_loads_without_the_test_run_writers_cases()
     run_unreadable_cases()
 finally:
     for directory, subdirectories, _ in os.walk(WORKSPACE):

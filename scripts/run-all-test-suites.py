@@ -692,6 +692,14 @@ git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_remov
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
 
+# The daily sweep reads these names too, from the same small module.
+_test_run_log_places_spec = importlib.util.spec_from_file_location(
+    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py")
+test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_spec)
+_test_run_log_places_spec.loader.exec_module(test_run_log_places)
+
 _next_step_lines_spec = importlib.util.spec_from_file_location(
     "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
@@ -1007,9 +1015,8 @@ DEFAULT_LOCK_FILE = Path.home() / ".claude" / ".run-all-test-suites.lock"
 RUN_RECORDS_DIRECTORY_SUFFIX = ".runs"
 # Long enough for whoever reads a run's report and failed-suite logs to read them.
 FINISHED_RUN_LOG_RETENTION_SECONDS = 2 * 24 * 3600
-# On disk, because ned-box's /tmp is a tmpfs, where every retained log directory holds RAM.
 TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = (
-    Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories")
+    test_run_log_places.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET)
 LOG_DIRECTORY_LOCK_FILE_NAME = ".run-all-test-suites-log-directory.lock"
 REPORT_FILE_NAME = "test-run-report.txt"
 SUITES_RUN_AT_ONCE_WHEN_CORE_COUNT_UNKNOWN = 4

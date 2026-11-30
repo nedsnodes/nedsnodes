@@ -65,7 +65,7 @@ NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE = Path(
     "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
 # The cleaner reads the review checkouts directory from the merge-lane helpers' common module,
 # which loads the repository-name module and the test runner, which loads the git-redirecting
-# variables module, the attendance check and the project-rename path names.
+# variables module, the attendance check, the project-rename path names and its constants module.
 MERGE_LANE_COMMON_MODULE_RELATIVE = Path(
     "scripts/merge-lane-pull-request-helpers-common-options-paths-and-token.py")
 REPOSITORY_NAME_MODULE_RELATIVE = Path(
@@ -77,6 +77,8 @@ ATTENDANCE_CHECK_MODULE_RELATIVE = Path(
     "nn-systems/general-tools/agent-session-unattended-by-user-check-common.py")
 PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE = Path(
     "scripts/project-rename-path-names-before-and-after-common.py")
+TEST_RUNNER_CONSTANTS_MODULE_RELATIVE = Path(
+    "nn-systems/general-tools/test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py")
 # The cleaner handles a repeated --remove-worktree-and-force-delete-its-branch through this module,
 # which loads the stop-signal module.
 REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE = Path(
@@ -179,7 +181,7 @@ def new_clone():
                      MERGE_LANE_COMMON_MODULE_RELATIVE, REPOSITORY_NAME_MODULE_RELATIVE, TEST_RUNNER_RELATIVE,
                      GIT_REDIRECTING_REMOVAL_MODULE_RELATIVE, ATTENDANCE_CHECK_MODULE_RELATIVE,
                      PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE, REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE,
-                     STOP_SIGNAL_MODULE_RELATIVE):
+                     STOP_SIGNAL_MODULE_RELATIVE, TEST_RUNNER_CONSTANTS_MODULE_RELATIVE):
         (main / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPOSITORY_ROOT / relative, main / relative)
     (main / "tracked.txt").write_text("one\n")
