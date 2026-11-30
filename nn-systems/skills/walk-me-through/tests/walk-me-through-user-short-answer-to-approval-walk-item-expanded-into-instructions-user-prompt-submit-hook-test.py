@@ -3192,14 +3192,16 @@ def test_every_typed_message_that_is_not_only_an_answer_is_copied_with_the_time_
     check("a question is copied, and the hook reports no failure",
           result.returncode == 0 and copy_failed_context(result) == [] and len(lines) == 1, f"{result!r} {lines}")
     check("the copied line holds its id, UTC time, item, baseline and words in a code span",
-          bool(lines) and re.fullmatch(r"#user_message_copied 1 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9 baseline "
+          bool(lines) and re.fullmatch(r"#user_message_copied \d{20} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9 baseline "
                                        r"[0-9a-f]{16}, in his words: `why does the page go in the wiki\?`",
                                        lines[0]) is not None, lines)
     case.run("a second\nmessage on two lines")
     lines = case.copied_lines()
-    check("the next copied line takes the next id and is one line",
-          len(lines) == 2 and lines[1].startswith("#user_message_copied 2 ")
-          and lines[1].endswith("`a second message on two lines`"), lines)
+    ids = [line.split()[1] for line in lines]
+    times = [line.split()[2].replace("-", "").replace("T", "").replace(":", "").rstrip("Z") for line in lines]
+    check("each copied line's id is the moment it was copied, the next one later, and the line is one line",
+          len(lines) == 2 and all(copied_id.startswith(time) for copied_id, time in zip(ids, times))
+          and int(ids[1]) > int(ids[0]) and lines[1].endswith("`a second message on two lines`"), lines)
 
 
 def test_every_typed_message_with_other_words_needs_an_outcome_and_a_bare_answer_or_navigation_word_does_not():
@@ -3349,7 +3351,7 @@ def test_every_typed_message_copied_neither_moves_the_walk_nor_decides_an_item()
           COPY_WALK_FINDER.next_to_present(text, parser) == ("item 3 of 9", False, False), text)
     check_program = load_module_by_path("walk_check_program_for_copy_test", CHECK_PROGRAM_FILE)
     for outcome in ("changed", "no change", "open"):
-        with_outcome = text + f"#user_message_outcome 1 {outcome}\n"
+        with_outcome = text + f"#user_message_outcome {case.copied_lines()[0].split()[1]} {outcome}\n"
         decided, deferred = check_program.minutes_record(COPY_WALK_FINDER, with_outcome, parser)
         check(f"a copied line with outcome {outcome} neither decides nor defers an item", not decided and not deferred,
               f"{decided} {deferred}")

@@ -148,7 +148,9 @@ navigation word is written as `#user_message_copied needs_no_outcome <UTC time>
 reads as a decision and which asks nothing of the agent: only the check
 program's close step decides an item. Any other message is written as
 `#user_message_copied <id> <UTC time> <running count> baseline <digest>, in his
-words: <his words in a code span>`. Both hold `his words` after the running
+words: <his words in a code span>`. The id is the moment of the copy, its UTC date, time and microseconds as
+digits, such as 20261130141502123456, so that no two copies share one, even a line the hook hands the agent
+to append later while it copies the next message itself. Both hold `his words` after the running
 count, so the check program's fresh-agent brief finds them as it finds the
 check step's answer lines. The agent records what became of it with a line of its
 own, `#user_message_outcome <id> changed`, `no change` or `open`; the newest
@@ -302,7 +304,7 @@ class WalkMinutesUserMessageCopiedLinesDuplicateIdError(Exception):
             f"an id, so one `#user_message_outcome` line would settle all of them and leave the others unsettled "
             f"unnoticed:\n{entries}\n"
             f"In the walk-minutes, for each id above, keep it on its first line and give each later line its own id, "
-            f"counting up from {next_free_id}, which no copied line holds. Then record an outcome for each renumbered "
+            f"counting up from {next_free_id}, which no copied line or outcome line holds. Then record an outcome for each renumbered "
             f"line, as for any copied message.")
 
 
@@ -1079,7 +1081,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     return hashlib.sha256(squeezed.encode("utf-8")).hexdigest()[:16]
 
 
-def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, document, message, moment, parser,
+def approval_walk_minutes_user_message_copied_line_build(value, document, message, moment, parser,
                                                          needs_no_outcome=False):
     """The line that copies message into the walk-minutes, in the form the module docstring's COPIED USER MESSAGES
     gives for needs_no_outcome, the walk's `#next_to_present` value naming the waiting items. Raise UnusableRange when
@@ -1090,10 +1092,8 @@ def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, do
     if needs_no_outcome:
         return (f"{USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} {count[0]}, "
                 f"in his words: {text_wrapped_as_markdown_code_span(message)}")
-    copied_ids = [int(match["id"]) for match in map(USER_MESSAGE_COPIED_LINE.match, prose_lines(minutes_text, parser))
-                  if match]
     baseline = approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser)
-    return (f"#user_message_copied {max(copied_ids, default=0) + 1} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+    return (f"#user_message_copied {moment.strftime('%Y%m%d%H%M%S%f')} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
             f"{count[0]} baseline {baseline}, in his words: {text_wrapped_as_markdown_code_span(message)}")
 
 
@@ -1116,7 +1116,8 @@ def approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_new
         by_id.setdefault(match["id"], []).append(match)
     shared = {copied_id: matches for copied_id, matches in by_id.items() if len(matches) > 1}
     if shared:
-        raise WalkMinutesUserMessageCopiedLinesDuplicateIdError(shared, max(int(copied_id) for copied_id in by_id) + 1)
+        # Above every outcome's id too, so a renumbered line cannot pair with an outcome some other line was given.
+        raise WalkMinutesUserMessageCopiedLinesDuplicateIdError(shared, max(map(int, [*by_id, *outcomes])) + 1)
     return [(match, outcomes.get(match["id"])) for match in copied]
 
 

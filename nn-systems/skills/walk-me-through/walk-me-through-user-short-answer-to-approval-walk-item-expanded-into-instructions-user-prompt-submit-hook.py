@@ -1347,7 +1347,7 @@ def user_message_copied_to_walk_minutes(payload):
         minutes, value, _ = walk
         document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
         line = walk_finder.approval_walk_minutes_user_message_copied_line_build(
-            minutes.read_text(encoding="utf-8"), value, document, prompt, datetime.datetime.now(datetime.timezone.utc),
+            value, document, prompt, datetime.datetime.now(datetime.timezone.utc),
             parser, needs_no_outcome=bare_answer_or_navigation_word(prompt, walk_finder, top, minutes, value, parser))
         if author_unknown_lines:
             return [*author_unknown_lines,

@@ -45,6 +45,10 @@ def check(case_name, condition, detail=""):
         failures.append(case_name)
 
 
+# The id Case's copied line gets: the moment it is built with, as digits.
+BUILT_ID = "20261123173800000000"
+
+
 class Case:
     counter = 0
 
@@ -59,7 +63,7 @@ class Case:
         self.minutes = self.walk / "poem-minutes.md"
         parser = walk_finder.markdown_parser()
         line = walk_finder.approval_walk_minutes_user_message_copied_line_build(
-            "", "item 3 of 9", self.document, "please reword the page", datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc), parser)
+            "item 3 of 9", self.document, "please reword the page", datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc), parser)
         self.minutes.write_text(f"# Minutes\n\n#next_to_present item 3 of 9\n{line}\n{extra_minutes}")
 
     def add(self, line):
@@ -95,8 +99,8 @@ def test_a_copied_line_with_no_outcome_refuses_and_says_what_to_add():
           refusal is not None and refusal.startswith("[rule walk-me-through-user-message-copied-line-needs-outcome]"), refusal)
     check("the refusal names the id, item, his words and all three outcomes",
           refusal is not None and all(phrase in refusal for phrase in (
-              "id 1, item 3 of 9", "please reword the page", "'#user_message_outcome 1 changed' >> ",
-              "'#user_message_outcome 1 no change' >> ", "'#user_message_outcome 1 open' >> ")), refusal)
+              f"id {BUILT_ID}, item 3 of 9", "please reword the page", f"'#user_message_outcome {BUILT_ID} changed' >> ",
+              f"'#user_message_outcome {BUILT_ID} no change' >> ", f"'#user_message_outcome {BUILT_ID} open' >> ")), refusal)
     check("a successor, with another session id, is refused for the same line",
           reason(case.run(session_id="successor-session")) is not None)
 
@@ -105,7 +109,7 @@ def test_both_hashtags_are_read_with_their_closing_hash():
     case = Case()
     case.minutes.write_text(case.minutes.read_text().replace("#user_message_copied ", "#user_message_copied# "))
     check("a copied line in the closed form with no outcome refuses the turn's end", reason(case.run()) is not None)
-    case.add("#user_message_outcome# 1 no change")
+    case.add(f"#user_message_outcome# {BUILT_ID} no change")
     check_silent("an outcome line in the closed form settles a copied line in the closed form", case.run())
 
 
@@ -135,7 +139,7 @@ def test_each_printed_command_records_its_outcome():
         command = next(line.split(": ", 1)[1] for line in refusal.split("\n") if line.startswith(f"  {label}: printf"))
         subprocess.run(["bash", "-c", command], check=True)
         check(f"the printed `{label}` command writes the outcome line",
-              f"#user_message_outcome 1 {outcome}\n" in case.minutes.read_text(), case.minutes.read_text())
+              f"#user_message_outcome {BUILT_ID} {outcome}\n" in case.minutes.read_text(), case.minutes.read_text())
         check_silent(f"after the printed `{label}` command the hook is silent", case.run())
     case = Case()
     refusal = reason(case.run())
@@ -148,13 +152,13 @@ def test_each_printed_command_records_its_outcome():
 def test_no_change_and_open_each_end_the_refusal():
     for outcome in ("no change", "open"):
         case = Case()
-        case.add(f"#user_message_outcome 1 {outcome}")
+        case.add(f"#user_message_outcome {BUILT_ID} {outcome}")
         check_silent(f"outcome `{outcome}` ends the refusal", case.run())
 
 
 def test_changed_counts_only_when_the_items_text_changed():
     case = Case()
-    case.add("#user_message_outcome 1 changed")
+    case.add(f"#user_message_outcome {BUILT_ID} changed")
     refusal = reason(case.run())
     check("`changed` on an unchanged item refuses and says so", refusal is not None and "is the same as when the message was copied" in refusal, refusal)
     case.document.write_text(WALK_DOCUMENT.replace("## Item 3 of 9", "## Item 3 of 12"))
@@ -173,8 +177,8 @@ def test_changed_counts_only_when_the_items_text_changed():
     case = Case()
     case.document.unlink()
     case.minutes.write_text("# Minutes\n\n#next_to_present item 3 of 9\n" + walk_finder.approval_walk_minutes_user_message_copied_line_build(
-        "", "item 3 of 9", case.document, "please reword the page", datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc),
-        walk_finder.markdown_parser()) + "\n#user_message_outcome 1 changed\n")
+            "item 3 of 9", case.document, "please reword the page", datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc),
+        walk_finder.markdown_parser()) + f"\n#user_message_outcome {BUILT_ID} changed\n")
     refusal = reason(case.run())
     check("`changed` refuses while the walk-document, missing when the message was copied, is still missing",
           refusal is not None and " baseline none, " in case.minutes.read_text(), refusal)
@@ -182,7 +186,7 @@ def test_changed_counts_only_when_the_items_text_changed():
 
 def test_a_change_the_walk_document_held_before_the_copy_is_recorded_as_no_change():
     case = Case()
-    case.add("#user_message_outcome 1 changed")
+    case.add(f"#user_message_outcome {BUILT_ID} changed")
     refusal = reason(case.run())
     check("the entry for an invalid `changed` says a change held before the copy takes `no change`",
           refusal is not None and "if the walk-document already held the agreed change when the message was copied, run "
@@ -217,7 +221,7 @@ def test_an_outcome_for_an_answer_already_closed_leaves_the_next_item_undecided(
     parser = walk_finder.markdown_parser()
     decided_before, _ = check_program.minutes_record(walk_finder, case.minutes.read_text(), parser)
     refusal = reason(case.run())
-    entry = next((line for line in (refusal or "").split("\n") if line.startswith("- id 1,")), "")
+    entry = next((line for line in (refusal or "").split("\n") if line.startswith(f"- id {BUILT_ID},")), "")
     check("the entry for an answer already closed says the walk-minutes record its decision", ANSWER_RECORDED in entry, refusal)
     check("the refusal tells an agent with no earlier instructions not to rerun `check` for a recorded answer",
           refusal is not None and "do not run `check` for that answer" in refusal
@@ -237,7 +241,7 @@ def test_an_outcome_for_an_answer_already_closed_leaves_the_next_item_undecided(
 
 def test_a_rider_answer_with_no_recorded_decision_is_not_left_unapplied_by_a_successor():
     refusal = reason(case_with_rider_answer(closed=False).run(session_id="successor-session"))
-    entry = next((line for line in (refusal or "").split("\n") if line.startswith("- id 1,")), "")
+    entry = next((line for line in (refusal or "").split("\n") if line.startswith(f"- id {BUILT_ID},")), "")
     check("the entry for an answer with no decision says the walk-minutes record none", ANSWER_NOT_RECORDED in entry, refusal)
     words_the_answer_hook_writes = "The user answered \""
     check("the answer hook's message still holds the words the refusal tells the agent to look for",
@@ -254,18 +258,18 @@ def test_a_copied_line_whose_running_count_runs_backwards_still_refuses():
         case = Case()
         parser = walk_finder.markdown_parser()
         line = walk_finder.approval_walk_minutes_user_message_copied_line_build(
-            "", "items 5 to 3 of 9", case.document, words, datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc), parser)
+            "items 5 to 3 of 9", case.document, words, datetime(2026, 11, 23, 17, 38, tzinfo=timezone.utc), parser)
         case.minutes.write_text(f"# Minutes\n\n#next_to_present items 5 to 3 of 9\n{line}\n")
         result = case.run()
         refusal = reason(result)
         check(f"{words!r} under a backward range refuses the turn's end",
-              refusal is not None and "id 1, items 5 to 3 of 9" in refusal
+              refusal is not None and f"id {BUILT_ID}, items 5 to 3 of 9" in refusal
               and (note is None or note in refusal.split("\n")[1]), f"{result!r}")
 
 
 def test_a_message_that_is_no_answer_gets_no_answer_note():
     refusal = reason(Case().run())
-    entry = next((line for line in (refusal or "").split("\n") if line.startswith("- id 1,")), "")
+    entry = next((line for line in (refusal or "").split("\n") if line.startswith(f"- id {BUILT_ID},")), "")
     check("an entry for a message that is no answer says nothing about a decision",
           entry != "" and ANSWER_RECORDED not in entry and ANSWER_NOT_RECORDED not in entry, entry)
 
@@ -273,28 +277,28 @@ def test_a_message_that_is_no_answer_gets_no_answer_note():
 def test_a_copied_bare_answer_needs_no_outcome():
     def bare_answer_line(case):
         return walk_finder.approval_walk_minutes_user_message_copied_line_build(
-            case.minutes.read_text(), "item 3 of 9", case.document, "a", datetime(2026, 11, 23, 17, 39, tzinfo=timezone.utc),
+            "item 3 of 9", case.document, "a", datetime(2026, 11, 23, 17, 39, tzinfo=timezone.utc),
             walk_finder.markdown_parser(), needs_no_outcome=True)
 
     case = Case()
-    case.add("#user_message_outcome 1 no change")
+    case.add(f"#user_message_outcome {BUILT_ID} no change")
     case.add(bare_answer_line(case))
     check_silent("a copied bare answer does not refuse the turn's end", case.run())
     case = Case()
     case.add(bare_answer_line(case))
     refusal = reason(case.run())
     check("a line needing an outcome still refuses beside a copied bare answer, and only its id is listed",
-          refusal is not None and "hold 1 copied user message(s)" in refusal and "id 1," in refusal, refusal)
+          refusal is not None and "hold 1 copied user message(s)" in refusal and f"id {BUILT_ID}," in refusal, refusal)
 
 
 def test_the_newest_outcome_counts_and_an_unlisted_one_is_none():
     case = Case()
-    case.add("#user_message_outcome 1 open")
-    case.add("#user_message_outcome 1 changed")
+    case.add(f"#user_message_outcome {BUILT_ID} open")
+    case.add(f"#user_message_outcome {BUILT_ID} changed")
     check("a newer `changed` replaces `open`, and is checked", reason(case.run()) is not None)
-    case.add("#user_message_outcome 1 no change")
+    case.add(f"#user_message_outcome {BUILT_ID} no change")
     check_silent("a newer `no change` replaces `changed`", case.run())
-    for line in ("#user_message_outcome 1 maybe", "#user_message_outcome 2 no change", "`#user_message_outcome 1 no change`"):
+    for line in (f"#user_message_outcome {BUILT_ID} maybe", "#user_message_outcome 2 no change", f"`#user_message_outcome {BUILT_ID} no change`"):
         case = Case()
         case.add(line)
         check(f"{line!r} is no outcome for id 1", reason(case.run()) is not None)
@@ -304,20 +308,41 @@ def test_two_copied_lines_sharing_an_id_refuse_until_one_is_renumbered():
     case = Case()
     second = case.minutes.read_text().splitlines()[-1].replace("please reword the page", "and the hook too")
     case.add(second)
-    case.add("#user_message_outcome 1 no change")
+    case.add(f"#user_message_outcome {BUILT_ID} no change")
     refusal = reason(case.run())
     check("two copied lines with one id refuse the turn's end, naming both lines and the free id",
           refusal is not None and refusal.startswith("[rule walk-me-through-user-message-copied-lines-share-an-id]")
           and "please reword the page" in refusal and "and the hook too" in refusal
-          and "counting up from 2" in refusal and str(case.minutes) in refusal, refusal)
+          and f"counting up from {int(BUILT_ID) + 1}" in refusal and str(case.minutes) in refusal, refusal)
     lines = case.minutes.read_text().split("\n")
     renumbered = len(lines) - 1 - lines[::-1].index(second)
-    lines[renumbered] = second.replace("#user_message_copied 1 ", "#user_message_copied 2 ")
+    lines[renumbered] = second.replace(f"#user_message_copied {BUILT_ID} ", f"#user_message_copied {int(BUILT_ID) + 1} ")
     case.minutes.write_text("\n".join(lines))
     check("after the renumbering the renumbered line needs its own outcome",
-          "id 2, item 3 of 9" in (reason(case.run()) or ""))
-    case.add("#user_message_outcome 2 no change")
+          f"id {int(BUILT_ID) + 1}, item 3 of 9" in (reason(case.run()) or ""))
+    case.add(f"#user_message_outcome {int(BUILT_ID) + 1} no change")
     check_silent("after the renumbered line's outcome the hook is silent", case.run())
+
+
+def test_two_lines_built_from_one_snapshot_hold_different_ids():
+    case = Case()
+    handed_to_agent, copied_next = (walk_finder.approval_walk_minutes_user_message_copied_line_build(
+        "item 3 of 9", case.document, words, datetime(2026, 11, 23, 17, 40, 0, microsecond, tzinfo=timezone.utc),
+        walk_finder.markdown_parser()) for words, microsecond in (("first", 1), ("second", 2)))
+    case.add(copied_next)
+    case.add(handed_to_agent)
+    refusal = reason(case.run())
+    check("a line handed to the agent and the next copied line, built from one snapshot, hold different ids",
+          handed_to_agent.split()[1] != copied_next.split()[1] and refusal is not None
+          and not refusal.startswith("[rule walk-me-through-user-message-copied-lines-share-an-id]"), refusal)
+
+
+def test_the_free_id_a_shared_id_refusal_gives_is_above_every_outcome_id():
+    case = Case(f"#user_message_outcome {int(BUILT_ID) + 7} no change\n")
+    case.add(case.minutes.read_text().splitlines()[3].replace("please reword the page", "and the hook too"))
+    refusal = reason(case.run())
+    check("the free id is above an outcome line's id, so a renumbered line cannot pair with that outcome",
+          refusal is not None and f"counting up from {int(BUILT_ID) + 8}" in refusal, refusal)
 
 
 def test_many_changed_outcomes_parse_the_walk_document_once():
@@ -376,7 +401,7 @@ def test_a_fault_exits_1_and_names_the_hook():
     check("input that is not JSON exits 1 on stderr", result.returncode == 1 and HOOK_SCRIPT.stem in result.stderr
           and result.stdout == "", f"{result!r}")
     case = Case()
-    case.add("#user_message_outcome 1 changed")
+    case.add(f"#user_message_outcome {BUILT_ID} changed")
     case.document.write_bytes(b"\xff\xfe")
     result = case.run()
     check("a walk-document that cannot be read exits 1 on stderr", result.returncode == 1 and HOOK_SCRIPT.stem in result.stderr
