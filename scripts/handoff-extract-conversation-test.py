@@ -15,6 +15,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_PATH = Path(__file__).with_name("handoff-extract-conversation.py")
 
@@ -511,6 +512,11 @@ with tempfile.TemporaryDirectory() as workspace:
     tail_text = tail_output.read_text(encoding="utf-8")
     check("extract points at the companion", str(companion_output) in tail_text)
     check("extract names thinking in the transcript pointer", "thinking" in tail_text)
+    tail_header, tail_body = tail_text.split("\n---\n", 1)
+    check("extract points at the companion and the full transcript in its header, so that a reader sees the last "
+          "dialog turn at the end of the file",
+          str(companion_output) in tail_header and str(path) in tail_header
+          and tail_body.rstrip("\n").endswith("chapter9 chapter9"), tail_text[-600:])
     check("extract header counts only real turns", " of 20 (" in tail_text, tail_text[:300])
 
     whole_session = ordinary_records()[:-1] + [assistant_record(" ".join(["closing"] * 80))]
@@ -733,7 +739,15 @@ with tempfile.TemporaryDirectory() as workspace:
     path = write_transcript(workspace, "dequeue-shows-nothing.jsonl", [
         *ordinary_records(), enqueue_record("/logout"), enqueue_record("typed later"), dequeue_record(),
     ])
-    check("a dequeue that no prompt shows takes the oldest message",
+    check("a dequeue at the transcript's end, before the record delivering it is written, takes nothing",
+          extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path) == ["/logout", "typed later"],
+          extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path))
+
+    path = write_transcript(workspace, "dequeue-shows-nothing-before-agent-record.jsonl", [
+        *ordinary_records(), enqueue_record("/logout"), enqueue_record("typed later"), dequeue_record(),
+        assistant_record("an agent turn after the dequeue"),
+    ])
+    check("a dequeue that no prompt before the next agent record shows takes the oldest message",
           extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path) == ["typed later"],
           extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path))
 
@@ -783,6 +797,21 @@ with tempfile.TemporaryDirectory() as workspace:
     tail = output.read_text(encoding="utf-8")
     check("a short final question stays in the tail when an unread reply answers it",
           "Approve the short change?" in tail and tail.index("Approve the short change?") < tail.index(INTRODUCTION), tail)
+
+    path = write_transcript(workspace, "short-question-after-notification.jsonl", [
+        *ordinary_records(),
+        user_record("<task-notification>completed an earlier task</task-notification>"),
+        assistant_record("Got it."),
+        user_record("<task-notification>tests are finished</task-notification>"),
+        assistant_record("Tests passed. Approve the change?"),
+        enqueue_record("A"),
+    ])
+    output = Path(workspace) / "short-question-after-notification.md"
+    extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    question = "Tests passed. Approve the change?"
+    check("the unread reply keeps the short question it followed, while earlier acknowledgements stay out",
+          question in tail and tail.index(question) < tail.index(INTRODUCTION) and "Got it." not in tail, tail)
 
     path = write_transcript(workspace, "reply-queued-before-short-question.jsonl", [
         *ordinary_records(), assistant_record("Long item 1 question: approve the first change?"), enqueue_record("A"),
@@ -834,11 +863,34 @@ with tempfile.TemporaryDirectory() as workspace:
         *ordinary_records(), enqueue_record(longer_tag_reply),
         enqueue_record("<task-notification-id> too"), enqueue_record("<cross-session-message-id> too"),
         enqueue_record('<agent-message from="a1">done</agent-message>'), enqueue_record("<task-notification>\ndone"),
-        enqueue_record('<cross-session-message\nfrom="a1">done</cross-session-message>'),
+        enqueue_record('<cross-session-message\nfrom="a1">done</cross-session-message>'), enqueue_record("<task-notification/>"),
+        enqueue_record("<task-notification/x> too"),
     ])
     check("only a sender tag whose name ends is left out, so a reply opening with a longer tag name is kept",
-          never_read(path) == [longer_tag_reply, "<task-notification-id> too", "<cross-session-message-id> too"],
+          never_read(path) == [longer_tag_reply, "<task-notification-id> too", "<cross-session-message-id> too",
+                               "<task-notification/x> too"],
           never_read(path))
+
+    self_closing_example_reply = "<task-notification/> is the empty form"
+    path = write_transcript(workspace, "reply-opens-with-self-closing-tag-then-prose.jsonl", [
+        *ordinary_records(), enqueue_record(self_closing_example_reply), enqueue_record("<agent-message/>"),
+    ])
+    check("a self-closing sender tag is left out only when nothing follows it, so a reply opening with one is kept",
+          never_read(path) == [self_closing_example_reply], never_read(path))
+
+    path = write_transcript(workspace, "dequeue-before-peer-wrapped-quote-of-reply-opening-with-longer-tag-name.jsonl", [
+        *ordinary_records(), enqueue_record("A"), enqueue_record(longer_tag_reply), dequeue_record(),
+        user_record(f"Another Claude session sent a message:\n{longer_tag_reply}\n\nThis came from another Claude session."),
+    ])
+    check("a dequeue delivered in a peer wrapper is read as a peer's, so it takes neither of the user's replies",
+          never_read(path) == ["A", longer_tag_reply], never_read(path))
+
+    path = write_transcript(workspace, "reply-opening-with-longer-tag-name-quoted-in-a-delivered-peer-wrapper.jsonl", [
+        *ordinary_records(), enqueue_record(longer_tag_reply),
+        user_record(f"Another Claude session sent a message:\n{longer_tag_reply}\n\nThis came from another Claude session."),
+    ])
+    check("a reply opening with a longer tag name is not read as delivered by a peer wrapper that quotes it",
+          never_read(path) == [longer_tag_reply], never_read(path))
 
     path = write_transcript(workspace, "reply-typed-before-the-first-shown-turn.jsonl", [
         user_record("the question the early reply answers"), assistant_record("Approve the early change?"),
@@ -849,9 +901,21 @@ with tempfile.TemporaryDirectory() as workspace:
     extractor.main(["--transcript-path", str(path), "--output", str(output)])
     tail = output.read_text(encoding="utf-8")
     before_tail_introduction = extractor.CONVERSATION_TAIL_UNREAD_QUEUED_USER_MESSAGE_TYPED_BEFORE_FIRST_SHOWN_TURN_INTRODUCTION_LINE_TEXT
-    check("a reply typed before the first shown turn says that what it answers is outside the tail",
-          "Approve the early change?" not in tail and f"{before_tail_introduction}\n\nearly reply" in tail
-          and INTRODUCTION not in tail, tail)
+    companion_introduction = before_tail_introduction.format(
+        where_that_dialog_is=f"the complete dialog, {output.with_name('seat-dialog-0007-complete.md')}")
+    check("a reply typed before the first shown turn says that what it answers is in the complete dialog",
+          "Approve the early change?" not in tail and f"{companion_introduction}\n\nearly reply" in tail
+          and INTRODUCTION not in tail and "The complete dialog, noise-free" in tail
+          and "treat it as a reply to the dialog that came before every turn in this file" in tail, tail)
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        extractor.main(["--transcript-path", str(path), "--last-turns", "2"])
+    transcript_introduction = before_tail_introduction.format(where_that_dialog_is=f"the full transcript, {path}")
+    check("a reply typed before the first shown turn of a printed tail, which writes no complete dialog, points to the transcript",
+          f"{transcript_introduction}\n\nearly reply" in printed.getvalue()
+          and f"the full transcript, {path}." in printed.getvalue()
+          and "the complete dialog, " not in printed.getvalue(), printed.getvalue())
 
     path = write_transcript(workspace, "delivered-to-agent-removal-then-equal-attachment.jsonl", [
         *ordinary_records(), enqueue_record("A"), remove_record("A", "delivered_to_agent"),
@@ -1011,6 +1075,42 @@ with tempfile.TemporaryDirectory() as workspace:
     extractor.main(["--transcript-path", str(path), "--output", str(output)])
     check("with nothing unread, a short final agent turn is still left out",
           "Approve the short change?" not in output.read_text(encoding="utf-8"))
+
+    path = write_transcript(workspace, "delivered-after-the-first-read.jsonl", [
+        *ordinary_records(), enqueue_record("a reply delivered while extracting"),
+    ])
+    unpatched_open = Path.open
+    extraction_reads = []
+
+    def open_then_deliver_reply_after_first_read(self, mode="r", *arguments, **keywords):
+        if self != path or mode != "rb":
+            return unpatched_open(self, mode, *arguments, **keywords)
+        with unpatched_open(self, "rb") as handle:
+            content = handle.read()
+        if not extraction_reads:
+            with unpatched_open(self, "a", encoding="utf-8") as handle:
+                for record in (dequeue_record(), user_record("a reply delivered while extracting")):
+                    handle.write(json.dumps(record) + "\n")
+        extraction_reads.append(len(content))
+        return io.BytesIO(content)
+
+    output = Path(workspace) / "seat-dialog-0006.md"
+    with mock.patch.object(Path, "open", open_then_deliver_reply_after_first_read):
+        exit_code = extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    check("a reply delivered after the transcript is first read is shown once",
+          exit_code == 0 and extraction_reads and tail.count("a reply delivered while extracting") == 1,
+          (exit_code, extraction_reads, tail))
+
+    path = write_transcript(workspace, "read-ends-at-the-dequeue.jsonl", [
+        *ordinary_records(), enqueue_record("a reply whose delivery is not yet written"), dequeue_record(),
+    ])
+    output = Path(workspace) / "read-ends-at-the-dequeue-dialog.md"
+    exit_code = extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    check("a reply whose read ends at its dequeue is shown once, as unread",
+          exit_code == 0 and tail.count("a reply whose delivery is not yet written") == 1,
+          (exit_code, tail))
 
     path = write_transcript(workspace, "all-read.jsonl", [
         *ordinary_records(), enqueue_record("read"), remove_record("read", "absorbed_mid_turn"),

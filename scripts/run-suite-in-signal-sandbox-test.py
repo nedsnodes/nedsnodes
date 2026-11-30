@@ -61,7 +61,7 @@ def linux_only_cases_run_here(cases):
     """
     if sys.platform.startswith("linux"):
         return True
-    print(f"SKIP  {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
+    print(f"SKIP  [this machine cannot run it] {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
     return False
 
 
@@ -557,6 +557,24 @@ with tempfile.TemporaryDirectory() as scratch_name:
 with tempfile.TemporaryDirectory() as scratch_name:
     scratch = pathlib.Path(scratch_name).resolve()
     repository = scratch_checkout(scratch)
+    class IdleMachineReadings:
+        """Readings of a machine with CPU and memory to spare, so admission starts the suite at once."""
+
+        def __init__(self, psutil):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def cpu_percent_average(self):
+            return 5.0
+
+        def available_memory_bytes(self):
+            return 64 * 1024 ** 3
+
     def main_with_nothing_run(platform, sandbox=None, mutant=None, sandbox_function=None):
         """Run main in this process with the suite run replaced; return (exit, output, runs).
 
@@ -565,6 +583,10 @@ with tempfile.TemporaryDirectory() as scratch_name:
         ran = []
         original_run, original_sandbox = program.run_suite_confined, program.runner.signal_sandbox
         original_become_subreaper = program.become_child_subreaper
+        # A bwrap prefix sends main through admission; real readings would make this suite
+        # wait on the machine's CPU use, though the runner already admitted it.
+        original_readings = program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler
+        program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = IdleMachineReadings
 
         def record_run(top, suite, interpreter, prefix, proof, bytecode_dir=None, platform=None):
             ran.append((top, suite, interpreter, prefix, proof, platform))
@@ -592,6 +614,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             program.run_suite_confined = original_run
             program.runner.signal_sandbox = original_sandbox
             program.become_child_subreaper = original_become_subreaper
+            program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = original_readings
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             signal.signal(signal.SIGHUP, signal.SIG_DFL)
             signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -676,7 +699,30 @@ with tempfile.TemporaryDirectory() as scratch_name:
     # this machine that only Linux gives.
     if linux_only_cases_run_here("the child subreaper on Linux"):
         bwrap_prefix = ("/usr/bin/bwrap",)
-        code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
+        class SaturatedMachineReadings(IdleMachineReadings):
+            def cpu_percent_average(self):
+                return 100.0
+
+        class AdmissionWaitedOnTheMachine(Exception):
+            pass
+
+        def admission_waited(*_):
+            raise AdmissionWaitedOnTheMachine()
+
+        saved_readings = program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler
+        program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = SaturatedMachineReadings
+        saved_alarm = signal.signal(signal.SIGALRM, admission_waited)
+        signal.alarm(20)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, saved_alarm)
+            program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = saved_readings
+        check("the in-process Linux case does not wait on this machine's CPU use, even at 100%",
+              code == program.EXIT_PASSED_OR_KILLED, (code, output[-300:], errors.getvalue()[-1000:]))
         check("on Linux, the program becomes the child subreaper before the suite runs",
               code == program.EXIT_PASSED_OR_KILLED and "linux" in subreaper_calls,
               (code, output, subreaper_calls))

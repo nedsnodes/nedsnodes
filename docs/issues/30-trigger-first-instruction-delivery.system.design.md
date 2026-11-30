@@ -222,7 +222,7 @@ The audit is the program's only decay check and gates all further kernel reducti
 1. Map + payloads protected-path class (proposed free-logged) — ops+vp call.
 2. Native `.claude/rules` dedup/spacing behavior — measure; outcome only affects whether candidates 7/10 accept per-touch semantics (they stay native either way).
 3. The UserPromptSubmit probe outcome — determines whether `hard-problem-checklist`'s prompt leg injects directly or queue-delivers.
-4. Codex-side delivery — parked to #1925 (D1); the map schema's `subject` field is runtime-neutral by design.
+4. Codex-side delivery — parked to #1925 (D1); the map schema's `subject` field works the same by design whichever agent-binary an agent runs in.
 5. A fourth moment for the row for the user's words and approved notes: `gh issue`, `gh pr` and /ghi-write calls on a tagged GHI or pull request, and task tool calls on a tagged task? Recommendation: yes; ned-box-helper deleted 18 comments on 10 GHIs against his decision of 2026-10-20 (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/agent-instructions-editor/re-ask-investigation-2026-10-28/ned-box-helper.md` line 64).
 
 The other open questions on the user's words are GHI 2118's: a note's default review date (its question 3), whether his words lapse (6), and how the Mac gets its local copy of the index file (8), which decides whether the row works on the Mac at all.

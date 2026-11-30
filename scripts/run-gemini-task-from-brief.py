@@ -26,8 +26,10 @@ logins, recover reports from chat, retry models, or verify report content.
 
 agy runs on its own Google login, never on a Gemini API key: the launcher
 removes GEMINI_API_KEY from agy's environment, because a key is billed per
-call. It also removes GH_TOKEN and GITHUB_TOKEN, so agy gets no GitHub token from its caller;
-how gh behaves inside the macOS sandbox is said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py. When agy has no login, its "Authentication required." message is in
+call. It also removes GH_TOKEN and GITHUB_TOKEN, and leaves GH_ENTERPRISE_TOKEN
+and GITHUB_ENTERPRISE_TOKEN in place; how gh behaves inside the macOS sandbox is
+said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+When agy has no login, its "Authentication required." message is in
 the log.
 
 Runs `agy models` inside the same sandbox before starting the task, refusing
@@ -36,6 +38,11 @@ Closes stdin and logs both output streams to REPORT.run.log, or to
 --run-log; an existing log at that path is overwritten. The
 deadline covers model discovery and task execution after sandbox setup;
 the Codex launcher's process-group cleanup stops agy and its children.
+
+On ned-box, before its first agy starts, the run takes one of the agy run slots
+of nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py,
+waiting while all are taken, and keeps it to its end. The deadline starts after
+the wait.
 
 Exits 0 with `report: PATH` for a nonblank report, 2 for invalid arguments,
 and 1 with a diagnostic for file errors, unavailable sandbox, agy startup
@@ -79,14 +86,15 @@ def _parser():
     parser.add_argument("--effort")
     parser.add_argument("--writable-root", action="append", default=[])
     parser.add_argument("--network", action="store_true")
-    parser.add_argument("--deadline-minutes", type=float, default=60)
+    parser.add_argument("--deadline-minutes", type=codex_task.deadline_minutes_argparse_type_refuse_nonpositive_or_nonfinite, default=60)
     parser.add_argument("--run-log")
     return parser
 
 
-def _run(command, checkout, log, deadline, environment):
+def _run(command, checkout, log, deadline, environment, pass_fds):
     process = subprocess.Popen(command, cwd=checkout, env=environment, stdin=subprocess.DEVNULL,
-                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                               pass_fds=pass_fds)
     try:
         code = process.wait(timeout=max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
@@ -99,8 +107,6 @@ def _run(command, checkout, log, deadline, environment):
 def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
-    if not math.isfinite(args.deadline_minutes) or args.deadline_minutes <= 0:
-        parser.error("--deadline-minutes must be finite and greater than zero")
     if args.writable_root and args.sandbox != "workspace-write":
         parser.error("--writable-root requires --sandbox workspace-write")
     checkout = pathlib.Path(args.checkout).resolve()
@@ -115,6 +121,7 @@ def main(argv=None):
         parser.error("--brief, -o and --run-log must name different files")
     sandbox = agy_cell.credential_sandbox_program()
     stage = "preparing the sandbox"
+    slot = agy_cell.agy_run_slot.AgyRunSlotOnNedBox(PROGRAM)
     try:
         if sandbox is None or shutil.which(sandbox) is None:
             raise RuntimeError(f"required sandbox {sandbox or 'bwrap (Linux) or sandbox-exec (macOS)'} is unavailable")
@@ -122,6 +129,8 @@ def main(argv=None):
         prompt = brief.read_text(encoding="utf-8")
         if not prompt.strip():
             raise RuntimeError("the brief is empty")
+        stage = "taking an agy run slot"
+        slot.take()
         stage = "preparing the sandbox"
         environment = agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ)
         writable_folders = [checkout, *roots] if args.sandbox == "workspace-write" else []
@@ -136,7 +145,7 @@ def main(argv=None):
         with log_path.open("w+", encoding="utf-8") as log:
             deadline = time.monotonic() + args.deadline_minutes * 60
             stage = "listing models with agy models"
-            _run([*prefix, "agy", "models"], checkout, log, deadline, environment)
+            _run([*prefix, "agy", "models"], checkout, log, deadline, environment, slot.pass_fds)
             log.seek(0)
             listing = re.sub(r"\x1b\[[0-9;]*m", "", log.read())
             # IDs in agy's human-readable listing are whitespace-delimited hyphenated words.
@@ -154,13 +163,15 @@ def main(argv=None):
             command += ["--print", prompt + f"\n\nWrite the task's report to this exact file: {report}\n"]
             stage = "running the task"
             print(f"{PROGRAM}: running Gemini in {checkout}; log {log_path}", file=sys.stderr)
-            _run(command, checkout, log, deadline, environment)
+            _run(command, checkout, log, deadline, environment, slot.pass_fds)
         stage = f"reading report {report}"
         if not report.is_file() or not report.read_text(encoding="utf-8").strip():
             raise RuntimeError(f"agy exited 0 but wrote no report at {report}")
     except (OSError, UnicodeError, RuntimeError) as error:
         print(f"{PROGRAM}: failed while {stage}: {error}; output: {log_path}", file=sys.stderr)
         return 1
+    finally:
+        slot.release()
     print(f"report: {report}")
     return 0
 

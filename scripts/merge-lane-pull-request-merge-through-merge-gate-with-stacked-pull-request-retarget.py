@@ -31,36 +31,39 @@ Then main is tested where the merge changed it: the program fetches the merge
 commit alone from origin into --review-tools-worktree-at-main, which updates no
 remote-tracking branch, makes a detached worktree pr<n>-merge-commit-on-main-worktree
 at the merge commit GitHub reports, and runs that worktree's own
-scripts/run-all-test-suites.py with --only-suites-whose-recorded-inputs-changed-since
+scripts/run-all-test-suites.py with --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, which
+gives its suites CPU priority over other test runs' suites, when that runner
+takes it, and with --only-suites-whose-recorded-inputs-changed-since
 once for each commit it compares with, so only the suites whose recorded inputs
 changed since a tested tree run: a suite runs only when the comparison with every
 such commit selects it, except that the runner judges a suite the head test run
-leaves out by the first commit given alone, so the program gives the newest main
-commit below first. Two commits are compared with when both are known. One is
-the newest main commit whose own after-merge test run left no test failing,
-which the program reads from
-~/.local/state/nedsnodes/newest-main-commit-whose-after-merge-test-run-left-no-test-failing.txt
-and uses when git says it is an ancestor of the merge commit. A test run left no
-test failing when the runner exited 0 with a SUMMARY line, every suite ran to
-the end, every step that keeps failed tests in view worked, and the failed
-suites record below is then empty; the program then writes the merge commit to
-that file, when the pull request merged into main; a merge into another branch
-leaves both that file and the failed suites record as they were. A test run that fails only tests already on that record exits 0 but
-writes nothing, because main still fails them. Two after-merge test runs that
-overlap, such as a scheduled merge and one by hand, each write their own merge
-commit, so the one that finishes last is kept even when its commit is the older,
-and the next run compares with that older commit until a later merge records
-its own; that run's selection is not always a superset of the newer commit's,
-because an input a merge changed and a later merge set back is the same at both
-ends of the older comparison. The file is not used when it is missing,
-unreadable, malformed, or names a commit that is not an ancestor, which the
-program prints. The other is the pr<n>-merged commit the head test run passed on: of the
+leaves out by the first commit given alone, so the program gives the suite
+selection main commit below first. Two commits are compared with when both are known. One is
+the suite selection main commit, the newest main commit after whose after-merge test run
+this program exited 0, which the program reads from
+~/.local/state/nedsnodes/merge-lane-after-merge-test-run-suite-selection-main-commit.txt
+and uses when git says it is an ancestor of the merge commit. When the
+program is to exit 0 after a merge into main, as it does when the test run
+failed only tests already on the failed suites record below, it writes the
+merge commit to that file just before its closing message, unless the file
+names the merge commit or a commit descending from it: the suite selection main commit
+moves forward, never back, so when two after-merge test runs overlap and the
+later commit's run finishes first, the earlier commit's run leaves the later
+commit in the file. After any other exit the file stays as it was; a
+merge into another branch leaves both that file and the failed suites record
+as they were. A suite on that record is still run on every later merge, by the
+rerun below, though the suite selection main commit has moved past the commit that first
+failed it. When the file is missing and the file of its former name,
+newest-main-commit-whose-after-merge-test-run-left-no-test-failing.txt, is
+there, the program first renames that file to it. The file is not used when it
+is missing, unreadable, malformed, or names a commit that is not an ancestor,
+which the program prints. The other is the pr<n>-merged commit the head test run passed on: of the
 records pull-request-head-test-run.py filed under hr/pr<n>/log-store in the
 worktrees and outputs directory, one test log per pr<n>-merged commit, named
 by its hash, the program takes each test log whose last record says it tested
 that commit and exited 0, and uses the one started last. When there is no
 such record, a test log cannot be read, or git cannot read the commit, which
-the program prints, no head test run gives a commit. When the newest main commit
+the program prints, no head test run gives a commit. When the suite selection main commit
 is not known, the nn-head-commit, which predates main's newer merges and so
 selects more suites, never fewer, takes its place as the first commit; so with
 neither known, the program compares with the nn-head-commit alone, and with no
@@ -104,7 +107,7 @@ repair task is already open; a new failed test in a recorded suite exits 3.
 A merge into a branch other than main leaves the record as it was, reruns no
 suite and opens no repair task, because the record and its repair tasks cover
 main alone. A failed test counts as main's when the record holds it and the
-merge commit descends from the main commit whose test run first failed it: the
+merge commit descends from the earliest main commit known to fail it: the
 branch then holds main's failure. Such failures alone, with every suite run to
 the end and every step done, print a notice and exit 0. Any other failed test,
 one the record does not hold or one the branch was cut before main began
@@ -120,6 +123,9 @@ without merging; a retarget belongs just before a merge that is about to run.
 Every gh call runs with GH_TOKEN read from the merge account's token file,
 the file merge-gate.sh reads, so the gate, the retargets and the merge use one
 token.
+
+A gh read that fails with HTTP 502 or 504 is run once more, at once; a retarget,
+the merge command and the deletion of the branch are not, because they write.
 
 Before the gate runs, this program fetches origin in
 --review-tools-worktree-at-main and checks that worktree out, detached, at
@@ -167,8 +173,7 @@ the branch does not hold), a suite did not run to the end, the runner gave no fu
 merge commit could not be read or its worktree made, or recordings could not be adopted, or
 hr/pr<n>/recorded-inputs could not be removed, or the failed suites record could not be read
 or written, its suites could not be run again, a repair task could not be opened, or the
-merge commit could not be recorded as the newest main commit whose after-merge test run left no
-test failing;
+merge commit could not be recorded as the suite selection main commit;
 stdout names which; 4 the merge command exited nonzero and the pull request's state
 could not be read, so whether it merged is unknown: read its state before doing
 anything else.
@@ -185,7 +190,6 @@ import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree
 from pathlib import Path
 
 _common_spec = importlib.util.spec_from_file_location(
@@ -193,6 +197,12 @@ _common_spec = importlib.util.spec_from_file_location(
         "merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 _head_test_run_spec = importlib.util.spec_from_file_location(
     "pull_request_head_test_run", Path(__file__).resolve().with_name(
         "pull-request-head-test-run.py"))
@@ -267,6 +277,11 @@ def parse_arguments(argv):
 def run(command, environment):
     return subprocess.run(command, capture_output=True, text=True, env=environment,
                           stdin=subprocess.DEVNULL)
+
+
+def gh_read(command, environment):
+    return gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+        command, text=True, env=environment)
 
 
 git_error = common.run_all_test_suites.git_failure_stderr_first_line_or_printed_no_error_text
@@ -408,8 +423,8 @@ def stacked_pull_requests_retarget(pull_request, environment):
 
     Return (exit code, the pull request's branch, None when it could not be read).
     """
-    view = run(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
-                "--json", "headRefName,baseRefName"], environment)
+    view = gh_read(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
+                    "--json", "headRefName,baseRefName"], environment)
     if view.returncode != 0:
         print(f"STOP: not merged: could not read pull request {pull_request}'s branch, so the "
               f"pull requests based on it could not be found: {gh_error(view)}\n"
@@ -419,9 +434,9 @@ def stacked_pull_requests_retarget(pull_request, environment):
     branches = json.loads(view.stdout)
     branch, base = branches["headRefName"], branches["baseRefName"]
 
-    listing = run(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
-                   "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
-                   "--json", "number,baseRefName"], environment)
+    listing = gh_read(["gh", "pr", "list", "--repo", REPOSITORY, "--state", "open",
+                       "--limit", str(OPEN_PULL_REQUEST_LIST_LIMIT),
+                       "--json", "number,baseRefName"], environment)
     if listing.returncode != 0:
         print(f"STOP: not merged: could not list the open pull requests, so those based on "
               f"{branch} could not be found: {gh_error(listing)}\n"
@@ -455,7 +470,7 @@ def merged_branch_deleted(branch, environment):
     """Delete the merged pull request's branch from GitHub when it is still there; return
     an exit code."""
     path = f"repos/{REPOSITORY}/branches/{branch}"
-    read = run(["gh", "api", path], environment)
+    read = gh_read(["gh", "api", path], environment)
     if read.returncode != 0 and "HTTP 404" in read.stderr:
         print(f"the branch {branch} is gone from GitHub")
         return EXIT_MERGED
@@ -473,7 +488,7 @@ def merged_branch_deleted(branch, environment):
         # GitHub's own deletion for the merge can remove the branch between the read and the
         # delete; a second read tells that apart from a delete that failed, whatever error
         # text the delete got.
-        reread = run(["gh", "api", path], environment)
+        reread = gh_read(["gh", "api", path], environment)
         if reread.returncode != 0 and "HTTP 404" in reread.stderr:
             print(f"the branch {branch} is gone from GitHub")
             return EXIT_MERGED
@@ -574,18 +589,6 @@ def recordings_matching_the_merge_commit_adopted(worktree, source, which_source,
     return True
 
 
-def suites_on_runner_lines(lines, prefix):
-    """Each suite on a line opening with prefix, with its log when a line names one."""
-    suites = {}
-    for line in lines:
-        if line.startswith(prefix):
-            words = line[len(prefix):].split()
-            if words:
-                log = line.partition(" — log ")[2].strip() or None
-                suites[words[0]] = log or suites.get(words[0])
-    return suites
-
-
 def merged_branch_last_commit_author_name_read(worktree, merge_commit, environment):
     """The author name of the merged branch's last commit, or None when git cannot read it."""
     author = subprocess.run(
@@ -621,33 +624,15 @@ def repair_task_opened(arguments, merge_commit, seat, failed_tests):
         f"after-merge test run then takes each passing test off the record that "
         f"scripts/merge-gate.sh shows.")
     subject = f"Main fails after pull request {arguments.pull_request}: fix {count} failed test(s)"
-    there_before = set(repair_task_written_ids(task_list, subject, description))
     try:
         task_id = task_write.agent_seat_task_list_new_pending_task_write(
             task_list, subject, description)
+    except task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as error:
+        # The task stands on the list, so the record names it.
+        return seat, error.task_id, None, (task_list, error)
     except OSError as error:
-        # The writer can raise after it has linked the task file, as when its .highwatermark
-        # write fails; a task it linked stands on the list, so the record names it.
-        written = [found for found in repair_task_written_ids(task_list, subject, description)
-                   if found not in there_before]
-        if written:
-            return seat, written[-1], None, (task_list, error)
         return None, None, f"the repair task could not be written to {task_list}: {error}", None
     return seat, task_id, None, None
-
-
-def repair_task_written_ids(task_list, subject, description):
-    """The ids, lowest first, of the tasks on task_list holding this subject and description."""
-    ids = []
-    for path in task_list.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("description") == description and path.stem.isdigit()):
-            ids.append(int(path.stem))
-    return sorted(ids)
 
 
 def repair_task_no_longer_open(seat, task_id):
@@ -658,43 +643,6 @@ def repair_task_no_longer_open(seat, task_id):
         return json.loads(task_file.read_text(encoding="utf-8")).get("status") == "completed"
     except (OSError, ValueError, AttributeError):
         return True
-
-
-def run_verdicts_by_suite(lines, junit_file):
-    """{suite: verdict} for each suite the run judged, and what went wrong reading junit_file, or
-    None.
-
-    A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
-    text of each SKIP line; and "ran_to_the_end", whether the suite ended on its own after every
-    case it would run. The runner names each test in junit.xml, a suite that printed no case
-    line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
-    verdict."""
-    logs = suites_on_runner_lines(lines, common.run_all_test_suites.FAILED_SUITE_LINE_PREFIX)
-    try:
-        root = xml.etree.ElementTree.parse(junit_file).getroot()
-    except FileNotFoundError:
-        return {}, f"{junit_file} does not exist"
-    except (OSError, xml.etree.ElementTree.ParseError) as caught:
-        return {}, f"{junit_file} could not be read: {caught}"
-    verdicts = {}
-    for element in root.iter("testsuite"):
-        if element.get("judged") == "false":
-            continue
-        suite = element.get("name")
-        verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
-                                              "ran_to_the_end": True})
-        verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
-                                     and element.get("ran_to_the_end") == "true")
-        for case in element.iter("testcase"):
-            if case.find("skipped") is not None:
-                verdict["skipped"].append(case.get("name"))
-            elif case.find("failure") is not None:
-                verdict["failed"][case.get("name")] = logs.get(suite)
-            else:
-                verdict["passed"].add(case.get("name"))
-    for verdict in verdicts.values():
-        verdict["passed"] -= set(verdict["failed"])
-    return verdicts, None
 
 
 def test_skipped(test, verdict):
@@ -739,7 +687,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                                 for line in lines):
         return kept
 
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged, but this test run's failed tests could not be named: {junit_error}\n"
               f"{tell_the_user}")
@@ -776,7 +724,7 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
                 rerun.returncode, rerun.stdout)
             or (rerun.returncode == 0
                 and any(line.startswith(runner.SUMMARY_LINE_PREFIX) for line in rerun_lines)))
-        rerun_verdicts, rerun_junit_error = run_verdicts_by_suite(
+        rerun_verdicts, rerun_junit_error = runner.run_verdicts_by_suite(
             rerun_lines, rerun_log_dir / runner.JUNIT_XML_FILE_NAME)
         if not rerun_gave_every_verdict:
             print(f"STOP: merged, but the recorded failed suites could not all be run again: the "
@@ -811,7 +759,24 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
             ["git", "-C", str(worktree), "merge-base", "--is-ancestor", last, merge_commit],
             capture_output=True, text=True, env=environment, stdin=subprocess.DEVNULL)
         if ancestor.returncode not in (0, 1):
-            undecided[test_named(suite, test)] = git_error(ancestor)
+            undecided.setdefault(test_named(suite, test), []).append(
+                f"git could not say whether the commit it last failed at, {last}, is an ancestor "
+                f"of {merge_commit}: {git_error(ancestor)}")
+        return ancestor.returncode == 0
+
+    def earlier_than_earliest_failed(suite, test, fields):
+        # Runs can finish out of order, so a run of an older commit may find a failure that a
+        # newer commit's run recorded first.
+        earliest = fields["earliest_failed_commit"]
+        if earliest == merge_commit:
+            return False
+        ancestor = subprocess.run(
+            ["git", "-C", str(worktree), "merge-base", "--is-ancestor", merge_commit, earliest],
+            capture_output=True, text=True, env=environment, stdin=subprocess.DEVNULL)
+        if ancestor.returncode not in (0, 1):
+            undecided.setdefault(test_named(suite, test), []).append(
+                f"git could not say whether {merge_commit} is an ancestor of the earliest commit "
+                f"it is known to fail at, {earliest}: {git_error(ancestor)}")
         return ancestor.returncode == 0
 
     def why_it_leaves(suite, test, fields):
@@ -825,6 +790,8 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
         if test in verdict["failed"]:
             if observed_at(suite, test, fields, True):
                 fields["last_failed_commit"] = merge_commit
+            elif earlier_than_earliest_failed(suite, test, fields):
+                fields["earliest_failed_commit"] = merge_commit
             return None
         if test_skipped(test, verdict) or not verdict["ran_to_the_end"]:
             return None
@@ -882,7 +849,8 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
         for suite, tests in new_tests.items():
             on_record = suites.setdefault(suite, {"failed_tests": {}})["failed_tests"]
             for test, log in tests.items():
-                on_record[test] = {"commit": merge_commit, "last_failed_commit": merge_commit,
+                on_record[test] = {"commit": merge_commit, "earliest_failed_commit": merge_commit,
+                                   "last_failed_commit": merge_commit,
                                    "pull_request": arguments.pull_request, "log": log,
                                    "failed_at": now, "repair_task_agent_seat": None,
                                    "repair_task_id": None}
@@ -995,10 +963,9 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
               f"from its STOP line through this line. If you are a subagent, tell the agent that "
               f"dispatched you instead.")
         kept["complete"] = False
-    for name, error in sorted(undecided.items()):
-        print(f"STOP: merged, but {name} stays on the failed suites record: git could not say "
-              f"whether the commit it last failed at is an ancestor of {merge_commit}: {error}\n"
-              f"{tell_the_user}")
+    for name, what_git_could_not_say in sorted(undecided.items()):
+        print(f"STOP: merged, but {name} stays on the failed suites record: "
+              f"{'; '.join(what_git_could_not_say)}\n{tell_the_user}")
         kept["complete"] = False
     for suite, test, why in sorted(removed):
         print(f"{test_named(suite, test)} left the failed suites record: {why}")
@@ -1032,7 +999,7 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
 
     Return a dict of the form failed_suites_kept_in_view returns, with no repair task: the
     record and its repair tasks cover main alone. A failed test is main's when the record holds
-    it and merge_commit descends from the commit whose run first failed it on main; a branch cut
+    it and merge_commit descends from the earliest main commit known to fail it; a branch cut
     before that commit fails the test for a reason of its own. Each step that did not work
     prints its own STOP line."""
     runner = common.run_all_test_suites
@@ -1055,7 +1022,7 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
         if ancestor.returncode != 0:
             print(f"STOP: pull request {arguments.pull_request} merged into {base_branch!r}, but "
                   f"git could not say whether {base_branch!r} holds {first_failed[:12]}, the "
-                  f"main commit whose test run first failed {test_named(suite, test)}, so this "
+                  f"earliest main commit known to fail {test_named(suite, test)}, so this "
                   f"program counts the failure of every test first failed there as "
                   f"{base_branch!r}'s own, not main's; the STOP this program prints last lists "
                   f"those failures among the ones that are not main's. `git rev-list "
@@ -1086,12 +1053,12 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
     print(f"the failed suites record, {path}, was left as it was: pull request "
           f"{arguments.pull_request} merged into {base_branch!r}, not main, and the failed "
           f"suites record holds main's failures alone. A failed test of this run is main's "
-          f"failure when the failed suites record holds it and {base_branch!r} holds the main "
-          f"commit whose test run first failed it; the last line this program prints says whether any "
+          f"failure when the failed suites record holds it and {base_branch!r} holds the "
+          f"earliest main commit known to fail it; the last line this program prints says whether any "
           f"failed test needs action.")
     if not any(line.startswith(runner.FAILED_SUITE_LINE_PREFIX) for line in lines):
         return kept
-    verdicts, junit_error = run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
+    verdicts, junit_error = runner.run_verdicts_by_suite(lines, log_dir / runner.JUNIT_XML_FILE_NAME)
     if junit_error:
         print(f"STOP: merged into {base_branch!r}, but this test run's failed tests could not "
               f"be named: {junit_error}\n{TELL_AUTHOR_AND_USER_THE_STOP_MESSAGE}")
@@ -1115,11 +1082,11 @@ def failed_tests_main_does_not_fail_named(arguments, base_branch, merge_commit, 
         on_record = recorded.get(suite, {}).get("failed_tests", {})
         for test, log in verdict["failed"].items():
             if test in on_record and branch_holds_mains_first_failing_commit(
-                    suite, test, on_record[test]["commit"]):
+                    suite, test, on_record[test]["earliest_failed_commit"]):
                 continue
             kept["new_tests"].setdefault(suite, {})[test] = log
-            if test in on_record and on_record[test]["commit"] in left_main_at:
-                first_failed = on_record[test]["commit"]
+            if test in on_record and on_record[test]["earliest_failed_commit"] in left_main_at:
+                first_failed = on_record[test]["earliest_failed_commit"]
                 kept["recorded_tests_first_failed_at_a_commit_the_branch_lacks"].append(
                     (suite, test, first_failed, left_main_at[first_failed]))
     kept["record_path"] = path
@@ -1140,17 +1107,16 @@ def after_merge_test_run_closing_message_printed_returning_whether_stop(argument
               f"are listed above, each with its log.\n"
               f"No repair task was opened: {kept['why_none']}. The pull request's author fixes "
               f"these tests on {tested} before it merges into main.")
-        # The record names the commit whose run recorded the test first; when two runs on main
-        # overlap, an older main commit can fail the test too, so the branch may hold main's
-        # failure after all.
+        # When two runs on main overlap, an older main commit's run that fails the test too may
+        # not have finished yet, so the branch may hold main's failure after all.
         for suite, test, commit, left_main in kept.get(
                 "recorded_tests_first_failed_at_a_commit_the_branch_lacks", []):
             print(f"{test_named(suite, test)} is on the failed suites record, "
-                  f"{kept.get('record_path')}, which keeps the main commit whose test run "
-                  f"recorded it first, {commit}. {tested} does not hold that commit, so this "
-                  f"program counts the failure as {tested}'s own. It may still be main's: when "
-                  f"two of main's after-merge test runs overlap, the later commit's run can "
-                  f"record the test first, though the earlier commit fails it too.\n"
+                  f"{kept.get('record_path')}, which keeps the earliest main commit known to "
+                  f"fail it, {commit}. {tested} does not hold that commit, so this program "
+                  f"counts the failure as {tested}'s own. It may still be main's: when two of "
+                  f"main's after-merge test runs overlap, the run of an earlier commit that "
+                  f"fails it too may not have finished yet.\n"
                   f"Before the author fixes it, run {suite} in a worktree at {left_main}, "
                   f"the commit where {tested} left main's history before {commit[:12]}.\n"
                   f"If {test_named(suite, test)} fails there too, the failure is main's: say "
@@ -1218,26 +1184,47 @@ def after_merge_test_run_closing_message_printed_returning_whether_stop(argument
     return not every_step_complete
 
 
-def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_file():
+def after_merge_test_run_suite_selection_main_commit_file():
     # Read at each call, because a test points HOME at a scratch directory after this loads.
     return (Path.home() / ".local" / "state" / "nedsnodes"
-            / "newest-main-commit-whose-after-merge-test-run-left-no-test-failing.txt")
+            / "merge-lane-after-merge-test-run-suite-selection-main-commit.txt")
 
 
-def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_read(git, merge_commit):
+AFTER_MERGE_TEST_RUN_SUITE_SELECTION_MAIN_COMMIT_FORMER_FILE_NAME = (
+    "newest-main-commit-whose-after-merge-test-run-left-no-test-failing.txt")
+
+
+def after_merge_test_run_suite_selection_main_commit_former_file_renamed():
+    """Rename the record's file from its former name when only that file is there; print what
+    was done or what failed."""
+    path = after_merge_test_run_suite_selection_main_commit_file()
+    former = path.with_name(AFTER_MERGE_TEST_RUN_SUITE_SELECTION_MAIN_COMMIT_FORMER_FILE_NAME)
+    if os.path.lexists(path) or not os.path.lexists(former):
+        return
+    try:
+        os.replace(former, path)
+    except OSError as error:
+        print(f"{former} was not renamed to {path}: {error}. Nothing to do: this after-merge "
+              f"test run compares as though no suite selection main commit were recorded, and the "
+              f"program then records its merge commit in {path} as usual.")
+        return
+    print(f"renamed {former} to {path}")
+
+
+def after_merge_test_run_suite_selection_main_commit_read(git, merge_commit):
     """Return (the recorded commit, None) when it is an ancestor of merge_commit, or (None, why
     it is not used)."""
-    path = newest_main_commit_whose_after_merge_test_run_left_no_test_failing_file()
+    path = after_merge_test_run_suite_selection_main_commit_file()
     try:
         commit = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return None, f"{path} does not exist"
     except (OSError, UnicodeDecodeError) as error:
-        return None, (f"{path} could not be read: {error}. The next after-merge test run that "
-                      f"leaves no test failing replaces it")
+        return None, (f"{path} could not be read: {error}. The next merge the program exits "
+                      f"0 after replaces it")
     if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
-        return None, (f"{path} does not hold one commit hash of 40 characters. The next "
-                      f"after-merge test run that leaves no test failing replaces it")
+        return None, (f"{path} does not hold one commit hash of 40 characters. The next merge "
+                      f"the program exits 0 after replaces it")
     ancestor = git("merge-base", "--is-ancestor", commit, merge_commit)
     if ancestor.returncode == 1:
         return None, f"{commit[:12]}, which {path} names, is not an ancestor of {merge_commit[:12]}"
@@ -1247,7 +1234,7 @@ def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_read(git,
     return commit, None
 
 
-def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_held(path):
+def after_merge_test_run_suite_selection_main_commit_file_contents_described(path):
     """Say what the record at path holds after a failed write, and which commit the next
     after-merge test run compares with because of it."""
     no_record = ("so the next after-merge test run compares with its pull request's head commit, "
@@ -1267,17 +1254,44 @@ def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_held(path
             f"there.")
 
 
-def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_written(merge_commit):
-    """Record merge_commit as the newest main commit whose after-merge test run left no test
-    failing; print what happened and return False when it could not be written."""
-    path = newest_main_commit_whose_after_merge_test_run_left_no_test_failing_file()
+def after_merge_test_run_suite_selection_main_commit_written(merge_commit, git):
+    """Record merge_commit as the suite selection main commit, unless the record already names
+    merge_commit or a commit descending from it; print what happened and return False when it
+    could not be written."""
+    path = after_merge_test_run_suite_selection_main_commit_file()
     # Written beside the record and renamed over it, so that a write failing part way, as on a
     # full disk, leaves the record as it was instead of truncated.
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(merge_commit + "\n", encoding="utf-8")
-        os.replace(temporary, path)
+        # Two after-merge test runs can finish at once; the lock keeps one from reading the
+        # record before the other's write and then moving it back.
+        with open(path.with_name(path.name + ".lock"), "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                held = path.read_text(encoding="utf-8").strip()
+            except (FileNotFoundError, UnicodeDecodeError, IsADirectoryError):
+                held = ""
+            # Only "merge_commit is an ancestor of the held commit" keeps the record: an
+            # unrelated or unreadable commit is never used, and moving the record back only
+            # makes the next run select more suites.
+            ancestor = None
+            if len(held) == 40 and all(character in "0123456789abcdef" for character in held):
+                ancestor = git("merge-base", "--is-ancestor", merge_commit, held)
+            if ancestor is not None and ancestor.returncode not in (0, 1):
+                print(f"git could not say whether {merge_commit[:12]} is an ancestor of "
+                      f"{held[:12]}, which {path} names: {git_error(ancestor)}. The program "
+                      f"replaces the record with {merge_commit[:12]}; if {held[:12]} was a later "
+                      f"commit of main, the next after-merge test run compares with the older "
+                      f"{merge_commit[:12]} and runs more suites than it needs.")
+            if ancestor is not None and ancestor.returncode == 0:
+                print(f"the merge commit {merge_commit[:12]} was not recorded in {path}: it "
+                      f"names {held[:12]}, which is {merge_commit[:12]} or a later commit of "
+                      f"main whose after-merge test run finished first, and the suite selection main commit "
+                      f"moves only forward. Nothing to do.")
+                return True
+            temporary.write_text(merge_commit + "\n", encoding="utf-8")
+            os.replace(temporary, path)
     except OSError as error:
         left_behind = ""
         try:
@@ -1287,14 +1301,14 @@ def newest_main_commit_whose_after_merge_test_run_left_no_test_failing_written(m
                            f"{cleanup_error}. Nothing reads the temporary file as the record, so "
                            f"it does no harm. Once the error's cause is fixed, delete the "
                            f"temporary file: rm {shlex.quote(str(temporary))}\n")
-        print(f"STOP: merged, and main's test run left no test failing, but {merge_commit[:12]} "
+        print(f"STOP: merged, and nothing in main's test run stops the program exiting 0, but {merge_commit[:12]} "
               f"was not recorded in {path}: {error}\n"
               f"{left_behind}"
-              f"{newest_main_commit_whose_after_merge_test_run_left_no_test_failing_held(path)} "
-              f"Nothing else waits on this record: the program goes on and exits 3.\n"
+              f"{after_merge_test_run_suite_selection_main_commit_file_contents_described(path)} "
+              f"Nothing else waits on this record: the program exits 3.\n"
               f"If the error names a cause you can fix, such as a permission on a directory, fix "
               f"that cause only: do not write {path} by hand, and nothing needs to be run again, "
-              f"because the next merge whose test run leaves no test failing writes it. "
+              f"because the next merge the program exits 0 after writes it. "
               f"Otherwise, tell the user this message as printed, from its STOP line, which "
               f"quotes the error, through this line.")
         return False
@@ -1309,13 +1323,13 @@ TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVE
     "def suites_selected_since_every_commit(")
 
 
-def after_merge_test_run_suite_selection_commits_choose(no_test_failing_on_main, head_tested,
+def after_merge_test_run_suite_selection_commits_choose(suite_selection_main_commit, head_tested,
                                                         head_commit):
     """The commits the after-merge test run compares with, first commit first. The first, by
-    which alone the suites a head test run leaves out are judged, is the newest main commit
-    whose after-merge test run left no test failing, else the nn-head-commit; head_tested,
+    which alone the suites a head test run leaves out are judged, is the suite selection main commit,
+    else the nn-head-commit; head_tested,
     when known, comes second."""
-    first = no_test_failing_on_main or head_commit
+    first = suite_selection_main_commit or head_commit
     return [first] if head_tested is None else [first, head_tested]
 
 
@@ -1326,12 +1340,12 @@ def after_merge_test_run_command_build(compared_with):
 
 def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_text):
     """Return the command that tests main by hand as the after-merge test run would, before the
-    program could check whether the recorded newest main commit whose after-merge test run
-    left no test failing is an ancestor of the merge commit: the command makes that check,
+    program could check whether the recorded suite selection main commit is an ancestor of the merge
+    commit: the command makes that check,
     because a recovery printed before the merge commit is fetched cannot."""
     without_it = after_merge_test_run_command_build(
         after_merge_test_run_suite_selection_commits_choose(None, head_tested, head_commit))
-    path = newest_main_commit_whose_after_merge_test_run_left_no_test_failing_file()
+    path = after_merge_test_run_suite_selection_main_commit_file()
     try:
         commit = path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError):
@@ -1344,9 +1358,25 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
             f"{with_it}; else {without_it}; fi")
 
 
-def after_merge_test_run(arguments, merge_commit, base_branch):
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+    """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
+    runner predates it.
+
+    A merge into a base branch other than main can carry a runner older than the flag, which
+    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
+    try:
+        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
+    except OSError:
+        return ()
+
+
+def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
     """Run the selective test run in a fresh worktree at merge_commit, the merge into base_branch;
-    return an exit code."""
+    return an exit code. steps_before_the_test_run_done says whether the steps after the merge
+    that ran before it exited 0, since the merge commit is recorded only when the program
+    exits 0."""
+    after_merge_test_run_suite_selection_main_commit_former_file_renamed()
     checkout = arguments.review_tools_worktree_at_main
     head_tested, why_no_head_test_run = head_test_run_passed_merged_commit(arguments)
     by_hand = after_merge_test_run_by_hand_command(head_tested, arguments.head_commit,
@@ -1397,14 +1427,14 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
             why_no_head_test_run = (f"git cannot read {head_tested[:12]}, the commit the head "
                                     f"test run passed on, in {checkout}: {git_error(readable)}")
             head_tested = None
-    no_test_failing_on_main, why_not_no_test_failing_on_main = (
-        newest_main_commit_whose_after_merge_test_run_left_no_test_failing_read(git, merge_commit))
+    suite_selection_main_commit, why_no_suite_selection_main_commit = (
+        after_merge_test_run_suite_selection_main_commit_read(git, merge_commit))
     compared_with = after_merge_test_run_suite_selection_commits_choose(
-        no_test_failing_on_main, head_tested, arguments.head_commit)
-    if no_test_failing_on_main is None:
-        print(f"no main commit whose after-merge test run left no test failing is used: "
-              f"{why_not_no_test_failing_on_main}.")
-    if head_tested is None and no_test_failing_on_main is None:
+        suite_selection_main_commit, head_tested, arguments.head_commit)
+    if suite_selection_main_commit is None:
+        print(f"no suite selection main commit is used: "
+              f"{why_no_suite_selection_main_commit}.")
+    if head_tested is None and suite_selection_main_commit is None:
         print(f"selecting the nn-test-suites whose recorded inputs changed since the head "
               f"commit {arguments.head_commit[:12]}, which selects more suites than "
               f"the merge changed: {why_no_head_test_run}.\n"
@@ -1412,10 +1442,10 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
               f"changed.")
     elif head_tested is None:
         print(f"selecting the nn-test-suites whose recorded inputs changed since "
-              f"{no_test_failing_on_main[:12]}, the newest main commit whose after-merge test "
-              f"run left no test failing; not also since a commit a head test run passed on, "
+              f"{suite_selection_main_commit[:12]}, the suite selection main commit; not also "
+              f"since a commit a head test run passed on, "
               f"because {why_no_head_test_run}")
-    elif no_test_failing_on_main is None:
+    elif suite_selection_main_commit is None:
         print(f"selecting the nn-test-suites whose recorded inputs changed both since the head "
               f"commit {arguments.head_commit[:12]}, by which alone the suites a head test run "
               f"leaves out are judged, and since {head_tested[:12]}, the commit the head test "
@@ -1423,8 +1453,8 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
               f"main was when that run started")
     else:
         print(f"selecting the nn-test-suites whose recorded inputs changed both since "
-              f"{no_test_failing_on_main[:12]}, the newest main commit whose after-merge test "
-              f"run left no test failing, and since {head_tested[:12]}, the commit the head test "
+              f"{suite_selection_main_commit[:12]}, the suite selection main commit, and since "
+              f"{head_tested[:12]}, the commit the head test "
               f"run passed on, so a suite runs only when both comparisons select it")
     worktree_runner = worktree / "scripts" / "run-all-test-suites.py"
     # A runner that is missing or cannot be read is left to the run below, which reports it.
@@ -1478,10 +1508,12 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
+    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(worktree / "scripts" / "run-all-test-suites.py"),
+        [sys.executable, str(runner_at_the_merge_commit),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env=environment, stdin=subprocess.DEVNULL)
@@ -1507,21 +1539,6 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
                                                      environment, log_dir, lines)
     every_step_complete = done_before_the_run and kept["complete"] and (
         failed_suites_were_the_only_problem or (run_all.returncode == 0 and bool(summaries)))
-    # A run that failed only tests already on the record exits 0, yet main still fails them,
-    # so it does not move the comparison forward.
-    if run_all.returncode == 0 and summaries and kept["complete"] and kept["record_empty"]:
-        # The record names a main commit; another branch's merge commit there would make the
-        # next main merge fall back to comparing with its head commit.
-        if base_branch != "main":
-            print(f"the merge commit {merge_commit[:12]} was not recorded in "
-                  f"{newest_main_commit_whose_after_merge_test_run_left_no_test_failing_file()}: "
-                  f"pull request {arguments.pull_request} merged into {base_branch!r}, not "
-                  f"main, and that file names only main's commits. Nothing to do: the next "
-                  f"merge into main whose test run leaves no test failing writes its own merge "
-                  f"commit there.")
-        elif not newest_main_commit_whose_after_merge_test_run_left_no_test_failing_written(merge_commit):
-            every_step_complete = False
-
     if not recordings_matching_the_merge_commit_adopted(
             worktree, runner.DEFAULT_RECORDED_INPUTS_DIRECTORY,
             "where the after-merge test run saved its recordings", store, stale_in_the_store):
@@ -1538,6 +1555,24 @@ def after_merge_test_run(arguments, merge_commit, base_branch):
         every_step_complete = False
     else:
         print(f"removed the worktree {worktree}")
+
+    # The closing message below is a STOP exactly when a test failed that is not a known
+    # failure or a step did not work, so this records the merge commit only when the program
+    # is to exit 0, known failures included.
+    if every_step_complete and steps_before_the_test_run_done and not kept["new_tests"]:
+        # The record names a main commit; another branch's merge commit there would make the
+        # next main merge fall back to comparing with its head commit.
+        if base_branch != "main":
+            print(f"the merge commit {merge_commit[:12]} was not recorded in "
+                  f"{after_merge_test_run_suite_selection_main_commit_file()}: "
+                  f"pull request {arguments.pull_request} merged into {base_branch!r}, not "
+                  f"main, and that file names only main's commits. Nothing to do: the next "
+                  f"merge into main that the program exits 0 after writes its own merge "
+                  f"commit there.")
+        elif not after_merge_test_run_suite_selection_main_commit_written(merge_commit, git):
+            # Its STOP is the closing message: every other step worked, so the closing message
+            # would say to go on.
+            return EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE
 
     # Chosen once every step has run, so that "nothing needs sending" never follows a step
     # that did not work.
@@ -1682,9 +1717,9 @@ def merged_and_main_tested(arguments, wait):
     print(f"merge exit {merge.returncode}", flush=True)
     merge_error = f"the merge command exited {merge.returncode}" + (
         f": {merge.stderr.strip()}" if merge.stderr.strip() else "")
-    state = run(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
-                 "--json", "state,mergedAt,mergeCommit,baseRefName",
-                 "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
+    state = gh_read(["gh", "pr", "view", arguments.pull_request, "--repo", REPOSITORY,
+                     "--json", "state,mergedAt,mergeCommit,baseRefName",
+                     "-q", "{state,mergedAt,mc:.mergeCommit.oid,base:.baseRefName}"], environment)
     try:
         read = json.loads(state.stdout) if state.returncode == 0 else None
     except ValueError:
@@ -1720,7 +1755,8 @@ def merged_and_main_tested(arguments, wait):
         print(f"pull request {arguments.pull_request} merged although {merge_error}")
         branch_exit = merged_branch_deleted(branch, environment)
     removal_exit = review_worktrees_remove(arguments)
-    test_exit = after_merge_test_run(arguments, read.get("mc") or "", read.get("base") or "")
+    test_exit = after_merge_test_run(arguments, read.get("mc") or "", read.get("base") or "",
+                                     removal_exit == branch_exit == EXIT_MERGED)
     surviving_mutant_test_prs_go_ahead_printed(environment)
     return next((code for code in (test_exit, removal_exit, branch_exit) if code != EXIT_MERGED),
                 EXIT_MERGED)

@@ -5,8 +5,10 @@ Each case writes small guard files of its own and a guard list naming them, pipe
 dispatcher as a real process, and reads what Claude Code would be given: two refusals combined, every
 listed guard run, and each failure the dispatcher handles caused for real (a guard that crashes, exits
 nonzero, is killed by a signal, runs past its timeout, cannot be compiled, or prints output that cannot
-be combined, and a guard list that cannot be read). One case checks that the guard list names exactly
-the Bash PreToolUse hooks in .claude/settings.json, with their timeouts.
+be combined, and a guard list that cannot be read). One case calls the dispatcher's function in this
+process instead, with an injected clock, for a guard that refuses and exits just before its deadline.
+The last cases check that .claude/settings.json runs the dispatcher as its only Bash PreToolUse hook,
+with a timeout above every guard's, and still runs the emergency-stop hook on every other tool.
 
 Run: python3 .claude/guard-hooks/bash-guard-hooks-dispatcher-test.py
 Prints one line per case and exits non-zero if any case fails.
@@ -14,6 +16,7 @@ Prints one line per case and exits non-zero if any case fails.
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -184,6 +187,43 @@ grandchild = guard("grandchild-holds-output", """
 took = failure_notice_check("a guard whose child keeps its output open past the timeout", grandchild,
                             "ran past its timeout of 1 seconds", timeout=1)
 check("a guard whose child keeps its output open is stopped at its timeout", took < 10, f"{took:.1f} s")
+go_file = SCRATCH / "refuse-just-before-deadline-go"
+pid_file = SCRATCH / "refuse-just-before-deadline-pid"
+refuses_on_go = guard("refuses-just-before-deadline", f"""
+    sys.stdin.read()
+    with open({str(pid_file)!r}, 'w') as pid_out:
+        pid_out.write(str(os.getpid()))
+    while not os.path.exists({str(go_file)!r}):
+        time.sleep(0.01)
+    print(json.dumps({{'hookSpecificOutput': {{'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                              'permissionDecisionReason': 'REFUSED JUST BEFORE DEADLINE'}}}}))
+    """)
+clock_calls = []
+
+
+def clock_reaching_deadline_as_guard_refuses_and_exits():
+    """0 at the start, the deadline at the next look, then past it once the guard has refused and exited."""
+    clock_calls.append(None)
+    if len(clock_calls) == 1:
+        return 0.0
+    if len(clock_calls) == 2:
+        return 30.0
+    if len(clock_calls) == 3:
+        go_file.touch()
+        waited_until = time.monotonic() + 10
+        # Its descriptors close before it can be reaped; WNOWAIT leaves the reaping to the dispatcher.
+        while time.monotonic() < waited_until and not (
+                pid_file.exists() and pid_file.read_text()
+                and os.waitid(os.P_PID, int(pid_file.read_text()), os.WEXITED | os.WNOHANG | os.WNOWAIT)):
+            time.sleep(0.01)
+    return 100.0
+
+
+(result,) = dispatcher.bash_guard_hook_results_from_one_forked_child_each(
+    [(str(refuses_on_go), 30)], b"{}", str(REPOSITORY_ROOT), clock=clock_reaching_deadline_as_guard_refuses_and_exits)
+check("a guard that refuses and exits after the dispatcher's last look before its deadline has its refusal "
+      "returned, not a timeout", not result["timed_out"] and result["exit_status"] == 0
+      and "REFUSED JUST BEFORE DEADLINE" in result["stdout"], result)
 failure_notice_check("a guard that prints text that is not JSON", guard("prints-text", "print('hello')\n"),
                      "it printed output that is not PreToolUse hook JSON this dispatcher combines")
 failure_notice_check("a guard that prints JSON with a key the dispatcher does not combine",
@@ -228,9 +268,27 @@ def settings_bash_hooks():
     return hooks
 
 
+def settings_hooks_matching(tool_name):
+    settings = json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text())
+    return [re.search(r'"\$CLAUDE_PROJECT_DIR"/(\S+)', hook["command"]).group(1)
+            for entry in settings["hooks"]["PreToolUse"]
+            if (entry.get("matcher") or "*") == "*" or re.fullmatch(entry["matcher"], tool_name)
+            for hook in entry["hooks"]]
+
+
 listed = dispatcher.bash_guard_hooks_dispatcher_guard_list_read()
-check("the guard list names exactly the Bash PreToolUse hooks in .claude/settings.json, in order, with their "
-      "timeouts", listed == settings_bash_hooks(), f"list {listed}\nsettings {settings_bash_hooks()}")
+dispatcher_path = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+check("the dispatcher is the only PreToolUse hook .claude/settings.json runs on Bash",
+      [path for path, _ in settings_bash_hooks()] == [dispatcher_path], settings_bash_hooks())
+check("the dispatcher's settings timeout is above every guard's, so Claude Code never stops it first",
+      all(seconds < dict(settings_bash_hooks()).get(dispatcher_path, 0) for _, seconds in listed),
+      settings_bash_hooks())
+emergency_stop = "nn-systems/skills/emergency-stop/emergency-stop-file-shown-and-push-and-merge-refusal-hook.py"
+check("the emergency-stop hook runs on Bash through the dispatcher and on every other tool on its own",
+      emergency_stop in [path for path, _ in listed]
+      and all(emergency_stop in settings_hooks_matching(tool) for tool in ("Read", "Edit", "Write", "Agent",
+                                                                          "mcp__some_server__some_tool")),
+      settings_hooks_matching("Read"))
 check("every guard in the guard list exists", all((REPOSITORY_ROOT / path).is_file() for path, _ in listed),
       [path for path, _ in listed if not (REPOSITORY_ROOT / path).is_file()])
 

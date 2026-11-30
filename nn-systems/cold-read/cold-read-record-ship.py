@@ -90,6 +90,16 @@ with the design:
      differ is overwritten, and the sha256 of the copy it displaced is
      announced on its own stderr line: a triage shipped three times leaves a
      trace of each displaced version rather than one silent overwrite.
+
+     ONLY BY A NEWER COPY. A stored triage file whose modification time, in
+     whole seconds, is later than the local copy's is left as it is and the
+     record is REFUSED, its one line giving the command that copies the
+     store's triage over the local one and saying to merge instead when the
+     local copy holds changes the store's lacks. rsync -a keeps the local
+     modification time, so a store copy is newer only when it was written
+     after this checkout's copy, as when a line was appended to it in the
+     store or another checkout shipped a later one; replacing it would put
+     back an older copy and lose what was added.
      This is what nn-systems/skills/walk-me-through/walk-files-ship.py already does for a walk's minutes
      and dispositions -- same digest announcement, same stderr form -- ruled by
      the user on 2026-09-18 at item 5 of the walk
@@ -218,6 +228,7 @@ the invocation). A destination with no `host:` prefix is local.
 """
 
 import argparse
+import datetime
 import fcntl
 import hashlib
 import inspect
@@ -370,8 +381,9 @@ in the nedschorus repository, which this machine also clones:
   place, written by `scripts/ghi-issue-write.py`
 - `guarded-file-versions-and-approvals/` -- each machine's log of every
   version of a guarded file, with its git blob id and the time it was seen, a
-  copy of each version its checkout's branch HEAD did not hold, and the record
-  of which versions the user approved, written by
+  copy of each version that neither its checkout's branch HEAD nor, at the
+  same path, its checkout's local origin/main held, and the record of which
+  versions the user approved, written by
   `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`
 - `bash-guards-replay-changed-verdict-or-failed-run-log-directories/` -- the
   step logs and differences files of each invocation that exited 1 or 2, one
@@ -618,6 +630,32 @@ def failed_log_store_rsync_step_reason_text_build_from_log_store_host_unreachabl
 
 class FirstLineUnreadable(Exception):
     """A file's first line could not be read; the message says why."""
+
+
+def utc_text_of_epoch_seconds(seconds: int) -> str:
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%SZ")
+
+
+def cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(host, local_triage_path, stored_triage_path) -> str:
+    """The `diff` of a checkout's triage file with the log-store's, for the rule 4 refusal.
+
+    From the Mac the log-store's copy is fetched into a temporary file first,
+    and `diff` runs only when the fetch exits 0: piped straight into `diff`, a
+    failed fetch reads as an empty log-store copy, every line of the
+    checkout's copy opens `<`, and the refusal's "no line opens `>`" then says
+    to replace the log-store's rulings with it. A failed `mktemp` or fetch
+    exits 2, the code `diff` gives for trouble, never its own code, which can
+    be 1 and would read as "they differ". The temporary file is removed
+    however the fetch or `diff` ends, keeping `diff`'s exit. The subshell keeps
+    `exit` from closing the user's shell.
+    """
+    if not host:
+        return shlex.join(["diff", str(local_triage_path), str(stored_triage_path)])
+    return (f"(stored=$(mktemp) || exit 2; if ssh {shlex.quote(host)} cat "
+            f"{shlex.quote(str(stored_triage_path))} > \"$stored\"; then "
+            f"diff {shlex.quote(str(local_triage_path))} \"$stored\"; code=$?; "
+            f"else code=2; fi; rm -f \"$stored\"; exit $code)")
 
 
 def local_first_line(path: pathlib.Path) -> str:
@@ -910,6 +948,9 @@ def place_staged_files_and_read_them_back(request: dict) -> dict:
         was placed.
       stored -- the store's digest of each added file and of a replaced
         triage file, read after placing; a name absent here is not in the store.
+      triage_newer_in_store -- [the store's triage file's modification time,
+        the staged one's], in whole seconds, when the store's copy differs and
+        is the newer, so it was left as it was (rule 4); otherwise None.
     """
     import hashlib
     import os
@@ -936,6 +977,7 @@ def place_staged_files_and_read_them_back(request: dict) -> dict:
                     "stored": {}}
         added = sorted(relative for relative in local if relative not in in_store)
         displaced = None
+        newer = None
         for relative in added:
             target = store / relative
             try:
@@ -955,16 +997,23 @@ def place_staged_files_and_read_them_back(request: dict) -> dict:
             if replaceable in local and triage.is_file():
                 held = digest_of(triage)
                 if held != local[replaceable]:
-                    # A rename within one filesystem: the name holds the old
-                    # file or the new one, never part of either.
-                    os.replace(staging / replaceable, triage)
-                    displaced = held
+                    # Whole seconds, because rsync may keep only the seconds
+                    # of the staged copy's modification time.
+                    store_seconds = int(triage.stat().st_mtime)
+                    staged_seconds = int((staging / replaceable).stat().st_mtime)
+                    if store_seconds > staged_seconds:
+                        newer = [store_seconds, staged_seconds]
+                    else:
+                        # A rename within one filesystem: the name holds the old
+                        # file or the new one, never part of either.
+                        os.replace(staging / replaceable, triage)
+                        displaced = held
         read_back = added + ([replaceable] if displaced is not None
                              and replaceable not in added else [])
         stored = {relative: digest_of(store / relative) for relative in read_back
                   if (store / relative).is_file()}
         return {"differing": [], "added": added, "displaced": displaced,
-                "stored": stored}
+                "stored": stored, "triage_newer_in_store": newer}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -1479,7 +1528,12 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
         return refuse(outcome["differing"])
     added, stored = outcome["added"], outcome["stored"]
     displaced_triage_digest = outcome["displaced"]
-    if displaced_triage_digest is not None and triage_name in added:
+    # A triage file this shipment found absent and another placed before this
+    # one's link is the store's, kept by rule 4 when it is the newer: it is
+    # judged by the triage refusal below, not as an added file another
+    # shipment took.
+    if ((displaced_triage_digest is not None or outcome.get("triage_newer_in_store"))
+            and triage_name in added):
         added.remove(triage_name)
     if displaced_triage_digest is not None:
         triage_relative = triage_name
@@ -1517,6 +1571,39 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
               f"{', '.join(missing)}. {rerun}")
         sys.stderr.write(placed.stderr)
         return EXIT_FAILED
+    if outcome.get("triage_newer_in_store"):
+        store_seconds, local_seconds = outcome["triage_newer_in_store"]
+        stored_triage_path = store_dir / triage_name
+        local_triage_path = record_dir / triage_name
+        compare = cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(host, local_triage_path, stored_triage_path)
+        fetch = shlex.join((["scp", f"{host}:{stored_triage_path}"] if host
+                            else ["cp", str(stored_triage_path)]) + [str(local_triage_path)])
+        ship_again = shlex.join([sys.argv[0], str(record_dir)])
+        print(f"REFUSED: {name} — the log-store's {triage_name} in {citation} was modified "
+              f"at {utc_text_of_epoch_seconds(store_seconds)}, after this checkout's "
+              f"{local_triage_path} at {utc_text_of_epoch_seconds(local_seconds)}, and "
+              f"holds other content, so the log-store's copy was kept and not replaced by "
+              f"this older one"
+              f"{'; the other new files were added, and a later shipment finds them already there' if added else ''}. "
+              f"Compare the two with `{compare}`: of its output, lines opening `>` hold "
+              f"text only the log-store's copy has, and lines opening `<` text only this "
+              f"checkout's copy has; its other lines are position headers. An exit other "
+              f"than 0 (the same) or 1 (they differ) means the comparison did not run, "
+              f"whatever it printed, as 2 does when `mktemp` or fetching the "
+              f"log-store's copy failed: fix the error it names and compare again before "
+              f"doing anything below. If no line opens "
+              f"`<`, replace this checkout's copy with the log-store's with `{fetch}`; "
+              f"nothing else is needed, and shipping again says nothing new. If "
+              f"lines open both `<` and `>`, edit this checkout's copy so it keeps the "
+              f"log-store's `>` text that is still wanted, then ship again with "
+              f"`{ship_again}`: the edited copy is newer, so it replaces the log-store's. "
+              f"If no line opens `>`, or this checkout's copy should replace the "
+              f"log-store's as it is, run `touch {shlex.quote(str(local_triage_path))}` to "
+              f"make it the newer, then ship again. From now on, edit "
+              f"a record's {triage_name} in a checkout and ship it, never in the "
+              f"log-store directly: an edit made only in the log-store leaves every "
+              f"checkout's copy older, and the next shipment from one meets this refusal.")
+        return EXIT_REFUSED
     if not added and displaced_triage_digest is None:
         return nothing_new()
     summary = []
