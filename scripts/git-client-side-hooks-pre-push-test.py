@@ -1179,7 +1179,9 @@ def run_mutation_testing_worktree_cases(scratch):
         result = scenario.push("origin", "clean")
         check(f"when the mutation-testing worktree check {label}, the push goes through and the "
               f"hook says what was not checked and to tell the user",
-              went_through(result) and expected in result.stderr
+              went_through(result)
+              and any(line.startswith("pre-push: ") and expected in line
+                      for line in result.stderr.splitlines())
               and TELL_USER_LINE in result.stderr, result.describe())
         check(f"when the mutation-testing worktree check {label}, the hook names it by a resolved "
               f"path, with no ../ in it", "/../" not in result.stderr, result.describe())
