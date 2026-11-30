@@ -5813,6 +5813,61 @@ def test_a_git_fetch_that_does_not_end_in_time_is_stopped_and_reported_as_a_fail
           reported)
 
 
+def test_a_git_fetch_stopped_at_its_time_limit_also_ends_the_processes_it_started():
+    case = branch_case(rating="none.")
+    stub = case.root / "stub-bin"
+    stub.mkdir()
+    helper_pid = case.root / "helper.pid"
+    # A child, not exec: a transport helper outlives the git that started it unless its process group is ended.
+    (stub / "git").write_text(f"#!/bin/sh\nsleep 60 &\necho $! > '{helper_pid}'\nwait\n")
+    (stub / "git").chmod(0o755)
+    program = load_program()
+    program.GIT_FETCH_TIMEOUT_SECONDS = 0.5
+    found = types.SimpleNamespace(top=case.checkout, found={program.BRANCH: ["nodes-design"]}, item="item 1 of 3",
+                                  value="none")
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{stub}:{path}"
+    try:
+        program.find_touched_paths_in_neither_checkout_nor_item_named_branches(found, [BRANCH_ONLY_PATH])
+        reported = "no failure"
+    except program.EvidenceCheckFailed as problem:
+        reported = str(problem)
+    finally:
+        os.environ["PATH"] = path
+    pid = int(helper_pid.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and process_is_running(pid):
+        time.sleep(0.05)
+    running = process_is_running(pid)
+    if running:
+        os.kill(pid, signal.SIGKILL)
+    check("a `git fetch` stopped at its time limit leaves no process it started running",
+          "it did not end within 0.5 seconds" in reported and not running, reported)
+
+
+def process_is_running(pid):
+    """Whether pid names a process that has not ended; a zombie, ended but not yet reaped, has ended."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def test_an_existence_check_stops_at_the_first_named_branch_that_holds_the_file():
+    result = branch_case(branch="nodes-design no-such-branch", rating="none.").run("check", "--not-asked", "8")
+    check("kind 8 settles when the first named branch holds the touched file and a later one is gone from origin",
+          result.returncode == 0, described(result))
+
+
+def test_a_touched_file_spelled_with_dot_slash_is_not_taken_for_an_untouched_file_naming_the_removed_name():
+    case = with_origin_branch(not_asked_case_with_line(
+        "item 3 of 7", UNUSED_LINE, f"{UNUSED_LINE}\n\n#not_asked_touches ./{BRANCH_ONLY_PATH}\n\n"
+                                    "#not_asked_branch nodes-design"), {BRANCH_ONLY_PATH: "old_reader()\n"})
+    result = case.run("check", "--not-asked", "3")
+    check("kind 3 settles when the only file naming the removed name is the touched one, spelled with `./`",
+          result.returncode == 0, described(result))
+
+
 def test_a_touched_file_only_on_the_branch_the_item_names_settles_and_one_nowhere_is_refused():
     read = branch_case().run(WAITING_ITEM_READ)
     check("the read step offers the cost-only row for an item whose file is only on its named branch",

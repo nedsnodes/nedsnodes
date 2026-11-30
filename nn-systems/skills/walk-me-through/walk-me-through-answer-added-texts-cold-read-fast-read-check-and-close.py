@@ -764,21 +764,25 @@ def branch_ref(branch):
 def fetch_failure(top, branch):
     """Fetch the branch from origin; return what went wrong, or None. Cached because every row of the table asks
     for it."""
+    # Its own process group, so that a timeout also ends a transport helper or credential prompt git started.
+    fetch = subprocess.Popen(
+        ["git", "-C", str(top), "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        env=load_module("git_redirecting_environment_variables_removal_common", GIT_ENVIRONMENT_FILE)
+        .environment_without_git_redirecting_variables())
     try:
-        fetch = git_run(top, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}",
-                        stdin=subprocess.DEVNULL, timeout=GIT_FETCH_TIMEOUT_SECONDS)
+        _, stderr = fetch.communicate(timeout=GIT_FETCH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        os.killpg(fetch.pid, signal.SIGKILL)
+        fetch.communicate()
         return f"did not end within {GIT_FETCH_TIMEOUT_SECONDS} seconds"
-    return f"exited {fetch.returncode}: {fetch.stderr.strip()}" if fetch.returncode else None
+    return f"exited {fetch.returncode}: {stderr.strip()}" if fetch.returncode else None
 
 
-def fetched_branch_refs(found, paths):
-    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
-    checkout, and none otherwise."""
-    if all((found.top / path).exists() for path in paths):
-        return []
-    branches = words(found.found.get(BRANCH, []))
-    for branch in branches:
+def named_branch_refs_fetched_one_at_a_time(found):
+    """Yield the ref of each branch the item's branch line names, fetching each just before it is yielded, so that a
+    caller that stops at its first match fetches no later branch."""
+    for branch in words(found.found.get(BRANCH, [])):
         error = fetch_failure(found.top, branch)
         if error:
             facts = dict(error=error, top=found.top, item=found.item, branch=branch, marker=BRANCH)
@@ -786,14 +790,36 @@ def fetched_branch_refs(found, paths):
                 GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
                                                                                 str(found.value))),
                 GIT_FETCH_FAILED_REASON.format(**facts))
-    return [branch_ref(branch) for branch in branches]
+        yield branch_ref(branch)
+
+
+def fetched_branch_refs(found, paths):
+    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
+    checkout, and none otherwise."""
+    if all((found.top / path).exists() for path in paths):
+        return []
+    return list(named_branch_refs_fetched_one_at_a_time(found))
 
 
 def find_touched_paths_in_neither_checkout_nor_item_named_branches(found, paths):
     """Return the paths neither in the checkout nor on a branch the item's branch line names."""
-    refs = fetched_branch_refs(found, paths)
     return [path for path in paths if not (found.top / path).exists()
-            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0 for ref in refs)]
+            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0
+                        for ref in named_branch_refs_fetched_one_at_a_time(found))]
+
+
+def repository_relative(top, path):
+    """The path as git names it, relative to the checkout at top, as in `docs/x.md` for `./docs/x.md`; a path
+    outside the checkout comes back unchanged."""
+    root = Path(top).resolve()
+    try:
+        return (root / path).resolve().relative_to(root).as_posix()
+    except ValueError:
+        return path
+
+
+def touched_repository_relative(found):
+    return {repository_relative(found.top, path) for path in found.touched}
 
 
 def touched_files_exist_problems(found):
@@ -818,7 +844,7 @@ def removal_problems(found):
     # Without a touches line, which rating_and_needed_lines_problems reports as missing, every file that still
     # names the removed thing would count against it; the item then lacks only that line.
     for word in unused if found.touched else ():
-        others = sorted(files_naming(found, word) - set(found.touched))
+        others = sorted(files_naming(found, word) - touched_repository_relative(found))
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=word, marker=UNUSED, files=", ".join(others),
                                                                touches=TOUCHES))
@@ -839,7 +865,7 @@ def rename_problems(found):
         old, new = names
         if not glossary_entry_files(found.top, new, found.item, found.value):
             problems.append(NOT_ASKED_NOT_IN_GLOSSARY_PROBLEM.format(new=new, pattern=GLOSSARY_FILES))
-        others = (sorted(files_naming(found, old) - set(found.touched))
+        others = (sorted(files_naming(found, old) - touched_repository_relative(found))
                   if found.touched else [])
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=old, marker=RENAME, files=", ".join(others),
@@ -2824,14 +2850,9 @@ def not_system_glossary_problems(touched, top, item):
             GIT_LS_FILES_GLOSSARIES_FAILED.format(error=error, item=item,
                                                   command=check_command_with_cwd(top, "--not-asked", "7")),
             GIT_LS_FILES_GLOSSARIES_FAILED_REASON.format(error=error, item=item))
-    root = Path(top).resolve()
     problems = []
     for path in touched:
-        try:
-            relative = (root / path).resolve().relative_to(root).as_posix()
-        except ValueError:
-            relative = None
-        if relative not in tracked:
+        if repository_relative(top, path) not in tracked:
             problems.append(NOT_ASKED_NOT_SYSTEM_GLOSSARY_PROBLEM.format(touches=TOUCHES, path=path, top=top,
                                                                          project_glossary=project_glossary))
     return problems
