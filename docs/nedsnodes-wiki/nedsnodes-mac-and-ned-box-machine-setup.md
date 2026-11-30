@@ -53,7 +53,14 @@ Verified 2026-09-14. The checkout path is also pinned by the repository's own te
 | Handoff files | `/Users/el/.claude/handoffs/<agent>-handoff.md` |
 | User-level instructions | `/Users/el/.claude/CLAUDE.md` |
 | Auto-memory | `/Users/el/.claude/projects/-Users-el-Projects-nedsnodes/memory/` |
+| Session transcripts | `/Users/el/.claude/projects/<checkout folder>/<session id>.jsonl` |
+| Task lists | `/Users/el/.claude/tasks/<task list name>/` |
+| Session scratchpads | `/private/tmp/claude-501/<checkout folder>/<session id>/scratchpad/` |
 | Legacy reference system | `/Users/el/Projects/nedlern` |
+
+In these rows, `<checkout folder>` is the checkout's path with each `/` and `.` replaced by a hyphen, as in `-Users-el-agents-cold-read-research`.
+
+This table lists every place on the Mac, outside the repository and the log-store, that a Markdown file may cite; a program or an agent keeps a file that a later reader needs only in one of these places, and a change that makes a new place adds its row here in the same change.
 
 Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `-handoff-deferred` files in the same directory are markers, not handoffs. `scripts/agent-seat-worktree-create-with-owner-file.py` names a task worktree's directory after the branch it is made on, which for a subagent's worktree is `worktree-agent-a` followed by 16 hex digits.
 
