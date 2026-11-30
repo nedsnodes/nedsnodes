@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -558,6 +559,10 @@ def main():
               "process group it left stopped",
               "did not end within 1 s of SIGTERM and was killed" in errors
               and f"is under {scratch}." in errors and "kill -KILL -<its pgid>" in errors, errors)
+        check("the kill report says the pull request was not marked ready, and finds a stopped "
+              "group with lsof, which the Mac has, not /proc, which it lacks",
+              "the pull request was not marked ready" in errors
+              and "lsof -a -d cwd -p <pid>" in errors and "/proc" not in errors, errors)
 
         ended_on_its_own = Path(scratch, "ended_on_its_own")
         errors = run_capturing_stderr(
@@ -578,6 +583,62 @@ def main():
         check("a test run that writes more than a pipe holds as it stops is read until it ends, "
               "not killed, and nothing is said on stderr",
               ended_on_its_own.exists() and errors == "", errors)
+
+        # A stop signal landing inside Popen.wait can leave its waitpid lock held; stopping the
+        # runner must not wait on that Popen again, or it blocks for ever.
+        runner_process = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.PIPE,
+            text=True)
+        runner_process._waitpid_lock.acquire()
+        stop_result = []
+        stopper = threading.Thread(
+            target=lambda: stop_result.append(
+                program.test_runner_stopped_and_whether_it_had_to_be_killed(runner_process)),
+            daemon=True)
+        stopper.start()
+        stopper.join(timeout=10)
+        ended = not stopper.is_alive()
+        runner_process._waitpid_lock.release()
+        if not ended:
+            runner_process.kill()
+        runner_process.stdout.close()
+        check("a runner whose Popen waitpid lock an interrupted wait left held is still stopped, "
+              "ended by its SIGTERM and not reported as killed",
+              ended and stop_result == [False] and runner_process.returncode == -signal.SIGTERM,
+              (ended, stop_result, runner_process.returncode))
+
+        # An interrupted Popen.wait can reap the runner before recording its exit status.
+        reaped_process = subprocess.Popen([sys.executable, "-c", "pass"])
+        os.waitpid(reaped_process.pid, 0)
+        check("a runner reaped behind Popen's back counts as ended",
+              program.test_runner_ended_within(reaped_process, 1) is True)
+
+        # The runner can end of SIGTERM after the grace runs out but before the SIGKILL.
+        class EndsJustBeforeTheKill(subprocess.Popen):
+            def kill(self):
+                os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+                super().kill()
+
+        saved_grace = program.TEST_RUNNER_STOP_GRACE_SECONDS
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        try:
+            late_process = EndsJustBeforeTheKill(
+                [sys.executable, "-c",
+                 "import os, signal, time\n"
+                 "def stop(number, frame):\n"
+                 "    time.sleep(0.5)\n"
+                 "    os._exit(3)\n"
+                 "signal.signal(signal.SIGTERM, stop)\n"
+                 "print('ready', flush=True)\n"
+                 "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True)
+            late_process.stdout.readline()
+            killed = program.test_runner_stopped_and_whether_it_had_to_be_killed(late_process)
+            late_process.stdout.close()
+        finally:
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+        check("a runner that ends of SIGTERM after the grace but before the SIGKILL is not "
+              "reported as killed",
+              killed is False and late_process.returncode == 3, (killed, late_process.returncode))
 
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):

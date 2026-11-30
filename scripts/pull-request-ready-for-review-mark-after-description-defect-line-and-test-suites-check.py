@@ -52,8 +52,9 @@ review on GitHub's page. Every refusal comes before step 6, so a refusal changes
 GitHub. A failure of gh, git or python3 is printed with its cause, and exits 1, like a refusal.
 
 SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits. Not handled: a
-signal that arrives while git worktree remove runs stops git with no message, and git worktree
-list may then still name the removed worktree; git worktree prune removes that entry.
+signal that arrives while git worktree add or git worktree remove runs stops git with no message,
+and git worktree list may then still name a worktree whose directory is gone; git worktree prune
+removes that entry.
 
 Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments;
 143 stopped by SIGTERM, 129 by SIGHUP.
@@ -66,10 +67,12 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 SCRIPTS_DIRECTORY = Path(__file__).resolve().parent
@@ -165,22 +168,39 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
+def test_runner_ended_within(process, seconds):
+    """Whether the test runner has ended, reaped here, within seconds. A stop signal can land
+    while Popen.wait holds its waitpid lock and leave the lock held, so this never waits through
+    Popen: a second Popen.wait would then block for ever."""
+    deadline = time.monotonic() + seconds
+    while process.returncode is None:
+        try:
+            pid, status = os.waitpid(process.pid, os.WNOHANG)
+        except ChildProcessError:
+            # The interrupted Popen.wait reaped it before it could record the exit status.
+            return True
+        if pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            break
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def test_runner_stopped_and_whether_it_had_to_be_killed(process):
     """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
-    TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
+    TEST_RUNNER_STOP_GRACE_SECONDS. Return whether SIGKILL ended it, which its exit status says,
+    since it can end of SIGTERM between the grace running out and the SIGKILL."""
     process.terminate()
     # A runner whose report fills the pipe would block writing it, and be killed.
     reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
     reader.start()
-    try:
-        process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-        killed = False
-    except subprocess.TimeoutExpired:
+    if not test_runner_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
         process.kill()
-        process.wait()
-        killed = True
+        test_runner_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS)
     reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-    return killed
+    return process.returncode == -signal.SIGKILL
 
 
 def run_passing_on_each_output_line(command, cwd, line_received):
@@ -198,12 +218,14 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     except BaseException:
         if test_runner_stopped_and_whether_it_had_to_be_killed(process):
             sys.stderr.write(
-                MESSAGE_PREFIX + f"the test runner did not end within "
-                f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "
-                "process group it was stopping may be left stopped.\n"
+                MESSAGE_PREFIX + "the test run was stopped, so the pull request was not marked "
+                f"ready. The test runner did not end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s "
+                "of SIGTERM and was killed, so one of its suites' process groups may be left "
+                "suspended.\n"
                 "To find one: run ps -eo pid,pgid,stat,args and look for a process whose STAT "
-                f"begins with T and whose ls -l /proc/<pid>/cwd is under {cwd}.\n"
-                "For each one found: run kill -KILL -<its pgid>.\n")
+                "begins with T and whose current directory, which lsof -a -d cwd -p <pid> prints, "
+                f"is under {cwd}.\n"
+                "For each process group found: run kill -KILL -<its pgid> once.\n")
         raise
     finally:
         process.stdout.close()
