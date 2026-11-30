@@ -3042,12 +3042,13 @@ def main(argv=None, runner=run_command):
              if not wanted.startswith("/") or os.path.dirname(wanted) == os.path.realpath(os.path.dirname(wanted))
              else "as typed")
     if leaves_repo and as_written_surfaces:
-        labels = [label for _, label, _ in as_written_surfaces]
+        labels = " and ".join(label for _, label, _ in as_written_surfaces)
         print("%s runs through a symlink that leads outside --repo %s, so %s %s %s, the spelling as written, under "
               "which a commit made before the symlink holds the file, and every other surface searches %s, %s. A copy "
-              "that another surface saved before the symlink was made is not searched.\n"
-              % (args.path, args.repo, " and ".join(labels), "search" if len(labels) > 1 else "searches",
-                 written_wanted, wanted, where),
+              "saved before the symlink was made is searched only by %s%s.\n"
+              % (args.path, args.repo, labels, "search" if " and " in labels else "searches", written_wanted, wanted,
+                 where, labels,
+                 ", and by Timeshift, which reads the path as typed inside each snapshot" if timeshift_tests_as_written else ""),
               flush=True)
     elif as_written_searched:
         labels = [label for _, label, _ in as_written_surfaces]

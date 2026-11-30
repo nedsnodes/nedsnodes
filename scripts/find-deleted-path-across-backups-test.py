@@ -5524,8 +5524,9 @@ with tempfile.TemporaryDirectory() as tmp:
     def leaves_repo_line(given, searchers, wanted, where, repo_named="."):
         return ("%s runs through a symlink that leads outside --repo %s, so %s %s out/x.md, the spelling as "
                 "written, under which a commit made before the symlink holds the file, and every other surface "
-                "searches %s, %s. A copy that another surface saved before the symlink was made is not searched."
-                % (given, repo_named, searchers, "search" if " and " in searchers else "searches", wanted, where))
+                "searches %s, %s. A copy saved before the symlink was made is searched only by %s."
+                % (given, repo_named, searchers, "search" if " and " in searchers else "searches", wanted, where,
+                   searchers))
 
     for given, wanted, where in ((typed, typed, "as typed"), ("./out/x.md", led, "where the symlink leads now")):
         code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", "."]
@@ -5579,18 +5580,24 @@ with tempfile.TemporaryDirectory() as tmp:
         finder.socket.gethostname = real_gethostname
 
     # The other surfaces are given what they were given before, and Time Machine the date of the commit that
-    # holds out/x.md, which only the git search under the spelling as written finds.
-    for given, wanted in ((typed, typed), ("./out/x.md", led)):
+    # holds out/x.md, which only the git search under the spelling as written finds. Timeshift, given the path as
+    # typed, reads it inside each snapshot, so it too searches a copy saved before the symlink was made.
+    by_timeshift = ("A copy saved before the symlink was made is searched only by git and the git reflog, and by "
+                    "Timeshift, which reads the path as typed inside each snapshot.")
+    for given, wanted, timeshift_named in ((typed, typed, True), ("./out/x.md", led, False)):
         searched_by, dates = {}, []
         code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", "."], searched_by,
                                                                        dates)
         check("search for %s, whose symlink leads outside --repo, gives every other surface %s, Timeshift that path "
-              "alone, and Time Machine the date of the commit that holds out/x.md; the line says nothing of Timeshift"
-              % (given, wanted),
+              "alone, and Time Machine the date of the commit that holds out/x.md; the line %s Timeshift among the "
+              "surfaces that search a copy saved before the symlink" % (given, wanted,
+                                                                       "names" if timeshift_named else "leaves out"),
               searched_by == {"search_local_snapshots": wanted, "search_log_store": wanted,
                               "search_transcripts": wanted, "search_timeshift": [wanted],
                               "search_time_machine": wanted}
-              and dates == ["2026-08-10"] and "Timeshift tests" not in text and code == 0,
+              and dates == ["2026-08-10"] and (by_timeshift in text) == timeshift_named
+              and ("searched only by git and the git reflog." in text) != timeshift_named
+              and "Timeshift tests" not in text and code == 0,
               "%s %s exit=%s\n%s" % (searched_by, dates, code, text))
 
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
