@@ -556,26 +556,61 @@ def main():
           and RETRY_LINE in errors.getvalue() and "could not be run" not in errors.getvalue(),
           (status, runner.calls, errors.getvalue()))
 
-    # The same failure on a real pipe: the bytes left in standard output's buffer must not make
-    # the interpreter's flush at exit fail again and change the exit status to 120.
-    read_end, write_end = os.pipe()
-    os.close(read_end)
-    try:
-        ended = subprocess.run(
-            [sys.executable, "-c",
-             "import importlib.util, sys\n"
-             f"spec = importlib.util.spec_from_file_location('program', {str(PROGRAM_PATH)!r})\n"
-             "program = importlib.util.module_from_spec(spec)\n"
-             "spec.loader.exec_module(program)\n"
-             "sys.stdout.write('test run line\\n')\n"
-             "sys.exit(program.exit_status_with_standard_output_flushed("
-             "program.EXIT_MARK_READY_REFUSED_OR_FAILED))\n"],
-            stdout=write_end, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
-    finally:
-        os.close(write_end)
-    check("when this command's standard output is a pipe closed before the end, it exits with its "
-          "own status, 1, and the interpreter prints no second flush failure",
+    # The same failure on a real pipe, through the command's own exit path: the bytes left in
+    # standard output's buffer must not make the interpreter's flush at exit fail again and
+    # change the exit status to 120. PYTHONUNBUFFERED would hide this, since then no bytes stay
+    # in the buffer.
+    def ended_with_standard_output_closed(code):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        environment = {key: value for key, value in os.environ.items()
+                       if key != "PYTHONUNBUFFERED"}
+        try:
+            return subprocess.run(
+                [sys.executable, "-c",
+                 "import importlib.util, sys\n"
+                 "spec = importlib.util.spec_from_file_location('ready_test', "
+                 f"{str(Path(__file__).resolve())!r})\n"
+                 "test = importlib.util.module_from_spec(spec)\n"
+                 "spec.loader.exec_module(test)\n"
+                 "program = test.program\n" + code],
+                stdout=write_end, stderr=subprocess.PIPE, text=True, timeout=60, check=False,
+                env=environment)
+        finally:
+            os.close(write_end)
+
+    entry_point = PROGRAM_PATH.read_text(encoding="utf-8").split(
+        'if __name__ == "__main__":', 1)[-1].strip()
+    check("the command's entry point runs main through exit_status_with_standard_output_flushed",
+          entry_point == "sys.exit(exit_status_with_standard_output_flushed(main))", entry_point)
+    ended = ended_with_standard_output_closed(
+        "runner = test.FakeRunner(suites=test.answers('test run line\\n'))\n"
+        "sys.exit(program.exit_status_with_standard_output_flushed(lambda: program.main(\n"
+        "    ['77'], runner, sys.stdout, sys.stderr, test.lines_run_by(runner))))\n")
+    # The first write that reaches the closed pipe is the flush of the scratch-worktree line,
+    # before the run, so main raises rather than returning its status.
+    check("when this command's standard output is a pipe closed before it starts, it exits 1, "
+          "says its output was lost, and the interpreter prints no second flush failure",
           ended.returncode == program.EXIT_MARK_READY_REFUSED_OR_FAILED
+          and "this command's standard output could not be delivered" in ended.stderr
+          and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
+    ended = ended_with_standard_output_closed(
+        "sys.stdout.write('already ready\\n')\n"
+        "sys.exit(program.exit_status_with_standard_output_flushed(lambda: 0))\n")
+    check("when the final flush of a step that succeeded fails, the status stays 0 and standard "
+          "error says the output was lost",
+          ended.returncode == 0
+          and "this command's standard output could not be delivered ([Errno 32] Broken pipe)"
+              in ended.stderr and "Exception ignored" not in ended.stderr,
+          (ended.returncode, ended.stderr))
+    ended = ended_with_standard_output_closed(
+        "def raising():\n"
+        "    sys.stdout.write('progress line\\n')\n"
+        "    raise RuntimeError('main raised')\n"
+        "sys.exit(program.exit_status_with_standard_output_flushed(raising))\n")
+    check("when main raises with bytes left in a closed standard output, the exit status is the "
+          "raise's, 1, not 120",
+          ended.returncode == 1 and "RuntimeError: main raised" in ended.stderr
           and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
 
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.

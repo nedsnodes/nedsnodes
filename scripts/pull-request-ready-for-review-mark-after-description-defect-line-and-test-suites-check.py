@@ -590,16 +590,29 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
     return EXIT_MARKED_READY
 
 
-def exit_status_with_standard_output_flushed(status):
-    """status, once standard output is flushed. When the flush fails, standard output is pointed
-    at /dev/null, because the interpreter flushes it again at exit and, on a second failure,
-    exits 120 in place of status."""
+def exit_status_with_standard_output_flushed(command):
+    """command()'s exit status, once standard output is flushed, whether command returns or
+    raises. When the flush fails, standard output is pointed at /dev/null, because the
+    interpreter flushes it again at exit and, on a second failure, exits 120 in place of the
+    status; and standard error says the output was lost, since the status reports only the
+    command's own step."""
     try:
-        sys.stdout.flush()
-    except OSError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    return status
+        return command()
+    finally:
+        try:
+            sys.stdout.flush()
+        except OSError as error:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            sys.stderr.write(
+                f"{MESSAGE_PREFIX}this command's standard output could not be delivered ({error}), "
+                "because whatever read it stopped reading, so the lines it printed are lost. The "
+                f"exit status still says how the command ended: {EXIT_MARKED_READY} means the "
+                f"pull request is marked ready, {EXIT_MARK_READY_REFUSED_OR_FAILED} that it "
+                "refused or failed.\n"
+                f"If the status is {EXIT_MARK_READY_REFUSED_OR_FAILED} and you need the reason, "
+                "run this command again with both its outputs going to a file outside the "
+                "checkout, as in `<this command> > /tmp/<file> 2>&1`, then read the file.\n")
 
 
 if __name__ == "__main__":
-    sys.exit(exit_status_with_standard_output_flushed(main()))
+    sys.exit(exit_status_with_standard_output_flushed(main))
