@@ -5,7 +5,8 @@ directory: the first run starts the 14 days; a run before they pass waits; the r
 user-alert and every later run writes none; a count that cannot be made becomes one pending task for
 cold-read-improvement, or a user-alert when the task cannot be written, and the run that then makes the count marks
 the task completed, even when another task file on the list cannot be read; a task the writer links and then fails
-after stands, with no user-alert; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
+after stands, with no user-alert; a record of the task's id that cannot be read makes a failed count write a new task
+and record it, with no user-alert, and lets a count that is made write its user-alert; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
 cannot be written and a state file that cannot be written after it, exits 1.
 
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run-test.py
@@ -176,12 +177,37 @@ with tempfile.TemporaryDirectory() as scratch:
     run(home, FIRST_RUN, records)
     (state(home) / "failed-count-task.json").mkdir()
     unrecorded = run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
-    check("a failed count whose task is written but whose task id cannot be recorded says so with the line to write "
-          "by hand, writes no user-alert, and exits 1",
+    check("a failed count whose task is written but whose task id cannot be recorded says so, asks for no hand edit "
+          "of the state file, writes no user-alert, and exits 1",
           unrecorded.returncode == 1 and "Task #1 was written" in unrecorded.stderr
-          and '{"task_id": "1"}' in unrecorded.stderr and "replace the file's contents with that line by hand" in unrecorded.stderr
+          and "leaves task #1 open" in unrecorded.stderr and "by hand" not in unrecorded.stderr
           and pending_alerts(home) == [] and [task["status"] for task in tasks(home)] == ["pending"],
           described(unrecorded))
+
+    home = scratch / "home-task-record-empty-on-failed-count"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    (state(home) / "failed-count-task.json").write_text("")
+    empty_record = run(home, "2026-12-16T08:15:00+00:00", scratch / "no-such-records")
+    check("a failed count whose task-id record is empty names that file, writes a new task and records its id there, "
+          "writes no user-alert, and exits 1",
+          empty_record.returncode == 1 and "failed-count-task.json, which records the id" in empty_record.stderr
+          and "could not be written" not in empty_record.stderr and "Wrote task #2" in empty_record.stderr
+          and pending_alerts(home) == [] and len(tasks(home)) == 2
+          and json.loads((state(home) / "failed-count-task.json").read_text()) == {"task_id": "2"},
+          described(empty_record))
+
+    home = scratch / "home-task-record-not-json-on-made-count"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    (state(home) / "failed-count-task.json").write_text("not json")
+    malformed_record = run(home, "2026-12-16T08:15:00+00:00", records)
+    check("a count made whose task-id record is not JSON names that file and the open task's subject, writes the "
+          "count's user-alert, and exits 0",
+          malformed_record.returncode == 0 and "failed-count-task.json, which records the id" in malformed_record.stderr
+          and "The two-week count of cold-read-fast-read finding outcomes could not be made" in malformed_record.stderr
+          and len(pending_alerts(home)) == 1 and [task["status"] for task in tasks(home)] == ["pending"],
+          described(malformed_record))
 
     home = scratch / "home-task-linked-then-writer-failed"
     run(home, FIRST_RUN, records)
