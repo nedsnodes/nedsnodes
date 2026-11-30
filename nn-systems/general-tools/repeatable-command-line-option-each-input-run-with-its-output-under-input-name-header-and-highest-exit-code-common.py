@@ -42,8 +42,10 @@ _stop_signals_spec.loader.exec_module(stop_signals)
 # The exit codes of a child that SIGTERM or SIGHUP made clean up and end itself.
 STOPPED_CHILD_EXIT_CODES = frozenset({128 + signal.SIGTERM, 128 + signal.SIGHUP})
 
-# How long a child whose output could not be read gets to clean up after SIGTERM before SIGKILL.
-UNREADABLE_CHILD_CLEANUP_SECONDS = 5
+# How long a child whose output could not be read gets to clean up after SIGTERM before SIGKILL: longer
+# than the 5 seconds a fast read's own shutdown of its Question 4 session takes (stop_process_tree() in
+# nn-systems/cold-read/cold-read-cell-common.py), so that the child's cleanup can finish first.
+UNREADABLE_CHILD_CLEANUP_SECONDS = 10
 
 # The header `head` and `tail` print above each file when given several.
 INPUT_NAME_HEADER_LINE_TEMPLATE = "==> {option} {value} <=="
@@ -143,6 +145,7 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
     running = {}
     stopping = threading.Event()
     killed_by_signal = set()
+    killed_after_cleanup_wait = set()
     # Each worker takes the next input under running_lock, so the inputs that began are always the first
     # next_input[0], and records its result and marks it done itself, so that a stop at any moment finds
     # every input that began, without relying on which worker threads had finished starting.
@@ -154,7 +157,11 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
         with running_lock:
             if stopping.is_set():
                 return None
-            child = subprocess.Popen(command_for_input(value), stdin=subprocess.DEVNULL,
+            command = command_for_input(value)
+            # Again, because a stop can come while the command is built.
+            if stopping.is_set():
+                return None
+            child = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             running[index] = child
         try:
@@ -165,6 +172,7 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
             try:
                 child.wait(timeout=UNREADABLE_CHILD_CLEANUP_SECONDS)
             except subprocess.TimeoutExpired:
+                killed_after_cleanup_wait.add(index)
                 child.kill()
                 child.wait()
             raise
@@ -187,9 +195,12 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
             if result is not None:
                 results[index] = result
         except BaseException as error:
+            cause = f"its process could not be started or read ({type(error).__name__}: {error})"
+            if index in killed_after_cleanup_wait:
+                cause += (f", and it did not end within {UNREADABLE_CHILD_CLEANUP_SECONDS} seconds of SIGTERM, "
+                          "so it was killed with SIGKILL and what it started in a session of its own may still run")
             results[index] = (exit_code_when_input_did_not_finish, b"", _text_bytes(_did_not_finish_line(
-                option, value, f"its process could not be started or read ({type(error).__name__}: {error})",
-                exit_code_when_input_did_not_finish)))
+                option, value, cause, exit_code_when_input_did_not_finish)))
         finally:
             done[index].set()
 
