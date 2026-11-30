@@ -301,6 +301,10 @@ def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_lev
     provisional-additions check refuses any added heading or link reference definition, and a
     description may hold either."""
     description = str(task.get("description") or "")
+    # A new GHI's description is trimmed whole, because its text sets the filing's pairing key,
+    # and a retried filing must make the key its first run made.
+    if heading_level:
+        description = description.strip()
     description = description.strip("\n") if description.strip() else ""
     name = f"Task #{task_id} of agent-seat {agent_seat}: {single_line(task.get('subject', ''))}"
     if description and not heading_level:
@@ -312,23 +316,25 @@ def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_lev
 
 def ghi_md_with_tasks_added(text: str, sections: list) -> str:
     """The GHI-MD with each task section added at the end of its provisional additions section, as
-    the merge-lane's provisional-additions check bounds it. Raises MoveFailed when that check cannot
-    parse the GHI-MD or finds the heading more than once."""
-    body = text.rstrip("\n") + "\n"
-    insertion = "".join("\n" + section for section in sections)
+    the merge-lane's provisional-additions check bounds it. Every line of `text` is kept as it is,
+    blank lines included, because that check refuses an edit that changes a line outside the
+    section. Raises MoveFailed when that check cannot parse the GHI-MD or finds the heading more
+    than once."""
+    insertion = "".join("\n" + section for section in sections).split("\n")[:-1]
     try:
         section = provisional_additions_check.provisional_section(
-            provisional_additions_check.markdown_parser(), body, "tip of main")
+            provisional_additions_check.markdown_parser(), text, "tip of main")
     except provisional_additions_check.Stopped as error:
         raise MoveFailed(str(error)) from error
     if isinstance(section, str):
         raise MoveFailed(section)
     lines, _headings, _definitions, start, end = section
     if start is None:
-        return body + "\n" + PROVISIONAL_ADDITIONS_HEADING + "\n" + insertion
-    before = "\n".join(lines[:end]) + "\n"
-    after = "\n".join(lines[end:]).lstrip("\n")
-    return before + insertion + ("\n" + after if after.strip() else "")
+        # The new section goes before the file's trailing blank lines, which the check counts
+        # as outside it.
+        end = next((index + 1 for index in range(len(lines) - 1, -1, -1) if lines[index].strip(" \t")), 0)
+        insertion = ["", PROVISIONAL_ADDITIONS_HEADING] + insertion
+    return "\n".join(lines[:end] + insertion + lines[end:])
 
 
 def new_ghi_md(title: str, sections: list, agent_seat: str) -> str:
