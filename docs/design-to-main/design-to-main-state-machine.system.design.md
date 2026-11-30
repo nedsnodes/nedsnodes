@@ -93,7 +93,7 @@ The test suite ends `pass`, `fail`, or `could-not-run` (§6.4); the words were t
 
 **Work-streams.** After the design is approved the run has two: the **implementation-work-stream**, `implementation-writing` and `implementation-reviewing`, and the **test-work-stream**, `test-design-writing`, `test-design-reviewing`, `test-writing` and `test-reviewing`. They are orthogonal regions in the UML sense — two machines running side by side inside one — and `test-suite-executing` is their join; the "hold at `ready-for-test-suite`" rows of §3.2 are the waiting side of that join.
 
-**Skills and agent-instructions.** A skill is agent-instructions a person invokes. This workflow has five of its own: `initiate-design-to-main`, `investigate-workflow`, `design-review`, `test-design-review`, `contract-review`; it also uses the fleet's cold-read skill. The instructions every other state launches its agent with are that state's agent-instructions, not skills (user-ruled 2026-09-06). All of them are the MD-skills seat's to write.
+**Skills and agent-instructions.** A skill is agent-instructions a person invokes. This workflow has five of its own: `initiate-design-to-main`, `investigate-workflow`, `design-review`, `test-design-review`, `contract-review`; it also uses the fleet's cold-read skill. The instructions every other state launches its agent with are that state's agent-instructions, not skills (user-ruled 2026-09-06). All of them are the MD-skills-2 seat's to write.
 
 ## 3. States and transitions
 
