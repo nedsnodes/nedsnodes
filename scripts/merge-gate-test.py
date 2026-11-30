@@ -867,6 +867,36 @@ def case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refus
         run, "667", f"reviewDecision is {decision}, not APPROVED"), run.summary()
 
 
+def review_posted_after_the_state_read_routes(state, body):
+    """The base, with PR 667's later review turned into mac-claude's review in state, with body, posted once
+    the gate's state read is answered; reviewDecision stays APPROVED, as a review that does not change it leaves it."""
+    own = review(BASE_REVIEWS, 5286364766)
+    routes = base_routes()
+    after = channel_prefix(BASE_REVIEWS, own["id"],
+                           {own["id"]: {"state": state, "body": body, "user": {"login": "mac-claude"}}})
+    routes["reviews:paginated"]["after_route_served"] = {"route": "state", "stdout_file": str(after)}
+    return routes
+
+
+BETWEEN_READS_REFUSAL = "a review was posted or edited on pull request 667 while the gate was reading it"
+
+
+def case_body_only_commented_review_posted_between_the_reads_refuses(gate):
+    """A body-only COMMENTED review, the way mac-claude's request for changes reaches GitHub, posted between the
+    gate's first review read and its state read, changes no reviewDecision: the second review read sees it."""
+    routes = review_posted_after_the_state_read_routes("COMMENTED", "REQUEST_CHANGES: the merge drops a check.")
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
+
+
+def case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses(gate):
+    """A CHANGES_REQUESTED review posted between the gate's first review read and its state read, which the state
+    read does not yet show: the second review read sees it."""
+    routes = review_posted_after_the_state_read_routes("CHANGES_REQUESTED", "The merge drops a check.")
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
+
+
 def case_live_chain_second_approval_by_merge_account(gate):
     """PR 667 as the chain gates it: mac-claude approved, then ned-review-merge,
     and reviewed-since is ned-review-merge's approval."""
@@ -1400,8 +1430,11 @@ def case_every_read_failing_once_with_a_gateway_error_is_run_once_more(gate):
             '[{"id": 1, "body": "cut', GH_PR_VIEW_GATEWAY_ERROR if key in ("state", "body") else GH_API_GATEWAY_ERROR)}
     run = run_gate(gate, "636", pin["commit_id"], routes)
     calls = [call["argv"] for call in run.calls]
-    return (passed_pinned_to(run, "636", pin["commit_id"]) and len(reads) == 7
-            and calls[::2] == calls[1::2] and len(calls) == 14), run.summary()
+    # The review channel's second read, after the state, answers at its first try, so it is the one read not paired.
+    review_reads = [index for index, argv in enumerate(calls) if argv[1].endswith("/reviews")]
+    paired = calls[:review_reads[2]] + calls[review_reads[2] + 1:] if len(review_reads) == 3 else calls
+    return (passed_pinned_to(run, "636", pin["commit_id"]) and len(reads) == 7 and len(review_reads) == 3
+            and paired[::2] == paired[1::2] and len(paired) == 14), run.summary()
 
 
 def inline_channel_always_failing(gate, error):
@@ -2147,6 +2180,10 @@ CASES = [
     ("E5 a request for changes posted between the gate's reads refuses: the state is read after the review channel",
      case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refuses),
     ("E5 reviewDecision REVIEW_REQUIRED refuses", case_e5_review_decision_review_required),
+    ("E5 a body-only COMMENTED review posted between the gate's review read and its state read refuses",
+     case_body_only_commented_review_posted_between_the_reads_refuses),
+    ("E5 a request for changes posted between the gate's reads that the state does not show yet refuses",
+     case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),

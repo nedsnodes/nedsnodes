@@ -319,8 +319,8 @@ fi
 # this call's.
 read_review_channel
 
-# Read after the review channel, so a review posted between the two reads is in reviewDecision:
-# read before it, that review could move reviewed-since past itself while the decision read still said APPROVED.
+# Read after the review channel, so a review that changes reviewDecision and is posted between the two reads is in it.
+# A review that does not change it is caught by the second read of the review channel below.
 state=$(gh_read pr view "$PR" --repo "$REPO" --json headRefOid,mergeStateStatus,reviewDecision,isDraft)
 [ $? -eq 0 ] || cannot "could not read pull request $PR's state; any error gh printed is just above this line." \
   "If gh's error says the pull request was not found, check the number you passed, then run the gate again." \
@@ -441,6 +441,21 @@ case "$merge_state" in
   *) fail "mergeStateStatus is $merge_state" \
     "For any other value, read the pull request on GitHub; if you find no cause, tell the user this message." ;;
 esac
+
+# Read the review channel again, after the state: a review posted or edited between the first read and the
+# state read, such as a body-only COMMENTED review, which leaves reviewDecision as it was, refuses here.
+# Reviewed-since stays the one the first read gave, so a review seen only now never moves it.
+reviews_raw_read_before_state=$reviews_raw
+read_review_channel
+REVIEW_CHANNEL_FINGERPRINT='[.[][] | [.id, .state, .submitted_at, .body]] | sort'
+reviews_before_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw_read_before_state")
+[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
+reviews_after_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw")
+[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
+[ "$reviews_before_state" = "$reviews_after_state" ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \
+  "Read the pull request's reviews on GitHub. If one raises a finding, do not merge until the finding is fixed, or answered with a reason that shows it does not hold." \
+  "Otherwise run the gate again: it then counts that review with the rest of what was posted since reviewed-since."
+reviews_raw=$reviews_raw_read_before_state
 
 # Both comment channels, by their LATEST timestamp -- NOT by commit_id, which
 # GitHub remaps to the new head and which therefore proves nothing about age.
