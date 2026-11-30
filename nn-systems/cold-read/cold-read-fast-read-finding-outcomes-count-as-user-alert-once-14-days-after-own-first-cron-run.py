@@ -26,8 +26,10 @@ only when that task cannot be written. The program records the task's id in `fai
 that task, never the rest of the list, so a task file it did not write that cannot be read delays nothing. When an
 agent has marked that task completed or deleted it, the next failed count writes a new one. The first run that makes
 the count marks that task completed, before it writes the count's user-alert. When `failed-count-task.json` cannot be
-read, as when it is empty, a failed count writes a new task and records that task's id in its place, and a count that
-is made writes its user-alert and names the file, since it cannot tell which task to mark completed.
+read, as when it is empty or is a directory, a failed count writes a new task and records that task's id in its place,
+and a count that is made writes its user-alert and names the file, since it cannot tell which task to mark completed.
+When the task file it names cannot be read, a failed count keeps the recorded id and writes no new task, since that
+task may still be open.
 
 Two cases are not handled. The program trusts the recorded id without checking the task's subject, so a task of
 another program that reused the id would be marked completed. And a task file the program cannot look at, as when the
@@ -108,10 +110,11 @@ def failed_count_task_record():
 def failed_count_task_id_recorded():
     """Return the task id FAILED_COUNT_TASK_FILE_NAME records, or None when there is no such file. Raises OSError,
     ValueError and KeyError."""
-    record = failed_count_task_record()
-    if not record.is_file():
+    try:
+        text = failed_count_task_record().read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None
-    return json.loads(record.read_text(encoding="utf-8"))["task_id"]
+    return json.loads(text)["task_id"]
 
 
 def failed_count_task_file(task_id):
@@ -145,8 +148,10 @@ def failed_count_task_or_user_alert_write(text):
             still_open = failed_count_task_open(open_task_id) is not None
         except (OSError, ValueError) as task_read_error:
             print(f"Task #{open_task_id}'s file {failed_count_task_file(open_task_id)}, which an earlier failed count "
-                  f"wrote, could not be read ({task_read_error!r}), so this run writes a new task.", file=sys.stderr)
-            still_open = False
+                  f"wrote, could not be read ({task_read_error!r}). That task may still be open, so this run writes no "
+                  f"new task and keeps its id in {record}; a count that is made fails the same way until the cause "
+                  f"the error names is fixed.", file=sys.stderr)
+            return
         if still_open:
             print(f"Task #{open_task_id} in {list_directory}, which an earlier failed count wrote for agent-seat "
                   f"{OWNING_AGENT_SEAT}, is still open, so this run's failed count writes no new task; that task already says "
@@ -164,7 +169,7 @@ def failed_count_task_or_user_alert_write(text):
                   f"no user-alert is written and nothing needs doing about the failed update.", file=sys.stderr)
         else:
             print(f"Wrote task #{task_id} in {list_directory} for agent-seat {OWNING_AGENT_SEAT}.", file=sys.stderr)
-    except OSError as task_error:
+    except (OSError, UnicodeDecodeError) as task_error:
         print(f"The task for {OWNING_AGENT_SEAT} saying so could not be written, so a user-alert is written "
               f"instead: {task_error!r}", file=sys.stderr)
         try:
@@ -247,7 +252,7 @@ def main(argv=None):
         print(f"The state file {failed_count_task_record()}, which records the id of the task an earlier failed count "
               f"wrote, could not be read ({error!r}), so this run cannot tell which task to mark completed and writes "
               f"the count's user-alert without doing so. A task in {owning_agent_seat_task_list_directory()} whose "
-              f"subject is {FAILED_TASK_SUBJECT!r} and whose status is not completed is that task: an agent of "
+              f"subject begins {FAILED_TITLE!r} and whose status is not completed is that task: an agent of "
               f"{OWNING_AGENT_SEAT} marks it completed.", file=sys.stderr)
         task_id = None
     if task_id is not None:

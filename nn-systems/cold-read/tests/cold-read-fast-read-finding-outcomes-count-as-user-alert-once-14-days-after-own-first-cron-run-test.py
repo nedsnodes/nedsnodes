@@ -6,7 +6,9 @@ user-alert and every later run writes none; a count that cannot be made becomes 
 cold-read-improvement, or a user-alert when the task cannot be written, and the run that then makes the count marks
 the task completed, even when another task file on the list cannot be read; a task the writer links and then fails
 after stands, with no user-alert; a record of the task's id that cannot be read makes a failed count write a new task
-and record it, with no user-alert, and lets a count that is made write its user-alert; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
+and record it, with no user-alert, and lets a count that is made write its user-alert, as does a record that is a directory; a recorded task whose file
+cannot be read is kept, with no new task; a task list whose .highwatermark is not UTF-8 makes a failed count write a
+user-alert; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
 cannot be written and a state file that cannot be written after it, exits 1.
 
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run-test.py
@@ -208,6 +210,42 @@ with tempfile.TemporaryDirectory() as scratch:
           and "The two-week count of cold-read-fast-read finding outcomes could not be made" in malformed_record.stderr
           and len(pending_alerts(home)) == 1 and [task["status"] for task in tasks(home)] == ["pending"],
           described(malformed_record))
+
+    home = scratch / "home-recorded-task-unreadable-on-failed-count"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    task_list = home / ".claude" / "tasks" / "nedsnodes-cold-read-improvement-tasks"
+    (task_list / "1.json").write_text("garbage")
+    kept = run(home, "2026-12-16T08:15:00+00:00", scratch / "no-such-records")
+    check("a failed count whose recorded task's file cannot be read keeps the recorded id, says so, writes no new "
+          "task and no user-alert, and exits 1",
+          kept.returncode == 1 and "Task #1's file" in kept.stderr and "writes no new task" in kept.stderr
+          and sorted(path.name for path in task_list.glob("*.json")) == ["1.json"] and pending_alerts(home) == []
+          and json.loads((state(home) / "failed-count-task.json").read_text()) == {"task_id": "1"},
+          described(kept))
+
+    home = scratch / "home-highwatermark-not-utf-8"
+    run(home, FIRST_RUN, records)
+    task_list = home / ".claude" / "tasks" / "nedsnodes-cold-read-improvement-tasks"
+    task_list.mkdir(parents=True)
+    (task_list / ".highwatermark").write_bytes(b"\xff")
+    undecodable = run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    check("a failed count whose task list's .highwatermark is not UTF-8 writes the fallback user-alert, exit 1",
+          undecodable.returncode == 1 and len(pending_alerts(home)) == 1
+          and "could not be written, so a user-alert is written instead" in undecodable.stderr,
+          described(undecodable))
+
+    home = scratch / "home-task-record-a-directory-on-made-count"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    (state(home) / "failed-count-task.json").unlink()
+    (state(home) / "failed-count-task.json").mkdir()
+    directory_record = run(home, "2026-12-16T08:15:00+00:00", records)
+    check("a count made whose task-id record is a directory names that file, writes the count's user-alert, and "
+          "exits 0",
+          directory_record.returncode == 0
+          and "failed-count-task.json, which records the id" in directory_record.stderr
+          and len(pending_alerts(home)) == 1, described(directory_record))
 
     home = scratch / "home-task-linked-then-writer-failed"
     run(home, FIRST_RUN, records)
