@@ -3542,7 +3542,7 @@ def log_status_and_read_denied(log):
 
 machine = Machine()
 # No logged-in account, so a sweep that took the denied log as empty would append nothing: the
-# case then fails on the skipped read itself, as GHI 5824 did, not on an append that also fails.
+# case then fails on the skipped read itself, not on an append that also fails.
 machine.claude_json.write_text("{}")
 machine.log.parent.mkdir(parents=True)
 machine.log.write_text('{"event": "account_seen", "account": "account-1", "at": "' + at(-5) + '"}\n')
