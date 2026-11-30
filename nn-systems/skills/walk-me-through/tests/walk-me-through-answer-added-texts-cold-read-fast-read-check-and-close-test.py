@@ -4992,7 +4992,7 @@ def refused_as_rated_none(case, *problems):
 def test_an_item_of_no_kind_is_refused_when_rated_above_weak_or_rated_none_and_touching_a_guarded_file():
     check("an item of no kind rated medium is refused",
           *refused_as_rated_none(rated_none_case(rating="medium: the option changes what users see."),
-                                 "rates the case against medium; an item of none of the kinds 1 to 8 that `--help` "
+                                 "rates the case against medium; an item of none of the kinds 1 to 10 that `--help` "
                                  "lists under `--not-asked` settles without the user only when its case against is "
                                  "rated none, or weak with a case against that names only cost, or only that the change "
                                  "alters text the user approved word for word on an earlier date"))
@@ -5011,7 +5011,7 @@ def test_an_item_of_no_kind_is_refused_when_rated_above_weak_or_rated_none_and_t
 
 WEAK_COST_ONLY = "weak: the option costs a few lines of code."
 WEAK_COST_ONLY_SETTLED = "item 1 of 3 is recorded as settled without asking the user, case against weak, cost only;"
-PERMISSIONS_JUDGEMENT = ("item 1 of 3 is of none of the kinds 1 to 8 that `--help` lists under `--not-asked` and "
+PERMISSIONS_JUDGEMENT = ("item 1 of 3 is of none of the kinds 1 to 10 that `--help` lists under `--not-asked` and "
                          "its case against is rated weak: if its change "
                          "widens an agent's permissions, as a settings change can, or turns off a guard, do not run "
                          "close: present item 1 of 3 to the user.")
@@ -5062,7 +5062,7 @@ def test_an_item_of_no_kind_rated_weak_settles_when_it_touches_guarded_code_but_
               result.returncode == 1
               and "cannot be settled without asking the user as case against weak, cost only, because:" in result.stderr
               and f"`#not_asked_touches` names {path}, a Markdown file the instruction-file guard protects; this item "
-                  "is of none of the kinds 1 to 8 that `--help` lists under `--not-asked` and rated weak, and it "
+                  "is of none of the kinds 1 to 10 that `--help` lists under `--not-asked` and rated weak, and it "
                   "changes such a file, so it is shown to the user."
                   in result.stderr
               and "which the instruction-file guard protects;" not in result.stderr
@@ -5319,7 +5319,7 @@ def test_a_not_asked_value_other_than_a_kind_or_a_no_kind_value_is_refused_as_us
         result = case.run("check", "--not-asked", value)
         check(f"`--not-asked {value}` is refused as usage, writing nothing",
               result.returncode == 2
-              and f"`{value}` is not a kind: give 1, 2, 3, 4, 5, 6, 7, 8, or, for an item of no kind, adds-nothing, "
+              and f"`{value}` is not a kind: give 1, 2, 3, 4, 5, 6, 7, 8, 10, or, for an item of no kind, adds-nothing, "
                   "none, weak-cost-only, weak-alters-earlier-approved-text-only or "
                   "proposed-check-dropped-search-found-no-case" in result.stderr
               and case.minutes.read_text().rstrip().endswith("#next_to_present item 1 of 3"), described(result))
@@ -5573,6 +5573,61 @@ def test_a_system_glossary_entry_added_or_changed_settles_as_kind_7_and_close_re
     check("close records a settled kind 7 item as accepted",
           closed.returncode == 0 and "\nitem 4 of 7: not asked, kind 7; every text the change adds has had a fast read. "
                                      "<accepted>\n" in case.minutes.read_text(), described(closed))
+
+
+REPLACED_LINE = ("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5373 by "
+                 "https://github.com/nedsnodes/nedsnodes/pull/5823")
+
+
+def kind_10_case(line=REPLACED_LINE, rating="#case_against none."):
+    """Item 4 of the fixture made a kind 10 item: its rename line replaced by the replaced-pull-request line given."""
+    case = not_asked_case("item 4 of 7")
+    document = NOT_ASKED_DOCUMENT.replace("#not_asked_rename poem-list poem-index", line)
+    document = document.replace("Recommendation: rename it.", "Recommendation: close it.")
+    if rating != "#case_against none.":
+        head, tail = document.split("## Item 5 of 7", 1)
+        document = head.replace("#case_against none.\n\nRecommendation: close it.",
+                                f"{rating}\n\nRecommendation: close it.") + "## Item 5 of 7" + tail
+    (case.checkout / "docs" / "walk" / f"{WALK_NAME}.md").write_text(document)
+    return case
+
+
+def test_closing_a_pull_request_a_newer_one_replaces_settles_as_kind_10_and_close_records_it():
+    for line in (REPLACED_LINE, REPLACED_LINE.replace("https", "`https").replace("5373 ", "5373` ") + "",
+                 "#not_asked_replaced_pull_request_and_replacement_links <https://github.com/nedsnodes/nedsnodes/pull/5373> by "
+                 "<https://github.com/nedsnodes/nedsnodes/pull/5823/>"):
+        case = kind_10_case(line)
+        result = case.run("check", "--not-asked", "10")
+        check(f"kind 10 settles an item with the replaced-pull-request line {line!r}",
+              result.returncode == 0
+              and "settled without asking the user, not asked, kind 10 " in case.minutes.read_text()
+              and "whether the newer pull request replaces the older" in result.stdout + result.stderr,
+              described(result))
+    closed = case.run("close")
+    check("close records a settled kind 10 item as accepted",
+          closed.returncode == 0 and "\nitem 4 of 7: not asked, kind 10; every text the change adds has had a fast "
+                                     "read. <accepted>\n" in case.minutes.read_text(), described(closed))
+
+
+def test_kind_10_is_refused_without_a_well_formed_replaced_pull_request_line():
+    check("kind 10 is refused when the item has no replaced-pull-request line",
+          *refused(not_asked_case("item 4 of 7"), 10, "it has no `#not_asked_replaced_pull_request_and_replacement_links` line"))
+    check("kind 10 is refused when the line gives only the newer pull request",
+          *refused(kind_10_case("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5823"),
+                   10, "is not the older pull request's link, then `by` and the newer one's link"))
+    check("kind 10 is refused when the line links an issue, not a pull request",
+          *refused(kind_10_case(REPLACED_LINE.replace("pull/5823", "issues/5823")), 10,
+                   "is not the older pull request's link, then `by` and the newer one's link"))
+    check("kind 10 is refused when the pull request it closes is numbered after the one said to replace it",
+          *refused(kind_10_case("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5823 "
+                                "by https://github.com/nedsnodes/nedsnodes/pull/5373"), 10,
+                   "names pull request 5373 as the newer of the two, but 5823"))
+    check("kind 10 is refused when the line names one pull request twice",
+          *refused(kind_10_case(REPLACED_LINE.replace("5823", "5373")), 10,
+                   "names pull request 5373 as the newer of the two, but 5373"))
+    check("kind 10 is refused when its case against is rated above weak",
+          *refused(kind_10_case(rating="#case_against medium: the newer one may not cover everything."), 10,
+                   "rates the case against medium"))
 
 
 def test_kind_7_is_refused_unless_every_touched_file_is_a_system_glossary():
