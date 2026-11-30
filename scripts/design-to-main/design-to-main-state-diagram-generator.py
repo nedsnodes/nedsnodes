@@ -413,9 +413,8 @@ def main(argv=None):
     except (OSError, UnicodeDecodeError) as error:
         print(f"""could not read the design {arguments.design_file}: {error}
 Nothing was checked or written.
-If that is not the design you meant, run this again with --design-file and the right path.
-If the error is that the file does not decode as UTF-8, save the file as UTF-8, then run this again.
-For any other error, report it to whoever gave you the task, because this script cannot check the design until the file can be read.""",
+If that is not the design you meant, run the same command again with --design-file set to the path of the design.
+Otherwise, report the error to the agent that dispatched you, or to the user if none did, and wait for the answer.""",
               file=sys.stderr)
         return 2
     generated = design_text_with_generated_diagrams(current)

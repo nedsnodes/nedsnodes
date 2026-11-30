@@ -107,7 +107,8 @@ class TheCheckHasTeeth(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(str(bad_path), result.stderr)
                 self.assertIn("Nothing was checked or written.", result.stderr)
-                self.assertIn("run this again with --design-file", result.stderr)
+                self.assertIn("run the same command again with --design-file set to the path of the design.", result.stderr)
+                self.assertIn("Otherwise, report the error to the agent that dispatched you, or to the user if none did, and wait for the answer.", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertEqual(result.stdout, "")
 
