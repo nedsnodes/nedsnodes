@@ -457,6 +457,24 @@ class MergeQueuePullRequestMergeBatchRunner:
                                     f"it said: {text.splitlines()[0]}") from None
         self.log(f"notice {name}: {text.splitlines()[0]}")
 
+    def new_stopped_notice_name(self):
+        """Create an empty stopped notice under a name no other notice has, and return the name.
+
+        Two merge batches can stop in the same second, as when one ends on the merge program's
+        exit 3 and another then finds its stop file.
+        """
+        stamp, count = now(), 1
+        while True:
+            name = f"stopped-{stamp}-{count}.txt"
+            try:
+                self.notices.mkdir(parents=True, exist_ok=True)
+                open(self.notices / name, "x").close()
+                return name
+            except FileExistsError:
+                count += 1
+            except OSError:
+                return name  # notice() fails to write it too, and reports that failure
+
     def resume_command(self):
         return " ".join(shlex.quote(part) for part in (
             "python3", str(Path(__file__).resolve()),
@@ -480,7 +498,10 @@ class MergeQueuePullRequestMergeBatchRunner:
         try:
             self.stop_file.parent.mkdir(parents=True, exist_ok=True)
             try:
-                with open(self.stop_file, "x") as stop:
+                # Appending, as the merge program does, so a reason it writes between this
+                # create and this write is kept beside this one.
+                with os.fdopen(os.open(self.stop_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                       | os.O_APPEND, 0o666), "w") as stop:
                     stop.write(stop_text + "\n")
             except FileExistsError:
                 kept = self.stop_file.read_text().strip()
@@ -492,7 +513,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         if kept is not None:
             reason += f"; {self.stop_file}, written outside this merge batch, says: {kept}"
         try:
-            self.notice(f"stopped-{now()}.txt",
+            self.notice(self.new_stopped_notice_name(),
                         f"STOPPED {reason}\n"
                         f"No merge starts until you resume. Find the cause from the reason above "
                         f"and the merge program's output it names.\n"

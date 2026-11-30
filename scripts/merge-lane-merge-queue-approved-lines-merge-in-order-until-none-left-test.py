@@ -104,7 +104,7 @@ if outcome.get("merged"):
 json.dump(state, open(state_file, "w"))
 print(outcome.get("output", "SUMMARY: 1 suite passed"))
 if outcome["exit"] in (3, 4):
-    open(os.path.join(outputs, "merge-queue-stopped.txt"), "w").write(
+    open(os.path.join(outputs, "merge-queue-stopped.txt"), "a").write(
         f"pull request {number}'s merge program exited {outcome['exit']}\n")
 sys.exit(outcome["exit"])
 '''
@@ -751,6 +751,23 @@ def stopping_cases(scratch):
     exit_code, output = case.run("merge-batch-start", "--quiet")
     check("with --quiet, a start the stop file prevents prints nothing", output == "", output)
 
+    case = Case(scratch, "exit-3-then-a-second-batch-in-the-same-second",
+                [approved(10, A), approved(11, B)], {"10": pr(A), "11": pr(B)},
+                merge_outcomes={"10": {"exit": 3, "merged": True}})
+    real_now = program.now
+    program.now = lambda: "2026-11-30T08:00:00Z"
+    try:
+        case.run("merge-batch-run-in-queue-order")
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.now = real_now
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
+    check("a second merge batch that stops in the same second as the first writes its own "
+          "stopped notice, keeping the first one's merge notice and follow-up request",
+          len(stopped) == 2
+          and any("#follow_up_request pull request 10" in text for text in stopped),
+          f"{output}\n{case.notices()}")
+
     for name, outcome, says in (
             ("exit-0-not-merged", {"exit": 0, "merged": False}, "exited 0 and GitHub says OPEN"),
             ("exit-1-merged", {"exit": 1, "merged": True}, "exited 1 and GitHub says MERGED"),
@@ -1079,6 +1096,28 @@ def starting_cases(scratch):
           and len(stopped) == 1 and "main is untested" in stopped[0]
           and "pull request 9's merge program exited 3" in stopped[0],
           f"{output}\n{case.stop_text()}\n{stopped}")
+
+    case = Case(scratch, "dead-batch-merge-program-writes-between-create-and-write",
+                [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    stop_file = case.outputs / STOP_FILE_NAME
+    real_fdopen = program.os.fdopen
+
+    def the_merge_program_writes_once_the_stop_file_is_created(fd, *rest, **options):
+        if Path(os.readlink(f"/proc/self/fd/{fd}")) == stop_file.resolve():
+            program.merge_program.merge_queue_stopped(stop_file, 9, 3)
+        return real_fdopen(fd, *rest, **options)
+    program.os.fdopen = the_merge_program_writes_once_the_stop_file_is_created
+    try:
+        exit_code, output = case.run("merge-batch-start")
+    finally:
+        program.os.fdopen = real_fdopen
+    check("dead-batch recovery and the merge program writing the stop file at the same moment "
+          "keep both reasons in it",
+          "pull request 9's merge program exited 3" in (case.stop_text() or "")
+          and "main is untested" in (case.stop_text() or ""), f"{output}\n{case.stop_text()}")
 
     case = Case(scratch, "merge-only-batch-finds-the-lock-held", [approved(10, A)],
                 {"10": pr(A)})
