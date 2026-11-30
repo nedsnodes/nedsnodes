@@ -208,8 +208,10 @@ refuses, writing nothing, for every answer but --deferred,
 --moved-on-no-decision and --moved-on, which add no text, when the item has a
 start mark with no end mark of its number after it, an end mark with no start
 mark before it, a pair inside another pair, a pair whose number another
-pair of the walk-document uses, as a whole number, a pair with no text between
-its marks, or, outside every pair, a line that opens with a pair mark inside
+pair of the walk-document outside its Withdrawn versions uses, as a whole
+number, a pair with no text between
+its marks, or, outside every pair, a line that opens with a pair mark, after
+any list or quotation marker and a part's opening, inside
 fenced code or any other line outside code that holds a pair mark, with its
 number or without, and is not one numbered mark alone, or when any `#new` or
 `#new_if_d` line of the item has no text after its mark, is inside fenced or indented code, has text cut from its own line as
@@ -1462,13 +1464,14 @@ WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_T
                                 + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
-# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
-# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
-NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
-# A line outside code that holds one of these and is not a whole mark line is refused, whatever its form.
+NEW_TEXT_PAIR_MARK_LINE = load_walk_finder().NEW_TEXT_PAIR_MARK_LINE
+# A line outside code, every pair and every HTML comment that holds one of these and is not a whole mark line is
+# refused, whatever its form.
 NEW_TEXT_PAIR_MARK_WORD = re.compile(r"#new(?:_if_d)?_(?:start|end)(?![A-Za-z])\w*")
-# Fenced code may show the words in an example, so there only a line that opens with one is refused.
-NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(rf"^(?:Part\b|[\W\d])*?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
+# Fenced code may show the words in an example, so there only a line that opens with one, after any list or quotation
+# marker and a part's opening, is refused.
+NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(
+    rf"^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*)*(?:Part\s+\d+\.\s*)?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
 # A marked text ends above the first of these lines, because this program reads each on its own; a line opening
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
 MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
@@ -2340,14 +2343,23 @@ def comment_openings_in_tags_escaped(text):
     return HTML_OPEN_TAG.sub(lambda tag: tag[0].replace("<!--", "&lt;!--"), text)
 
 
+def lines_emptied(lines, numbers):
+    """Return lines with each one whose 0-based number is in numbers made empty."""
+    return ["" if number in numbers else line for number, line in enumerate(lines)]
+
+
 def item_lines(walk_finder, minutes, value, numbers, total, parser):
     """Return (walk-document path, the lines of the items numbered, outside fenced code, the items' marks as
     new_marks returns them, the problem line of each mark whose text would not be read whole, the same lines
-    as the first read with no `<!--` inside an HTML open tag opening a comment)."""
+    as the first read with no `<!--` inside an HTML open tag opening a comment). A line inside a numbered pair is the
+    pair's text, not the item's, so it is empty in both lists of lines."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
-    lines = walk_finder.prose_lines(text, parser, tokens)
-    marks = new_marks(text, tokens, ranges, lines)
-    tag_comments_kept = walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser)
+    shown = walk_finder.prose_lines(text, parser, tokens)
+    marks = new_marks(text, tokens, ranges, shown)
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens)
+    lines = lines_emptied(shown, inside_pairs)
+    tag_comments_kept = lines_emptied(walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser),
+                                      inside_pairs)
     return (document, [line for first, end in ranges for line in lines[first:end]], marks,
             unreadable_new_marks(marks),
             [line for first, end in ranges for line in tag_comments_kept[first:end]])
@@ -2435,12 +2447,98 @@ quotation markers. paired is true for a numbered start mark whose end mark close
 every line between the two, as written. pair_problem is the refusal line of a pair mark that does not pair."""
 
 
-def new_text_pairs(lines, shown, code, fenced, ranges):
+def code_lines_and_fenced_lines(tokens):
+    """Return ({the 0-based number of each line of code: the line its block ends at}, the numbers of the lines of
+    fenced code)."""
+    code, fenced = {}, set()
+    for token in tokens:
+        if token.map is not None and token.type in ("fence", "code_block"):
+            code.update((number, token.map[1]) for number in range(*token.map))
+            if token.type == "fence":
+                fenced.update(range(*token.map))
+    return code, fenced
+
+
+@functools.cache
+def code_span_recording_parser():
+    """Return (a Markdown parser, the list it adds the (text parsed, start, end) of each code span to)."""
+    from markdown_it.rules_inline import backtick
+    parser, spans = load_walk_finder().markdown_parser(), []
+
+    def backtick_recording_code_spans(state, silent):
+        start, token_count = state.pos, len(state.tokens)
+        matched = backtick(state, silent)
+        if len(state.tokens) > token_count and state.tokens[-1].type == "code_inline":
+            spans.append((state.src, start, state.pos))
+        return matched
+
+    parser.inline.ruler.at("backticks", backtick_recording_code_spans)
+    return parser, spans
+
+
+def text_with_code_spans_masked(text, tokens):
+    """Return text with each character of the code spans the Markdown parser reads in it, line breaks left out, made
+    a space, so that a span over several lines is masked on each and the words around a span stay apart. A line the
+    parser does not give as written, such as a table row with an escaped pipe, has its code spans masked line by
+    line."""
+    walk_finder = load_walk_finder()
+    parser, spans = code_span_recording_parser()
+    lines = text.split("\n")
+    for token in tokens:
+        if token.type != "inline" or token.map is None or "`" not in token.content:
+            continue
+        spans.clear()
+        parser.parseInline(token.content)
+        content = list(token.content)
+        for source, start, end in spans:
+            # An image's alternative text is parsed as a text of its own, whose positions are not the paragraph's.
+            if source == token.content:
+                content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
+        for number, (written, hidden) in enumerate(zip(token.content.split("\n"), "".join(content).split("\n")),
+                                                   start=token.map[0]):
+            column = lines[number].find(written)
+            if column >= 0:
+                lines[number] = lines[number][:column] + hidden + lines[number][column + len(written):]
+            else:
+                lines[number] = walk_finder.CODE_SPAN.sub(" ", lines[number])
+    return "\n".join(lines)
+
+
+def withdrawn_version_line_ranges(walk_finder, headings, units, line_count):
+    """Return the (first line, end) of each Withdrawn section, headings being top_level_headings' and units
+    item_unit_spans'. A version kept below a unit under a `####` Withdrawn heading ends where
+    versions_kept_below_live_version_and_their_end says; any other, such as one under
+    `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own."""
+    ranges = []
+    for unit in units:
+        for number in unit[0]:
+            kept, kept_end = versions_kept_below_live_version_and_their_end(
+                walk_finder, headings, units, unit[3], number, line_count)
+            ranges += [(line, kept_end) for line, _, _, _, markup in kept
+                       if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
+    return ranges + [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
+                                + [line_count]))
+                     for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+
+
+def live_line_numbers(text, tokens, numbers):
+    """Return those of the 0-based line numbers that stand in no Withdrawn section of the walk-document's text."""
+    walk_finder = load_walk_finder()
+    withdrawn = withdrawn_version_line_ranges(
+        walk_finder, top_level_headings(walk_finder, tokens),
+        walk_finder.item_unit_spans(text, walk_finder.markdown_parser()), len(text.split("\n")))
+    return [number for number in numbers if not any(first <= number < end for first, end in withdrawn)]
+
+
+def new_text_pairs(text, tokens, ranges, shown):
     """Return (the NewMark of each numbered pair or refused pair mark in the ranges, in order, the 0-based numbers
     of the lines inside the ranges' pairs, which hold text and no marks). A number used by two start marks
-    anywhere in the walk-document is refused at each one in the ranges. code and fenced hold the 0-based numbers of
-    the lines of all code and of fenced code; indented code is an example, neither read nor refused."""
-    code_span = load_walk_finder().CODE_SPAN
+    in the walk-document outside its Withdrawn versions is refused at each one in the ranges. Indented code is an
+    example, neither read nor refused."""
+    walk_finder = load_walk_finder()
+    lines = text.split("\n")
+    code, fenced = code_lines_and_fenced_lines(tokens)
+    outside_spans = walk_finder.prose_lines(text_with_code_spans_masked(text, tokens), None, tokens)
 
     def pair_mark(number):
         return None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(shown[number])
@@ -2452,7 +2550,7 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
             return opening and opening[1]
         if number in code or pair_mark(number):
             return None
-        word = NEW_TEXT_PAIR_MARK_WORD.search(code_span.sub("", shown[number]))
+        word = NEW_TEXT_PAIR_MARK_WORD.search(outside_spans[number])
         return word and word[0]
 
     starts_by_number = collections.defaultdict(list)
@@ -2460,6 +2558,9 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
         match = pair_mark(number)
         if match and match[2] == "start":
             starts_by_number[int(match[3])].append(number)
+    for pair, starts in starts_by_number.items():
+        if len(starts) > 1:
+            starts_by_number[pair] = live_line_numbers(text, tokens, starts)
     found, inside = [], set()
 
     def refuse(mark, number, problem, /, **values):
@@ -2525,20 +2626,17 @@ def new_marks(text, tokens, ranges, shown):
     short-answer hook reads it, so a mark with only the label has no text on its line."""
     new_text_label = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE).NEW_TEXT_LABEL
     lines = text.split("\n")
-    code, fenced, paragraphs = {}, set(), []
+    code, _ = code_lines_and_fenced_lines(tokens)
+    paragraphs = []
     for token in tokens:
         if token.map is None:
             continue
-        if token.type in ("fence", "code_block"):
-            code.update((number, token.map[1]) for number in range(*token.map))
-            if token.type == "fence":
-                fenced.update(range(*token.map))
-        elif token.type == "paragraph_open":
+        if token.type == "paragraph_open":
             paragraphs.append(token.map)
         elif token.type == "heading_open" and token.markup in ("=", "-"):
             # A setext heading's lines above its underline read as one paragraph, which the item copy shows them as.
             paragraphs.append([token.map[0], token.map[1] - 1])
-    marks, inside_pairs = new_text_pairs(lines, shown, code, fenced, ranges)
+    marks, inside_pairs = new_text_pairs(text, tokens, ranges, shown)
     new_text_mark_line = load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN
     for first, end in ranges:
         for number in range(first, end):
@@ -3976,10 +4074,9 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
     written; with write False, only refuse or return False. The headings counted are the live `###` headings the
     item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
-    no Withdrawn section and in no other item's unit. A version kept below a unit under a `####` Withdrawn heading
-    ends where versions_kept_below_live_version_and_their_end says, so the `###` headings of a version kept below
-    item 2 stay inside it, while a `###` after one kept below sub-step 2.1 does not. Any other Withdrawn section,
-    such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own. A `###`
+    no Withdrawn section, as withdrawn_version_line_ranges gives them, in no numbered pair of marks, whose headings
+    are its text, and in no other item's unit. The `###` headings of a version kept below item 2 stay inside it, while
+    a `###` after one kept below sub-step 2.1 does not. A `###`
     sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`, counts as an owned
     unnumbered one unless the unit above it is another item's; a malformed heading at another level ends the unit
     above it. Not handled: a malformed sub-step heading followed by a numbered sub-step whose total differs from the
@@ -4015,18 +4112,11 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
                     key=lambda each: each[3])
         return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
 
-    withdrawn = []
-    for each in readable:
-        for number in each[0]:
-            kept, kept_end = versions_kept_below_live_version_and_their_end(
-                walk_finder, headings, all_units, each[3], number, len(lines))
-            withdrawn += [(line, kept_end) for line, _, _, _, markup in kept
-                          if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
-    withdrawn += [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
-                             + [len(lines)]))
-                  for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    withdrawn = withdrawn_version_line_ranges(walk_finder, headings, all_units, len(lines))
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens)
     owned = [(line, content) for line, _, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
+             and line not in inside_pairs
              and not any(each[3] == line for each in readable)
              and not any(first <= line < last for first, last in withdrawn)
              and not any(each[3] <= line < each[4] for each in others)
@@ -4914,11 +5004,18 @@ def heading_title(walk_finder, line):
     return squeezed(title.strip(" *_")).lower()
 
 
+def prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser):
+    """The walk finder's prose_lines of text, each line inside a numbered pair made empty."""
+    tokens = parser.parse(text)
+    return lines_emptied(walk_finder.prose_lines(text, parser, tokens),
+                         walk_finder.approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens))
+
+
 def unshown_items_first_entered_stamped(walk_finder, text, units, parser, today):
     """text with a line `#approval_walk_item_first_entered today` written right under the heading of each unshown item
     that has no such line."""
     lines = text.split("\n")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     unstamped = [unit[3] for unit in unshown_units(walk_finder, units, lines)
                  if not any(WALK_FIRST_ENTERED_LINE.match(line) for line in prose[unit[3] + 1:unit[4]])]
     for first in reversed(unstamped):
@@ -4935,7 +5032,7 @@ def unshown_items_placing(walk_finder, text, units, parser, document, today):
     `#approval_walk_item_waits_on` title that no other item heading has, or when unshown items wait on each other in
     a circle."""
     lines = text.split("\n")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     titles = {}
     for unit in units:
         key = unit[3] if walk_finder.approval_walk_unit_is_unnumbered_item(unit) else None
