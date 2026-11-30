@@ -1920,11 +1920,25 @@ def run_cases(scratch: Path):
                       "log-store before filing, puts nothing beside the "
                       "draft and nothing but the GHI-MD in the commit, and "
                       "nothing is lost when landing fails")
+        failing_create_lines = []
         try:
             tool.create(conflicting_source, REPO, scratch, failing_create,
-                        quiet)
+                        failing_create_lines.append)
             check(first_name, False, "the failed push reported success")
-        except tool.Refused:
+        except tool.Refused as refusal:
+            failing_create_code = refusal.code
+            check("a create whose push is refused after saving a ruling "
+                  "question ends with that question's block, saying the "
+                  "filing did not finish, and still exits nonzero",
+                  lambda: (failing_create_code != 0
+                  and bool(failing_create_lines)
+                  and failing_create_lines[-1].startswith(
+                      "GHI 571 was not fully filed: this run stopped early;")
+                  and "closed issues are frozen" in failing_create_lines[-1]
+                  and f"The question is entry E1 of {create_store / proposed_name}"
+                  in failing_create_lines[-1]
+                  and "Dispatch a forked subagent now" in failing_create_lines[-1]),
+                  failing_create_lines[-1:])
             check(first_name,
                   lambda: ((create_store / proposed_name).is_file()
                   and "closed issues are frozen" in (
@@ -1945,9 +1959,8 @@ def run_cases(scratch: Path):
             check(first_name, False, f"escaped unreported: {other!r}")
 
         # The rerun finds its issue by the pairing key and the question by
-        # the reviewed text's key, asks ghi-guide-agent nothing, and is the run that
-        # tells the agent to dispatch the subagent, since the run that wrote
-        # the file stopped before its last lines.
+        # the reviewed text's key, asks ghi-guide-agent nothing, and tells the
+        # agent again to dispatch the subagent, since the entry is still open.
         resumed_create = StagedReader({
             OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 571, "title": "t",
@@ -2051,16 +2064,34 @@ def run_cases(scratch: Path):
             "git ls-tree": Completed(""),
             "gh pr create": Completed("https://github.com/x/y/pull/12\n"),
         })
+        unfiled_first_lines = []
+        unfiled_first_name = ("a create refused at filing after saving a "
+                              "ruling question ends with that question's "
+                              "block, saying no GHI was filed, and still "
+                              "exits nonzero")
+        try:
+            tool.create(unfiled_source, REPO, scratch, unfiled_first,
+                        unfiled_first_lines.append)
+            check(unfiled_first_name, False,
+                  "the failed filing reported success")
+        except tool.Refused as refusal:
+            unfiled_first_code = refusal.code
+            check(unfiled_first_name,
+                  lambda: (unfiled_first_code != 0
+                  and bool(unfiled_first_lines)
+                  and unfiled_first_lines[-1].startswith(
+                      "No GHI was filed: this run stopped early;")
+                  and (f"The question is entry E1 of "
+                       f"{unfiled_store / proposed_name}, in the log-store"
+                       in unfiled_first_lines[-1])),
+                  unfiled_first_lines[-1:])
+        except Exception as other:                    # noqa: BLE001
+            check(unfiled_first_name, False, f"escaped unreported: {other!r}")
         unfiled_lines = []
         unfiled_name = ("a create rerun after filing failed asks ghi-guide-agent "
                         "nothing, says why, writes no second file, and ends "
                         "with the dispatch line citing the first")
         try:
-            try:
-                tool.create(unfiled_source, REPO, scratch, unfiled_first,
-                            quiet)
-            except tool.Refused:
-                pass
             tool.create(unfiled_source, REPO, scratch, unfiled_rerun,
                         unfiled_lines.append)
             check(unfiled_name,
@@ -3026,10 +3057,26 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
           not any("Local unmerged heading" in " ".join(call)
                   for call in recorder.calls), (recorder.calls, lines))
 
+    # A question an earlier run saved is still shown when this resumed run
+    # stops on an error.
+    resumed_store = log_store_at(scratch / "resumed-filing-store")
+    resumed_question, _ = tool.record_ruling_question(
+        source.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(local), Recorder({}), quiet, "filed")
     failing, lines, outcome = numbered_run(
         "Handoff dialog: older words",
         extra={"gh issue edit": Completed("", returncode=1,
                                           stderr="title write failed")})
+    check("a resumed create that stops on an error ends with the open "
+          "question an earlier run saved, saying the filing did not finish",
+          isinstance(outcome, tool.Refused) and outcome.code != 0
+          and bool(lines)
+          and lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in lines[-1], (outcome, lines[-1:]))
+    log_store_at(scratch / "resumed-filing-store-after")
     rerun, rerun_lines, rerun_outcome = numbered_run(
         "Handoff dialog: older words")
     check("a failed title write leaves the body's pairing key, so a rerun "
@@ -3634,10 +3681,24 @@ def run_edit_cases(scratch: Path):
                       "log-store before pushing, leaves the author's file as "
                       "it was, commits only the GHI-MD, and nothing is lost "
                       "when the push fails")
+        failing_edit_lines = []
         try:
-            tool.edit(source, REPO, scratch, failing_edit, quiet)
+            tool.edit(source, REPO, scratch, failing_edit,
+                      failing_edit_lines.append)
             check(first_name, False, "the failed push reported success")
-        except tool.Refused:
+        except tool.Refused as refusal:
+            failing_edit_code = refusal.code
+            check("an edit whose push is refused after saving a ruling "
+                  "question ends with that question's block, saying the "
+                  "edit did not finish, and still exits nonzero",
+                  lambda: (failing_edit_code != 0
+                  and bool(failing_edit_lines)
+                  and failing_edit_lines[-1].startswith(
+                      "GHI 570 was not fully edited: this run stopped early;")
+                  and f"The question is entry E1 of {proposed_in_store}, "
+                  in failing_edit_lines[-1]
+                  and "Dispatch a forked subagent now" in failing_edit_lines[-1]),
+                  failing_edit_lines[-1:])
             check(first_name,
                   lambda: (proposed_in_store.is_file()
                   and "closed issues are frozen" in proposed_in_store.read_text()
