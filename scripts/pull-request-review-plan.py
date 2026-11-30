@@ -171,6 +171,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from urllib.parse import quote
@@ -181,6 +182,11 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[1] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
     "git_redirecting_environment_variables_removal_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
@@ -245,8 +251,6 @@ GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefNa
 GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
-BASH_GUARD_HOOKS_DISPATCHER = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
-BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
 MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
@@ -606,11 +610,34 @@ def registered_hook_paths_at_revision(repository, revision):
                 command = hook_entry.get("command") if isinstance(hook_entry, dict) else None
                 if isinstance(command, str):
                     registered_paths.update(REGISTERED_HOOK_PATH_PATTERN.findall(command))
-    if BASH_GUARD_HOOKS_DISPATCHER in registered_paths:
+    if bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in registered_paths:
         # The dispatcher runs each guard its guard list names, so each is a registered hook too.
-        listed = read_revision_blob_or_none(repository, revision, BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST)
-        registered_paths.update(entry["path"] for entry in json.loads(listed)["guards"])
+        registered_paths.update(bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision))
     return registered_paths
+
+
+def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    listed = read_revision_blob_or_none(repository, revision, list_path)
+    problem = "that revision has no such file"
+    if listed is not None:
+        with tempfile.TemporaryDirectory() as directory:
+            # The dispatcher's reader reads a file, and a revision's list is not one.
+            list_file = Path(directory) / Path(list_path).name
+            list_file.write_text(listed, encoding="utf-8")
+            try:
+                return [path for path, _ in
+                        bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)]
+            except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+                problem = f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
+    raise ReviewPlanRefusal(
+        f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
+        "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
+        "computed.\n"
+        f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, which owns "
+        "the Bash guards, because then no Bash guard runs.\n"
+        "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull request's branch; "
+        "then run this again.")
 
 
 def hook_path_rule_reason(path, registered_paths):
