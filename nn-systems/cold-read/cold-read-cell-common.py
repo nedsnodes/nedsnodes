@@ -278,13 +278,19 @@ def resolve_target(target_argument: str) -> pathlib.Path:
     return target
 
 
-def resolve_report_path(report_argument: str) -> pathlib.Path:
-    """Return an absolute report path with any previous report removed."""
-    # A stale report would make a run that wrote nothing appear successful.
+def report_path_checked_with_its_directory_made(report_argument: str) -> pathlib.Path:
+    """Return an absolute report path whose directory exists, leaving any previous report in place."""
     report = absolute_path_from_command_line_argument(report_argument)
     if report.exists() and not report.is_file():
         raise CellRefusal(f"report path is not a file: {report}")
     report.parent.mkdir(parents=True, exist_ok=True)
+    return report
+
+
+def resolve_report_path(report_argument: str) -> pathlib.Path:
+    """Return an absolute report path with any previous report removed."""
+    # A stale report would make a run that wrote nothing appear successful.
+    report = report_path_checked_with_its_directory_made(report_argument)
     report.unlink(missing_ok=True)
     return report
 
@@ -1064,9 +1070,13 @@ def run_cell(
     report_wait_after_result_line_seconds: float = 0.0,
     cold_read_cell_launcher_own_command_line_options_adder=None,
     per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
-    model_run_slot=None,
+    model_run_slot=None, prompt_refusal_check=None,
 ) -> int:
-    """cold_read_cell_launcher_own_command_line_options_adder, when given, adds
+    """prompt_refusal_check, when given, takes the composed prompt and raises
+    CellRefusal for one the agent-binary cannot take; it runs before this
+    program prints anything, removes the previous report or takes a run slot,
+    so its refusal is the first line on stderr and leaves the report in place.
+    cold_read_cell_launcher_own_command_line_options_adder, when given, adds
     one launcher's own options to the parser, and invocation_builder then also
     gets the parsed arguments as parsed_arguments=.
     per_model_run_timeout_seconds_from_parsed_arguments_getter, when given,
@@ -1083,18 +1093,20 @@ def run_cell(
         per_model_run_timeout_seconds = per_model_run_timeout_seconds_from_parsed_arguments_getter(args)
 
     # Snapshot before execution so pre-existing edits are not reported as changes from this run.
+    snapshot_failure_line = None
     try:
         baseline = working_tree_state()
     except WriteDetectorUnavailable as error:
         baseline = error
-        print(f"{program}: could not snapshot the working tree ({error}); "
-              "stray writes will not be checked for this run.", file=sys.stderr)
+        # Printed only once no refusal can come: a refusal's report_stray_writes says the same.
+        snapshot_failure_line = (f"{program}: could not snapshot the working tree ({error}); "
+                                 "stray writes will not be checked for this run.")
 
     report = None
     try:
         validate_cell(args.cell, args.prompt_file)
         target = resolve_target(args.target)
-        report = resolve_report_path(args.report)
+        report = report_path_checked_with_its_directory_made(args.report)
         prompt_file = (
             resolve_prompt_file(args.prompt_file) if args.prompt_file else None)
         target_origin = resolve_target_origin(args.target_origin)
@@ -1133,6 +1145,12 @@ def run_cell(
                         else invocation_builder(effort, **launcher_own_option_arguments))
 
     try:
+        if prompt_refusal_check is not None:
+            prompt_refusal_check(prompt)
+        # A stale report would make a run that wrote nothing appear successful.
+        report.unlink(missing_ok=True)
+        if snapshot_failure_line is not None:
+            print(snapshot_failure_line, file=sys.stderr)
         exit_code = run_model_chain(
             program=program, runtime=runtime, chain=chain, effort=effort,
             build_invocation=build_invocation, prompt=prompt,
@@ -1152,7 +1170,7 @@ def run_cell(
             exit_code = move_staged_report(program, reviewer_report, report)
         return exit_code
     except CellRefusal as refusal:
-        # build_invocation refuses the prompt itself, so it refuses for the chain's first model, before any runs.
+        # prompt_refusal_check, or a build_invocation that refuses the prompt itself, refuses before any runs.
         print("\n".join(f"{program}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
         report_stray_writes(program, baseline, report)
         return refusal.exit_code
