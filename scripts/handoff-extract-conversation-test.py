@@ -934,6 +934,14 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a dequeue delivering a peer message in another form takes the peer message, not the older reply",
           never_read(path) == ["human reply"], never_read(path))
 
+    wrapper_line_reply = "Another Claude session sent a message:\nhi"
+    path = write_transcript(workspace, "reply-opening-with-wrapper-line-before-peer-delivered-in-another-form.jsonl", [
+        *ordinary_records(), enqueue_record(wrapper_line_reply), enqueue_record(hop_chain_peer), dequeue_record(),
+        user_record(delivered_peer),
+    ])
+    check("a queued reply opening with the peer wrapper's line is the user's, so a dequeue delivering a peer message leaves it",
+          never_read(path) == [wrapper_line_reply], never_read(path))
+
     path = write_transcript(workspace, "delivered-sender-has-nothing-queued.jsonl", [
         *ordinary_records(), enqueue_record("human reply"), dequeue_record(), user_record(delivered_peer),
     ])
