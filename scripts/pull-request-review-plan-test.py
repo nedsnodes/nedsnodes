@@ -588,7 +588,11 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
         result = fixture.run_review_plan()
         check(f"settings run the dispatcher and its guard list is {name}: a refusal names the list and the revision",
               result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
-              and expected in result.stderr and "Traceback" not in result.stderr,
+              and expected in result.stderr and "Traceback" not in result.stderr
+              and f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, "
+                  "which owns the Bash guards, because then no Bash guard runs." in result.stderr.splitlines()
+              and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
+                  "request's branch; then run this again." in result.stderr.splitlines(),
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
 

@@ -618,7 +618,8 @@ def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
         f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
         "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
         "computed.\n"
-        f"If origin/main's copy of {list_path} is missing or refused too: tell the user, because then no Bash guard runs.\n"
+        f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, which owns "
+        "the Bash guards, because then no Bash guard runs.\n"
         "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull request's branch; "
         "then run this again.")
 
