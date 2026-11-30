@@ -87,16 +87,16 @@ def test_each_refusal_does_nothing_on_github():
         ("the newer closed without merging", FakeGh(OLDER, {**NEWER, "state": "CLOSED"}), ("5373", "5823"),
          "is closed without being merged"),
         ("the newer opened before the older", FakeGh(OLDER, {**NEWER, "createdAt": "2026-11-01T10:00:00Z"}),
-         ("5373", "5823"), "not after 5373"),
+         ("5373", "5823"), "5823 was not opened after 5373"),
         ("the newer opened at the same time", FakeGh(OLDER, {**NEWER, "createdAt": OLDER["createdAt"]}),
-         ("5373", "5823"), "not after 5373"),
+         ("5373", "5823"), "5823 was not opened after 5373"),
         ("the older already closed", FakeGh({**OLDER, "state": "CLOSED"}, NEWER), ("5373", "5823"),
-         "is closed, not open"),
+         "the one to close, is already closed"),
         ("the older already merged", FakeGh({**OLDER, "state": "MERGED"}, NEWER), ("5373", "5823"),
-         "is merged, not open"),
+         "the one to close, is already merged"),
         ("the older's branch in another repository", FakeGh({**OLDER, "isCrossRepository": True}, NEWER),
          ("5373", "5823"), "in another repository"),
-        ("the same pull request twice", FakeGh(OLDER), ("5373", "5373"), "are both 5373"),
+        ("the same pull request twice", FakeGh(OLDER), ("5373", "5373"), "are both pull request 5373"),
         ("a word that is no pull request", FakeGh(OLDER), ("5373", "the-new-one"), "is not two pull requests"),
         ("a link to an issue, not a pull request", FakeGh(OLDER),
          ("5373", "https://github.com/nedsnodes/nedsnodes/issues/5823"), "is not two pull requests"),
@@ -125,10 +125,19 @@ def test_a_failed_gh_call_is_reported_with_what_it_left_done():
     fake = FakeGh(OLDER, NEWER, fail=[("api",)])
     code, out, err = run(fake, "5373", "5823")
     check("a failed branch delete says the pull request is closed and gives the delete command",
-          code == 1 and "pull request 5373 is closed with its comment but its branch readme-sync-topic-branch is "
-                        "not deleted" in err
+          code == 1 and "pull request 5373 is closed with its comment linking 5823, but deleting its branch "
+                        "readme-sync-topic-branch" in err
+          and "Do not run this program again" in err
           and "`gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/readme-sync-topic-branch`" in err,
           f"{code} {fake.calls} {err}")
+
+    def gone(arguments):
+        if arguments[:1] == ["api"]:
+            return subprocess.CompletedProcess(arguments, 1, "", "gh: Reference does not exist (HTTP 422)")
+        return FakeGh(OLDER, NEWER)(arguments)
+    code, out, err = run(gone, "5373", "5823")
+    check("a branch GitHub already deleted on close counts as deleted", code == 0 and out.startswith("DONE:"),
+          f"{code} {out} {err}")
     fake = FakeGh(OLDER, NEWER)
     fake.requests["5823"] = "not json"
     original = fake.__call__

@@ -21,33 +21,51 @@ import sys
 USAGE = __doc__.split("\n\n")[1]
 NUMBER = re.compile(r"(?:https://github\.com/[^/\s]+/[^/\s]+/pull/)?(\d+)/?")
 FIELDS = "number,title,url,state,createdAt,headRefName,isCrossRepository"
+BRANCH_ALREADY_GONE = "Reference does not exist"
 COMMENT = "Closed because [{title}]({url}) replaces it."
 BRANCH_DELETE = ["api", "-X", "DELETE", "repos/{{owner}}/{{repo}}/git/refs/heads/{branch}"]
-NOT_KIND_10 = ("It cannot be carried out as kind 10 of the walk check's no-answer table, so show the walk item to "
-               "the user instead, with this line as its reason; a subagent reports this line to the agent that "
-               "dispatched it.")
-GH_FAILED_MESSAGE = ("FAILED: `gh {command}` exited {code} while {doing}, so {effect}. gh said: {said}\n"
-                     "Run `gh auth status`; if it reports no login, tell the user gh is logged out on this machine.\n"
-                     "Otherwise run this program again once with the same two pull requests; if it fails the same "
-                     "way, show the walk item to the user with this line as its reason.")
-NOTHING_DONE = "nothing has been closed or deleted"
-CLOSED_NOT_DELETED = ("pull request {older} is closed with its comment but its branch {branch} is not deleted; "
-                      "do not run this program again, since it now refuses a closed pull request: delete the branch "
-                      "with `gh {delete}`")
-SHAPE_REFUSAL = "REFUSED: `{words}` is not two pull requests, each a number or its link; nothing was done.\n{usage}"
-SAME_REFUSAL = ("REFUSED: the older and the newer pull request are both {number}, and a pull request cannot replace "
-                "itself; nothing was done. Give the older pull request first, then the newer one.")
-OLDER_NOT_OPEN_REFUSAL = ("REFUSED: pull request {number} is {state}, not open, so there is nothing to close; nothing "
-                          "was done.\nIf its branch {branch} is still on GitHub and the newer pull request replaces "
-                          "it, delete the branch with `gh {delete}`.\nOtherwise do nothing more.")
-CROSS_REPOSITORY_REFUSAL = ("REFUSED: pull request {number}'s branch is in another repository, where this program "
-                            "cannot delete it; nothing was done. " + NOT_KIND_10)
+WALK_CHECK = "nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
+NOT_KIND_10 = ("Closing pull request {older} therefore cannot settle without the user as kind 10 of the no-answer "
+               "table in " + WALK_CHECK + ".\n"
+               "If the close came from an approval-walk item, show that approval-walk item to the user, giving the "
+               "REFUSED line above as the reason it did not settle.\n"
+               "If it came from anywhere else, leave pull request {older} open and tell whoever asked for the close "
+               "the REFUSED line above.\n"
+               "A subagent passes the REFUSED line to the agent that dispatched it instead.")
+GH_FAILED_MESSAGE = ("FAILED: `gh {command}` exited {code} while {doing}, so nothing has been closed or deleted. "
+                     "gh said: {said}\n"
+                     "If gh said it is not logged in, tell the user gh is logged out on the machine you are on, "
+                     "naming it.\n"
+                     "Otherwise run this program again once with the same two pull requests, {older} then {newer}; "
+                     "if it fails again, treat this FAILED line as the reason the close did not settle: show the "
+                     "approval-walk item that proposed it to the user, or, outside an approval-walk, tell whoever "
+                     "asked for the close. A subagent passes the FAILED line to the agent that dispatched it.")
+BRANCH_DELETE_FAILED_MESSAGE = (
+    "FAILED: pull request {older} is closed with its comment linking {newer}, but deleting its branch {branch} with "
+    "`gh {delete}` exited {code}. gh said: {said}\n"
+    "Do not run this program again: it refuses a pull request that is already closed.\n"
+    "Run `gh {delete}` once yourself, from a checkout of this repository, so that gh fills in {{owner}} and "
+    "{{repo}}; if it fails again, tell the user that branch {branch} of closed pull request {older} could not be "
+    "deleted, with what gh said. A subagent tells the agent that dispatched it instead.")
+SHAPE_REFUSAL = ("REFUSED: `{words}` is not two pull requests, each a number or its link; nothing was done. Give the "
+                 "pull request to close first, then the newer one that replaces it.\n{usage}")
+SAME_REFUSAL = ("REFUSED: the pull request to close and the newer one that replaces it are both pull request "
+                "{number}, and a pull request cannot replace itself; nothing was done. Give the pull request to "
+                "close first, then the newer one that replaces it.")
+OLDER_NOT_OPEN_REFUSAL = ("REFUSED: pull request {number}, the one to close, is already {state}, so there is "
+                          "nothing to close; nothing was done.\n"
+                          "If its branch {branch} is still on GitHub and pull request {newer} replaces it, delete "
+                          "the branch with `gh {delete}`, run from a checkout of this repository.\n"
+                          "Otherwise do nothing more.")
+CROSS_REPOSITORY_REFUSAL = ("REFUSED: pull request {older}'s branch is in another repository, where this program "
+                            "cannot delete it; nothing was done.\n" + NOT_KIND_10)
 NEWER_CLOSED_REFUSAL = ("REFUSED: pull request {newer} is closed without being merged, so it replaces nothing and "
-                        "{older} stays open; nothing was done. " + NOT_KIND_10)
-ORDER_REFUSAL = ("REFUSED: pull request {newer} was opened at {newer_at}, not after {older}, opened at {older_at}; "
-                 "nothing was done.\nIf you gave the two the wrong way round, run this program again with the older "
-                 "one first.\nOtherwise the pull request to close is the newer of the two, which kind 10 does not "
-                 "cover. " + NOT_KIND_10)
+                        "pull request {older} stays open; nothing was done.\n" + NOT_KIND_10)
+ORDER_REFUSAL = ("REFUSED: you gave pull request {older}, opened at {older_at}, as the one to close and pull request "
+                 "{newer}, opened at {newer_at}, as the newer one that replaces it, but {newer} was not opened after "
+                 "{older}; nothing was done.\n"
+                 "If you meant to close {newer}, run this program again with {newer} first, then {older}.\n"
+                 "Otherwise kind 10 covers only closing the older of two pull requests. " + NOT_KIND_10)
 DONE_LINE = "DONE: closed pull request {older} as replaced by {url}, and deleted its branch {branch}."
 
 
@@ -61,21 +79,25 @@ def run_gh(arguments):
     return subprocess.run(["gh", *arguments], capture_output=True, text=True)
 
 
-def gh(runner, arguments, doing, effect=NOTHING_DONE):
+def said(result):
+    return (result.stderr or result.stdout).strip()
+
+
+def gh(runner, arguments, doing, pair):
     result = runner(arguments)
     if result.returncode:
         raise Stop(GH_FAILED_MESSAGE.format(command=" ".join(arguments), code=result.returncode, doing=doing,
-                                            effect=effect, said=(result.stderr or result.stdout).strip()), 1)
+                                            said=said(result), older=pair[0], newer=pair[1]), 1)
     return result.stdout
 
 
-def pull_request(runner, number):
-    text = gh(runner, ["pr", "view", number, "--json", FIELDS], f"reading pull request {number}")
+def pull_request(runner, number, pair):
+    text = gh(runner, ["pr", "view", number, "--json", FIELDS], f"reading pull request {number}", pair)
     try:
         return json.loads(text)
     except json.JSONDecodeError as error:
         raise Stop(GH_FAILED_MESSAGE.format(command=f"pr view {number} --json {FIELDS}", code=0,
-                                            doing=f"reading pull request {number}", effect=NOTHING_DONE,
+                                            doing=f"reading pull request {number}", older=pair[0], newer=pair[1],
                                             said=f"no JSON ({error}): {text.strip()[:200]}"), 1)
 
 
@@ -87,16 +109,17 @@ def close_replaced(runner, older_word, newer_word):
     numbers = [NUMBER.fullmatch(word.strip()) for word in (older_word, newer_word)]
     if not all(numbers):
         raise Stop(SHAPE_REFUSAL.format(words=f"{older_word} {newer_word}", usage=USAGE), 2)
-    older_number, newer_number = (match[1] for match in numbers)
+    pair = older_number, newer_number = tuple(match[1] for match in numbers)
     if older_number == newer_number:
         raise Stop(SAME_REFUSAL.format(number=older_number), 2)
-    older, newer = pull_request(runner, older_number), pull_request(runner, newer_number)
+    older, newer = pull_request(runner, older_number, pair), pull_request(runner, newer_number, pair)
     branch = older["headRefName"]
+    delete = branch_delete_words(branch)
     if older["state"] != "OPEN":
         raise Stop(OLDER_NOT_OPEN_REFUSAL.format(number=older_number, state=older["state"].lower(), branch=branch,
-                                                 delete=" ".join(branch_delete_words(branch))), 2)
+                                                 newer=newer_number, delete=" ".join(delete)), 2)
     if older["isCrossRepository"]:
-        raise Stop(CROSS_REPOSITORY_REFUSAL.format(number=older_number), 2)
+        raise Stop(CROSS_REPOSITORY_REFUSAL.format(older=older_number), 2)
     if newer["state"] not in ("OPEN", "MERGED"):
         raise Stop(NEWER_CLOSED_REFUSAL.format(newer=newer_number, older=older_number), 2)
     # ISO 8601 times in UTC, as gh prints them, sort as text.
@@ -104,10 +127,13 @@ def close_replaced(runner, older_word, newer_word):
         raise Stop(ORDER_REFUSAL.format(newer=newer_number, newer_at=newer["createdAt"], older=older_number,
                                         older_at=older["createdAt"]), 2)
     gh(runner, ["pr", "close", older_number, "--comment", COMMENT.format(title=newer["title"], url=newer["url"])],
-       f"closing pull request {older_number}")
-    delete = branch_delete_words(branch)
-    gh(runner, delete, f"deleting branch {branch}",
-       CLOSED_NOT_DELETED.format(older=older_number, branch=branch, delete=" ".join(delete)))
+       f"closing pull request {older_number}", pair)
+    result = runner(delete)
+    # GitHub may already have deleted the branch on close, when the repository deletes head branches itself.
+    if result.returncode and BRANCH_ALREADY_GONE not in said(result):
+        raise Stop(BRANCH_DELETE_FAILED_MESSAGE.format(older=older_number, newer=newer_number, branch=branch,
+                                                       delete=" ".join(delete), code=result.returncode,
+                                                       said=said(result)), 1)
     return DONE_LINE.format(older=older_number, url=newer["url"], branch=branch)
 
 
