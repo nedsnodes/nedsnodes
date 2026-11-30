@@ -9233,6 +9233,18 @@ def test_close_that_would_end_the_walk_refuses_a_changed_outcome_whose_item_text
           described(refused))
 
 
+def test_close_refuses_two_copied_messages_that_share_an_id():
+    case = case_waiting_on_last_item_with_answer_checked(copied_message_line(1, "item 2 of 2"),
+                                                         copied_message_line(1, "item 2 of 2", "and the body"),
+                                                         "#user_message_outcome 1 no change")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close refuses two copied lines holding one id, names both and the free id, and writes nothing",
+          refused.returncode == 1 and "nothing written: 2 copied user message lines in the walk-minutes share an id"
+          in refused.stderr and "`reword the title`" in refused.stderr and "`and the body`" in refused.stderr
+          and "counting up from 2" in refused.stderr and case.minutes.read_text() == minutes, described(refused))
+
+
 def test_close_that_does_not_end_the_walk_passes_with_a_copied_message_without_an_outcome():
     case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
     minutes_appended(case, copied_message_line(1, "item 1 of 2"))

@@ -148,11 +148,13 @@ navigation word is written as `#user_message_copied needs_no_outcome <UTC time>
 reads as a decision and which asks nothing of the agent: only the check
 program's close step decides an item. Any other message is written as
 `#user_message_copied <id> <UTC time> <running count> baseline <digest>, in his
-words: <his words in a code span>`. Both hold `his words` after the running
+words: <his words in a code span>`. The id is the moment of the copy, its UTC date, time and microseconds as
+digits, such as 20261130141502123456, so that no two copies share one, even a line the hook hands the agent
+to append later while it copies the next message itself. Both hold `his words` after the running
 count, so the check program's fresh-agent brief finds them as it finds the
 check step's answer lines. The agent records what became of it with a line of its
 own, `#user_message_outcome <id> changed`, `no change` or `open`; the newest
-such line for an id counts. The digest is the first 16 hexadecimal digits of
+such line for an id counts, so no two copied lines may hold one id. The digest is the first 16 hexadecimal digits of
 the SHA-256 of the waiting items' text as shown to the user, with whitespace
 squeezed and each `of M` and deferred note taken out, so that adding an item
 or deferring one is no change; `none` when the walk-document held no such item or
@@ -289,6 +291,21 @@ class MoreThanOneUnclosedApprovalWalk(Exception):
         self.minutes_paths = minutes_paths
         super().__init__("more than one approval-walk is open or paused, so none is taken for the waiting item: "
                          + ", ".join(str(path) for path in minutes_paths))
+
+
+class WalkMinutesUserMessageCopiedLinesDuplicateIdError(Exception):
+    """Two or more `#user_message_copied` lines in the walk-minutes hold one id; str() says which, and how to fix it."""
+
+    def __init__(self, shared, next_free_id):
+        entries = "\n".join(f"- id {copied_id}: {match[0][:COPIED_USER_MESSAGE_WORDS_SHOWN_LIMIT]}"
+                             for copied_id, matches in shared.items() for match in matches)
+        super().__init__(
+            f"{sum(len(matches) for matches in shared.values())} copied user message lines in the walk-minutes share "
+            f"an id, so one `#user_message_outcome` line would settle all of them and leave the others unsettled "
+            f"unnoticed:\n{entries}\n"
+            f"In the walk-minutes, for each id above, keep it on its first line and give each later line its own id, "
+            f"counting up from {next_free_id}, which no copied line or outcome line holds. Then record an outcome for each renumbered "
+            f"line, as for any copied message.")
 
 
 class UnusableRange(ValueError):
@@ -1036,13 +1053,22 @@ def waiting_item_units(document, value, numbers, total, parser, all_units=None):
     return shown_total, [unit for unit in all_units if unit in chosen]
 
 
-def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parser):
-    """The digest the module docstring's COPIED USER MESSAGES describes, of the items the running count item_count
-    names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item or is missing."""
+def walk_document_text_and_item_units_read(document, parser):
+    """(document's text, its item_unit_spans), or (None, None) when it is missing."""
     if not document.is_file():
-        return USER_MESSAGE_NO_ITEM_BASELINE
+        return None, None
     text = document.read_text(encoding="utf-8")
-    units = item_unit_spans(text, parser)
+    return text, item_unit_spans(text, parser)
+
+
+def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parser, read=None):
+    """The digest the module docstring's COPIED USER MESSAGES describes, of the items the running count item_count
+    names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item or is missing. read is
+    walk_document_text_and_item_units_read's result for document, so that a caller digesting many items parses the
+    walk-document once."""
+    text, units = read if read is not None else walk_document_text_and_item_units_read(document, parser)
+    if text is None:
+        return USER_MESSAGE_NO_ITEM_BASELINE
     try:
         numbers, total = parse_items(item_count)
         _, chosen = waiting_item_units(document, item_count, numbers, total, parser, units)
@@ -1055,7 +1081,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     return hashlib.sha256(squeezed.encode("utf-8")).hexdigest()[:16]
 
 
-def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, document, message, moment, parser,
+def approval_walk_minutes_user_message_copied_line_build(value, document, message, moment, parser,
                                                          needs_no_outcome=False):
     """The line that copies message into the walk-minutes, in the form the module docstring's COPIED USER MESSAGES
     gives for needs_no_outcome, the walk's `#next_to_present` value naming the waiting items. Raise UnusableRange when
@@ -1066,10 +1092,8 @@ def approval_walk_minutes_user_message_copied_line_build(minutes_text, value, do
     if needs_no_outcome:
         return (f"{USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} {count[0]}, "
                 f"in his words: {text_wrapped_as_markdown_code_span(message)}")
-    copied_ids = [int(match["id"]) for match in map(USER_MESSAGE_COPIED_LINE.match, prose_lines(minutes_text, parser))
-                  if match]
     baseline = approval_walk_items_text_as_shown_to_user_digest(document, count[0], parser)
-    return (f"#user_message_copied {max(copied_ids, default=0) + 1} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+    return (f"#user_message_copied {moment.strftime('%Y%m%d%H%M%S%f')} {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} "
             f"{count[0]} baseline {baseline}, in his words: {text_wrapped_as_markdown_code_span(message)}")
 
 
@@ -1082,23 +1106,35 @@ def approval_walk_refusal_message_lines_for_one_copied_user_message_with_outcome
 
 
 def approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(minutes_text, parser):
-    """Return [(the copied line's USER_MESSAGE_COPIED_LINE match, its id's newest outcome or None)]."""
+    """Return [(the copied line's USER_MESSAGE_COPIED_LINE match, its id's newest outcome or None)].
+    Raise WalkMinutesUserMessageCopiedLinesDuplicateIdError when two copied lines hold one id, since one outcome line would settle both."""
     lines = prose_lines(minutes_text, parser)
     outcomes = {match["id"]: match["outcome"] for match in map(WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE.match, lines) if match}
-    return [(match, outcomes.get(match["id"])) for match in filter(None, map(USER_MESSAGE_COPIED_LINE.match, lines))]
+    copied = list(filter(None, map(USER_MESSAGE_COPIED_LINE.match, lines)))
+    by_id = {}
+    for match in copied:
+        by_id.setdefault(match["id"], []).append(match)
+    shared = {copied_id: matches for copied_id, matches in by_id.items() if len(matches) > 1}
+    if shared:
+        # Above every outcome's id too, so a renumbered line cannot pair with an outcome some other line was given.
+        raise WalkMinutesUserMessageCopiedLinesDuplicateIdError(shared, max(map(int, [*by_id, *outcomes])) + 1)
+    return [(match, outcomes.get(match["id"])) for match in copied]
 
 
 def approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(minutes_text, document, parser):
     """Return [(id, time, running count, his words in their code span, whether the newest outcome says `changed`
     while the item's text still has its baseline digest)] for each copied line with no outcome that counts."""
     digests = {}
+    read = None
     missing = []
     for match, outcome in approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(
             minutes_text, parser):
         unchanged = False
         if outcome == "changed":
             if match["item"] not in digests:
-                digests[match["item"]] = approval_walk_items_text_as_shown_to_user_digest(document, match["item"], parser)
+                read = read or walk_document_text_and_item_units_read(document, parser)
+                digests[match["item"]] = approval_walk_items_text_as_shown_to_user_digest(document, match["item"], parser,
+                                                                                       read)
             unchanged = digests[match["item"]] == match["baseline"]
         if outcome is None or unchanged:
             missing.append((match["id"], match["time"], match["item"], match["words"], unchanged))
