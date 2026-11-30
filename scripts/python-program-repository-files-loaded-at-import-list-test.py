@@ -5,7 +5,6 @@ test runner copies every module the runner comes to load."""
 
 import importlib.util
 import py_compile
-import sys
 import tempfile
 from pathlib import Path
 
