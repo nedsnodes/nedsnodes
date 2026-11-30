@@ -160,6 +160,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_put_back_spec = importlib.util.spec_from_file_location(
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+put_back = importlib.util.module_from_spec(_put_back_spec)
+_put_back_spec.loader.exec_module(put_back)
 
 
 def load_script_beside_this_one(file_name):
@@ -391,9 +397,9 @@ def read_text_if_present(path):
 
 
 def write_text(path, text):
+    """Write text to path whole, or leave the file already there as it was."""
     try:
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(text)
+        put_back.saved_copy_put_back_at_path(text.encode(), path)
     except OSError as error:
         raise StepFailed(f"could not write {path}: {error}") from None
 
