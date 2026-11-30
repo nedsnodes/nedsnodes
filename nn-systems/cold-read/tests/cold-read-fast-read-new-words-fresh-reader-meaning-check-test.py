@@ -245,7 +245,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
         launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "e", later, stopped)
     check("a call made after the stop starts no launcher",
-          answer_text is None and cause == new_words.NEW_WORD_CALL_STOPPED_CAUSE
+          answer_text is None and cause == new_words.COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
           and not (scratch / "e" / "answer").exists(), repr(cause))
 
 # --- A stop during the check of new words, against a stub launcher that sleeps --------------------------------

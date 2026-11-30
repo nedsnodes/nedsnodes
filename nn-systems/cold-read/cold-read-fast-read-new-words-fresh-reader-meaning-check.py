@@ -54,7 +54,7 @@ PROVENANCE_STAMP = re.compile(r"\A\s*<!-- provenance:.*?-->\s*", re.DOTALL)
 NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES = "MATCHES"
 NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS = "DIFFERS"
 NOT_CHECKED = "not checked"
-NEW_WORD_CALL_STOPPED_CAUSE = "cold-read-fast-read was stopped"
+COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT = "cold-read-fast-read was stopped"
 
 NEW_WORDS_REPORT_SECTION_HEADING = (
     "## Words with a meaning of their own, checked against a fresh reader's guess (added by cold-read-fast-read)")
@@ -70,7 +70,7 @@ NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS = 10 * 60
 NEW_WORDS_CHECKED_AT_ONCE = 8
 # How often a running launcher call looks whether the read was stopped: signal handlers run only in the main
 # thread, so the worker threads that wait on launchers never see the stop themselves.
-NEW_WORD_CALL_STOP_LOOK_SECONDS = 0.5
+NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS = 0.5
 
 NEW_WORD_MEANING_GUESS_PROMPT_TEMPLATE = (
     "{TARGET_PATH} holds one word or phrase, in backquotes, taken from instructions written for software "
@@ -170,7 +170,7 @@ def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_o
     """One model call through a cold-read-cell launcher on the fast cold-read-tier: `question_text` is the
     target, `prompt_template` the prompt. Returns (the answer without its provenance stamp, "") or (None, the
     cause of the failure). The launcher runs in a process group of its own, stopped at `deadline` or within
-    NEW_WORD_CALL_STOP_LOOK_SECONDS of `stop` being set; no launcher starts once `stop` is set."""
+    NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS of `stop` being set; no launcher starts once `stop` is set."""
     work_directory.mkdir(parents=True)
     target = work_directory / f"{cell_label}-question.md"
     target.write_text(question_text, encoding="utf-8")
@@ -183,14 +183,14 @@ def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_o
     if remaining <= 0:
         return None, "the time limit for checking new words ran out before this call started"
     if stop.is_set():
-        return None, NEW_WORD_CALL_STOPPED_CAUSE
+        return None, COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
     command = [sys.executable, str(launcher), "--cell", cell_label, "--tier", NEW_WORD_MODEL_CALL_COLD_READ_TIER,
                "--target", str(target), "--report", str(report), "--prompt-file", str(prompt_file)]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True)
     while True:
         try:
-            output, _ = process.communicate(timeout=min(remaining, NEW_WORD_CALL_STOP_LOOK_SECONDS))
+            output, _ = process.communicate(timeout=min(remaining, NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS))
             break
         except subprocess.TimeoutExpired:
             remaining = deadline - time.monotonic()
@@ -199,7 +199,7 @@ def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_o
         cell_common.stop_process_tree(process)
         process.communicate()
         if stop.is_set():
-            return None, NEW_WORD_CALL_STOPPED_CAUSE
+            return None, COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
         return None, (f"stopped at the time limit for checking new words, "
                       f"{NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS / 60:g} minutes")
     # A launcher that exits 0 can still have warned, such as of a stray write, so its output always reaches stderr.
