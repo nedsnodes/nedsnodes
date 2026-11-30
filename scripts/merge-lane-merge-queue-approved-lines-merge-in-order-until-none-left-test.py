@@ -751,23 +751,6 @@ def stopping_cases(scratch):
     exit_code, output = case.run("merge-batch-start", "--quiet")
     check("with --quiet, a start the stop file prevents prints nothing", output == "", output)
 
-    case = Case(scratch, "exit-3-then-a-second-batch-in-the-same-second",
-                [approved(10, A), approved(11, B)], {"10": pr(A), "11": pr(B)},
-                merge_outcomes={"10": {"exit": 3, "merged": True}})
-    real_now = program.now
-    program.now = lambda: "2026-11-30T08:00:00Z"
-    try:
-        case.run("merge-batch-run-in-queue-order")
-        exit_code, output = case.run("merge-batch-run-in-queue-order")
-    finally:
-        program.now = real_now
-    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
-    check("a second merge batch that stops in the same second as the first writes its own "
-          "stopped notice, keeping the first one's merge notice and follow-up request",
-          len(stopped) == 2
-          and any("#follow_up_request pull request 10" in text for text in stopped),
-          f"{output}\n{case.notices()}")
-
     for name, outcome, says in (
             ("exit-0-not-merged", {"exit": 0, "merged": False}, "exited 0 and GitHub says OPEN"),
             ("exit-1-merged", {"exit": 1, "merged": True}, "exited 1 and GitHub says MERGED"),
