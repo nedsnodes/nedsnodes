@@ -98,12 +98,11 @@ _defect_line_reader_spec.loader.exec_module(defect_line_reader)
 
 
 class StepFailed(Exception):
-    """A failed step; exit_status and standard_error are the failed command's, or None when no command failed."""
+    """A failed step; instruction, when not None, is printed in place of main()'s generic one."""
 
-    def __init__(self, message, exit_status=None, standard_error=None):
+    def __init__(self, message, instruction=None):
         super().__init__(message)
-        self.exit_status = exit_status
-        self.standard_error = standard_error
+        self.instruction = instruction
 
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
@@ -161,8 +160,7 @@ def run(command, gh_token=None, refusal_allowed=False):
         raise Refused(completed.stderr.strip())
     if completed.returncode != 0:
         raise StepFailed(f"{' '.join(command)} exited {completed.returncode}: "
-                         f"{completed.stderr.strip()}", exit_status=completed.returncode,
-                         standard_error=completed.stderr)
+                         f"{completed.stderr.strip()}")
     return completed.stdout
 
 
@@ -304,18 +302,18 @@ def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_be
     if not isinstance(reviewed_before, str):
         raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
     try:
-        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
-    except StepFailed as failure:
-        # --verify --quiet exits 1 and prints nothing when the value names no object. It also exits 1, with an error
-        # on stderr, when it cannot read the object or the object is not a commit.
-        if failure.exit_status == 1 and not failure.standard_error:
-            raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
-                             f"{review_tools_worktree}; set it to that commit's name") from None
-        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}\n"
-                         "If git's error says the value is not a commit, set the field to that commit's name.\n"
-                         f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
-                         f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
-                         "subagent tells the agent that dispatched it.") from None
+        found = common.commit_full_name_or_none(review_tools_worktree, reviewed_before)
+    except common.CommitLookupFailed as failure:
+        raise StepFailed(
+            f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}",
+            instruction="If git's error says the value is not a commit, set the field to that commit's name and run "
+                        "this again.\n"
+                        f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
+                        f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
+                        "subagent tells the agent that dispatched it.") from None
+    if found is None:
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
+                         f"{review_tools_worktree}; set it to that commit's name")
 
 
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
@@ -396,13 +394,15 @@ def main(argv=None):
             compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests)
     except (StepFailed, OSError, ValueError, KeyError,
             common.MergeAccountTokenUnusable) as failure:
+        instruction = getattr(failure, "instruction", None) or (
+            "If the error names an entry of the specifications file or a missing file, fix "
+            "that and run this again.\n"
+            "If a gh command failed, run this again once; if it fails the same way, tell "
+            "the user this message.\n"
+            "Otherwise, tell the user this message.")
         print(f"brief not composed: {type(failure).__name__}: {failure}\n"
               f"Briefs for entries before the failing one were written; none after it.\n"
-              f"If the error names an entry of the specifications file or a missing file, fix "
-              f"that and run this again.\n"
-              f"If a gh command failed, run this again once; if it fails the same way, tell "
-              f"the user this message.\n"
-              f"Otherwise, tell the user this message.", file=sys.stderr)
+              f"{instruction}", file=sys.stderr)
         return 1
     return 0
 

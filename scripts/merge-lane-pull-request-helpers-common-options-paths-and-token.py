@@ -19,6 +19,7 @@ the gate, the retargets, the merge and every other gh call use one token.
 """
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 # merge-gate.sh reads the same module, so the merge command it prints and the
@@ -65,6 +66,33 @@ def read_merge_account_token():
     if not token:
         raise MergeAccountTokenUnusable(f"the token file {token_file} is empty")
     return token
+
+
+class CommitLookupFailed(Exception):
+    """git could not say whether a value names a commit; the text gives git's command, exit status and error."""
+
+
+def commit_full_name_or_none(directory, value):
+    """Return the full name of the commit `value` names in `directory`, or None when it names no object.
+
+    Raise CommitLookupFailed when git cannot read the object, the object is not a commit,
+    or git fails in any other way.
+    """
+    # Trace output goes to standard error, where it would be read as git's error.
+    environment = {name: setting for name, setting
+                   in run_all_test_suites.environment_without_git_redirecting_variables().items()
+                   if not name.startswith("GIT_TRACE")}
+    command = ["git", "-C", str(directory), "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
+    completed = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               env=environment)
+    if completed.returncode == 0:
+        return completed.stdout.strip()
+    # --verify --quiet exits 1 and prints nothing when the value names no object. It also exits 1,
+    # with an error on standard error, when it cannot read the object or the object is not a commit.
+    if completed.returncode == 1 and not completed.stderr.strip():
+        return None
+    raise CommitLookupFailed(f"git {' '.join(command[3:])} in {directory} exited {completed.returncode}: "
+                             f"{completed.stderr.strip()}")
 
 
 def fix_round_reviewed_whole_because(git, checkout, head_reviewed_before, head):
