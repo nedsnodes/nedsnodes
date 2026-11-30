@@ -28,6 +28,7 @@ RULE_ID_LIKE_PATTERN = re.compile(r"(?<!\\)\[rule\b[^\]\n]*\]?")
 CLAUDE_PROJECT_DIRECTORY_PREFIXES = ('"$CLAUDE_PROJECT_DIR"/', "$CLAUDE_PROJECT_DIR/")
 BASH_GUARD_HOOKS_DISPATCHER = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
 BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS = (".claude/settings.json", BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST)
 
 
 def registered_hook_paths(settings_path):
