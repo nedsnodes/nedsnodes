@@ -1,8 +1,8 @@
 ---
-issue: "[Report every task list and task file that `scripts/seat-task-list-read-hack.py` leaves out of its answer](https://github.com/nedsnodes/nedsnodes/issues/5607)"
+issue: "[Report every task list and task file that `scripts/seat-task-list-read.hack.py` leaves out of its answer](https://github.com/nedsnodes/nedsnodes/issues/5607)"
 ---
 
-# Report every task list and task file that `scripts/seat-task-list-read-hack.py` leaves out of its answer
+# Report every task list and task file that `scripts/seat-task-list-read.hack.py` leaves out of its answer
 
 The program has three defects in which its output says, or leaves the reader to conclude, that everything was read when something was not:
 
@@ -16,7 +16,7 @@ A machine's store is its `~/.claude/tasks` directory, which holds its task lists
 
 ### Defect 1
 
-Run by merge-lane-1 on ned-box on 2026-11-29, Python 3.14, on main at f2d7d7f76 and again at 712404452, with the same result. A temporary home directory holds one task list, `.claude/tasks/list-a`, with one open task in `1.json`. With `HOME` set to that directory, `scripts/seat-task-list-read-hack.py --seats --machine ned-box` prints:
+Run by merge-lane-1 on ned-box on 2026-11-29, Python 3.14, on main at f2d7d7f76 and again at 712404452, with the same result. A temporary home directory holds one task list, `.claude/tasks/list-a`, with one open task in `1.json`. With `HOME` set to that directory, `scripts/seat-task-list-read.hack.py --seats --machine ned-box` prints:
 
 | Mode of `list-a` | Line printed for the list | Exit code |
 |---|---|---|
@@ -73,7 +73,7 @@ Test it by giving a task list directory mode 000 and running `--seats`, `--every
 
 ### Defect 2
 
-Remove the claim, because the program cannot know it when it settles the warning. Print what the Mac said as "mac's forced command also said: …" and "Tell the user what it said.", the wording `mac_warned_about_unreadable_archive_notice()` already has, whatever was read, and change the heading "Read in full, but with a warning:" to one that claims nothing, such as "Warning:". Print the warning under that heading even when the archive could not be unpacked. What was not read is already named apart from it, under "This answer is incomplete; what follows was not read." or in the notice about unreadable files. `settle_fetch_problem()`, `mac_sent_with_warning_notice()` and the class `ReadInFullWarning` are then not needed; `print_problems()` picks out warnings by `MacSentWithWarning`. A warning still ends the run with `EXIT_SOMETHING_COULD_NOT_BE_READ`. Put the heading in one constant, and have every case in `scripts/seat-task-list-read-hack-test.py` that looks for the old heading, present or absent, look for the constant, because a case that asserts the old text is absent would otherwise pass whatever is printed. The case with a truncated archive then expects the heading. Three cases also look for "arrived in full and were read", words this change removes: the case for a Mac that warned and the case for a refusal expect them, and so fail until they expect the new wording, and the case with a truncated archive expects them absent, and so would pass whatever is printed until it expects the new wording instead.
+Remove the claim, because the program cannot know it when it settles the warning. Print what the Mac said as "mac's forced command also said: …" and "Tell the user what it said.", the wording `mac_warned_about_unreadable_archive_notice()` already has, whatever was read, and change the heading "Read in full, but with a warning:" to one that claims nothing, such as "Warning:". Print the warning under that heading even when the archive could not be unpacked. What was not read is already named apart from it, under "This answer is incomplete; what follows was not read." or in the notice about unreadable files. `settle_fetch_problem()`, `mac_sent_with_warning_notice()` and the class `ReadInFullWarning` are then not needed; `print_problems()` picks out warnings by `MacSentWithWarning`. A warning still ends the run with `EXIT_SOMETHING_COULD_NOT_BE_READ`. Put the heading in one constant, and have every case in `scripts/seat-task-list-read.hack-test.py` that looks for the old heading, present or absent, look for the constant, because a case that asserts the old text is absent would otherwise pass whatever is printed. The case with a truncated archive then expects the heading. Three cases also look for "arrived in full and were read", words this change removes: the case for a Mac that warned and the case for a refusal expect them, and so fail until they expect the new wording, and the case with a truncated archive expects them absent, and so would pass whatever is printed until it expects the new wording instead.
 
 #open_question Should a refusal print the warning under the heading too? A refusal, such as the one for `--seat no-such-seat`, prints every problem after its own message with no heading, because `main()` joins them itself and does not call `print_problems()`, so a change to `print_problems()` alone leaves it without one.
 

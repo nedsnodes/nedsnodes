@@ -39,7 +39,7 @@
     {
       "name": "log-store-session-dialogs-refresh",
       "owner": "ned-box-helper",
-      "program": "scripts/log-store-session-dialogs-refresh-hack.py",
+      "program": "scripts/log-store-session-dialogs-refresh.hack.py",
       "arguments": ["--failures-only"],
       "output": ".claude/log-store-session-dialogs-refresh.log",
       "on": {

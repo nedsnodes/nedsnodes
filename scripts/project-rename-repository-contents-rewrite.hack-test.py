@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/project-rename-repository-contents-rewrite-hack.py, each on a scratch git checkout."""
+"""Tests for scripts/project-rename-repository-contents-rewrite.hack.py, each on a scratch git checkout."""
 
 import importlib.util
 import os
@@ -16,7 +16,7 @@ _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixt
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 
-PROGRAM = Path(__file__).resolve().parent / "project-rename-repository-contents-rewrite-hack.py"
+PROGRAM = Path(__file__).resolve().parent / "project-rename-repository-contents-rewrite.hack.py"
 failures = []
 
 
@@ -158,7 +158,7 @@ check("stage 3 refuses a move onto a path that holds other content, names it, an
 checkout = scratch_checkout({
     "README.md": "gh pr list --repo nedschorus/nedschorus\n",
     "scripts/merge-gate-test-captured-github-responses/x.json": '{"url": "repos/nedschorus/nedschorus"}\n',
-    "scripts/project-rename-repository-contents-rewrite-hack.py": 'OLD_REPOSITORY = "nedschorus/nedschorus"\n',
+    "scripts/project-rename-repository-contents-rewrite.hack.py": 'OLD_REPOSITORY = "nedschorus/nedschorus"\n',
     "docs/issues/1-a.md": "nc-systems/x and /home/nedlern/nedschorus-logs\n",
     "scripts/run.sh": "gh pr list --repo nedschorus/nedschorus\n",
     "scripts/binary.bin": b"\xff\xfe nedschorus/nedschorus\n",
@@ -168,7 +168,7 @@ failed_stages = run_stages(checkout, "1", "2", "3")
 check("stage 1 leaves Markdown, captured responses, a kept program file and non-UTF-8 files alone",
       not failed_stages and read(checkout, "README.md") == "gh pr list --repo nedschorus/nedschorus\n"
       and "nedschorus/nedschorus" in read(checkout, "scripts/merge-gate-test-captured-github-responses/x.json")
-      and "nedschorus/nedschorus" in read(checkout, "scripts/project-rename-repository-contents-rewrite-hack.py")
+      and "nedschorus/nedschorus" in read(checkout, "scripts/project-rename-repository-contents-rewrite.hack.py")
       and (checkout / "scripts/binary.bin").read_bytes() == b"\xff\xfe nedschorus/nedschorus\n", failed_stages)
 check("stages 2 and 3 rewrite a GHI-MD file's paths like any other file's",
       read(checkout, "docs/issues/1-a.md") == "nn-systems/x and /home/nedlern/nedsnodes-logs\n",
@@ -414,13 +414,13 @@ check("stage 1 leaves a -R argument and the citation hook's constants alone in M
       read(checkout, "docs/a.md") == MARKDOWN_STAGE_1_NAMES, read(checkout, "docs/a.md"))
 
 # --- The program's own path stays kept for text stage 1 would otherwise rewrite --------------------
-checkout = scratch_checkout({"scripts/project-rename-repository-contents-rewrite-hack.py":
+checkout = scratch_checkout({"scripts/project-rename-repository-contents-rewrite.hack.py":
                              "gh pr list --repo nedschorus/nedschorus\n"})
 run(checkout, "--stage", "1")
 check("stage 1 leaves this program's own file alone, though its text is one stage 1 rewrites elsewhere",
-      read(checkout, "scripts/project-rename-repository-contents-rewrite-hack.py")
+      read(checkout, "scripts/project-rename-repository-contents-rewrite.hack.py")
       == "gh pr list --repo nedschorus/nedschorus\n",
-      read(checkout, "scripts/project-rename-repository-contents-rewrite-hack.py"))
+      read(checkout, "scripts/project-rename-repository-contents-rewrite.hack.py"))
 
 # --- Stage 2 renames the shared database's unit file, at the top or in a directory ------------------
 checkout = scratch_checkout({"nc-shared-database-service.service": "[Unit]\n",

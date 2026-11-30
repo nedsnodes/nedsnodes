@@ -1,10 +1,10 @@
 ---
-issue: "[Make `scripts/log-store-session-dialogs-refresh-hack.py` deletable without breaking the scheduled-jobs installer or its test](https://github.com/nedsnodes/nedsnodes/issues/5281)"
+issue: "[Make `scripts/log-store-session-dialogs-refresh.hack.py` deletable without breaking the scheduled-jobs installer or its test](https://github.com/nedsnodes/nedsnodes/issues/5281)"
 ---
 
-# Make `scripts/log-store-session-dialogs-refresh-hack.py` deletable without breaking the scheduled-jobs installer or its test
+# Make `scripts/log-store-session-dialogs-refresh.hack.py` deletable without breaking the scheduled-jobs installer or its test
 
-Deleting `scripts/log-store-session-dialogs-refresh-hack.py` today breaks two files that do not end in the -hack suffix: the scheduled-jobs installer, `nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py`, and its test, `nn-systems/general-tools/tests/install-scheduled-jobs-on-this-machine-test.py`. This GHI asks that they stop depending on the hack, so that the hack can be deleted on its own and they keep working. The owner is the agent-seat cold-read-research, which owns the hack's scheduled job. Its approval-walk category is fix-during-maintenance: nothing is broken or lost today, no one has deleted the hack, and no open pull request deletes it.
+Deleting `scripts/log-store-session-dialogs-refresh.hack.py` today breaks two files that do not end in the -hack suffix: the scheduled-jobs installer, `nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py`, and its test, `nn-systems/general-tools/tests/install-scheduled-jobs-on-this-machine-test.py`. This GHI asks that they stop depending on the hack, so that the hack can be deleted on its own and they keep working. The owner is the agent-seat cold-read-research, which owns the hack's scheduled job. Its approval-walk category is fix-during-maintenance: nothing is broken or lost today, no one has deleted the hack, and no open pull request deletes it.
 
 ## Why this is a defect
 
@@ -14,7 +14,7 @@ The hack is nn-hack code, because its name ends in the -hack suffix. The entry f
 
 Each line number below was checked on main at commit 4d7871d59 on 2026-11-27.
 
-1. The job table, `nn-systems/general-tools/scheduled-jobs-on-each-machine.json`, has a job named `log-store-session-dialogs-refresh` at lines 40 to 48. Its owner is `cold-read-research`, its program is `scripts/log-store-session-dialogs-refresh-hack.py`, and it runs on ned-box from cron every 10 minutes.
+1. The job table, `nn-systems/general-tools/scheduled-jobs-on-each-machine.json`, has a job named `log-store-session-dialogs-refresh` at lines 40 to 48. Its owner is `cold-read-research`, its program is `scripts/log-store-session-dialogs-refresh.hack.py`, and it runs on ned-box from cron every 10 minutes.
 2. The installer's `refuse_missing_programs()`, at line 861, raises a refusal when any selected job's program is not a file on the machine. Its one caller, `install_mode()`, calls it at line 881, before it writes any job. The after-merge program, `nn-systems/general-tools/install-scheduled-jobs-on-this-machine-after-reference-checkout-merge-and-report-install-failure-as-task-for-installer-owner-agent-seat.py`, runs the installer with `--install` after each merge into ned-box's reference-checkout. So if the hack's file is gone while its row stays, any install run that selects the job refuses to install any ned-box job, until a pull request removes the row. An install run selects every job of the machine unless it is given `--job`. The after-merge program reports that failure as a task.
 3. The installer's test reads and pins the hack in several places:
    - lines 83 to 86 pin the hack's cron line as the constant `NED_BOX_SESSION_DIALOGS_LINE`;
@@ -26,7 +26,7 @@ A pull request that deletes the hack and its row together must therefore also ed
 
 Codex finding 1303a727bdd3 reported the defect in merge-lane-3's round-2 review of [pull request 5123, Guarded-file store prune renamed to say it also deletes copies of committed versions](https://github.com/nedsnodes/nedsnodes/pull/5123). The finding's text and evidence are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-3/pr5123-codex-findings.json`. Codex reproduced the refusal with `python3 -B`, with `Path.is_file()` stubbed so that only the hack reports missing: the installer refused the install before it called any scheduler. The finding records that the defect is already on main, and that pull request 5123 does not cause it. Pull request 5123 changes the job table and the installer's test, but does not delete the hack.
 
-The search that found no open pull request or issue that deletes the hack: `gh pr list --repo nedsnodes/nedsnodes --state open --search "log-store-session-dialogs-refresh-hack"` returned only pull request 5123, and `gh issue list --repo nedsnodes/nedsnodes --state open --search "log-store-session-dialogs-refresh-hack"` returned nothing. Both were run on 2026-11-27.
+The search that found no open pull request or issue that deletes the hack: `gh pr list --repo nedsnodes/nedsnodes --state open --search "log-store-session-dialogs-refresh.hack"` returned only pull request 5123, and `gh issue list --repo nedsnodes/nedsnodes --state open --search "log-store-session-dialogs-refresh.hack"` returned nothing. Both were run on 2026-11-27.
 
 ## Other files that name the hack
 
@@ -34,7 +34,7 @@ These files without the -hack suffix name the hack in their text: `scripts/log-s
 
 ## What to do next
 
-The goal: a pull request that deletes the hack, and with it only files whose names end in the -hack suffix, leaves main's tests passing and every other ned-box job installing. The files it deletes are the program, its own test `scripts/log-store-session-dialogs-refresh-hack-test.py`, and any -hack file the design moves the job's row or test case into. Today that is not possible, because the row and the test case live in the job table and the installer's test, which do not end in the suffix.
+The goal: a pull request that deletes the hack, and with it only files whose names end in the -hack suffix, leaves main's tests passing and every other ned-box job installing. The files it deletes are the program, its own test `scripts/log-store-session-dialogs-refresh.hack-test.py`, and any -hack file the design moves the job's row or test case into. Today that is not possible, because the row and the test case live in the job table and the installer's test, which do not end in the suffix.
 
 Codex proposes separating the hack's row and its test case from the required job table and the installer's test. The exact design is for cold-read-research, which decides, among other things:
 - where the row and the test case go, for example into a file with the -hack suffix that the same installer reads beside the job table. ghi-guide-agent advised that the design keep the one installer and the one table format, which GHIs [1058](https://github.com/nedsnodes/nedsnodes/issues/1058) and [3075](https://github.com/nedsnodes/nedsnodes/issues/3075) build on, rather than add a second installer;

@@ -45,7 +45,7 @@ mac_window = importlib.util.module_from_spec(_mac_window_spec)
 _mac_window_spec.loader.exec_module(mac_window)
 mac_forced_command = mac_window.load_forced_command_module()
 
-PROGRAM = "seat-task-list-read-hack"
+PROGRAM = "seat-task-list-read.hack"
 
 DEFAULT_STORE = Path.home() / ".claude" / "tasks"
 STORE_UNDER_HOME = Path(".claude") / "tasks"

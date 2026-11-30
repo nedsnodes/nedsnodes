@@ -2,8 +2,8 @@
 """Rewrite one git checkout's tracked files from the nedschorus and nc- names to the nedsnodes and nn- names, one stage at a time, and report every old name left.
 
 Usage:
-  scripts/project-rename-repository-contents-rewrite-hack.py --checkout DIR --stage 1|2|3
-  scripts/project-rename-repository-contents-rewrite-hack.py --checkout DIR --residue-report
+  scripts/project-rename-repository-contents-rewrite.hack.py --checkout DIR --stage 1|2|3
+  scripts/project-rename-repository-contents-rewrite.hack.py --checkout DIR --residue-report
 
 Each stage makes the change of one pull request of the project rename:
   1. the GitHub repository's owner and name: `nedschorus/nedschorus` becomes `nedsnodes/nedsnodes` in every file but Markdown, and the owner and name constants of the bare-number citation hook. It leaves the value of an `OLD_REPOSITORY` constant alone, through which code that reads GitHub links keeps accepting the old name.
@@ -34,7 +34,7 @@ _path_names_spec = importlib.util.spec_from_file_location(
 path_names = importlib.util.module_from_spec(_path_names_spec)
 _path_names_spec.loader.exec_module(path_names)
 
-PROGRAM = "project-rename-repository-contents-rewrite-hack"
+PROGRAM = "project-rename-repository-contents-rewrite.hack"
 EXIT_OK = 0
 EXIT_FAILED = 1
 
@@ -47,8 +47,8 @@ END = r"(?![A-Za-z0-9_])"
 ENDH = r"(?![A-Za-z0-9_-])"
 
 KEPT_PATHS = {
-    "scripts/project-rename-repository-contents-rewrite-hack.py": "this program: holds the old names on purpose",
-    "scripts/project-rename-repository-contents-rewrite-hack-test.py": "this program's test: holds the old names on purpose",
+    "scripts/project-rename-repository-contents-rewrite.hack.py": "this program: holds the old names on purpose",
+    "scripts/project-rename-repository-contents-rewrite.hack-test.py": "this program's test: holds the old names on purpose",
     "scripts/merge-gate-test-captured-github-responses/*": "captured GitHub responses, which tests name by literal file name",
     "*-fixtures/*": "recorded fixtures",
     "*.jsonl": "recorded transcripts and streams",

@@ -7,7 +7,7 @@ The naming and location standards for this project's files. Where a tool this pr
 `docs/nedsnodes-wiki/nedsnodes-glossary.md` defines the project-terms. `.claude/skills/skills-glossary.md`, `docs/design-to-main/design-to-main-glossary.md` and `nn-systems/main-gatekeeper/main-gatekeeper-glossary.md` define the system-terms of the skills, of design-to-main and of the main-gatekeeper. We avoid spaces in directory and file names, using a hyphen, `-`, instead.
 
 - **stem**: a filename without its extension.
-- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading hyphen or dot and without the extension, such as `-draft` or `-hack`; a design's `.<kind>.design`, a test-design's `.<kind>.test-design` and a design-contract's `.<kind>.contract` take dots; a stem need not have one.
+- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading hyphen or dot and without the extension, such as `-draft` or `.hack`; a design's `.<kind>.design`, a test-design's `.<kind>.test-design` and a design-contract's `.<kind>.contract` take dots; a stem need not have one.
 
 ## Desired locations or file names for various components
 
@@ -76,5 +76,5 @@ The list does not reach the places for documents pending approval, where agents 
 
 A file with one of the six suffixes above whose extension is `.md`, `.txt`, `.log`, `.out`, `.err`, `.json`, `.jsonl` or `.patch` is a log, kept in the log-store and never in git, with two exceptions: a `-draft` or `-candidate` file while it is pending approval, in `docs/drafts/` or a queue directory; and a GHI-MD, which is its GHI's substance even when it ends `-report`, such as `docs/issues/142-draft-md-prompt-research-report.md`. The log-store's `README.md`, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/README.md`, names the program or skill that owns each of its directories, and that owner names the files. A file with one of the six suffixes and the extension of code, settings or a picture, `.py`, `.sh`, `.js`, `.mjs`, `.cjs`, `.ts`, `.cts`, `.yml`, `.yaml`, `.toml`, `.png` or `.svg`, is not a log; such a file, and one whose extension neither list names, goes where this page's entry for its kind says.
 
-One more suffix is not a log suffix: `-hack`, the end of the name of a file whose whole content is nn-hack, just before any extension, such as `scripts/log-store-session-dialogs-refresh-hack.py`; no file without the suffix holds nn-hack code. The project glossary, `docs/nedsnodes-wiki/nedsnodes-glossary.md`, defines -hack and nn-hack.
+One more suffix is not a log suffix: `.hack`, the end of the name of a file whose whole content is nn-hack, just before any extension and before any `-test` that marks the file's nn-test-suite, such as `scripts/log-store-session-dialogs-refresh.hack.py`; no file without the suffix holds nn-hack code. The project glossary, `docs/nedsnodes-wiki/nedsnodes-glossary.md`, defines .hack and nn-hack.
 

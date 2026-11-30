@@ -8,7 +8,7 @@ Filed by merge-lane-2 on ned-box on 2026-11-24, without asking the user first, b
 
 ## Reproduction
 
-The program is `scripts/handoff-extract-conversation.py` as it is on main at `07e35ad53`. On ned-box, its main-branch copy and its helper `scripts/handoff-extract-conversation-subagent-tracker-hack.py` were written into a scratch directory with `git show origin/main:<path>`, beside a 4-record transcript, `transcript.jsonl`:
+The program is `scripts/handoff-extract-conversation.py` as it is on main at `07e35ad53`. On ned-box, its main-branch copy and its helper `scripts/handoff-extract-conversation-subagent-tracker.hack.py` were written into a scratch directory with `git show origin/main:<path>`, beside a 4-record transcript, `transcript.jsonl`:
 
 ```
 {"type":"user","message":{"role":"user","content":"first prompt"},"timestamp":"2026-11-24T10:00:00Z"}

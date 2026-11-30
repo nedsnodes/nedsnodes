@@ -3270,7 +3270,7 @@ def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_c
     rulings_store = load_module_by_path("standing_user_rulings_store_for_copy_test", CHECKOUT / "scripts" / (
         "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"))
     conversion = load_module_by_path("walk_minutes_conversion_hack_for_copy_test", HOOK_SCRIPT.parent / (
-        "walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py"))
+        "walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion.hack.py"))
     check_program = load_module_by_path("walk_check_program_for_bare_answer_copy_test", CHECK_PROGRAM_FILE)
     parser = COPY_WALK_FINDER.markdown_parser()
     for prompt in ("a", "approved", "I approve", "d", "disapproved", "z", "next"):
