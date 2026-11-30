@@ -68,8 +68,8 @@ adopt another issue.
 
 The scan reads bodies directly rather than using GitHub's search index,
 which is not immediate: a rerun seconds after a failure must still find the
-issue, and `gh issue list --json body` answers from the API rather than the
-index.
+issue, and the REST issues endpoint, read page by page, answers from the
+API rather than the index.
 
 WHAT A RERUN TESTS, and why it is not the branch. Step 4 asks first
 whether one of main's files for the issue is already the file this run
@@ -807,7 +807,7 @@ def _slug_cut_within(joined: str, limit: int) -> str:
 def placeholder_body(key: str, repo: str) -> str:
     return (f"Filing in progress, pairing key {key}. This body becomes the "
             "links to this issue's files once they land on main. If it still "
-            f"reads this way, rerun `{create_rerun_command(repo)}` on the "
+            f"reads this way, rerun `{ghi_issue_write_command('create', repo)}` on the "
             "file and it will continue from where it stopped. If that file is "
             f"gone, rerun it on this issue's file under {GHI_MD_DIRECTORY}/.")
 
@@ -1040,11 +1040,16 @@ def open_issues_with_bodies(repo: str, runner):
 
     One read, two questions: which open issue carries this file's pairing
     key, and which open issues are filings still in flight. Asking twice
-    would be two API calls for an answer that cannot change between them."""
+    would be two API calls for an answer that cannot change between them.
+
+    Every page is read: an issue past any fixed listing limit would drop
+    out of both questions, and a rerun would file a second issue. The
+    issues endpoint also returns pull requests, which are dropped."""
     completed = runner(
-        ["gh", "issue", "list", "--repo", repo, "--state", "open",
-         "--limit", "300", "--json", "number,body,title"])
-    return json.loads(completed.stdout or "[]")
+        ["gh", "api", "--paginate", "--slurp",
+         f"repos/{repo}/issues?state=open&per_page=100"])
+    return [issue for page in json.loads(completed.stdout or "[]")
+            for issue in page if "pull_request" not in issue]
 
 
 def find_existing_pairing(issues, key: str):
@@ -1113,14 +1118,15 @@ def adjudicate(repo: str, title: str, text: str, repository_root: Path,
     reaches GitHub; otherwise None. A ruling question
     does not stop the write.
 
-    Not handled: a too-similar verdict naming the edited issue, while it is
-    open, and a number that is not a GHI, such as a pull request's. The ask's
-    closed-GHI check passes a number its mirror does not hold, the edited
-    issue is dropped here, and the refusal sends the author to that number;
-    the author's reconsider path in RECONSIDER_LINE passes the write. When
-    the edited issue is closed in the mirror, the ask rechecks the verdict
-    before it reaches here, and a failed or repeated recheck skips the
-    adjudication instead."""
+    Not handled: a too-similar verdict naming a number the ask's mirror does
+    not hold as a closed GHI, such as the edited issue while the mirror shows
+    it open, even after GitHub has closed it, or a pull request's number that
+    a recheck kept. The ask's closed-GHI check passes such a number, the
+    edited issue is dropped here, and the refusal sends the author to that
+    number; the author's reconsider path in RECONSIDER_LINE passes the write.
+    A number the mirror holds as a closed GHI makes the ask recheck the
+    verdict before it reaches here, and a failed or repeated recheck skips
+    the adjudication instead."""
     marker = repository_root / RECONSIDERED_MARKER_NAME
     if marker.is_file():
         marker.unlink()
@@ -1229,7 +1235,7 @@ def ghi_guide_agent_log_store():
     directory on this machine; the store's directory)."""
     override = os.environ.get(GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE)
     if override:
-        return None, override
+        return None, os.path.abspath(override)
     if socket.gethostname().split(".")[0] == GHI_GUIDE_AGENT_LOG_STORE_HOSTNAME:
         return None, GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY
     return GHI_GUIDE_AGENT_LOG_STORE_HOST, GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY
@@ -1240,7 +1246,7 @@ def ghi_guide_agent_log_store_citation(name: str) -> str:
     as the local path when a test points the store at a directory."""
     override = os.environ.get(GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE)
     if override:
-        return str(Path(override) / name)
+        return os.path.join(os.path.abspath(override), name)
     return f"{GHI_GUIDE_AGENT_LOG_STORE_HOST}:{GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY}/{name}"
 
 
@@ -1814,11 +1820,19 @@ def existing_pull_request_for_branch(repo: str, branch: str, runner):
     return entries[0] if entries else None
 
 
+def pull_request_number_gh_printed(stdout):
+    """The number of the pull request `gh pr create` opened, from the link it
+    prints as its last line, or None when it printed none."""
+    found = re.search(r"/pull/(\d+)\s*$", stdout or "")
+    return int(found.group(1)) if found else None
+
+
 def create_pull_request_for_branch(repo: str, branch: str, number: int,
                                    title: str, cwd: Path, runner, report):
-    """Open the pull request that carries this issue's file to main. Called
-    from the worktree on the ordinary path, and from the filing checkout when
-    a rerun finds the branch pushed with no pull request on it."""
+    """Open the pull request that carries this issue's file to main, and
+    return its number. Called from the worktree on the ordinary path, and
+    from the filing checkout when a rerun finds the branch pushed with no
+    pull request on it."""
     body = (f"The GHI-MD for issue #{number}, filed by "
             "`scripts/ghi-issue-write.py`.\n\nAs a link-only-GHI, that "
             "issue's body is the links to its files, so this file has to "
@@ -1830,6 +1844,7 @@ def create_pull_request_for_branch(repo: str, branch: str, number: int,
          "--head", branch, "--title", f"GHI-MD for issue {number}: {title}",
          "--body", body], cwd=str(cwd))
     report((created.stdout or "").strip())
+    return pull_request_number_gh_printed(created.stdout)
 
 
 # A design keeps its `.<kind>.design` ending in every name it takes, as the
@@ -1855,12 +1870,29 @@ def create_ghi_landing_path_for_ghi_md(number, title: str, source_name: str) -> 
             f"{_landed_name_without_number(title, source_name)}.md")
 
 
+def filing_pull_request_merged_into_main(repo: str, branch: str, runner):
+    """Whether a pull request on the filing branch has merged into main,
+    which means step 4 is done whatever main now holds for the issue. A
+    resumed filing whose source is unchanged still differs from main's copy
+    when review changed the copy before it merged, and the branch is deleted
+    on merge, so without this a rerun lands the file a second time."""
+    # --base main: a filing branch's pull request merged into another base
+    # never put the file on main.
+    listed = runner(["gh", "pr", "list", "--repo", repo, "--head", branch,
+                     "--base", "main", "--state", "merged", "--json",
+                     "number"])
+    return bool(json.loads(listed.stdout or "[]"))
+
+
 def land_file(repo: str, number: int, title: str, source: Path,
-              repository_root: Path, runner, report):
+              repository_root: Path, runner, report, resumed=False):
     """Step 4, in a throwaway worktree cut from a just-fetched origin/main,
-    so the commit is never made against stale or dirty disk. Returns the
-    path the issue's file has, or will have once step 4's pull request
+    so the commit is never made against stale or dirty disk. Returns, with
+    the number of the pull request this run opened or None, the path the
+    issue's file has, or will have once step 4's pull request
     merges: main's file for the issue when it is already this file, or,
+    when a resumed filing's pull request merged, the first of main's files
+    for the issue, or None when main holds none, or,
     when the branch was already pushed, the file that branch holds
     (`ghi_md_path_on_pushed_filing_branch`), or else the destination.
 
@@ -1874,15 +1906,27 @@ def land_file(repo: str, number: int, title: str, source: Path,
 
     runner(["git", "fetch", "origin", "main"], cwd=str(repository_root))
     main_commit = origin_main_commit_hash(repository_root, runner)
-    for landed in ghi_md_paths_for_issue(number, repository_root, runner,
-                                         revision=main_commit):
+    on_main = ghi_md_paths_for_issue(number, repository_root, runner,
+                                     revision=main_commit)
+    for landed in on_main:
         read = runner(["git", "show", f"{main_commit}:{landed}"],
                       cwd=str(repository_root))
         if is_ghi_md_on_main_same_as_staged_copy_reading_name_before_project_rename_as_current(
                 read.stdout, staged):
             report(f"step 4 already done: main's copy of {landed} is this "
                    "file")
-            return landed
+            return landed, None
+
+    if resumed and filing_pull_request_merged_into_main(repo, branch, runner):
+        report(f"step 4 already done: the filing pull request on {branch} "
+               "has merged")
+        if not on_main:
+            report(f"step 5 not done: main holds no file for issue {number}, "
+                   "though its filing pull request merged, so its body keeps "
+                   "the placeholder and no rerun can link it.")
+            return None, None
+        # Any of main's files for the issue resumes a rerun at step 5.
+        return on_main[0], None
 
     on_remote = runner(
         ["git", "ls-remote", "--heads", "origin", branch],
@@ -1895,17 +1939,17 @@ def land_file(repo: str, number: int, title: str, source: Path,
             report(f"step 4 already done: pull request "
                    f"[{waiting.get('title')}]({waiting.get('url')}) is "
                    "waiting for merge-lane")
-            return pushed
+            return pushed, None
         report(f"branch {branch} is on the remote with no pull request "
                "open on it, so an earlier run stopped between its push "
                "and its pull request")
-        create_pull_request_for_branch(repo, branch, number, title,
-                                       repository_root, runner, report)
-        return pushed
+        return pushed, create_pull_request_for_branch(
+            repo, branch, number, title, repository_root, runner, report)
 
     worktree_parent = Path(tempfile.mkdtemp(prefix="ghi-issue-write-"))
     worktree = worktree_parent / "worktree"
     added = pull_request_opened = False
+    opened = None
     try:
         # --detach, and the push names the branch as a refspec, so this run
         # creates nothing in the filing checkout: a branch made with -b
@@ -1934,8 +1978,8 @@ def land_file(repo: str, number: int, title: str, source: Path,
                    "author, who had no issue number when they wrote it.\n")
         runner(["git", "commit", "--quiet", "-m", message], cwd=str(worktree))
         push_branch(worktree, branch, runner)
-        create_pull_request_for_branch(repo, branch, number, title, worktree,
-                                       runner, report)
+        opened = create_pull_request_for_branch(repo, branch, number, title,
+                                                worktree, runner, report)
         pull_request_opened = True
     finally:
         if added:
@@ -1944,16 +1988,16 @@ def land_file(repo: str, number: int, title: str, source: Path,
                                     pull_request_opened)
         else:
             shutil.rmtree(worktree_parent, ignore_errors=True)
-    return destination
+    return destination, opened
 
 
-def create_rerun_command(repo: str, source=None) -> str:
-    """The create command a stopped filing tells the agent to rerun, quoted
-    for the shell and carrying the run's --repo, so the rerun files into the
-    same repository. Without a source, the text around it names the file."""
-    arguments = ["scripts/ghi-issue-write.py", "create"]
-    if source is not None:
-        arguments.append(str(source))
+def ghi_issue_write_command(operation: str, repo: str, path=None) -> str:
+    """The command a run tells the agent to run next, quoted for the shell
+    and carrying the run's --repo, so it acts on the same repository.
+    Without a path, the text around it names the file."""
+    arguments = ["scripts/ghi-issue-write.py", operation]
+    if path is not None:
+        arguments.append(str(path))
     if repo != DEFAULT_REPO:
         arguments += ["--repo", repo]
     return shlex.join(arguments)
@@ -1990,7 +2034,7 @@ def ghi_md_path_on_pushed_filing_branch(repo: str, number: int, branch: str,
             f"Tell the user two facts: branch {branch} holds {held} for "
             f"issue {number}; and filing issue {number} stays stopped until "
             "the branch holds exactly one file for it, after which "
-            f"`{create_rerun_command(repo, source)}` continues it. "
+            f"`{ghi_issue_write_command('create', repo, source)}` continues it. "
             "Then leave this filing until the user answers.\n"
             "If you are a subagent, pass those two facts to the agent that "
             "dispatched you instead.", 1)
@@ -2108,6 +2152,47 @@ def ghi_md_paths_for_issue(number: int, repository_root: Path, runner,
     return selected
 
 
+def landed_heading_the_title_lacks(repo: str, number: int, paths,
+                                   revision: str, repository_root: Path,
+                                   runner):
+    """The heading of the issue's one GHI-MD as main holds it at `revision`,
+    when the issue's title differs from it, else None. The issue is titled
+    with the heading the file had at step 3, and its landing pull request
+    can still change that heading before it merges; no edit follows to carry
+    the change, since main's copy already has the new heading. Read from
+    main, not from the checkout, which can be older than the landing pull
+    request or hold a local edit, and at the commit `paths` was listed from,
+    since another worktree's fetch can move origin/main between the two. An
+    issue with several GHI-MDs is left alone, as
+    `title_follows_heading_in_this_edit` leaves it.
+
+    A heading that gained a date in review is not made the title, for the
+    reason `refuse_heading_with_date` gives; it raises DatedHeading so that
+    the caller links the body and says how to clear the date."""
+    if len(paths) != 1:
+        return None
+    shown = runner(["git", "show", f"{revision}:{paths[0]}"],
+                   cwd=str(repository_root))
+    heading = first_heading(shown.stdout)
+    viewed = runner(["gh", "issue", "view", str(number), "--repo", repo,
+                     "--json", "title"])
+    if json.loads(viewed.stdout)["title"] == heading:
+        return None
+    date = ISO_DATE_IN_HEADING.search(heading)
+    if date:
+        raise DatedHeading(heading, date.group(), paths[0])
+    return heading
+
+
+class DatedHeading(Exception):
+    """Main's heading for the issue differs from its title and carries a
+    date, so step 5 links the body and leaves the title as it is."""
+
+    def __init__(self, heading: str, date: str, path: str):
+        super().__init__(heading)
+        self.heading, self.date, self.path = heading, date, path
+
+
 def link_body(repo: str, number: int, repository_root: Path, runner, report,
               rerun_on: str):
     """Step 5. Nothing happens until the file is on main: until then the body
@@ -2126,16 +2211,47 @@ def link_body(repo: str, number: int, repository_root: Path, runner, report,
     report then tells the author no file for this issue is on main yet —
     which, the fetch having failed, this run cannot know."""
     runner(["git", "fetch", "origin", "main"], cwd=str(repository_root))
-    paths = ghi_md_paths_for_issue(number, repository_root, runner)
+    main_commit = origin_main_commit_hash(repository_root, runner)
+    paths = ghi_md_paths_for_issue(number, repository_root, runner,
+                                   revision=main_commit)
     if not paths:
         report(f"step 5 not done: no file for issue {number} is on main yet, "
                "so its body keeps the placeholder.")
         report("Once the pull request from step 4 merges, pull main and "
-               f"rerun: {create_rerun_command(repo, rerun_on)}")
+               f"rerun: {ghi_issue_write_command('create', repo, rerun_on)}")
         return False
-    runner(["gh", "issue", "edit", str(number), "--repo", repo,
-            "--body", links_body(repo, paths)])
+    # The title goes in the same call as the body: the body edit removes
+    # the pairing key, after which no rerun can come back to set it.
+    dated = None
+    try:
+        heading = landed_heading_the_title_lacks(
+            repo, number, paths, main_commit, repository_root, runner)
+    except DatedHeading as raised:
+        heading, dated = None, raised
+    # The reads above are pinned to main_commit, so a fetch since then that
+    # renamed or removed the issue's file leaves them succeeding on a path
+    # main no longer holds; the body would link a file that is gone.
+    tip = origin_main_commit_hash(repository_root, runner)
+    if tip != main_commit:
+        report(f"step 5 not done: origin/main moved from {main_commit} to "
+               f"{tip} while this run read issue {number}'s files, so its "
+               "body keeps the placeholder.")
+        report(f"Rerun: {ghi_issue_write_command('create', repo, rerun_on)}")
+        return False
+    command = ["gh", "issue", "edit", str(number), "--repo", repo,
+               "--body", links_body(repo, paths)]
+    if heading is not None:
+        command += ["--title", heading]
+    runner(command)
     report(f"body is now {len(paths)} link(s): " + ", ".join(paths))
+    if heading is not None:
+        report(f"title is now: {heading}")
+    if dated is not None:
+        report(f"title left as it is: main's first heading of {dated.path} "
+               f"carries the date {dated.date}, and a title carries no date.")
+        report(f"Remove {dated.date} from that heading with "
+               f"`{ghi_issue_write_command('edit', repo, dated.path)}`; that "
+               "edit sets the title to the new heading.")
     return True
 
 
@@ -2159,6 +2275,7 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         report(f"resuming issue {filed_number} on its landed file: the "
                "issue's body still carries a pairing key, so an earlier run "
                "stopped before step 5")
+        report(ghi_issue_write_result_line(filed_number, None))
         finished = link_body(repo, filed_number, repository_root, runner,
                              report, str(path))
         report_open_ruling_questions(
@@ -2195,12 +2312,19 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
                                        key, runner, report, "filed")
         number = file_issue(repo, title, key, runner, report)
 
-    destination = land_file(repo, number, title, path, repository_root,
-                            runner, report)
-    finished = link_body(repo, number, repository_root, runner, report,
-                         destination)
+    destination, opened = land_file(repo, number, title, path,
+                                    repository_root, runner, report,
+                                    resumed=bool(existing))
+    report(ghi_issue_write_result_line(number, opened))
+    finished = destination is not None and link_body(
+        repo, number, repository_root, runner, report, destination)
+    # Named from this run's source, not from `destination`, which on a
+    # resumed filing is whichever of main's files for the issue is listed
+    # first.
+    landed_name = Path(create_ghi_landing_path_for_ghi_md(
+        number, title, path.name)).name
     report_open_ruling_questions(
-        number, "filed", ghi_guide_agent_prefixes(Path(destination).name, number),
+        number, "filed", ghi_guide_agent_prefixes(landed_name, number),
         runner, report)
     return number, finished
 
@@ -2571,6 +2695,7 @@ def create_pull_request_for_edit_branch(repo: str, branch: str, number: int,
          f"GHI-MD edit for issue {number}: {title}", "--body", body],
         cwd=str(cwd))
     report((created.stdout or "").strip())
+    return pull_request_number_gh_printed(created.stdout)
 
 
 def moved_from_path_on_main(number: int, relative: str, main_commit: str,
@@ -2705,7 +2830,7 @@ def land_edit(repo: str, number: int, title: str, relative: str, staged: str,
               main_commit: str, repository_root: Path, runner, report,
               why=None):
     """Step 3. Returns (True when a pull request is waiting on this edit,
-    True when this run pushed the edit or opened its pull request).
+    the number of the pull request this run opened, or None).
 
     `state` and `branch` are `edit_landing_state`'s answer, resolved by the
     caller before step 2 rather than taken here: which state this run is in
@@ -2726,7 +2851,7 @@ def land_edit(repo: str, number: int, title: str, relative: str, staged: str,
     nothing else (module docstring, THE CONFLICT THIS REFUSES ON)."""
     if state == EDIT_LANDING_ALREADY_ON_MAIN:
         report(f"step 3 already done: main's copy of {relative} is this file")
-        return False, False
+        return False, None
 
     if state == EDIT_LANDING_ALREADY_PUSHED:
         # The branch says the push happened, not that the pull request did:
@@ -2737,17 +2862,17 @@ def land_edit(repo: str, number: int, title: str, relative: str, staged: str,
             report(f"step 3 already done: pull request "
                    f"[{waiting.get('title')}]({waiting.get('url')}) is "
                    "waiting for merge-lane")
-            return True, False
+            return True, None
         report(f"branch {branch} is on the remote with no pull request "
                "open on it, so an earlier run stopped between its push "
                "and its pull request")
-        create_pull_request_for_edit_branch(repo, branch, number, title,
-                                            repository_root, runner, report)
-        return True, True
+        return True, create_pull_request_for_edit_branch(
+            repo, branch, number, title, repository_root, runner, report)
 
     worktree_parent = Path(tempfile.mkdtemp(prefix="ghi-issue-write-"))
     worktree = worktree_parent / "worktree"
     added = pull_request_opened = False
+    opened = None
     try:
         # --detach, and the push names the branch as a refspec, so this run
         # creates nothing in the author's checkout: a branch made with -b
@@ -2781,8 +2906,9 @@ def land_edit(repo: str, number: int, title: str, relative: str, staged: str,
             message += f"\n{why.strip()}\n"
         runner(["git", "commit", "--quiet", "-m", message], cwd=str(worktree))
         push_branch(worktree, branch, runner)
-        create_pull_request_for_edit_branch(repo, branch, number, title,
-                                            worktree, runner, report)
+        opened = create_pull_request_for_edit_branch(repo, branch, number,
+                                                     title, worktree, runner,
+                                                     report)
         pull_request_opened = True
     finally:
         if added:
@@ -2791,7 +2917,7 @@ def land_edit(repo: str, number: int, title: str, relative: str, staged: str,
                                     pull_request_opened)
         else:
             shutil.rmtree(worktree_parent, ignore_errors=True)
-    return True, True
+    return True, opened
 
 
 def read_issue(repo: str, number: int, relative: str, runner,
@@ -3047,8 +3173,8 @@ def edit(path: Path, repo: str, repository_root: Path, runner, report,
 def edit_saying_whether_this_run_opened_its_pull_request(
         path: Path, repo: str, repository_root: Path, runner, report,
         why=None):
-    """`edit`, returning also whether this run pushed the edit or opened its
-    pull request: the close operation tells its pending state from its refusal by it."""
+    """`edit`, returning also the number of the pull request this run opened,
+    or None: the close operation tells its pending state from its refusal by it."""
     text, title, number, relative = validate_edit(path, repository_root)
     # Read here, before a fetch, a model call, a push or a pull request: the
     # number is the file's NAME, or a landed design's `issue:` line, so one
@@ -3140,6 +3266,7 @@ def edit_saying_whether_this_run_opened_its_pull_request(
         repo, number, title, relative, staged, on_main, moved_from,
         moved_from_on_main, state, branch, main_commit, repository_root, runner,
         report, why=why)
+    report(ghi_issue_write_result_line(number, opened))
 
     sync_title_on_heading_change(repo, number, document_before_this_edit,
                                  title, paths, issue, runner, report)
@@ -3240,6 +3367,32 @@ def close_ghi_after_its_outcome_edit_merges_to_main(
         "Wait for that pull request to merge.\n"
         f"After it merges, run: {rerun}",
         CLOSE_GHI_REFUSED_WHILE_OUTCOME_EDIT_PULL_REQUEST_UNMERGED_EXIT_CODE)
+
+
+GHI_ISSUE_WRITE_RESULT_LINE_PREFIX = "ghi-issue-write result: "
+GHI_ISSUE_WRITE_RESULT_LINE_PATTERN = re.compile(
+    rf"{re.escape(GHI_ISSUE_WRITE_RESULT_LINE_PREFIX)}"
+    r"issue (\d+) pull request (\d+|none)")
+
+
+def ghi_issue_write_result_line(number: int, opened) -> str:
+    """The line create and edit print, before any rerun line, for a program
+    to read: the issue, and the pull request this run opened, or none."""
+    return (f"{GHI_ISSUE_WRITE_RESULT_LINE_PREFIX}issue {number} pull request "
+            f"{opened if opened is not None else 'none'}")
+
+
+def issue_and_pull_request_from_result_line(stdout: str):
+    """(issue, pull request or None) from the result line anywhere in a
+    create or edit run's stdout, or None when it printed none."""
+    found = [matched for matched in
+             (GHI_ISSUE_WRITE_RESULT_LINE_PATTERN.fullmatch(line.strip())
+              for line in (stdout or "").splitlines()) if matched]
+    if not found:
+        return None
+    pull_request = found[-1].group(2)
+    return (int(found[-1].group(1)),
+            None if pull_request == "none" else int(pull_request))
 
 
 def repository_root_of(path: Path, runner=run) -> Path:

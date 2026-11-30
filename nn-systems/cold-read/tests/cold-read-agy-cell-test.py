@@ -5,9 +5,8 @@ called.
 
 WHAT IS PINNED HERE.
 
-  - The fast tier's pin (user-ruled 2026-09-07): --tier fast runs
-    gemini-3.8-flash-medium at effort medium (the 2026-09-07 ruling after
-    measurements, superseding low), and the stamp says so, with
+  - The fast tier's pin (user-ruled 2026-11-25): --tier fast runs
+    gemini-4-neon-low at effort low, and the stamp says so, with
     runtime=agy. The other tiers are refused by this launcher before agy
     runs: it pins no model for them, and a Gemini review under a `deep`- or
     `second-strongest-model`-tier stamp would be a tier the roster never measured it on.
@@ -15,9 +14,16 @@ WHAT IS PINNED HERE.
   - The invocation is the one measured working in the 2026-09-04 campaign:
     --add-dir <repo> (or AGENTS.md does not load), --dangerously-skip-permissions
     (or the report's Write is blocked headless), --model, --effort,
-    --print-timeout, and the prompt as the VALUE of --print, with both
-    paths substituted into it; and --output-format stream-json in place of
-    the campaign's text.
+    --print-timeout, and the prompt, with both paths substituted into it,
+    on stdin as one stream-json line, with --print given an empty value;
+    and --output-format stream-json in place of the campaign's text. A
+    prompt over 131,072 bytes, the most Linux accepts in one argument,
+    reaches agy whole, and an agy that exits before reading it fails as
+    exit-N with its own stderr, not as an agent-binary that could not start.
+    A prompt exactly AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES long reaches
+    agy whole; one byte longer is refused, exit 64, before agy is given it,
+    with a message naming the size, the limit and agy's version, or why the
+    version is unknown.
 
   - agy's result line ends the run, because agy often hangs after it, deaf
     to SIGTERM. The stdout a real agy run printed, saved in
@@ -73,6 +79,12 @@ WHAT IS PINNED HERE.
     passes; every other case runs with the fixture's pass-through stand-in
     for the sandbox program on PATH. With no sandbox program on PATH the
     launcher refuses, exit 64, and never starts agy.
+
+  - The real agy, run in the launcher's real sandbox, reports the version
+    AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION names, so an agy upgrade
+    fails this suite until agy's prompt limit is measured again. It runs
+    only with --real-sandbox-cases-only, and not on a machine with no agy
+    on PATH.
 
   - The Google login. A GEMINI_API_KEY the caller set never reaches agy,
     nor does a GH_TOKEN or GITHUB_TOKEN,
@@ -137,7 +149,7 @@ STDOUT_RECOVERY_PHRASE = cell_common.STDOUT_RECOVERY_PHRASE
 REAL_AGY_STREAM_JSON_OUTPUT = (
     SYSTEM_DIRECTORY / "tests"
     / "cold-read-agy-cell-test-real-agy-stream-json-output-of-one-read.jsonl")
-# The cell's deadline in these cases is agy's 30 minutes; a read ended by the
+# The cell's deadline in these cases is agy's 15 minutes; a read ended by the
 # result line ends long before this.
 RESULT_LINE_ENDS_READ_WITHIN_SECONDS = 20
 KILLED_AFTER_RESULT_LINE_WORDS = cell_common.AGENT_BINARY_KILLED_AFTER_FINAL_RESULT_LINE_PHRASE
@@ -154,8 +166,11 @@ NEAR_MISS_RECOVERY_PHRASE = cell_common.NEAR_MISS_RECOVERY_PHRASE
 LONG_CHAT_REVIEW = " ".join(f"word{index}" for index in range(150)) + "\n"
 SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 
-# A stand-in for the `agy` CLI. It reads the model from --model and the
-# prompt from --print's value, then does what the plan says for that model:
+# A stand-in for the `agy` CLI. It reads the model from --model and, with
+# --input-format, the prompt from the one stream-json line on stdin, unless
+# "exit_before_reading_stdin" makes it exit with "exit" before reading any;
+# without --input-format it takes --print's value. It then does what the plan
+# says for that model:
 # "report" is text to write to the report path (absent means write nothing),
 # "near_miss" writes the report one directory away from where it was asked,
 # "stdout" is the model's chat text, "dump_argv" and "dump_prompt" are paths
@@ -175,16 +190,29 @@ SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 # "pipe_holder_outside_group_seconds" starts a child in a session of its own,
 # outside the stub's process group, that holds the stub's stdout and stderr
 # open for that many seconds,
-# and "exit" is the code to exit with. The report path arrives by
+# and "exit" is the code to exit with. `agy --version` prints the plan's
+# "--version" step's "stdout", 1.5.20 by default, and exits with its "exit".
+# The report path arrives by
 # environment, as in the other cell tests, so a reworded template cannot
 # unhook the stub.
 STUB_AGY = """#!/usr/bin/env python3
 import json, os, pathlib, sys
 argv = sys.argv
 model = argv[argv.index("--model") + 1] if "--model" in argv else "*"
-prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
 plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
+if argv[1:] == ["--version"]:
+    version_step = plan.get("--version", {})
+    sys.stdout.write(version_step.get("stdout", "1.5.20\\n"))
+    sys.exit(version_step.get("exit", 0))
+prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
+stdin_line = ""
+if "--input-format" in argv and not step.get("exit_before_reading_stdin"):
+    stdin_line = sys.stdin.readline()
+    prompt = json.loads(stdin_line)["message"]["content"]
+if step.get("exit_before_reading_stdin"):
+    sys.stderr.write(step.get("stderr", ""))
+    sys.exit(step.get("exit", 1))
 report_path = pathlib.Path(os.environ["COLD_READ_AGY_CELL_TEST_STUB_REPORT_PATH"])
 if step.get("ignore_sigterm"):
     import signal
@@ -413,7 +441,7 @@ def agy_cell_copy_killing_agy_after_seconds(repository, timeout_seconds, margin_
     copied_cell = repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"
     cell_text = copied_cell.read_text(encoding="utf-8")
     for constant_line, value in (
-            ("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n", timeout_seconds),
+            ("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 15 * 60\n", timeout_seconds),
             ("COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 60\n", margin_seconds)):
         if cell_text.count(constant_line) != 1:
             raise AssertionError(f"the agy cell no longer holds {constant_line!r} once")
@@ -551,10 +579,45 @@ def credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs):
           cell_reads.get(str(agy_login_canary)) == canary_text, repr(cell_reads))
 
 
+AGY_PROMPT_LIMIT_PROBE = ("/home/nedlern/nedsnodes-logs/seats/prime-intellect/"
+                          "agy-user-message-cut-size-bisect-2026-11-24/agy-user-message-cut-exact-size-probe.py")
+
+
+def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
+    """The real agy, in the launcher's real sandbox: its version must be the one
+    AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES was measured on, since an agy that cuts
+    at a lower size would cut a prompt the launchers let through, and exit 0."""
+    if shutil.which("agy") is None:
+        print("Not run here: agy is not on PATH, so no launcher on this machine hands agy a prompt")
+        return
+    completed = subprocess.run(
+        [*agy_cell.credential_sandbox_prefix(), "agy", "--version"], capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=agy_cell.AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
+        env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+    installed = completed.stdout.strip()
+    measured = agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION
+    limit = agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+    check(f"the installed agy's version is {measured}, the version agy's prompt limit was measured on",
+          completed.returncode == 0 and installed == measured,
+          f"agy --version exited {completed.returncode} and printed {installed!r}, not {measured!r}; "
+          f"stderr={completed.stderr!r}. The launchers' prompt limit, {limit} bytes, may not hold for this agy.\n"
+          f"On ned-box, measure it again: python3 {AGY_PROMPT_LIMIT_PROBE} <this checkout> gemini-4-hydrogen-low "
+          f"<new log file under your agent-seat's folder in the log-store> {limit} {limit} {limit + 1} {limit + 1}\n"
+          f"Each run prints canary_answered_whole. If both runs at {limit} are whole and both at {limit + 1} are "
+          f"not, the limit holds: set AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in "
+          f"nn-systems/cold-read/cold-read-agy-cell.py to {installed!r}, and change the stubs that print "
+          f"{measured!r} in this suite, scripts/run-gemini-task-from-brief-test.py and "
+          f"nn-systems/general-tools/tests/agy-print-prompt-run-in-empty-home-sandbox-test.py to match.\n"
+          f"If the runs say otherwise, or disagree, do not change the constants: report these lines and the probe's "
+          f"output to the agent or user who asked for this test run.\n"
+          f"Make the change on a topic branch of its own, not on the branch under test.")
+
+
 with tempfile.TemporaryDirectory() as scratch:
     scratch = Path(scratch).resolve()  # macOS: /var is a link to /private/var, and the scripts resolve
     stubs = scratch / "stub-bin"
     if REAL_SANDBOX_CASES_ONLY:
+        installed_agy_is_the_version_its_prompt_limit_was_measured_on_case()
         credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs)
         print()
         if failures:
@@ -577,9 +640,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a fast-tier cell whose agy writes the report exits 0",
           result.returncode == 0, f"exit {result.returncode}; stderr={result.stderr!r}")
     stamp = provenance_stamp_of(report)
-    check("the fast tier is pinned to gemini-3.8-flash-medium at medium, stamped runtime=agy",
-          stamp.startswith("<!-- provenance: runtime=agy model=gemini-3.8-flash-medium "
-                           "effort=medium cell=fast-clarify tier=fast "),
+    check("the fast tier is pinned to gemini-4-neon-low at low, stamped runtime=agy",
+          stamp.startswith("<!-- provenance: runtime=agy model=gemini-4-neon-low "
+                           "effort=low cell=fast-clarify tier=fast "),
           repr(stamp))
     check("the stamp carries duration_s and no tokens field",
           re.search(r"\bduration_s=\d+\b", stamp) is not None and "tokens=" not in stamp,
@@ -593,19 +656,124 @@ with tempfile.TemporaryDirectory() as scratch:
     check("agy is told to skip permission prompts",
           "--dangerously-skip-permissions" in argv, repr(argv))
     check("the model, effort, print timeout and stream-json output are on the command line",
-          argv[argv.index("--model") + 1] == "gemini-3.8-flash-medium"
-          and argv[argv.index("--effort") + 1] == "medium"
-          and argv[argv.index("--print-timeout") + 1] == "30m"
+          argv[argv.index("--model") + 1] == "gemini-4-neon-low"
+          and argv[argv.index("--effort") + 1] == "low"
+          and argv[argv.index("--print-timeout") + 1] == "15m"
           and argv[argv.index("--output-format") + 1] == "stream-json",
           repr(argv))
     received_prompt = prompt_dump.read_text(encoding="utf-8") if prompt_dump.is_file() else ""
-    check("the prompt is the value of --print, with both paths substituted",
-          "--print" in argv and argv[argv.index("--print") + 1] == received_prompt
+    check("the prompt reaches agy on stdin as stream-json, not as --print's value, "
+          "with both paths substituted",
+          argv[argv.index("--input-format") + 1] == "stream-json"
+          and "--print" in argv and argv[argv.index("--print") + 1] == ""
+          and received_prompt not in argv
           and str(repository / TARGET_RELATIVE_PATH) in received_prompt
           and str(report) in received_prompt
           and "{TARGET_PATH}" not in received_prompt
           and "{REPORT_PATH}" not in received_prompt,
           repr(received_prompt[:300]))
+
+    # Linux refuses any one argument over 131,072 bytes (MAX_ARG_STRLEN) with E2BIG.
+    oversize_prompt_relative_path = "docs/drafts/agy-cell-test-oversize-prompt.md"
+    oversize_prompt_body = ("Read {TARGET_PATH}; write to {REPORT_PATH}.\n"
+                            + "filler line of an oversize prompt\n" * 4500 + "OVERSIZE TAIL MARKER\n")
+    (repository / oversize_prompt_relative_path).parent.mkdir(parents=True, exist_ok=True)
+    (repository / oversize_prompt_relative_path).write_text(oversize_prompt_body, encoding="utf-8")
+    report = report_path_for(repository, "oversize-prompt")
+    argv_dump = scratch / "oversize-prompt-argv.json"
+    prompt_dump = scratch / "oversize-prompt-prompt.txt"
+    result = run_agy_cell(
+        repository, stubs,
+        {"*": {"report": "STUB REVIEW\n", "dump_argv": str(argv_dump),
+               "dump_prompt": str(prompt_dump)}},
+        report, "--prompt-file", oversize_prompt_relative_path,
+    )
+    argv = json.loads(argv_dump.read_text(encoding="utf-8")) if argv_dump.is_file() else []
+    received_prompt = prompt_dump.read_text(encoding="utf-8") if prompt_dump.is_file() else ""
+    check("a prompt over 131,072 bytes reaches agy whole on stdin, and the cell exits 0",
+          result.returncode == 0 and len(received_prompt.encode("utf-8")) > 131072
+          and received_prompt.endswith("OVERSIZE TAIL MARKER\n")
+          and max((len(argument.encode("utf-8")) for argument in argv), default=0) < 4096,
+          f"exit {result.returncode}; prompt bytes {len(received_prompt.encode('utf-8'))}; "
+          f"stderr={result.stderr[-400:]!r}")
+    report = report_path_for(repository, "oversize-prompt-unread")
+    result = run_agy_cell(
+        repository, stubs,
+        {"*": {"exit_before_reading_stdin": True, "exit": 3,
+               "stderr": "agy-stub-exited-before-reading-stdin\n"}},
+        report, "--prompt-file", oversize_prompt_relative_path,
+    )
+    check("an agy that exits before reading an oversize prompt fails as exit-3 with its own "
+          "stderr, not as a start failure",
+          result.returncode == 1
+          and "agy-stub-exited-before-reading-stdin" in result.stderr
+          and "cause: exit-3" in result.stderr
+          and "agent-binary-missing" not in result.stderr
+          and "agent-binary-argument-list-too-long" not in result.stderr,
+          repr(result.stderr[-600:]))
+
+    # agy cuts a prompt over AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES and still exits 0. A template with no
+    # {TARGET_PATH} or {REPORT_PATH} is the whole prompt, so its size is the prompt's.
+    limit = agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+    for case, size in (("at-limit", limit), ("one-byte-over", limit + 1)):
+        prompt_relative_path = f"docs/drafts/agy-cell-test-prompt-{case}.md"
+        tail = "LIMIT TAIL MARKER é\n"
+        body = ("x" * 99 + "\n") * (size // 100)
+        body = body[:size - len(tail.encode("utf-8"))] + tail
+        body += "y" * (size - len(body.encode("utf-8")))
+        (repository / prompt_relative_path).write_text(body, encoding="utf-8")
+        report = report_path_for(repository, f"prompt-{case}")
+        prompt_dump = scratch / f"prompt-{case}-prompt.txt"
+        result = run_agy_cell(
+            repository, stubs, {"*": {"report": "STUB REVIEW\n", "dump_prompt": str(prompt_dump)}},
+            report, "--prompt-file", prompt_relative_path)
+        received_prompt = prompt_dump.read_text(encoding="utf-8") if prompt_dump.is_file() else None
+        if case == "at-limit":
+            check(f"a prompt of exactly {limit:,} bytes reaches agy whole, and the cell exits 0",
+                  len(body.encode("utf-8")) == limit and result.returncode == 0 and received_prompt == body,
+                  f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
+        else:
+            check(f"a prompt of {limit + 1:,} bytes is refused with exit 64 and the marker on the first "
+                  "stderr line, agy never given it, no report",
+                  len(body.encode("utf-8")) == limit + 1 and result.returncode == 64
+                  and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER
+                  in result.stderr.splitlines()[0]
+                  and received_prompt is None and not report.exists(),
+                  f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
+            check("the refusal names the prompt's size, the limit, the installed agy's version and what to do",
+                  f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
+                  and "the installed agy is version 1.5.20." in result.stderr
+                  and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
+                  and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
+                  and "also tell the user" not in result.stderr
+                  and "cut prompt" in result.stderr
+                  and all(line.startswith(f"{agy_cell.PROGRAM}: ") for line in result.stderr.splitlines()),
+                  repr(result.stderr))
+            check("the refusal is no failed attempt of the chain: no cause line, no fallback",
+                  "cause:" not in result.stderr and "every model for this cell failed" not in result.stderr,
+                  repr(result.stderr))
+    report = report_path_for(repository, "prompt-over-limit-version-fails")
+    result = run_agy_cell(
+        repository, stubs, {"*": {"report": "STUB REVIEW\n"}, "--version": {"stdout": "", "exit": 3}},
+        report, "--prompt-file", "docs/drafts/agy-cell-test-prompt-one-byte-over.md")
+    check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
+          result.returncode == 64
+          and "the installed agy is version unknown: agy --version exited 3." in result.stderr
+          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.20, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
+          repr(result.stderr))
+    saved_run = agy_cell.subprocess.run
+
+    def run_that_cannot_start(*_arguments, **_keywords):
+        raise FileNotFoundError(2, "No such file or directory", "bwrap")
+    agy_cell.subprocess.run = run_that_cannot_start
+    try:
+        message = agy_cell.agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
+            limit + 1, "the prompt file", "run something else.")
+    finally:
+        agy_cell.subprocess.run = saved_run
+    check("with agy --version unable to start, the refusal says so in place of the version",
+          "the installed agy is version unknown: agy --version could not be run: "
+          "[Errno 2] No such file or directory: 'bwrap'." in message, repr(message))
 
     # The fast read on the Mac sizes its ssh time limit from the per-model
     # constant, so --print-timeout must follow it, not a literal that happens
@@ -613,7 +781,7 @@ with tempfile.TemporaryDirectory() as scratch:
     repository = build_scratch_repository(scratch)
     copied_cell = repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"
     cell_text = copied_cell.read_text(encoding="utf-8")
-    constant_line = "COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n"
+    constant_line = "COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 15 * 60\n"
     check("the agy cell sets its per-model time limit on one line this suite can change",
           cell_text.count(constant_line) == 1, repr(constant_line))
     copied_cell.write_text(cell_text.replace(
@@ -629,6 +797,22 @@ with tempfile.TemporaryDirectory() as scratch:
     check("agy's --print-timeout follows the cell's per-model time limit",
           result.returncode == 0 and "--print-timeout" in argv
           and argv[argv.index("--print-timeout") + 1] == "45m",
+          f"exit {result.returncode}; argv={argv!r}; stderr={result.stderr!r}")
+
+    # The cold-read-grid gives its Gemini defect-hunt cell a longer limit than
+    # the fast read's, through --per-model-run-timeout-seconds.
+    repository = build_scratch_repository(scratch)
+    report = report_path_for(repository, "print-timeout-follows-option")
+    argv_dump = scratch / "print-timeout-follows-option-argv.json"
+    result = run_agy_cell(
+        repository, stubs,
+        {"*": {"report": "STUB AGY REVIEW\n", "dump_argv": str(argv_dump)}}, report,
+        "--per-model-run-timeout-seconds", "2400",
+    )
+    argv = json.loads(argv_dump.read_text(encoding="utf-8")) if argv_dump.is_file() else []
+    check("agy's --print-timeout follows --per-model-run-timeout-seconds",
+          result.returncode == 0 and "--print-timeout" in argv
+          and argv[argv.index("--print-timeout") + 1] == "40m",
           f"exit {result.returncode}; argv={argv!r}; stderr={result.stderr!r}")
 
     # --- The other tiers are refused before agy runs ----------------------
@@ -656,7 +840,7 @@ with tempfile.TemporaryDirectory() as scratch:
           result.returncode == 0, f"exit {result.returncode}; stderr={result.stderr!r}")
     report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
     check("its stdout is the report, under a stamp",
-          report_text.startswith("<!-- provenance: runtime=agy model=gemini-3.8-flash-medium ")
+          report_text.startswith("<!-- provenance: runtime=agy model=gemini-4-neon-low ")
           and LONG_CHAT_REVIEW.strip() in report_text,
           repr(report_text[:200]))
     check("the recovery is announced on stderr under the pinned phrase",
@@ -810,13 +994,32 @@ with tempfile.TemporaryDirectory() as scratch:
     check("the cell reports the attempt as timed out, on the cause line callers read",
           "cold-read-agy-cell: cause: timed-out — no result within 2 seconds"
           in result.stderr.splitlines()
-          and "gemini-3.8-flash-medium(timed-out)" in result.stderr,
+          and "gemini-4-neon-low(timed-out)" in result.stderr,
           repr(result.stderr))
     check("what agy printed before it was killed is on the cell's stderr",
           "stub agy: words before the hang" in result.stderr, repr(result.stderr))
     check("the process agy started is killed with agy",
           len(child_pids) == 1 and all(process_gone_within(pid, 10) for pid in child_pids),
           repr(child_pids))
+    kill_left_over_processes(child_pids)
+
+    # --- --per-model-run-timeout-seconds moves the kill with agy's deadline ---
+    repository = build_scratch_repository(scratch)
+    agy_cell_copy_killing_agy_after_seconds(repository, 15 * 60, 1)
+    report = report_path_for(repository, "agy-past-the-deadline-the-option-gives")
+    pid_file = scratch / "agy-past-the-deadline-the-option-gives-child-pids"
+    started = time.monotonic()
+    result = run_agy_cell(repository, stubs,
+                          {"*": {"hang_writing_child_pid_to": str(pid_file)}}, report,
+                          "--per-model-run-timeout-seconds", "1")
+    elapsed = time.monotonic() - started
+    child_pids = pids_written_to(pid_file)
+    check("with --per-model-run-timeout-seconds 1, the cell kills agy 1 second plus the "
+          "kill margin after it started, not at the default limit",
+          result.returncode == 1 and not report.exists() and elapsed < 60
+          and "cold-read-agy-cell: cause: timed-out — no result within 2 seconds"
+          in result.stderr.splitlines(),
+          f"exit {result.returncode}; {elapsed:.0f} s; stderr={result.stderr!r}")
     kill_left_over_processes(child_pids)
 
     # --- agy's result line ends the run, though agy hangs after it --------
@@ -840,7 +1043,7 @@ with tempfile.TemporaryDirectory() as scratch:
           and "written before the result line" in report_text,
           f"exit {result.returncode}; {elapsed:.0f} s; stderr={result.stderr!r}")
     check("the cell says it killed agy after its result line, and reports no time-out",
-          f"gemini-3.8-flash-medium {KILLED_AFTER_RESULT_LINE_WORDS}" in result.stderr
+          f"gemini-4-neon-low {KILLED_AFTER_RESULT_LINE_WORDS}" in result.stderr
           and "timed-out" not in result.stderr, repr(result.stderr))
     check("the process agy started is killed with agy, though both ignore SIGTERM",
           len(child_pids) == 1 and all(process_gone_within(pid, 10) for pid in child_pids),
@@ -949,7 +1152,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("an ERROR result followed by a hang fails the cell with exit 1 within seconds",
           result.returncode == 1 and not report.exists()
           and elapsed < RESULT_LINE_ENDS_READ_WITHIN_SECONDS
-          and "gemini-3.8-flash-medium(exit1)" in result.stderr,
+          and "gemini-4-neon-low(exit1)" in result.stderr,
           f"exit {result.returncode}; {elapsed:.0f} s; stderr={result.stderr!r}")
     check("agy's AGY_ERROR line reaches the cell's stderr whole, for the fast read to parse",
           agy_error_line in result.stderr.splitlines(), repr(result.stderr))
@@ -962,7 +1165,7 @@ with tempfile.TemporaryDirectory() as scratch:
                           {"*": {"stdout": agy_result_line("SUCCESS", SHORT_CHAT_REMARK),
                                  "exit": 3}}, report)
     check("an agy that prints a SUCCESS result and then exits 3 by itself fails with exit 3",
-          result.returncode == 1 and "gemini-3.8-flash-medium(exit3)" in result.stderr
+          result.returncode == 1 and "gemini-4-neon-low(exit3)" in result.stderr
           and KILLED_AFTER_RESULT_LINE_WORDS not in result.stderr,
           f"exit {result.returncode}; stderr={result.stderr!r}")
 

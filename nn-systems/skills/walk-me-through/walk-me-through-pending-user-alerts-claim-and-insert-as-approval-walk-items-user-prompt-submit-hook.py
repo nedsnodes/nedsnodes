@@ -15,10 +15,16 @@ In an attended agent-session Claude Code also starts this hook for a background-
 agent-session's message. The transcript's newest record carrying `turnOrigin` decides, `human` for his own, when
 that record's text is the payload's prompt; Claude Code may not have written the prompt's record yet when this
 hook runs, and the newest record is then the previous turn's, or there is none. Otherwise the prompt itself
-decides: one that opens as NOT_TYPED_PROMPT_OPENINGS lists is not his.
+decides: one that opens as NOT_TYPED_PROMPT_OPENINGS lists is not his. Before either, a prompt the handoff-supervisor
+or crash recovery starts or resumes an agent-session with is not his, though Claude Code marks it `human`: the
+speaker test in SPEAKER_TEST_FILE recognizes it by those programs' own constants.
 
 ON A TYPED PROMPT the hook calls, from ALERTS_MODULE_FILE, user_alerts_claimed_delete_if_recorded_in_approval_walk_minutes_else_release_to_pending_after_30_minutes,
-then user_alerts_claim_every_pending_by_rename_into_claimed, whose docstrings say what each moves. When it claimed nothing it prints nothing.
+then user_alerts_claim_every_pending_for_agent_seat_by_rename_into_claimed, whose docstrings say what each moves.
+The agent-seat it claims for is the one the handoff-supervisor names in the environment of the agent-session it
+launched, which LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE reads only when the payload's session_id is that agent-session's;
+a child agent-session started from its shell inherits the environment, and claims nothing, as does an agent-session
+no handoff-supervisor launched. When it claimed nothing it prints nothing.
 Otherwise it finds the open approval-walk of the checkout the payload's cwd names with WALK_FINDER_FILE, the
 module the other walk-me-through hooks use, and its additionalContext tells the agent what it did or what to do:
 - with an approval-walk open: the hook runs INSERT_PROGRAM with the claimed ids itself, so each alert becomes
@@ -52,7 +58,10 @@ WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-docume
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
 ALERTS_MODULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
                       / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE = (CHECKOUT / "nn-systems" / "handoff"
+                                           / "handoff-supervisor-launched-agent-session-environment-variable-names-common.py")
 TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
+SPEAKER_TEST_FILE = CHECKOUT / "scripts" / "search-user-messages-in-transcripts.py"
 # At most half this hook's timeout in .claude/settings.json, so a stalled insert is reported, not killed with
 # the hook after the alerts are claimed; a test checks.
 INSERT_TIMEOUT_SECONDS = 5
@@ -79,7 +88,8 @@ INSERT_FAILED_LINES = (
     "Before you act on the user's prompt, fix the cause that message names, if you can, then run: {command}",
     "Then do what that command prints, and act on the user's prompt.",
     "If you cannot fix the cause now, act on the user's prompt: an alert no walk-minutes name is offered again "
-    "on the user's first prompt 30 minutes or more after this one.",
+    "on the user's first prompt, 30 minutes or more after this one, in the agent-session of the agent-seat the "
+    "alert names, or of {seat_when_alert_names_none} when it names none.",
 )
 WALK_OPEN_LINES = (
     "Before you act on the user's prompt, add the alerts to approval-walk {walk} as items placed after the whole of "
@@ -95,7 +105,8 @@ NO_WALK_LINES = (
     "the walk-me-through skill says, whose items are these alerts alone, one each, its point the alert's title "
     "and its text from the alert's file.",
     "As soon as you create its walk-minutes, write these lines into them, one per alert; an alert that no "
-    "walk-minutes name 30 minutes after this prompt is offered again on the user's next prompt:",
+    "walk-minutes name 30 minutes after this prompt is offered again on the user's next prompt in the "
+    "agent-session of the agent-seat the alert names, or of {seat_when_alert_names_none} when it names none:",
 )
 USER_ALERT_LINE = "  #user_alert {id}"
 WALK_UNKNOWN_LINE = ("The hook could not tell whether an approval-walk is open in this checkout, because reading "
@@ -139,6 +150,9 @@ def record_text(record):
 
 def typed_by_user(payload):
     prompt = payload.get("prompt") or ""
+    speaker_test = load_module("search_user_messages_in_transcripts", SPEAKER_TEST_FILE)
+    if speaker_test.user_turn_text_is_compaction_summary_or_launch_prompt(prompt):
+        return False
     transcript = payload.get("transcript_path")
     if transcript and Path(transcript).expanduser().is_file():
         reader = load_module("claude_code_session_transcript_records_read_backward_common", TRANSCRIPT_READER_FILE)
@@ -161,12 +175,13 @@ def open_walk_name(cwd):
     return None if walk is None else walk[0].name[:-len(walk_finder.MINUTES_SUFFIX)]
 
 
-def context_for(alerts, claimed_directory, cwd):
+def context_for(alerts, claimed_directory, cwd, seat_when_alert_names_none):
     lines = [CLAIMED_OPENING_LINE.format(count=len(alerts))]
     lines += [ALERT_LINE.format(title=alert.get("title"), id=alert.get("id"),
                                 path=claimed_directory / f"{alert.get('id')}.json") for alert in alerts]
     ids = " ".join(str(alert.get("id")) for alert in alerts)
-    no_walk_lines = list(NO_WALK_LINES) + [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
+    no_walk_lines = [line.format(seat_when_alert_names_none=seat_when_alert_names_none) for line in NO_WALK_LINES]
+    no_walk_lines += [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
 
     def walk_lines(walk):
         return [line.format(program=INSERT_PROGRAM, cwd=cwd, ids=ids, walk=walk) for line in WALK_OPEN_LINES]
@@ -177,10 +192,11 @@ def context_for(alerts, claimed_directory, cwd):
                          + walk_lines("<its name>") + [IF_NO_WALK] + no_walk_lines)
     if walk is None:
         return "\n".join(lines + no_walk_lines)
-    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts]))
+    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts],
+                                          seat_when_alert_names_none))
 
 
-def insert_lines(walk, cwd, alert_ids):
+def insert_lines(walk, cwd, alert_ids, seat_when_alert_names_none):
     """Run INSERT_PROGRAM on alert_ids, and say what it did or how it failed."""
     arguments = [sys.executable, str(INSERT_PROGRAM), "--cwd", str(cwd), *alert_ids]
     command = " ".join(shlex.quote(argument) for argument in ["python3", *arguments[1:]])
@@ -194,12 +210,19 @@ def insert_lines(walk, cwd, alert_ids):
             return [line.format(walk=walk, command=command, output=result.stdout.rstrip("\n"))
                     for line in INSERTED_LINES]
         code, error_text = result.returncode, (result.stderr or result.stdout).strip() or "nothing"
-    return [line.format(walk=walk, code=code, error=error_text, command=command) for line in INSERT_FAILED_LINES]
+    return [line.format(walk=walk, code=code, error=error_text, command=command,
+                        seat_when_alert_names_none=seat_when_alert_names_none) for line in INSERT_FAILED_LINES]
 
 
 def headless(environment):
     return load_module("agent_session_unattended_by_user_check_common",
                        ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment)
+
+
+def agent_seat_of_agent_session(environment, session_id):
+    launched = load_module("handoff_supervisor_launched_agent_session_environment_variable_names_common",
+                           LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE)
+    return launched.handoff_supervisor_launched_agent_session_agent_seat_name_or_empty_for_another_session(environment, session_id) or None
 
 
 def output_for(payload, environment, user_alerts=None):
@@ -218,7 +241,8 @@ def output_for(payload, environment, user_alerts=None):
     directory = user_alerts.user_alerts_directory()
     try:
         user_alerts.user_alerts_claimed_delete_if_recorded_in_approval_walk_minutes_else_release_to_pending_after_30_minutes()
-        alerts = user_alerts.user_alerts_claim_every_pending_by_rename_into_claimed()
+        alerts = user_alerts.user_alerts_claim_every_pending_for_agent_seat_by_rename_into_claimed(
+            agent_seat_of_agent_session(environment, payload.get("session_id")))
     except Exception as error:  # noqa: BLE001 - a failed claim must reach the user
         user_sentence = CLAIM_FAILED_USER_SENTENCE.format(directory=directory, error=repr(error))
         context = "\n".join(line.format(directory=directory, error=repr(error), user_sentence=user_sentence)
@@ -228,7 +252,8 @@ def output_for(payload, environment, user_alerts=None):
     else:
         if not alerts:
             return None
-        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd())
+        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd(),
+                              user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
 

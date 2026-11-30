@@ -11,15 +11,22 @@ keyword of that parameter; a string in a raise statement; a string
 assigned to a name ending in one of AGENT_STRING_NAME_SUFFIXES, or in one of
 them followed by S; the value, in a dict literal, of one of
 TOOL_MESSAGE_TO_AGENT_HOOK_OUTPUT_KEYS, the keys through which a Claude Code hook's JSON
-output reaches the agent, when that value is a string-building expression, as a local name's
-binding below may be, or a name assigned a string once at module level; and the module docstring of a file
+output reaches the agent, when that value is a string-building expression, as string_building_parts
+says and a local name's binding below may be, a + chain holding such a local name, as prompt + END, or a name assigned a string once at module level; and the module docstring of a file
 whose source holds the text __doc__ anywhere, comments and strings included,
 since argparse prints __doc__ for --help. A string written in a function's return statement is a message too when a
 call of that function, by its bare name, reaches one of the forms above the way a local name
 may, below, as print(stopped_line(...)) does, or is carried by the binding of a local name that is
 followed, as in text = f"failed: {detail()}" then print(text); when that function's return
 statement holds a call of another function, that function is followed the same way. The function is matched by its name alone, so every function of
-that name in the file is followed. A dict literal's keys, a subscript's index and a comprehension's
+that name in the file is followed. A module-level string constant whose one assignment is the only binding of its name
+anywhere in the file is a message too, at its assignment, when a print, a helper printer, a raise, a followed return
+statement, a hook output key's value, a name ending in a suffix above or a followed local name's binding gives its
+name as text, as name_nodes_given_as_text says: bare, as print(NOTE) and raise argparse.ArgumentTypeError(MISSING) do,
+with .format, as raise refused(MISSING.format(error=error)) does, as a piece of a + chain or a join, or as a
+call's argument with .format, as print(context_output(event, NOTE.format(error=error))) does. Such an entry is
+listed for its cold-read-fast-read only: whether the program also compares or looks up the value is not
+judged, so a call's argument may be listed although it steers the call. A dict literal's keys, a subscript's index and a comprehension's
 if-conditions are not text, so in raise Answer(400, {"error": text}) only text is a message; nor is
 a name a comprehension binds as its target, so " ".join(note for note in items) carries items, not
 a local note. In a string literal's join, the literal is only the separator, so it is not a
@@ -36,8 +43,8 @@ agent reads it, with each placeholder shown as <filled in: its source>, or as it
 name anywhere in the file, as module_level_string_values_whose_name_the_file_binds_only_once says.
 A message held in a local name is found when its own function's body binds the name, with =, an annotation or +=, to a
 non-empty string literal, an f-string, a + chain holding a string literal, a string literal
-% something or a string literal's join, or to a conditional expression with such a branch,
-and the name reaches one of the forms above, or a return statement that returns the name or
+% something or a string literal's join, as string_building_parts says, or to a conditional expression with
+such a branch, and the name reaches one of the forms above, or a return statement that returns the name or
 a string built from it, directly or through another such local name; each binding is then
 an entry at its own lines, labelled with the name, and only the binding's string-building
 branches are read. A conditional expression's condition is not read, in a binding or at a
@@ -52,7 +59,7 @@ other call, or inside a list or tuple that is returned, is not followed.
 
 Where a followed name may be bound: in the function that holds the form. A function nested in
 it follows only its own local names, never the outer function's, and names bound at module level
-are not followed. A lambda or a class body nested in a function follows that function's local
+are followed only as module-level string constants, above. A lambda or a class body nested in a function follows that function's local
 names, with two exceptions: a lambda's parameter, or a name it binds with :=, hides the function's
 local of the same name inside the lambda, and a name the class body binds, by assignment, import,
 except ... as or a match capture, hides the function's local of the same name
@@ -71,7 +78,11 @@ and keywords, unless the definition has type parameters, as in class Holder[T]: 
 each type parameter's bound and default, are read with the type parameters' names hiding the
 function's locals of the same names.
 
-A message built any other way is not found.
+A message built any other way is not found. Nor is a local in a + chain without a literal, as in
+cmd + END, when the return expression, or the hook output key's value, is itself the chain and one of its operands is
+a list or tuple display or a list comprehension, even where collections.UserString turns that list into
+text. A list the chain does not itself show, as in cmd + args or cmd + list(args), is not told from a
+string.
 
 An entry's kind is "prompt", text a program hands an agent as its instructions, when it was
 found by following local names and reached the form through a local name containing
@@ -90,10 +101,8 @@ among the keys: Claude Code shows that text to the user, not to the agent.
 A test file's strings are not tool-messages-to-agent: a test's copy of an
 expected message is not handed to an agent.
 
-scripts/pull-request-review-plan.py and
-nn-systems/general-tools/python-edit-changed-tool-message-to-agent-strings-check-reminder-hook.py
-load this file with importlib.util.spec_from_file_location, because Python
-cannot import a hyphenated file name by name.
+Its callers load this file with importlib.util.spec_from_file_location, because
+Python cannot import a hyphenated file name by name.
 """
 
 import ast
@@ -266,6 +275,9 @@ def literal_text_carried_by_placeholder(expression):
 
 PRINTING_CALL_NAMES = ("print", "sys.stderr.write", "sys.stdout.write")
 PRINT_KEYWORDS_NOT_PRINTED = ("file", "flush")
+STR_METHODS_THAT_RETURN_THE_TEXT = frozenset({
+    "format", "strip", "lstrip", "rstrip", "upper", "lower", "casefold", "title", "capitalize",
+    "replace", "center", "ljust", "rjust", "removeprefix", "removesuffix"})
 
 
 def call_arguments_by_parameter(call, positions, names):
@@ -398,10 +410,21 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
         self.rendered_module_string_values = (self.module_string_values if rendered_module_string_values is None
                                               else rendered_module_string_values)
 
-    def collect_expression_strings(self, expression, label, kind="message"):
+    def collect_module_constants_named(self, expression, kind="message", builds_an_object=False):
+        """Collect, at its assignment and labelled with its name alone, so that a constant named at
+        several forms is one entry, each module string constant that name_nodes_given_as_text gives
+        in the expression and the file binds only once."""
         if expression is None:
             return
-        if self.enclosing_names:
+        for name in name_nodes_given_as_text(expression, builds_an_object):
+            if name.id in self.rendered_module_string_values:
+                self.collect_expression_strings(self.rendered_module_string_values[name.id], f"{name.id} =", kind,
+                                                label_names_enclosing_function=False)
+
+    def collect_expression_strings(self, expression, label, kind="message", label_names_enclosing_function=True):
+        if expression is None:
+            return
+        if self.enclosing_names and label_names_enclosing_function:
             label += f" in {'.'.join(self.enclosing_names)}()"
         for node in string_nodes_without_f_string_parts(expression):
             identity = (id(node), label)
@@ -509,6 +532,7 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
                 self.collect_expression_strings(value, f"{name} =",
                                                 "prompt" if reached_as_prompt else "message")
                 self.function_names_called_for_text.update(function_names_called_for_text(value))
+                self.collect_module_constants_named(value, "prompt" if reached_as_prompt else "message")
                 pending.extend((used, reached_as_prompt) for used in names_carried_as_text(value))
 
     def collect_sink_expression(self, expression, label):
@@ -527,10 +551,12 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
             label = call_name if call_name in PRINTING_CALL_NAMES else call_name + "()"
             for argument in printed_arguments(node, self.helper_printers):
                 self.collect_sink_expression(argument, label)
+                self.collect_module_constants_named(argument)
         self.generic_visit(node)
 
     def visit_Raise(self, node):
         self.collect_sink_expression(node.exc, "raise")
+        self.collect_module_constants_named(node.exc, builds_an_object=True)
         if isinstance(node.exc, ast.Call):
             for argument in node.exc.args:
                 self.collect_local_strings_reaching(argument)
@@ -542,6 +568,7 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
         for target in targets:
             if isinstance(target, ast.Name) and variable_name_has_tool_message_to_agent_suffix(target.id):
                 self.collect_sink_expression(node.value, f"{target.id} =")
+                self.collect_module_constants_named(node.value)
         self.generic_visit(node)
 
     visit_Assign = visit_assignment_value
@@ -558,11 +585,9 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
                     pass  # A comprehension's own target: neither the function's local nor the module's constant.
                 elif self.enclosing_local_string_bindings and value.id in self.enclosing_local_string_bindings[-1]:
                     self.collect_local_strings_reaching(value)
-                # A name ending in a suffix is collected already, at its assignment.
-                elif value.id in self.module_string_values and not variable_name_has_tool_message_to_agent_suffix(value.id):
-                    self.collect_expression_strings(self.module_string_values[value.id], f"{label} {value.id} =")
-            elif string_building_parts(value):
+            elif string_building_parts(value) or self.is_addition_chain_holding_a_local_string(value):
                 self.collect_sink_expression(value, label)
+            self.collect_module_constants_named(value)
         self.generic_visit(node)
 
     def visit_Return(self, node):
@@ -570,11 +595,28 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
         if (node.value is not None and self.enclosing_names
                 and self.enclosing_names[-1] in self.text_returning_function_names):
             self.collect_expression_strings(node.value, "return", "prompt" if is_prompt else "message")
+            self.collect_module_constants_named(node.value, "prompt" if is_prompt else "message")
             self.function_names_called_for_text.update(function_names_called_for_text(node.value))
         # A local returned inside a list, a tuple or a call is data, such as a command's argument.
-        if isinstance(node.value, ast.Name) or (node.value is not None and string_building_parts(node.value)):
+        if isinstance(node.value, ast.Name) or (node.value is not None and (
+                string_building_parts(node.value) or self.is_addition_chain_holding_a_local_string(node.value))):
             self.collect_local_strings_reaching(node.value, is_prompt=is_prompt)
         self.generic_visit(node)
+
+    def is_addition_chain_holding_a_local_string(self, expression):
+        """True for a + chain one of whose operands is a local name of the innermost function that
+        local_string_bindings binds to a string built from a literal, as in instruction + END. A chain
+        with a list or tuple operand builds a list, as in cmd + [FLAG] + args, so it is not one."""
+        if not (self.enclosing_local_string_bindings and isinstance(expression, ast.BinOp)
+                and isinstance(expression.op, ast.Add)):
+            return False
+        bindings = self.enclosing_local_string_bindings[-1]
+        operands = addition_chain_operands(expression)
+        if any(isinstance(operand, (ast.List, ast.Tuple, ast.ListComp)) for operand in operands):
+            return False
+        return any(isinstance(operand, ast.Name) and operand.id in bindings
+                   and operand.id not in self.hidden_names_stack[-1]
+                   for operand in operands)
 
 
 def is_string_expression(expression):
@@ -585,22 +627,16 @@ def is_string_expression(expression):
         isinstance(expression, ast.Constant) and isinstance(expression.value, str))
 
 
-def string_building_parts(expression):
-    """The parts of the expression that build a string: the expression itself when it is a
-    non-empty string literal, an f-string, a + chain with a string literal or f-string among its
-    operands, a string literal % something, or a string literal's join; and such parts among the branches of a
-    conditional expression, its condition left out."""
-    if isinstance(expression, ast.IfExp):
-        return [*string_building_parts(expression.body), *string_building_parts(expression.orelse)]
+def is_string_built_from_a_literal(expression):
+    """A non-empty string literal, an f-string, a + chain with a string literal or f-string among
+    its operands, a string literal % something, or a string literal's join."""
     if isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Add):
-        builds = any(is_string_literal_node(operand) for operand in addition_chain_operands(expression))
-    elif isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Mod):
-        builds = is_string_literal_node(expression.left)
-    elif isinstance(expression, ast.Constant):
-        builds = isinstance(expression.value, str) and expression.value != ""
-    else:
-        builds = isinstance(expression, ast.JoinedStr) or is_join_on_string_literal(expression)
-    return [expression] if builds else []
+        return any(is_string_literal_node(operand) for operand in addition_chain_operands(expression))
+    if isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Mod):
+        return is_string_literal_node(expression.left)
+    if isinstance(expression, ast.Constant):
+        return isinstance(expression.value, str) and expression.value != ""
+    return isinstance(expression, ast.JoinedStr) or is_join_on_string_literal(expression)
 
 
 def is_join_on_string_literal(expression):
@@ -628,6 +664,60 @@ def names_carried_as_text(expression):
     elif not isinstance(expression, ast.Call):
         for child in text_carrying_children(expression):
             yield from names_carried_as_text(child)
+
+
+def format_receiver_name(expression):
+    """NAME when the expression is NAME.format(...), else None."""
+    if (isinstance(expression, ast.Call) and isinstance(expression.func, ast.Attribute)
+            and expression.func.attr == "format" and isinstance(expression.func.value, ast.Name)):
+        return expression.func.value.id
+    return None
+
+
+def name_nodes_given_as_text(expression, builds_an_object=False):
+    """The Name nodes whose text the expression's value is made of: the expression itself when it
+    is a name; the name whose .format it calls, or that stands left of a %; and the same, in turn,
+    among a conditional expression's branches, a + chain's operands, a string literal's join's
+    arguments, a list's, tuple's or set's elements and a comprehension's element and iterables, a
+    name the comprehension binds as its target left out. A call gives the name whose .format an
+    argument calls, as context_output(event, NOTE.format(error=error)) does; when builds_an_object,
+    as for the exception a raise statement builds, a call of any name gives all its arguments, as Failure(MISSING) and argparse.ArgumentTypeError(PROBLEM)
+    do. A bare name among the arguments of any other call is not given, nor is a name in an
+    f-string's field or among .format's or %'s own arguments, which fills a placeholder."""
+    def given(child):
+        return name_nodes_given_as_text(child)
+    if isinstance(expression, ast.Name):
+        yield expression
+    elif isinstance(expression, ast.IfExp):
+        yield from name_nodes_given_as_text(expression.body, builds_an_object)
+        yield from name_nodes_given_as_text(expression.orelse, builds_an_object)
+    elif format_receiver_name(expression) is not None:
+        yield expression.func.value
+    elif isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Mod):
+        yield from given(expression.left)
+    elif isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.Add):
+        for operand in addition_chain_operands(expression):
+            yield from given(operand)
+    elif is_join_on_string_literal(expression):
+        for argument in expression.args:
+            yield from given(argument)
+    elif isinstance(expression, (ast.List, ast.Tuple, ast.Set)):
+        for element in expression.elts:
+            yield from given(element)
+    elif isinstance(expression, ast.Starred):
+        yield from given(expression.value)
+    elif isinstance(expression, COMPREHENSION_TYPES):
+        bound = set()
+        # The first iterable is evaluated outside the comprehension, before any target is bound.
+        for generator in expression.generators:
+            yield from (node for node in given(generator.iter) if node.id not in bound)
+            bound |= comprehension_target_names(generator.target)
+        element = expression.value if isinstance(expression, ast.DictComp) else expression.elt
+        yield from (node for node in given(element) if node.id not in bound)
+    elif isinstance(expression, ast.Call):
+        for argument in [*expression.args, *(keyword.value for keyword in expression.keywords)]:
+            if builds_an_object or format_receiver_name(argument) is not None:
+                yield from given(argument)
 
 
 def function_names_called_for_text(expression):
@@ -782,9 +872,19 @@ def nodes_in_own_scope(function):
         pending.extend(ast.iter_child_nodes(node))
 
 
+def string_building_parts(expression):
+    """The parts of the expression that build a string, as is_string_built_from_a_literal says,
+    the expression itself or such parts among a conditional expression's branches, its condition
+    left out."""
+    if isinstance(expression, ast.IfExp):
+        return [*string_building_parts(expression.body), *string_building_parts(expression.orelse)]
+    return [expression] if is_string_built_from_a_literal(expression) else []
+
+
 def local_string_bindings(function):
     """Each plain name the function's own body assigns, with =, an annotation or +=, a
-    string-building expression, mapped to every such expression, in every branch."""
+    string-building expression, as string_building_parts says, mapped to every such expression, in
+    every branch."""
     bindings = {}
     for node in nodes_in_own_scope(function):
         if isinstance(node, ast.Assign):

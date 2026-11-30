@@ -16,9 +16,16 @@ load this file with importlib.util.spec_from_file_location, because Python
 cannot import a hyphenated file name by name.
 """
 
+import importlib.util
 import json
 import re
 from pathlib import Path
+
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[2] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 
 RULE_ID_WORDS = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 RULE_ID_PATTERN = re.compile(r"\[rule (" + RULE_ID_WORDS + r")\]")
@@ -29,7 +36,11 @@ CLAUDE_PROJECT_DIRECTORY_PREFIXES = ('"$CLAUDE_PROJECT_DIR"/', "$CLAUDE_PROJECT_
 
 
 def registered_hook_paths(settings_path):
-    """The repository-relative paths of the Python hook files the settings file registers, each once, in order."""
+    """The repository-relative paths of the Python hook files the settings file registers, each once, in order.
+
+    Raises BashGuardHooksDispatcherGuardListUnreadable when the Bash guard hooks dispatcher is registered and its
+    guard list is one the dispatcher refuses.
+    """
     settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))
     paths = []
     for event_matchers in settings.get("hooks", {}).values():
@@ -41,6 +52,13 @@ def registered_hook_paths(settings_path):
                     word = word.strip("\"'")
                     if word.endswith(".py") and word not in paths:
                         paths.append(word)
+    if bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in paths:
+        # The dispatcher runs the guards its guard list names, and their messages carry the rule IDs.
+        list_path = (Path(settings_path).resolve().parents[1]
+                     / bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
+        for guard_path, _ in bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path):
+            if guard_path not in paths:
+                paths.append(guard_path)
     return paths
 
 

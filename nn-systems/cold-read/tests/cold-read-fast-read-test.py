@@ -57,7 +57,7 @@ WHAT IS PINNED HERE.
     report, and the launcher's recovery line is on the read's stderr.
 
   - The fast tier pin shows in the stamp of what the read produces:
-    runtime=agy, gemini-3.8-flash-medium, effort medium, tier fast.
+    runtime=agy, gemini-4-neon-low, effort low, tier fast.
 
   - The reviewer's instructions the model receives are the template embedded
     in the script -- not the skill's prompt file -- with both paths and
@@ -138,6 +138,11 @@ _git_environment_fixture_spec = importlib.util.spec_from_file_location(
 _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+_verdict_line_spec = importlib.util.spec_from_file_location(
+    "nn_test_suite_verdict_line_print_and_exit_common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
+_verdict_line_spec.loader.exec_module(verdict_line)
 
 # The scratch repository every cold-read suite builds, defined once.
 _scratch_repository_fixture_spec = importlib.util.spec_from_file_location(
@@ -199,16 +204,20 @@ EMBEDDED_PROMPT_COPY_AND_SOURCE_PAIRS = (
      ".claude/skills/cold-read/prompts/fast-clarify-prompt.md"),
 )
 
-# The stub `agy`: the model from --model, the prompt from --print's value,
+# The stub `agy`: the model from --model, the prompt from the one stream-json
+# line the agy cell writes to its stdin,
 # the plan from the environment, and a counter file that counts launches so
 # "fail_first_attempts": N fails the first N and succeeds after; "hang"
 # sleeps past any deadline a case sets; "wait_for_file" fails unless that file
-# appears within 20 s; "started_file" is written first thing.
+# appears within 20 s; "started_file" is written first thing; "answers_by_prompt",
+# a list of [text, answer], writes the answer of the first text the prompt holds
+# and succeeds, which is how a case answers the new-word calls apart from the
+# fast-clarify cell, since all run on one model.
 STUB_AGY = """#!/usr/bin/env python3
 import json, os, pathlib, re, sys
 argv = sys.argv
 model = argv[argv.index("--model") + 1] if "--model" in argv else "*"
-prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
+prompt = json.loads(sys.stdin.readline())["message"]["content"]
 plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
 counter_path = pathlib.Path(os.environ["COLD_READ_AGY_CELL_TEST_STUB_COUNTER_PATH"])
@@ -239,6 +248,12 @@ if "edit_document" in step:
         handle.write("An edit made while the reviewer read.\\n")
 if "delete_document" in step:
     pathlib.Path(step["delete_document"]).unlink()
+for needle, answer in step.get("answers_by_prompt", []):
+    if needle in prompt:
+        answer_path = pathlib.Path(re.search(r"Write your report to (\\S+), once", prompt).group(1))
+        answer_path.parent.mkdir(parents=True, exist_ok=True)
+        answer_path.write_text(answer, encoding="utf-8")
+        sys.exit(0)
 if launches <= step.get("fail_first_attempts", 0):
     sys.stderr.write(step.get("fail_stderr", "stub agy: simulated failure on launch %d\\n" % launches))
     sys.exit(step.get("fail_exit", 1))
@@ -285,7 +300,9 @@ counter_path = pathlib.Path(os.environ["COLD_READ_CLAUDE_CELL_TEST_STUB_COUNTER_
 launches = (int(counter_path.read_text()) if counter_path.is_file() else 0) + 1
 counter_path.write_text(str(launches))
 if "pid_file" in plan:
-    pathlib.Path(plan["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file = pathlib.Path(plan["pid_file"] + ".partial")
+    partial_pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file.replace(plan["pid_file"])
 if "dump_prompt" in plan:
     pathlib.Path(plan["dump_prompt"]).write_text(prompt, encoding="utf-8")
 if "dump_settings" in plan:
@@ -351,11 +368,13 @@ ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the use
                           "wants to know when the fast read fell back to Sonnet.")
 
 failures = []
+passes = []
 
 
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
+        passes.append(case_name)
     else:
         print(f"FAIL  {case_name}: {detail}")
         failures.append(case_name)
@@ -402,6 +421,29 @@ def build_scratch_repository(scratch):
     other_document.write_text("# A design\n\nOne committed line.\n", encoding="utf-8")
     return scratch_repository_fixture.commit_seeded_cold_read_scratch_repository(
         repository)
+
+
+def shorten_question_4_time_limit_once_stub_runs(repository, seconds, stub_pid_file):
+    """Set the scratch read's Question 4 time limit to `seconds`, and have its
+    timer stop the cell only once the stub has written `stub_pid_file` or the
+    launcher has ended, because on a loaded machine the limit can pass before
+    the stub starts, and then there is no model for the case to see killed.
+    The timer gives up that wait after 60 s."""
+    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
+    text = copied_fast_read.read_text(encoding="utf-8")
+    for old, new in (
+            ("COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
+             f"COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = {seconds}\n"),
+            ("    if process.poll() is None:\n        stopped_at_time_limit.set()\n",
+             "    for _ in range(1200):\n"
+             f"        if process.poll() is not None or os.path.exists({str(stub_pid_file)!r}):\n"
+             "            break\n"
+             "        stopped_at_time_limit.wait(0.05)\n"
+             "    if process.poll() is None:\n        stopped_at_time_limit.set()\n")):
+        if text.count(old) != 1:
+            raise AssertionError(f"cold-read-fast-read.py holds {text.count(old)} copies, not 1, of {old!r}")
+        text = text.replace(old, new)
+    copied_fast_read.write_text(text, encoding="utf-8")
 
 
 def run_fast_read(repository, stub_directory, plan, expected_report, target_argument,
@@ -609,10 +651,16 @@ with tempfile.TemporaryDirectory() as scratch:
     check("an earlier suggestions file is replaced, not appended to",
           "LEFT BY AN EARLIER READ" not in suggestions_text
           and "of the walk item" in suggestions_text, repr(suggestions_text[:200]))
-    check("the fast tier pin shows in the stamp: runtime agy, gemini-3.8-flash-medium, medium, fast",
+    check("the fast tier pin shows in the stamp: runtime agy, gemini-4-neon-low, low, fast",
           provenance_stamp_of(suggestions).startswith(
-              "<!-- provenance: runtime=agy model=gemini-3.8-flash-medium "
-              "effort=medium cell=fast-clarify tier=fast "),
+              "<!-- provenance: runtime=agy model=gemini-4-neon-low "
+              "effort=low cell=fast-clarify tier=fast "),
+          repr(provenance_stamp_of(suggestions)))
+    check("a read given no --text-intended-reader-category stamps the default, "
+          "human-and-agent-readable, before target_sha256= so target= stays last",
+          " text_intended_reader_category=human-and-agent-readable target_sha256="
+          in provenance_stamp_of(suggestions)
+          and provenance_stamp_of(suggestions).count("text_intended_reader_category=") == 1,
           repr(provenance_stamp_of(suggestions)))
     check("the stamp names the embedded prompt file",
           "prompt_file=" in provenance_stamp_of(suggestions)
@@ -1117,7 +1165,7 @@ with tempfile.TemporaryDirectory() as scratch:
     copied_agy_cell = repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"
     copied_agy_cell.write_text(
         copied_agy_cell.read_text(encoding="utf-8")
-        .replace("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
+        .replace("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 15 * 60\n",
                  "COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 1\n")
         .replace("COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 60\n",
                  "COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 1\n"),
@@ -1291,15 +1339,10 @@ with tempfile.TemporaryDirectory() as scratch:
           f"section={question_4_part!r}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 5\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     hanging_stub_pid_file = scratch / "hanging-question-4-stub.pid"
     hanging_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 5, hanging_stub_pid_file)
     hanging_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: questions 1 to 3\n"}},
@@ -1345,15 +1388,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # waits for a file that this case writes only once the hanging Question 4
     # stub has died, or after 15 s if it never does.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     slow_read_stub_pid_file = scratch / "slow-questions-1-to-3-question-4-stub.pid"
     slow_read_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, slow_read_stub_pid_file)
     question_4_stopped_file = scratch / "question-4-stub-stopped-while-questions-1-to-3-ran"
     question_4_stopped_file.unlink(missing_ok=True)
     question_4_died_while_questions_1_to_3_ran = []
@@ -1464,7 +1502,8 @@ with tempfile.TemporaryDirectory() as scratch:
     abandoned_stub_pid_file.unlink(missing_ok=True)
     abandoned_read_started_at = time.monotonic()
     result = run_fast_read(
-        repository, stubs, {"*": {"fail_first_attempts": 99}},
+        repository, stubs, {"*": {"wait_for_file": str(abandoned_stub_pid_file),
+                                  "fail_first_attempts": 99}},
         suggestions, walk_draft_relative, counter,
         question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER,
                          "pid_file": str(abandoned_stub_pid_file)},
@@ -1491,15 +1530,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # Questions 1 to 3 fail only after the time limit has stopped the Question
     # 4 cell, which leaves the cell's exit code set though no section took it.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     reaped_stub_pid_file = scratch / "reaped-question-4-stub.pid"
     reaped_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, reaped_stub_pid_file)
     questions_1_to_3_released_file = scratch / "questions-1-to-3-released-to-fail"
     questions_1_to_3_released_file.unlink(missing_ok=True)
     question_4_died_before_questions_1_to_3_failed = []
@@ -1633,8 +1667,10 @@ with tempfile.TemporaryDirectory() as scratch:
                        .replace("{TARGET_PATH}", "{TARGET_PATH}")
                        .replace("{REPORT_PATH}", str(cell_report_path))
                        .replace("{CHANGED_SENTENCE_IDS}", "none")
-                       .replace("{REMOVED_TEXT}", "none"))
-    check("the model receives the template embedded in the script",
+                       .replace("{REMOVED_TEXT}", "none")
+                       .replace("{TEXT_INTENDED_READER_CATEGORY}", "human-and-agent-readable"))
+    check("the model receives the template embedded in the script, naming the default "
+          "category, human-and-agent-readable, when no category is given",
           result.returncode == 0
           and received_prompt.strip().replace(
               target_line.split(" in full", 1)[0][len("Read "):], "{TARGET_PATH}")
@@ -1649,8 +1685,62 @@ with tempfile.TemporaryDirectory() as scratch:
           and "{TARGET_PATH}" not in received_prompt
           and "{REPORT_PATH}" not in received_prompt
           and "{CHANGED_SENTENCE_IDS}" not in received_prompt
-          and "{REMOVED_TEXT}" not in received_prompt,
+          and "{REMOVED_TEXT}" not in received_prompt
+          and "{TEXT_INTENDED_READER_CATEGORY}" not in received_prompt,
           repr(received_prompt[:300]))
+    check("the template names the reader the text is written for, not a fresh-reader",
+          "{TEXT_INTENDED_READER_CATEGORY}" in script_under_test_module().FAST_CLARIFY_PROMPT_TEMPLATE
+          and "fresh-reader" not in script_under_test_module().FAST_CLARIFY_PROMPT_TEMPLATE,
+          "")
+    check("the Question 4 prompt, which reuses the fast-clarify reading rules, holds no "
+          "text-intended-reader-category placeholder to leave unfilled",
+          "{TEXT_INTENDED_READER_CATEGORY}" not in
+          script_under_test_module().COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_PROMPT_TEMPLATE,
+          "")
+
+    # --- --text-intended-reader-category names the reader ----------------
+    for category in ("agent-readable", "human-readable", "human-and-agent-readable"):
+        repository = build_scratch_repository(scratch)
+        suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+        prompt_dump.unlink(missing_ok=True)
+        result = run_fast_read(
+            repository, stubs,
+            {"*": {"report": "STUB FAST READ\n", "dump_prompt": str(prompt_dump)}},
+            suggestions, walk_draft_relative, counter,
+            options=("--text-intended-reader-category", category, "--without-question-4"),
+        )
+        received_prompt = prompt_dump.read_text(encoding="utf-8") if prompt_dump.is_file() else ""
+        check(f"with --text-intended-reader-category {category}, the prompt names {category} "
+              "as the text's category and no other category",
+              result.returncode == 0
+              and "The text-intended-reader-category of " in received_prompt
+              and f" is {category}: judge the text for the reader that the project glossary's "
+                  f"entry for {category} names" in received_prompt
+              and all(f" is {other}:" not in received_prompt
+                      for other in ("agent-readable", "human-readable", "human-and-agent-readable")
+                      if other != category),
+              f"exit {result.returncode}; stderr={result.stderr[-300:]!r}")
+        check(f"with --text-intended-reader-category {category}, the provenance stamp records "
+              f"{category}, with target= still last",
+              f" text_intended_reader_category={category} target_sha256=" in provenance_stamp_of(suggestions)
+              and provenance_stamp_of(suggestions).rsplit(" target=", 1)[-1].endswith(" -->"),
+              repr(provenance_stamp_of(suggestions)))
+
+    repository = build_scratch_repository(scratch)
+    suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    result = run_fast_read(
+        repository, stubs, {"*": {"report": "STUB FAST READ\n"}},
+        suggestions, walk_draft_relative, counter,
+        options=("--text-intended-reader-category", "self-readable"),
+    )
+    check("a category the fast read does not read for is refused by the option's parser, "
+          "exit 2, naming the three it takes, and no cell is launched",
+          result.returncode == 2 and launches_counted(counter) == 0
+          and "--text-intended-reader-category" in result.stderr
+          and "invalid choice: 'self-readable'" in result.stderr
+          and all(category in result.stderr.rpartition("choose from")[2]
+                  for category in ("human-readable", "human-and-agent-readable", "agent-readable")),
+          f"exit {result.returncode}; stderr={result.stderr!r}")
     # The scratch checkout has no .claude/skills/cold-read/prompts/ tree at
     # all, so the case above also proves the read did not need the skill's
     # prompt file to run.
@@ -1702,6 +1792,33 @@ with tempfile.TemporaryDirectory() as scratch:
           and "target not found" in result.stderr and launches_counted(counter) == 0
           and "Traceback" not in result.stderr,
           f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
+    # --- --target given twice: each document gets its own read ------------
+    # The stub writes one report path, so the walk draft is the one read that
+    # launches; the second target is no file and is refused, exit 64.
+    repository = build_scratch_repository(scratch)
+    walk_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    missing_target = "docs/walk/no-such-item-draft.md"
+    result = run_fast_read(
+        repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
+        walk_suggestions, "docs/walk/a-walk-item-draft.md", counter,
+        options=("--without-question-4", "--target", missing_target))
+    walk_header = "==> --target docs/walk/a-walk-item-draft.md <=="
+    missing_header = f"==> --target {missing_target} <=="
+    check("--target given twice reads each document, each read's one stdout line under its header, in the "
+          "order given, and exits with the highest exit code, the refused target's 64",
+          result.returncode == 64
+          and result.stdout.splitlines() == [walk_header, str(walk_suggestions), missing_header,
+                                             f"FAILED (target not found: {repository / missing_target})"]
+          and walk_suggestions.is_file() and launches_counted(counter) == 1,
+          f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr[-600:]!r}")
+    check("--target given twice prints each read's stderr under its header, the shared options applied to "
+          "each read",
+          result.stderr.startswith(walk_header + "\n")
+          and result.stderr.index(missing_header) > result.stderr.index(walk_header)
+          and "target not found" in result.stderr.split(missing_header, 1)[1]
+          and launches_counted(question_4_counter_path(counter)) == 0,
+          f"stderr={result.stderr[-600:]!r}")
 
     # --- A relative --target is the current directory's file ---------------
     # Run with the current directory in another checkout, the read must review
@@ -2180,13 +2297,23 @@ def ssh_time_limit_seconds_with_agy_cell(agy_cell_text):
 
 check("the ssh time limit of a read on ned-box follows the agy cell's per-model limit, "
       "the length of the fast cold-read-tier's model chain, the Sonnet backup's allowance "
-      "and the Question 4 cell's time limit",
+      "the time limit for checking new words and the Question 4 cell's time limit",
       ssh_time_limit_seconds_with_agy_cell(
           "COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS = 45 * 60\n"
           "TIER_TO_AGY_MODEL_CHAIN = {'fast': ('model-a', 'model-b')}\n")
       == warning_module.FAST_READ_ATTEMPTS * 2 * 45 * 60
       + warning_module.COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS + 5 * 60
+      + warning_module.new_words.NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS
       + warning_module.COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS)
+check("the ssh time limit of a read on ned-box is built from the agy cell's 15-minute "
+      "default, killed a minute later, the Sonnet backup's 10 minutes, the new-words "
+      "meaning checks' 10 minutes and the Question 4 cell's 10 minutes",
+      warning_module.agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS == 16 * 60
+      and warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS
+      == warning_module.FAST_READ_ATTEMPTS
+      * len(warning_module.agy_cell.TIER_TO_AGY_MODEL_CHAIN[warning_module.FAST_READ_TIER]) * 16 * 60
+      + 10 * 60 + 5 * 60 + 10 * 60 + 10 * 60,
+      repr(warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS))
 check("the Question 4 prompt carries the fast-clarify prompt's reading rules whole, "
       "from their first sentence to their last",
       warning_module.FAST_CLARIFY_PROMPT_DOCUMENT_READING_RULES.startswith(warning_module.FAST_CLARIFY_PROMPT_DOCUMENT_READING_RULES_OPENING_WORDS)
@@ -2356,7 +2483,7 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           "unless step 2 of the /cold-read skill exempts this change" in result.stderr
           and "the cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
@@ -2464,7 +2591,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           "cold-read-fast-read: bare issue, pull request or task numbers in this "
           "walk draft: 2; the suggestions file lists each one." in result.stderr,
           repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the bare-number count, stdout is still exactly the report path",
           result.stdout.strip() == str(draft_suggestions)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     suggestions_text = (draft_suggestions.read_text(encoding="utf-8")
@@ -2834,6 +2961,16 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         check("from the Mac, --without-question-4 is passed on to the read on ned-box",
               exit_code == 0
               and remote.get("argv") == ["--target", str(ned_box_draft), "--without-question-4"],
+              repr(remote))
+
+        exit_code, stdout, stderr = read_from_mac(
+            mac_draft, options=("--text-intended-reader-category", "agent-readable"))
+        remote = (json.loads(remote_record.read_text(encoding="utf-8"))
+                  if remote_record.exists() else {})
+        check("from the Mac, --text-intended-reader-category is passed on to the read on ned-box",
+              exit_code == 0
+              and remote.get("argv") == ["--target", str(ned_box_draft),
+                                         "--text-intended-reader-category", "agent-readable"],
               repr(remote))
 
         exit_code, stdout, stderr = read_from_mac(mac_draft)
@@ -3259,11 +3396,27 @@ for worded_document, worded_sentence in (("---\ndescription: |\n  Warning:\n---\
           "makes one unit",
           worded_found[1] == {"s1": worded_sentence}, repr(worded_found))
 
+stamped_with_category = _fast_read.with_text_intended_reader_category_in_provenance_stamp(
+    "<!-- provenance: runtime=agy cell=fast-clarify target_sha256=ab target=/a b.md -->\n\nbody\n",
+    "agent-readable")
+check("the category goes into an existing stamp before target_sha256=, the rest of the report unchanged",
+      stamped_with_category == "<!-- provenance: runtime=agy cell=fast-clarify "
+      "text_intended_reader_category=agent-readable target_sha256=ab target=/a b.md -->\n\nbody\n",
+      repr(stamped_with_category))
+try:
+    unstamped_with_category = _fast_read.with_text_intended_reader_category_in_provenance_stamp(
+        "body\n", "human-readable")
+except _fast_read.ColdReadCellReportHasNoProvenanceStamp as no_stamp:
+    unstamped_with_category = no_stamp
+check("a report with no provenance stamp is refused, not given a stamp with no model or target hash",
+      isinstance(unstamped_with_category, _fast_read.ColdReadCellReportHasNoProvenanceStamp),
+      repr(unstamped_with_category))
+
 with tempfile.TemporaryDirectory() as placeholder_scratch:
     placeholder_template = Path(placeholder_scratch) / "prompt.md"
     placeholder_template.write_text(
-        _fast_read.fast_clarify_prompt_with_edit_placeholders_filled(
-            [], ["Read {TARGET_PATH} and write {REPORT_PATH}."]), encoding="utf-8")
+        _fast_read.fast_clarify_prompt_template_changed_sentence_ids_removed_text_and_text_intended_reader_category_placeholders_fill(
+            [], ["Read {TARGET_PATH} and write {REPORT_PATH}."], "agent-readable"), encoding="utf-8")
     placeholder_prompt = cell_common.compose_prompt(
         placeholder_template, Path("/the/target.md"), Path("/the/report.md"))
     check("removed text that holds {TARGET_PATH} or {REPORT_PATH} reaches the reviewer as "
@@ -3394,8 +3547,49 @@ with tempfile.TemporaryDirectory() as edit_scratch:
           and launches_counted(edit_counter) == 0,
           f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr[-400:]!r}")
 
+# --- Words with a meaning of their own: the cell's list is checked word by word, and the report says what became of each.
+with tempfile.TemporaryDirectory() as new_words_scratch_name:
+    new_words_scratch = Path(new_words_scratch_name).resolve()
+    repository = build_scratch_repository(new_words_scratch)
+    scratch_glossary = repository / "docs" / "nedsnodes-wiki" / "nedsnodes-glossary.md"
+    scratch_glossary.parent.mkdir(parents=True)
+    scratch_glossary.write_text("# glossary\n\n- **agent-seat** — a named agent.\n", encoding="utf-8")
+    scratch_repository_fixture.git(repository, "add", str(scratch_glossary))
+    scratch_repository_fixture.git(repository, "commit", "-q", "-m", "glossary")
+    new_words_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    new_words_counter = new_words_scratch / "agy-launches"
+    new_words_module = script_under_test_module().new_words
+    cell_report_with_new_words = (
+        "STUB FAST READ: of the walk item\n\n## Words with a meaning of their own\n\n"
+        "- `rider`: the words the user types after the A or D that answers an approval-walk item\n"
+        "- `agent-seat`: an agent with a name of its own\n")
+    result = run_fast_read(
+        repository, new_words_scratch / "stubs",
+        {"*": {"report": cell_report_with_new_words,
+               "answers_by_prompt": [
+                   ["takes it to mean", "A person riding a horse."],
+                   ["Decide whether a reader who acted on the guessed meaning", new_words_module.NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS]]}},
+        new_words_suggestions, "docs/walk/a-walk-item-draft.md", new_words_counter)
+    new_words_text = (new_words_suggestions.read_text(encoding="utf-8")
+                      if new_words_suggestions.is_file() else "")
+    check("a listed word a fresh reader takes another way is named in the report's new words section, "
+          "with the text's meaning and the guess, and the cell's own section of those words is gone",
+          result.returncode == 0
+          and new_words_module.NEW_WORDS_REPORT_SECTION_HEADING in new_words_text
+          and "- `rider`: the text means: the words the user types after the A or D" in new_words_text
+          and "a model took it to mean: A person riding a horse." in new_words_text
+          and "\n## Words with a meaning of their own\n" not in new_words_text,
+          f"exit {result.returncode}; report={new_words_text[-1500:]!r}; stderr={result.stderr[-800:]!r}")
+    check("a listed word a glossary has is dropped, not checked, and the read launches the two calls "
+          "for the other word only",
+          "already has these words: `agent-seat`." in new_words_text
+          and launches_counted(new_words_counter) == 3,
+          f"launches={launches_counted(new_words_counter)}; report={new_words_text[-600:]!r}")
+    check("stderr counts what became of the listed words",
+          "cold-read-fast-read: words with a meaning of their own: 2 listed, 1 already in a glossary, 0 read as the text means, "
+          "1 read another way, 0 not checked" in result.stderr, result.stderr[-800:])
+
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-    sys.exit(1)
-print("all cases passed")
+verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))

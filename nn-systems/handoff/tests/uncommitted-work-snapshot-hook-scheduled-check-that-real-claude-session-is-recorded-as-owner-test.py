@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,10 @@ FAKE_CLAUDE = SCRATCH / "fake-claude.py"
 FAKE_CLAUDE.write_text(r'''#!/usr/bin/env python3
 import importlib.util, json, os, subprocess, sys, time
 from pathlib import Path
+def write_whole(path, text):
+    # A reader that sees the file must also see its text.
+    Path(path + ".partial").write_text(text)
+    os.replace(path + ".partial", path)
 mode = os.environ["FAKE_CLAUDE_MODE"]
 session = "11111111-2222-3333-4444-555555555555"
 if mode == "hook" and "FAKE_CLAUDE_RUNNING_AS_CLAUDE" not in os.environ:
@@ -59,9 +64,10 @@ if mode == "login-lapsed":
     print("Invalid API key · Please run /login", file=sys.stderr)
     sys.exit(1)
 if mode == "hang":
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_START_DELAY_SECONDS", "0")))
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    Path(os.environ["FAKE_CLAUDE_CHILD_PROCESS_ID_FILE"]).write_text(str(child.pid))
-    Path(os.environ["FAKE_CLAUDE_PROCESS_ID_FILE"]).write_text(str(os.getpid()))
+    write_whole(os.environ["FAKE_CLAUDE_CHILD_PROCESS_ID_FILE"], str(child.pid))
+    write_whole(os.environ["FAKE_CLAUDE_PROCESS_ID_FILE"], str(os.getpid()))
     time.sleep(600)
 if mode == "error-result":
     print(json.dumps({"is_error": True, "result": "API Error: Connection error.",
@@ -223,24 +229,187 @@ def process_is_running(process_id, wait_seconds=5):
         time.sleep(0.1)
 
 
+FAKE_CLAUDE_START_SECONDS = 60
+CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED = 30
+
+
+def fake_claude_process_ids_once_both_are_written(process):
+    """The fake claude's and its child's process ids, or None if process exits first or the
+    fake has not written both within FAKE_CLAUDE_START_SECONDS."""
+    deadline = time.monotonic() + FAKE_CLAUDE_START_SECONDS
+    while not (FAKE_CLAUDE_PROCESS_ID_FILE.exists() and FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.exists()):
+        if process.poll() is not None or time.monotonic() > deadline:
+            return None
+        time.sleep(0.1)
+    return (int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
+            int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text()))
+
+
+class OsWhoseKillpgKillsOnlyTheGroupLeader:
+    """The os module, but killpg kills only the leader: the regression the timeout case must catch."""
+
+    killpg_was_called = False
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    @classmethod
+    def killpg(cls, process_group_id, signal_number):
+        cls.killpg_was_called = True
+        os.kill(process_group_id, signal_number)
+
+
+def claude_that_does_not_finish_case_failure(check_seconds_after_fake_claude_started,
+                                             claude_program=FAKE_CLAUDE,
+                                             interrupt_once_fake_has_started=False):
+    """None when the check kills a hanging fake claude and its child and fails; otherwise why not.
+
+    interrupt_once_fake_has_started raises KeyboardInterrupt in the suite's thread, as a Ctrl-C
+    of the suite would."""
+    # The check's deadline starts only once the fake claude has written both process ids, so a
+    # loaded machine that starts the fake slowly cannot kill it before the test can find them;
+    # the fake's start delay, longer than the deadline, makes every run such a slow start.
+    for stale in (FAKE_CLAUDE_PROCESS_ID_FILE, FAKE_CLAUDE_CHILD_PROCESS_ID_FILE):
+        stale.unlink(missing_ok=True)
+    started = []
+    launched = []
+    fake_claude_has_started = threading.Event()
+    real_start_claude = owner_check.start_claude
+    real_wait_for_claude = owner_check.wait_for_claude
+
+    def start_claude_and_keep_its_handle(claude_program, clone):
+        process = real_start_claude(claude_program, clone)
+        launched.append(process)
+        return process
+
+    def wait_for_claude_once_it_has_started(process, timeout_seconds):
+        started.append(fake_claude_process_ids_once_both_are_written(process))
+        fake_claude_has_started.set()
+        return real_wait_for_claude(process, timeout_seconds)
+
+    records = SCRATCH / f"records-claude-that-does-not-finish-{time.monotonic_ns()}"
+    outcome = {}
+
+    def run_the_check():
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                outcome["exit_code"] = owner_check.main(
+                    ["--claude-program", str(claude_program), "--record-directory", str(records),
+                     "--timeout-seconds", "1"])
+        except BaseException as error:
+            outcome["error"] = repr(error)
+        finally:
+            fake_claude_has_started.set()
+
+    real_environment = dict(os.environ)
+    # redirect_stdout swaps sys.stdout for every thread, so a check still running when this
+    # helper returns would otherwise keep the suite's own output.
+    suite_stdout = sys.stdout
+    the_check = threading.Thread(target=run_the_check, daemon=True)
+    returned_in_time = False
+    try:
+        os.environ.update(FAKE_CLAUDE_MODE="hang", FAKE_CLAUDE_START_DELAY_SECONDS="2")
+        owner_check.start_claude = start_claude_and_keep_its_handle
+        owner_check.wait_for_claude = wait_for_claude_once_it_has_started
+        the_check.start()
+        fake_claude_has_started.wait(FAKE_CLAUDE_START_SECONDS + 10)
+        if interrupt_once_fake_has_started:
+            raise KeyboardInterrupt
+        the_check.join(check_seconds_after_fake_claude_started)
+        returned_in_time = not the_check.is_alive()
+    finally:
+        if not returned_in_time:
+            # The fake runs in a session of its own, so neither a Ctrl-C of the suite nor the
+            # check's end stops it. Killing its group by the group id, not the saved process
+            # ids, cannot hit a process that reused one of those ids, and closes the pipes the
+            # check is still reading.
+            for process in launched:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            the_check.join(30)
+        owner_check.start_claude = real_start_claude
+        owner_check.wait_for_claude = real_wait_for_claude
+        sys.stdout = suite_stdout
+        os.environ.clear()
+        os.environ.update(real_environment)
+    if not returned_in_time:
+        return (f"the check did not return within {check_seconds_after_fake_claude_started} s "
+                "of the fake claude starting")
+    written = list(records.glob("*.txt")) if records.is_dir() else []
+    record = written[0].read_text() if written else ""
+    if not (started and started[0]):
+        return f"the fake claude never wrote both process ids; {outcome}; {record}"
+    still_running = [process_id for process_id in started[0] if process_is_running(process_id)]
+    for process_id in still_running:
+        os.kill(process_id, signal.SIGKILL)
+    if outcome.get("exit_code") == 1 and "did not finish within 1.0 s" in record and not still_running:
+        return None
+    return f"{outcome}; still running: {still_running}; {record}"
+
+
 def test_claude_that_cannot_start_or_finish_fails():
     completed, record = run_check("pass", claude_program=SCRATCH / "no-such-claude")
     check(completed.returncode == 1 and "could not be started" in record,
           "a claude program that cannot be started fails the check", record or completed.stderr)
+    failure = claude_that_does_not_finish_case_failure(CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED)
+    check(failure is None,
+          "a claude that does not finish in time is killed with its child process "
+          "and fails the check", failure)
+
+
+def test_the_timeout_case_fails_in_bounded_time_when_the_check_kills_only_claude():
+    real_os = owner_check.os
+    OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called = False
+    owner_check.os = OsWhoseKillpgKillsOnlyTheGroupLeader()
+    began = time.monotonic()
     try:
-        completed, record = run_check("hang", "--timeout-seconds", "1", timeout=30)
-    except subprocess.TimeoutExpired:
-        completed, record = None, "the check itself did not finish within 30 s"
-    still_running = [process_id for process_id in (
-        int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
-        int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text())) if process_is_running(process_id)]
+        failure = claude_that_does_not_finish_case_failure(3)
+    finally:
+        owner_check.os = real_os
+    took = time.monotonic() - began
+    check(OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called
+          and failure is not None and "did not return within" in failure
+          and took < FAKE_CLAUDE_START_SECONDS + 60,
+          "the timeout case fails, and does not hang, when the check kills claude but not its child",
+          f"leader-only killpg ran: {OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called}; "
+          f"failure: {failure}; took {took:.1f} s")
+
+
+def test_the_timeout_case_returns_at_once_when_the_check_never_starts_claude():
+    began = time.monotonic()
+    failure = claude_that_does_not_finish_case_failure(
+        CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, claude_program=SCRATCH / "no-such-claude")
+    took = time.monotonic() - began
+    check(failure is not None and "never wrote both process ids" in failure and took < 20,
+          "the timeout case returns at once when the check exits before starting claude",
+          f"failure: {failure}; took {took:.1f} s")
+
+
+def test_an_interrupted_timeout_case_kills_the_fake_claude_and_its_child():
+    # With the check killing only the fake itself, the fake's child outlives the check unless the
+    # timeout case kills the fake's group on its way out.
+    suite_stdout = sys.stdout
+    interrupted = False
+    real_os = owner_check.os
+    owner_check.os = OsWhoseKillpgKillsOnlyTheGroupLeader()
+    try:
+        claude_that_does_not_finish_case_failure(
+            CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, interrupt_once_fake_has_started=True)
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        owner_check.os = real_os
+    process_ids = [int(path.read_text())
+                   for path in (FAKE_CLAUDE_PROCESS_ID_FILE, FAKE_CLAUDE_CHILD_PROCESS_ID_FILE)
+                   if path.exists()]
+    still_running = [process_id for process_id in process_ids if process_is_running(process_id)]
     for process_id in still_running:
         os.kill(process_id, signal.SIGKILL)
-    check(completed is not None and completed.returncode == 1
-          and "did not finish within 1.0 s" in record and not still_running,
-          "a claude that does not finish in time is killed with its child process "
-          "and fails the check",
-          f"still running: {still_running}; {record or (completed and completed.stderr)}")
+    check(interrupted and len(process_ids) == 2 and not still_running
+          and sys.stdout is suite_stdout,
+          "an interrupted timeout case kills the fake claude and its child and restores stdout",
+          f"interrupted: {interrupted}; process ids: {process_ids}; still running: {still_running}; "
+          f"stdout restored: {sys.stdout is suite_stdout}")
 
 
 def test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone():
@@ -258,23 +427,27 @@ def test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone():
         # A Python started with SIGINT ignored keeps ignoring it, and this suite may be started
         # that way, as by a shell's background job.
         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-    deadline = time.monotonic() + 30
-    while not (FAKE_CLAUDE_PROCESS_ID_FILE.exists() and FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.exists()):
-        if time.monotonic() > deadline or check_process.poll() is not None:
+    process_ids = fake_claude_process_ids_once_both_are_written(check_process)
+    if process_ids is None:
+        # SIGINT makes the check kill whatever fake claude it started before it exits.
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(check_process.pid, signal.SIGINT)
+        try:
+            _, stderr = check_process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
             check_process.kill()
-            check(False, "an interrupted check kills claude and its child process",
-                  "the fake claude never started its child: " + check_process.communicate()[1])
-            return
-        time.sleep(0.1)
+            _, stderr = check_process.communicate()
+        check(False, "an interrupted check kills claude and its child process",
+              f"the fake claude did not write both process ids within {FAKE_CLAUDE_START_SECONDS} s: "
+              + stderr)
+        return
     os.kill(check_process.pid, signal.SIGINT)
     try:
         _, stderr = check_process.communicate(timeout=30)
     except subprocess.TimeoutExpired:
         check_process.kill()
         _, stderr = check_process.communicate()
-    still_running = [process_id for process_id in (
-        int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
-        int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text())) if process_is_running(process_id)]
+    still_running = [process_id for process_id in process_ids if process_is_running(process_id)]
     for process_id in still_running:
         os.kill(process_id, signal.SIGKILL)
     check(not still_running and "KeyboardInterrupt" in stderr,
@@ -370,15 +543,113 @@ def test_a_scratch_clone_that_cannot_be_made_fails():
               name, record or completed.stderr)
 
 
-def test_the_scratch_clone_holds_the_owner_file_module_the_hook_loads():
-    clone = SCRATCH / "scratch-clone-module-check"
-    owner_check.make_scratch_clone(clone)
-    hook_text = (REPOSITORY_ROOT / owner_check.HOOK_RELATIVE).read_text()
-    check("worktree-owner-file-read-and-write.py" in hook_text
-          and (clone / "scripts" / "worktree-owner-file-read-and-write.py").is_file(),
-          "the scratch clone holds scripts/worktree-owner-file-read-and-write.py, which the hook "
-          "loads, so the scheduled check does not pass over a FileNotFoundError",
-          str(sorted(path.relative_to(clone).as_posix() for path in clone.rglob("*.py"))))
+def test_the_scratch_clone_makes_only_the_files_the_hook_loads_inputs_of_this_suite():
+    # The test runner selects this suite for a change to any file its run reads, so a clone
+    # copying every tracked file would select it for nearly every change.
+    recorder = SCRATCH / "input-recorder"
+    recorder.mkdir()
+    (recorder / "sitecustomize.py").write_text(owner_check.runner.PYTHON_INPUT_RECORDER_SOURCE)
+    (recorder / owner_check.runner.PYTHON_INPUT_RECORDER_MARKER_FILE_NAME).write_text("")
+    log = SCRATCH / "input-recorder-log"
+    log.write_text("")
+    clone = SCRATCH / "scratch-clone-recorded"
+    subprocess.run(
+        [sys.executable, "-c",
+         "import importlib.util, sys; from pathlib import Path; "
+         "spec = importlib.util.spec_from_file_location('owner_check', sys.argv[1]); "
+         "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+         "module.make_scratch_clone(Path(sys.argv[2]))", str(CHECK), str(clone)],
+        capture_output=True, text=True, check=True, cwd=REPOSITORY_ROOT,
+        env=dict(os.environ, PYTHONPATH=str(recorder),
+                 **{owner_check.runner.RECORDED_INPUTS_LOG_VARIABLE: str(log),
+                    owner_check.runner.RECORDED_INPUTS_CHECKOUT_VARIABLE: str(REPOSITORY_ROOT)}))
+    lines = log.read_text().splitlines()
+    reads = {Path(line.split("\t", 1)[1]).relative_to(REPOSITORY_ROOT).as_posix()
+             for line in lines if line.startswith("read\t")}
+    git_calls = [line for line in lines if line.startswith("git\t")]
+    in_clone = set(subprocess.run(
+        ["git", "-C", str(clone), "ls-files"], capture_output=True, text=True,
+        check=True).stdout.splitlines()) - {".gitignore"}
+    needed = {"scripts/uncommitted-work-snapshot-hook.py",
+              "nn-systems/handoff/uncommitted-work-snapshots.py"}
+    check(needed <= in_clone and in_clone <= reads and "scripts/merge-gate.sh" not in reads
+          and not git_calls,
+          "the scratch clone holds the hook and the modules it loads, and the suite's recorded "
+          "inputs hold no unrelated file such as scripts/merge-gate.sh and no git listing of "
+          "the checkout",
+          f"missing {sorted(needed - in_clone)}, copied but not recorded "
+          f"{sorted(in_clone - reads)}, {len(reads)} reads, git calls {git_calls[:2]}")
+
+
+def repository_whose_modules_load(module_text):
+    """A working tree whose hook and hook module load scripts/module.py, beside an unrelated file."""
+    repository = SCRATCH / f"repository-{len(list(SCRATCH.glob('repository-*')))}"
+    loader = ("import importlib.util; from pathlib import Path; "
+              "spec = importlib.util.spec_from_file_location('m', "
+              "Path(__file__).resolve().parents[{depth}] / 'scripts' / 'module.py'); "
+              "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n")
+    for relative in (owner_check.MODULE_RELATIVE, owner_check.HOOK_RELATIVE):
+        (repository / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repository / relative).write_text(loader.format(depth=len(relative.parts) - 1))
+    (repository / "scripts" / "module.py").write_text(module_text)
+    (repository / "scripts" / "unrelated.py").write_text("unrelated = True\n")
+    return repository
+
+
+def scratch_clone_of(repository, clone):
+    real = owner_check.REPOSITORY_ROOT
+    try:
+        owner_check.REPOSITORY_ROOT = repository
+        owner_check.make_scratch_clone(clone)
+    finally:
+        owner_check.REPOSITORY_ROOT = real
+
+
+def test_the_scratch_clone_holds_uncommitted_edits_of_the_files_the_hook_loads():
+    # The mutation runner and an agent testing an edit both run this suite on uncommitted code.
+    repository = repository_whose_modules_load("committed = True\n")
+    for arguments in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "modules"]):
+        subprocess.run(["git", "-C", str(repository), "-c", "user.name=test",
+                        "-c", "user.email=test@nedschorus.invalid", *arguments],
+                       capture_output=True, check=True)
+    (repository / "scripts" / "module.py").write_text("committed = False\n")
+    clone = SCRATCH / "scratch-clone-of-uncommitted-edit"
+    scratch_clone_of(repository, clone)
+    copied = (clone / "scripts" / "module.py").read_text() if (clone / "scripts" / "module.py").exists() else None
+    check(copied == "committed = False\n" and not (clone / "scripts" / "unrelated.py").exists(),
+          "the scratch clone holds a loaded file's uncommitted edit, so the suite tests the code "
+          "under test, and leaves out a file the hook does not load", repr(copied))
+
+
+def test_a_deleted_file_the_hook_does_not_load_leaves_the_scratch_clone_whole():
+    repository = repository_whose_modules_load("loaded = True\n")
+    subprocess.run(["git", "-C", str(repository), "init", "-q"], capture_output=True, check=True)
+    subprocess.run(["git", "-C", str(repository), "add", "-A"], capture_output=True, check=True)
+    (repository / "scripts" / "unrelated.py").unlink()
+    clone = SCRATCH / "scratch-clone-after-unrelated-deletion"
+    scratch_clone_of(repository, clone)
+    check((clone / "scripts" / "module.py").exists(),
+          "a tracked file deleted from the working tree but not from the index, which the hook "
+          "does not load, does not stop the scratch clone")
+
+
+def test_a_deleted_file_the_hook_loads_fails_the_check_naming_it():
+    repository = repository_whose_modules_load("loaded = True\n")
+    (repository / "scripts" / "module.py").unlink()
+    scratch = SCRATCH / "scratch-of-deleted-loaded-file"
+    scratch.mkdir()
+    real = owner_check.REPOSITORY_ROOT
+    try:
+        owner_check.REPOSITORY_ROOT = repository
+        lines = owner_check.owner_check_result_lines(
+            type("Arguments", (), {"claude_program": str(FAKE_CLAUDE), "timeout_seconds": 60}),
+            scratch)
+    finally:
+        owner_check.REPOSITORY_ROOT = real
+    check(len(lines) == 1 and lines[0].startswith("FAIL the scratch clone could not be made: ")
+          and "module.py" in lines[0],
+          "a file the hook loads that is deleted from the working tree fails the check, naming "
+          "the file", lines)
 
 
 def test_a_check_that_cannot_run_fails():
@@ -428,12 +699,18 @@ def main():
     try:
         for case in (test_a_session_that_finds_itself_passes, test_failures_are_recorded,
                      test_claude_that_cannot_start_or_finish_fails,
+                     test_the_timeout_case_fails_in_bounded_time_when_the_check_kills_only_claude,
+                     test_the_timeout_case_returns_at_once_when_the_check_never_starts_claude,
+                     test_an_interrupted_timeout_case_kills_the_fake_claude_and_its_child,
                      test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone,
                      test_an_interruption_after_claude_was_reaped_still_propagates,
                      test_the_record_goes_to_the_log_store_by_default,
                      test_the_records_directory_is_the_kind_the_log_store_readme_names,
                      test_a_scratch_clone_that_cannot_be_made_fails,
-                     test_the_scratch_clone_holds_the_owner_file_module_the_hook_loads,
+                     test_the_scratch_clone_makes_only_the_files_the_hook_loads_inputs_of_this_suite,
+                     test_the_scratch_clone_holds_uncommitted_edits_of_the_files_the_hook_loads,
+                     test_a_deleted_file_the_hook_does_not_load_leaves_the_scratch_clone_whole,
+                     test_a_deleted_file_the_hook_loads_fails_the_check_naming_it,
                      test_a_check_that_cannot_run_fails,
                      test_an_error_after_claude_started_is_not_reported_as_a_failed_start,
                      test_a_record_that_cannot_be_written_is_reported):

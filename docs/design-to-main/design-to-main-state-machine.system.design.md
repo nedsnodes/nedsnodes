@@ -25,7 +25,7 @@ The design-to-main workflow takes a design written in English and delivers an im
 - `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/complexity-sweep-findings-2026-10-02-minutes.md` — the approval-walk complexity-sweep-findings-2026-10-02 (2026-10-02 to 03), on machinery that costs more than the failure it addresses. In item 5 the user removed the held verdict: the verdict from §6.5's table that the arbitrator, in the investigation opened by the arbitrator's third entry, wrote into its `resume` state-exit for the machine to apply instead of returning the run to the arbitrator. A `resume` from that investigation now routes as every other `resume` does (§6.6).
 - The coverage-type vocabulary was ruled 2026-09-03 in the MD-skills seat; its fourth value was renamed by the user on 2026-09-06 (the fifth walk, item 2); the user added the value `user` on 2026-10-19, superseding those user-rulings' list of values (approval-walk ned-box-helper-all-open-items-2026-10-15, item 13.1, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/ned-box-helper-all-open-items-2026-10-15-minutes.md`); see §2.
 
-The AI-native architecture's detail is the notes page the objective page names, `docs/cross-project/nedsnodes-ai-native-software-development-notes.md`. A citation written "the notes' §N" is to that page; a bare §N is to this one.
+The AI-native architecture's detail is the notes page `docs/cross-project/nedsnodes-ai-native-software-development-notes.md`. A citation written "the notes' §N" is to that page; a bare §N is to this one.
 
 ## 1. What the machine is
 
@@ -93,7 +93,7 @@ The test suite ends `pass`, `fail`, or `could-not-run` (§6.4); the words were t
 
 **Work-streams.** After the design is approved the run has two: the **implementation-work-stream**, `implementation-writing` and `implementation-reviewing`, and the **test-work-stream**, `test-design-writing`, `test-design-reviewing`, `test-writing` and `test-reviewing`. They are orthogonal regions in the UML sense — two machines running side by side inside one — and `test-suite-executing` is their join; the "hold at `ready-for-test-suite`" rows of §3.2 are the waiting side of that join.
 
-**Skills and agent-instructions.** A skill is agent-instructions a person invokes. This workflow has five of its own: `initiate-design-to-main`, `investigate-workflow`, `design-review`, `test-design-review`, `contract-review`; it also uses the fleet's cold-read skill. The instructions every other state launches its agent with are that state's agent-instructions, not skills (user-ruled 2026-09-06). All of them are the MD-skills seat's to write.
+**Skills and agent-instructions.** A skill is agent-instructions a person invokes. This workflow has five of its own: `initiate-design-to-main`, `investigate-workflow`, `design-review`, `test-design-review`, `contract-review`; it also uses the fleet's cold-read skill. The instructions every other state launches its agent with are that state's agent-instructions, not skills (user-ruled 2026-09-06). All of them are the MD-skills-2 seat's to write.
 
 ## 3. States and transitions
 

@@ -1731,7 +1731,19 @@ class PruneFixture:
         return environment
 
     def run(self, next_step="carry on\n", *extra_arguments, **environment):
-        return run_writer(self.handoffs, next_step, "--agent", "prunecase", *extra_arguments,
+        """Run the writer, answering KEEP for every open task, which the prune cases do not test."""
+        answers = self.root / "keep-every-open-task-answers.txt"
+        lines = []
+        for path in sorted(self.list_directory.glob("*.json")):
+            try:
+                task = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(task, dict) and task.get("status") in ("pending", "in_progress"):
+                lines.append(f"{task['id']} KEEP\n")
+        answers.write_text("".join(lines), encoding="utf-8")
+        return run_writer(self.handoffs, next_step, "--agent", "prunecase",
+                          "--task-answers-file", str(answers), *extra_arguments,
                           environment_overrides=self.environment(**environment))
 
     def handoff_written(self) -> bool:
@@ -1748,6 +1760,54 @@ def stub_ssh_directory(directory: Path, script: str) -> Path:
     stub.write_text("#!/bin/sh\n" + script, encoding="utf-8")
     stub.chmod(0o755)
     return directory
+
+
+def run_task_list_answers_cases(workspace: Path):
+    """The writer writes nothing until every open task that waits on nothing has an answer."""
+    fixture = PruneFixture(workspace, "answers-missing")
+    fixture.task("1.json", task_bytes(1, "pending", subject="answer me"))
+    fixture.task("2.json", task_bytes(2, "pending", blocked_by=[1]))
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase",
+                           environment_overrides=fixture.environment())
+    check("with an open task unanswered, the writer writes nothing and names the task",
+          completed.returncode == 2 and not fixture.handoff_written()
+          and completed.stdout.strip().endswith("VERDICT: nothing written")
+          and "# task 1: answer me" in completed.stderr and "# task 2:" not in completed.stderr,
+          completed.stdout + completed.stderr)
+    template = fixture.handoffs / "prunecase-session-handoff-task-list-answers.txt"
+    check("the refusal writes the answers file listing each task, and prints the command to rerun",
+          template.read_text(encoding="utf-8").startswith("# task 1: answer me")
+          and f"--task-answers-file {template}" in completed.stderr
+          and "--agent prunecase" in completed.stderr, completed.stderr)
+
+    # Task 2 links task 1, which would keep task 1 from the prune.
+    (fixture.list_directory / "2.json").unlink()
+    answers = fixture.root / "answers.txt"
+    answers.write_text("1 CLOSE done\n", encoding="utf-8")
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase",
+                           "--task-answers-file", str(answers), environment_overrides=fixture.environment())
+    check("an answered CLOSE closes the task before the prune, which then removes it",
+          fixture.handoff_written() and not fixture.present("1.json")
+          and "task list answers: task 1 closed (CLOSE done)" in completed.stdout
+          and b'"CLOSE done' in (fixture.store_list_directory / "1.json").read_bytes(),
+          completed.stdout + completed.stderr)
+
+    fixture = PruneFixture(workspace, "answers-file-missing")
+    fixture.task("1.json", task_bytes(1, "pending"))
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase", "--task-answers-file",
+                           str(fixture.root / "no-such-file.txt"), environment_overrides=fixture.environment())
+    check("an answers file that cannot be read writes nothing and says so",
+          completed.returncode == 2 and not fixture.handoff_written()
+          and "could not be read" in completed.stderr, completed.stderr)
+
+    fixture = PruneFixture(workspace, "answers-review-fails")
+    with mock.patch.object(writer.task_list_answers, "review", side_effect=RuntimeError("broken")), \
+            mock.patch.dict(os.environ, fixture.environment()), \
+            mock.patch.object(Path, "home", return_value=fixture.home):
+        code, line = writer.task_list_answers_review(None, "prunecase")
+    check("a review that fails is reported and does not stop the handoff",
+          code == writer.task_list_answers.EXIT_REVIEW_FAILED and "RuntimeError: broken" in line
+          and "Tell the user" in line, line)
 
 
 def run_completed_task_prune_cases(workspace: Path):
@@ -1851,7 +1911,8 @@ def run_completed_task_prune_cases(workspace: Path):
     check("when the high-water mark cannot be written, nothing is removed and the line says why",
           fixture.present("9.json") and "high-water mark" in line and "removed nothing" in line, line)
     check("a high-water mark that could not be written leaves no partial file behind",
-          not (fixture.list_directory / ".highwatermark.partial").exists(), line)
+          not [path.name for path in fixture.list_directory.iterdir() if path.name.endswith(".partial")],
+          sorted(path.name for path in fixture.list_directory.iterdir()))
 
     fixture = PruneFixture(workspace, "read-only")
     (fixture.list_directory / ".highwatermark").write_text("30", encoding="utf-8")
@@ -2552,6 +2613,7 @@ with tempfile.TemporaryDirectory() as temporary_directory_name:
     run_threshold_hook_and_roster_agree_on_each_subagent_cases(temporary_directory)
     run_roster_never_blocks_a_handoff_cases(temporary_directory)
     run_seat_name_and_directory_from_the_handoff_supervisor_cases(temporary_directory)
+    run_task_list_answers_cases(temporary_directory)
     run_completed_task_prune_cases(temporary_directory)
     run_completed_task_prune_remote_store_cases(temporary_directory)
     run_handoff_deferral_fields_cases(temporary_directory)

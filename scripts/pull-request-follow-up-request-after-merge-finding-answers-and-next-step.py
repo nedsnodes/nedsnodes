@@ -35,9 +35,9 @@ into a topic and run start-topic-branch; and, every finding answered, finish-and
 the message to merge-lane-2. Done lists each finding waiting for the user's decision, with the commands the author
 runs once the user has answered. The judging and the change stay with the subagent.
 
-start-topic-branch, in the subagent's worktree: refuse a finding that does not exist or already has an answer, and a
-worktree with uncommitted changes to tracked files, which git switch could refuse to carry over; git
-fetch origin and git switch --no-overwrite-ignore -c <topic-branch> origin/main; then record the branch and the worktree's path in
+start-topic-branch, in the subagent's worktree: git fetch origin; refuse a finding that does not exist or already has
+an answer, and a worktree with uncommitted changes to tracked files, which git switch could refuse to carry over, and
+fail when a file it will record in cannot be read; git switch --no-overwrite-ignore -c <topic-branch> origin/main; then record the branch and the worktree's path in
 TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, so remove-topic-branches-and-worktrees can remove them, and
 record under "started" in FINDING_ANSWERS_FILE_NAME_FORMAT that the branch takes on the findings, so next-step and
 open-pull-request know them; a finding named again moves to the new branch. A branch git could not make is not
@@ -56,14 +56,31 @@ lister lists names the worktree adds beside origin/main, leaving out the topic b
 checked, and fail when git cannot list them, since the subagent cannot start the naming fresh-agent and must
 hand the names to the agent that dispatched it before the push; it waits until the topic branch holds a commit,
 because the agent harness removes a worktree with no change when its subagent ends; then git push -u origin <branch>, where <branch> is the recorded topic branch the worktree has
-checked out, and whose pre-push hook runs the test suites; gh pr create against main; record the pull request's link against each
-finding in FINDING_ANSWERS_FILE_NAME_FORMAT; then remove FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME, so the
-next topic branch's pull request cannot take this one's title and description. A gh pr create that fails, other than
+checked out, whose pre-push hook runs no test suites; gh pr create --draft against main; the worktree's own copy of
+scripts/pull-request-ready-for-review-mark-after-description-defect-line-and-test-suites-check.py, below "the
+ready-for-review program", run on the pull request, which runs the test suites and marks it ready for review only when
+they pass, or, when it is already ready for review, exits 0 with no test run; print what it printed, its test runner's output left out; read
+FINDING_ANSWERS_FILE_NAME_FORMAT and the saved request again, since either can have been written while the
+ready-for-review program ran; refuse, recording nothing and keeping the title and description file, when the saved
+request is now another one, whose finding numbers can mean other findings; and record the pull
+request's link against each finding; a finding that got another answer meanwhile keeps that answer, which is printed,
+and the exit code is 1; then remove FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME, so the
+next topic branch's pull request cannot take this one's title and description, unless it no longer holds the text
+read before the push, when it is left, and that is printed. A gh pr create that fails, other than
 by gh not starting, is tried once more, and a second try that passes is printed as a notice; when a try refuses
-because a pull request for the branch is already open, as after a first try that opened it but failed, that pull
-request's link is recorded; when gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
+because a pull request for the branch is already open, as after a first try that opened it but failed, after a
+run of the ready-for-review program that refused, or after
+the turn-end hook opened it as a draft with a placeholder description, gh pr edit gives that pull request the title
+and description gh pr create was given before the ready-for-review program runs on it. Only once the
+ready-for-review program exits 0 is the link recorded and the file removed, so a failure of gh pr edit, or a
+refusal or failure of the ready-for-review program, leaves both for the same command run again, which finds the
+pull request open, a draft or, when a failed run marked it ready all the same, ready for review. The
+ready-for-review program can wait up to an hour for the machine's test lock, so open-pull-request
+is run as a background command. When gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
 recorded. A push that fails is not tried again. What a push that succeeds prints on stderr, such as the pre-push
-hook saying it let the push through without one of its checks, is printed on stderr.
+hook saying it let the push through without one of its checks, is printed on stderr. The description gh pr create
+gets ends with the line "#follow_up_request pull request <number>", unless a line of it already is that line, so
+scripts/merge-lane-pull-request-reviewer-brief-compose-with-facts.py gives the reviewer this follow-up request's block.
 
 record-finding-leave-out-reason: record the reason against the finding; refuse a finding that does
 not exist or already has an answer other than waiting for the user's decision, and an empty reason.
@@ -96,7 +113,7 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with; then print the request line and one numbered line for each fix-next,
 fix-in-maintenance or file-for-later finding, "<n>. <category>: `<path>:<line>`: <text>", its text joined onto one
-line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A finding a later review restates, with the same category, path and text, is printed once. Before printing,
+line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -110,8 +127,8 @@ the answers file, with its started findings and its finished mark, but keeps the
 which remove-topic-branches-and-worktrees still needs.
 
 Not handled: whether a pull request handles its findings, which merge-lane-2
-judges; two subagents following up one pull request at once, whose records
-can overwrite each other; a finding that spans more than one line, which the
+judges; two subagents following up one pull request at once, or a subcommand run at the same moment as another one, or
+as a new request is saved, whose records can overwrite each other; a finding that spans more than one line, which the
 hook does not save; the branch the agent harness made the worktree on, which
 start-topic-branch leaves; commits made on any branch but the checked-out one, which the push leaves out.
 
@@ -119,8 +136,8 @@ Each text that has the agent tell the user something hands it the finished sente
 followed up by its link, built from REPOSITORY, and by its title when gh pr view gives it within
 TITLE_TIMEOUT_SECONDS; otherwise by its link alone.
 
-Exit codes: 0 done; 1 refused, or remove-topic-branches-and-worktrees left something in place, said with
-what to do; 2 git, gh or a file failed, said on stderr, and what the subcommand
+Exit codes: 0 done; 1 refused, or remove-topic-branches-and-worktrees left something in place, or open-pull-request
+left a finding the answer it got meanwhile, each said with what to do; 2 git, gh or a file failed, said on stderr, and what the subcommand
 did before the failure stays done, or the arguments are not ones the program
 takes, which argparse says on stderr, followed by what to do.
 """
@@ -128,6 +145,7 @@ takes, which argparse says on stderr, followed by what to do.
 import argparse
 import functools
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -165,8 +183,9 @@ FOLLOW_UP_REQUEST_LINE_START = "#follow_up_request"
 FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH = ("nn-systems/general-tools/pull-request-follow-up-request-from-merge-lane-2-message-save-and-"
                   "forked-subagent-brief-hand-over-user-prompt-submit-hook.py")
 MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR = "the SendMessage message in which merge-lane-2 tells the pull request's author that the pull request merged"
-FOLLOW_UP_REQUEST_LINE_PATTERN = re.compile(r"^#follow_up_request pull request (\d+)[ \t]*$")
+FOLLOW_UP_REQUEST_LINE_PATTERN = re.compile(r"^#follow_up_request#? pull request (\d+)[ \t]*$")
 FINDING_LINE_PATTERN = re.compile(r"^(\d+)\.\s+(\S.*)$")
+ASCII_LINE_END_PATTERN = re.compile(r"\r\n|\r|\n")
 PULL_REQUEST_LINK_PATTERN = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
 PULL_REQUEST_FOLLOW_UP_REQUESTS_DIRECTORY_NAME = "pull-request-follow-up-requests"
 SAVED_FINDINGS_FILE_NAME_FORMAT = "pull-request-{number}-non-blocking-findings.md"
@@ -181,6 +200,13 @@ PUSH_ITSELF_SECONDS = 120
 FETCH_TIMEOUT_SECONDS = 300
 # gh pr create's words, when a pull request for the head branch is already open, before its link.
 PULL_REQUEST_ALREADY_OPEN_WORDS = "already exists"
+# Run from the worktree, so it tests the worktree's own scripts, as it says it does.
+PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH = "scripts/pull-request-ready-for-review-mark-after-description-defect-line-and-test-suites-check.py"
+# How that program's messages start, and the one its test runner's output follows.
+READY_FOR_REVIEW_PROGRAM_MESSAGE_START = "pull request ready for review: "
+READY_FOR_REVIEW_PROGRAM_TEST_RUN_MESSAGE_START = READY_FOR_REVIEW_PROGRAM_MESSAGE_START + "running, in a scratch worktree of "
+GH_PR_CREATE_OUTCOME_OPENED = "Opened"
+GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN = "Found already open"
 START_ARGUMENTS = "start-topic-branch <topic-branch> --finding-numbers <n>[,<n>...]"
 LEAVE_OUT_ARGUMENTS = 'record-finding-leave-out-reason <n> --reason "<why>"'
 WAITING_ARGUMENTS = 'record-finding-as-waiting-for-user-ruling <n> --what-it-would-change "<what it would change>"'
@@ -288,7 +314,8 @@ def parse_follow_up_request_blocks_from_message_text(text):
     on, or that has none; and, quoting the line, for a line that starts with #follow_up_request but is
     not the request line, since merge-lane-2 writes the block by hand and a variant would otherwise be
     skipped without a word."""
-    lines = text.splitlines()
+    # Not str.splitlines(): a finding may quote U+0085, U+2028 or U+2029, which it would treat as line ends.
+    lines = ASCII_LINE_END_PATTERN.split(text)
     requests = []
     for index, line in enumerate(lines):
         request = FOLLOW_UP_REQUEST_LINE_PATTERN.match(line)
@@ -342,9 +369,11 @@ def gh(arguments, timeout_seconds=None):
     return completed.stdout
 
 
-def state_directory(directory="."):
-    """PULL_REQUEST_FOLLOW_UP_REQUESTS_DIRECTORY_NAME in the git common directory, which the checkout and its worktrees share."""
-    common = git(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+def state_directory(directory=".", environment=None):
+    """PULL_REQUEST_FOLLOW_UP_REQUESTS_DIRECTORY_NAME in the git common directory, which the checkout and its worktrees share.
+    git runs in `environment`, by default this process's."""
+    common = git(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                 environment=environment).strip()
     return Path(common) / PULL_REQUEST_FOLLOW_UP_REQUESTS_DIRECTORY_NAME
 
 
@@ -478,11 +507,15 @@ def refuse_unknown_or_answered(number, request, answers, findings, not_done, ans
 
 def start_topic_branch(number, branch, findings):
     states = state_directory()
+    # Before the reads: another subcommand can write the files during a fetch, which can be slow.
+    git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
     request = saved_follow_up_request(states, number)
     answers_file = state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, number)
-    answers_record = read_json(answers_file, {})
+    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
+    # Read for its failure alone, which after the switch would leave a branch no file records.
+    read_json(branches_file, [])
     refuse_unknown_or_answered(
-        number, request, answers_record.get("answers", {}), findings, "no topic branch was made",
+        number, request, read_json(answers_file, {}).get("answers", {}), findings, "no topic branch was made",
         lambda answered: "Each finding takes one answer: run the same command again without "
                          + ("that finding." if len(answered) == 1 else "those findings."))
     worktree = git(".", ["rev-parse", "--show-toplevel"]).strip()
@@ -492,9 +525,6 @@ def start_topic_branch(number, branch, findings):
         raise Refused(f"{worktree} has uncommitted changes to tracked files, so no topic branch was made:\n"
                       f"{changed}\n"
                       "Commit or remove them, then run the same start-topic-branch command again.")
-    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
-    records = read_json(branches_file, [])
-    git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
     try:
         git(".", ["switch", "--no-overwrite-ignore", "-c", branch, "origin/main"])
     except StepFailed as failure:
@@ -503,9 +533,12 @@ def start_topic_branch(number, branch, findings):
                          f"{command(number, START_ARGUMENTS.replace('<topic-branch>', '<another topic-branch>'))}\n"
                          + pass_on_to_the_user(fails_sentence("start-topic-branch", number, failure), "Otherwise pass")
                          + f"\n{SUBAGENT_LINE}") from None
+    # Read again: another subcommand can have written either file during the switch.
+    records = read_json(branches_file, [])
     record = {"branch": branch, "worktree": worktree}
     if record not in records:
         write_json(branches_file, [*records, record])
+    answers_record = read_json(answers_file, {})
     answers_record["started"] = {**answers_record.get("started", {}),
                                  **{str(finding): branch for finding in findings}}
     write_json(answers_file, answers_record)
@@ -540,7 +573,17 @@ def read_title_and_description(path):
                       "look for it.\n"
                       "If the pull request fixes no defect: #no_defect_fixed.\n"
                       "Then run the same open-pull-request command again.")
-    return title.strip(), description
+    return text, title.strip(), description
+
+
+def build_pull_request_description_ending_with_follow_up_request_line(description, number):
+    """The description, with the line "#follow_up_request pull request <number>" added at its end unless a line of it
+    already is that line, with or without the hashtag's closing `#`."""
+    request_line = f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"
+    if any((request := FOLLOW_UP_REQUEST_LINE_PATTERN.match(line)) and int(request.group(1)) == number
+           for line in description.splitlines()):
+        return description
+    return description.rstrip("\n") + f"\n\n{request_line}\n"
 
 
 def unanswered_started_findings(record, branch=None):
@@ -593,7 +636,7 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
                              "branch: remove-topic-branches-and-worktrees shows its commits to the "
                              "author, who decides whether to keep them.")))
     description_file = Path(worktree) / FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME
-    title, description = read_title_and_description(description_file)
+    title_and_description_text, title, description = read_title_and_description(description_file)
     if not confirm_dispatching_agent_checked_new_shared_names:
         refuse_new_shared_names_the_dispatching_agent_has_not_checked(number, worktree)
     try:
@@ -616,20 +659,86 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     # The pre-push hook lets a push through when one of its checks fails, and says so only on stderr.
     if push_warnings.strip():
         print(f"git push -u origin {branch} succeeded, and printed:\n{push_warnings.rstrip()}", file=sys.stderr)
+    body = build_pull_request_description_ending_with_follow_up_request_line(description, number)
     output, opened = gh_pr_create_tried_twice(
-        ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", description])
+        ["pr", "create", "--draft", "--base", "main", "--head", branch, "--title", title, "--body", body])
     links = PULL_REQUEST_LINK_PATTERN.findall(output)
     if not links:
         links = [link_gh_pr_list_finds(number, branch, output)]
     link = links[-1]
-    for finding in findings:
-        answers[str(finding)] = {"link": link, "branch": branch}
-    record["answers"] = answers
-    write_json(answers_file, record)
-    print(f"{opened} {link} for {findings_text(findings)} of pull request {number}'s follow-up "
-          "request, and recorded it.")
-    remove_file(description_file)
+    if opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
+        set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file)
+    mark_ready_for_review_after_its_test_suites_pass(number, branch, worktree, link, description_file)
+    # Read again: an answer or a new request can have been saved during the check, which can take an hour.
+    try:
+        record = read_json(answers_file, {})
+        request_now = saved_follow_up_request(states, number)
+    except (StepFailed, Refused) as failure:
+        raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
+    if request_now.text != request.text:
+        retry = "open-pull-request --handled-finding-numbers <n>[,<n>...]"
+        if confirm_dispatching_agent_checked_new_shared_names:
+            retry += f" {new_shared_names_lister.CONFIRM_DISPATCHING_AGENT_CHECKED_NEW_SHARED_NAMES_COMMAND_LINE_FLAG}"
+        record_merged = LEAVE_OUT_ARGUMENTS.replace(
+            "<why>", f"Handled by {link}, which merged before its link could be recorded")
+        raise Refused(f"{opened} {link}, but a new follow-up request for pull request {number} was saved while "
+                      f"open-pull-request ran, so the link was not recorded: {findings_text(findings)} it was run "
+                      f"for may be other findings now. {description_file} is kept.\n"
+                      "Read the new request's findings in "
+                      f"{state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, number)}.\n"
+                      f"If {link} handles some of them and is still open, run this, which opens no second "
+                      f"pull request but records {link} and removes {description_file}, as a background command and "
+                      f"with {branch} checked out: {command(number, retry)}\n"
+                      f"If {link} handles some of them and has merged, run this for each finding it handles: "
+                      f"{command(number, record_merged)}\n"
+                      f"If {link} handles none of them, or was closed without merging, leave it as it is.\n"
+                      f"If {link} has merged, was closed without merging or handles none of them, remove "
+                      f"{description_file}, unless it now holds the next topic branch's title and description.")
+    answers = record.get("answers", {})
+    answer = {"link": link, "branch": branch}
+    answered_meanwhile = [finding for finding in findings if answers.get(str(finding), answer) != answer]
+    to_record = [finding for finding in findings if finding not in answered_meanwhile]
+    if to_record:
+        answers.update({str(finding): answer for finding in to_record})
+        record["answers"] = answers
+        try:
+            write_json(answers_file, record)
+        except StepFailed as failure:
+            raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
+        print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
+              "request, and recorded it.")
+    if answered_meanwhile:
+        print(f"{opened} {link}, but {findings_text(answered_meanwhile)} of pull request {number}'s follow-up request "
+              "got another answer while open-pull-request ran, so that answer was kept and the link was not recorded:\n"
+              + "\n".join(f"{finding}. {answer_text(answers[str(finding)])}" for finding in answered_meanwhile)
+              + "\nIf the pull request does not handle a finding listed here, leave that finding as it is.\n"
+              f"If it does handle one, add \" (handled after that answer by {link})\" at the end of that finding's line in "
+              "the message finish-and-print-merge-lane-2-message prints, before you send it.")
+    text_now = read_text_if_present(description_file)
+    if text_now == title_and_description_text:
+        remove_file(description_file)
+    elif text_now is not None:
+        print(f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
+              "and description the file held when open-pull-request started.\n"
+              "If it now holds the next topic branch's title and description, leave it.\n"
+              f"If it holds a correction for {link}, make the correction with gh pr edit, and once that succeeds remove "
+              "the file. A corrected description ends with the line "
+              f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\": add that line when the file lacks it.")
     print(still_unanswered_text(number, request, answers))
+    return 1 if answered_meanwhile else 0
+
+
+def opened_pull_request_link_not_recorded(number, opened, link, description_file, failure):
+    """The StepFailed for a pull request that is open when a record open-pull-request needs cannot be read or written."""
+    # A Refused's other lines say what to do when the file was never there.
+    stopped = StepFailed(f"{opened} {link}, but its link was not recorded and {description_file} is kept, because "
+                         f"{str(failure).splitlines()[0]}")
+    stopped.instructions = (
+        pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped))
+        + f"\n{SUBAGENT_LINE}\n"
+        "Once the cause is fixed, run the same open-pull-request command again, which finds the pull request open, "
+        f"records its link and removes {description_file}.")
+    return stopped
 
 
 def refuse_new_shared_names_the_dispatching_agent_has_not_checked(number, worktree):
@@ -653,12 +762,12 @@ def gh_pr_create_tried_twice(arguments):
     first_failure = None
     for attempt in range(1, GH_PR_CREATE_TRIES + 1):
         try:
-            output, opened = gh(arguments), "Opened"
+            output, opened = gh(arguments), GH_PR_CREATE_OUTCOME_OPENED
         except GhCouldNotStart:
             raise
         except StepFailed as failure:
             if PULL_REQUEST_ALREADY_OPEN_WORDS in str(failure) and PULL_REQUEST_LINK_PATTERN.search(str(failure)):
-                output, opened = str(failure), "Found already open"
+                output, opened = str(failure), GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN
             elif attempt < GH_PR_CREATE_TRIES:
                 first_failure = failure
                 continue
@@ -668,6 +777,74 @@ def gh_pr_create_tried_twice(arguments):
             print(f"Notice: gh pr create failed once ({' '.join(str(first_failure).split())}) and passed on the "
                   "second try.")
         return output, opened
+
+
+def set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file):
+    """Give the pull request gh pr create found already open the title and description a fresh gh pr create gives."""
+    try:
+        gh(["pr", "edit", link, "--title", title, "--body", body])
+    except StepFailed as failure:
+        stopped = StepFailed(f"gh pr create found pull request {link} already open, and giving it the title and "
+                             f"description in {description_file} failed: {failure}; the file is kept and no link was "
+                             "recorded")
+        stopped.instructions = (
+            "If the error is one you can fix, such as a description GitHub does not take, fix it, then run the same "
+            "open-pull-request command again.\n"
+            "If GitHub or the network failed, run the same open-pull-request command again once.\n"
+            + pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped),
+                                  "If neither holds, or the command run again fails the same way, pass")
+            + f"\n{SUBAGENT_LINE}")
+        raise stopped from None
+
+
+def mark_ready_for_review_after_its_test_suites_pass(number, branch, worktree, link, description_file):
+    """Run the ready-for-review program on the pull request at link, which it leaves as it is, with no test run, when
+    it is already ready for review, and print what it prints, on success without its test runner's output: that can be a
+    scratch worktree it could not remove, a run whose failing cases are main's, or that it ran no test suites."""
+    ready_for_review_program = PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
+    pull_request_number = link.rstrip("/").rsplit("/", 1)[-1]
+    try:
+        completed = subprocess.run([sys.executable, ready_for_review_program, pull_request_number],
+                                   cwd=worktree, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    except OSError as error:
+        stopped = StepFailed(f"{ready_for_review_program} could not start for pull request {link}: {error}; "
+                             f"{description_file} is kept and no link was recorded")
+        stopped.instructions = (
+            "If the error is one you can fix, fix it, then run the same open-pull-request command again, which finds "
+            "the pull request open and starts that program again.\n"
+            + pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped),
+                                  "If you cannot fix it, or the command run again fails the same way, pass")
+            + f"\n{SUBAGENT_LINE}")
+        raise stopped from None
+    printed = (completed.stdout + completed.stderr).strip()
+    if completed.returncode != 0:
+        tell = ("tell the user, quoting what this message says{}; if you are a subagent, tell the agent that "
+                "dispatched you instead.")
+        raise StepFailed(
+            f"{ready_for_review_program} {pull_request_number} exited {completed.returncode}, so it did not confirm "
+            f"that pull request {link} is ready for review. "
+            f"{description_file} is kept and no link was recorded. "
+            + (f"Its output, which says what it changed:\n{printed}" if printed else "It printed nothing."),
+            ("Do what that output says, such as fixing a failing test suite and committing the fix on "
+             f"{branch}, then, with {branch} checked out and its title and description in {description_file}, run the "
+             "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
+             "program again.\n"
+             "If the output names a cause you cannot fix, "
+             + tell.format(" up to that output and the output's lines that name the cause"))
+            if printed else
+            (f"Run the same open-pull-request command again once, with {branch} checked out and "
+             f"{description_file} unchanged.\n"
+             "If it prints nothing that time too, " + tell.format(""))) from None
+    shown = []
+    in_test_runner_output = False
+    for line in printed.splitlines():
+        if line.startswith(READY_FOR_REVIEW_PROGRAM_MESSAGE_START):
+            in_test_runner_output = line.startswith(READY_FOR_REVIEW_PROGRAM_TEST_RUN_MESSAGE_START)
+        if not in_test_runner_output:
+            shown.append(line)
+    if shown:
+        print(f"What {ready_for_review_program} {pull_request_number} printed, without its test runner's output:\n"
+              + "\n".join(shown))
 
 
 def link_gh_pr_list_finds(number, branch, create_output):
@@ -829,7 +1006,9 @@ def next_step(number):
               f"Write {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: "
               f"{TITLE_AND_DESCRIPTION_FORM}.\n"
               f"{DO_NOT_COMMIT_LINE}\n"
-              f"Then run: {command(number, 'open-pull-request')}")
+              f"Then run, as a background command, because it runs the test suites and can wait up to an hour "
+              f"for the machine's test lock: {command(number, 'open-pull-request')}\n"
+              "Wait until it ends before you run next-step again.")
         return
     unanswered = [index for index in range(1, request.finding_count + 1) if str(index) not in answers]
     decisions = record.get("user_rulings", {})
@@ -941,7 +1120,8 @@ def gh_api_pages(path):
 
 
 def merge_lane_2_reviews_and_their_comments(number, posting, account):
-    """merge-lane-2's reviews of the pull request, and their comments, each marked with the pull request's number."""
+    """merge-lane-2's reviews of the pull request, and their comments, each marked with the pull request's number
+    and its review's id."""
     try:
         reviews = sorted((review for review in gh_api_pages(f"pulls/{number}/reviews")
                           if review["user"]["login"] == account), key=lambda review: review["id"])
@@ -952,9 +1132,10 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
         comments = []
         for review in reviews:
             comments += [{"path": comment["path"], "line": comment.get("line") or comment.get("original_line"),
-                          "body": comment["body"]}
+                          "body": comment["body"], "review": review["id"]}
                          for comment in inline if comment["pull_request_review_id"] == review["id"]]
-            comments += posting.outside_the_diff_comments_read_back_from_review_body(review.get("body") or "")
+            comments += [{**comment, "review": review["id"]}
+                         for comment in posting.outside_the_diff_comments_read_back_from_review_body(review.get("body") or "")]
     except (KeyError, TypeError, AttributeError) as error:
         raise StepFailed(f"GitHub's reviews of pull request {number} were not in the expected shape: "
                          f"{type(error).__name__}: {error}") from None
@@ -1003,30 +1184,112 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
     replaced_comments = []
     for replaced in replaced_pull_request_numbers(number, description):
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
+    write_block_by_hand = (
+        "If merge-lane-2's reviews of the pull request hold a fix-next, fix-in-maintenance or file-for-later "
+        f"finding, write the block by hand at the end of {MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}: "
+        "the line "
+        f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}, then one line for each such finding, numbered "
+        "from 1, such as: 1. fix-next: `<path>:<line>`: <the finding on one line>\n"
+        "If merge-lane-2's reviews hold no such finding, write no block.")
     findings = []
-    for comment in replaced_comments + comments:
-        marked = posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
-        if marked is None:
+    for review, review_comments in itertools.groupby(replaced_comments + comments,
+                                                     key=lambda comment: (comment["pull_request"], comment["review"])):
+        parsed = []
+        for comment in review_comments:
+            marked = posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
+            if marked is None:
+                raise Refused(
+                    f"{account}'s comment on {comment['path']}:{comment['line']} of pull request {comment['pull_request']} does not open "
+                    f"with a category mark, such as **fix-next**, so its category cannot be read and no "
+                    f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
+                    f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
+            category, text, _nit = marked
+            parsed.append({
+                "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
+                "compared": (category, comment["path"],
+                             " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
+                "codex_finding_ids": frozenset(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(text))})
+        earlier = [found for found in findings if found["review"] != review]
+        restates = [None] * len(parsed)
+
+        def same_finding(one, other):
+            return one["compared"] == other["compared"] and (
+                one["finding"] == other["finding"] or bool(one["codex_finding_ids"] & other["codex_finding_ids"]))
+
+        # A Codex finding id is a hash of the finding's priority and heading only, so a later comment under an
+        # earlier finding's id but worded differently may be that finding reworded or another defect with the
+        # same heading: refuse rather than guess. A comment with an earlier finding's own text and id is that
+        # finding on any line, however its siblings under the id are worded.
+        for comment in parsed:
+            if any(same_finding(comment, found) for found in earlier):
+                continue
+            for found in earlier:
+                if (comment["finding"][0] != posting.BLOCKING_CATEGORY
+                        and comment["compared"][:2] == found["compared"][:2] and comment["compared"] != found["compared"]
+                        and comment["codex_finding_ids"] & found["codex_finding_ids"]):
+                    category, path, _text = comment["compared"]
+                    raise Refused(
+                        f"{account}'s review {review[1]} of pull request {review[0]} holds a {category} finding on "
+                        f"{path}, line {comment['line']}, under the Codex finding id of an earlier finding, in "
+                        f"review {found['review'][1]} of pull request {found['review'][0]} on line {found['line']} "
+                        "of the same file, but worded differently, so whether it is that finding reworded or a new "
+                        f"one cannot be told, and no {FOLLOW_UP_REQUEST_LINE_START} block was printed.\n"
+                        f"This comment's text: {comment['finding'][2]}\nThe earlier finding's text: "
+                        f"{found['finding'][2]}\n"
+                        + write_block_by_hand)
+        # A later review restates each earlier finding at most once. A restatement that keeps the earlier
+        # text or Codex finding id is paired first, so that the order GitHub numbered the comments in cannot
+        # pair a new finding with the earlier one.
+        for index, comment in enumerate(parsed):
+            restates[index] = next((found for found in earlier if same_finding(comment, found)
+                                    and not any(paired is found for paired in restates)), None)
+        # A moved line range gives a restatement a new Codex finding id, and then nothing tells it from a new
+        # finding worded alike: refuse rather than guess. Only a comment or an earlier finding with no Codex
+        # finding id pairs by its text, when one earlier finding and one finding of this review are left with it.
+        for compared in dict.fromkeys(comment["compared"] for index, comment in enumerate(parsed)
+                                      if restates[index] is None):
+            free = [found for found in earlier if found["compared"] == compared
+                    and not any(paired is found for paired in restates)]
+            unpaired = [(index, comment) for index, comment in enumerate(parsed)
+                        if restates[index] is None and comment["compared"] == compared
+                        and not any(restates[other] is not None and (same_finding(comment, parsed[other])
+                                                                     or same_finding(comment, restates[other]))
+                                    for other in range(len(parsed)))]
+            distinct = []
+            for _index, comment in unpaired:
+                if not any(same_finding(comment, other) for other in distinct):
+                    distinct.append(comment)
+            if not free or not unpaired:
+                continue
+            if len(free) == 1 and len(distinct) == 1 and not (distinct[0]["codex_finding_ids"]
+                                                              and free[0]["codex_finding_ids"]):
+                restates[unpaired[0][0]] = free[0]
+                continue
+            category, path, text = compared
             raise Refused(
-                f"{account}'s comment on {comment['path']}:{comment['line']} of pull request {comment['pull_request']} does not open "
-                f"with a category mark, such as **fix-next**, so its category cannot be read and no "
-                f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
-                f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n"
-                "If merge-lane-2's reviews of the pull request hold a fix-next, fix-in-maintenance or file-for-later "
-                f"finding, write the block by hand at the end of {MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}: "
-                "the line "
-                f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}, then one line for each such finding, numbered "
-                "from 1, such as: 1. fix-next: `<path>:<line>`: <the finding on one line>\n"
-                "If merge-lane-2's reviews hold no such finding, write no block.")
-        category, text, _nit = marked
-        finding = (category, comment["path"], " ".join(text.split()))
-        if category != posting.BLOCKING_CATEGORY and finding not in [found[:3] for found in findings]:
-            findings.append((*finding, comment["line"]))
+                f"{account}'s review {review[1]} of pull request {review[0]} holds {len(distinct)} {category} "
+                f"finding(s) on {path} worded as {len(free)} earlier finding(s) but with new Codex finding ids, "
+                "so which are restatements and which are new cannot be told, and no "
+                f"{FOLLOW_UP_REQUEST_LINE_START} block was printed. The text: {text}\n"
+                f"Its comments are on lines {', '.join(str(comment['line']) for _index, comment in unpaired)}; "
+                f"the earlier findings are on lines {', '.join(str(found['line']) for found in free)}.\n"
+                + write_block_by_hand)
+        # Within one review, a comment repeating another's text or naming one of its Codex finding ids is the
+        # same finding; two comments alike but for their Codex finding ids are two findings.
+        in_this_review = [found for found in restates if found is not None]
+        for index, comment in enumerate(parsed):
+            found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
+            if found is not None:
+                found["codex_finding_ids"] |= comment["codex_finding_ids"]
+            elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
+                found = {**comment, "review": review}
+                findings.append(found)
+                in_this_review.append(found)
     if not findings:
         return
     lines = [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [
-        f"{index}. {category}: `{path}:{line}`: {text}"
-        for index, (category, path, text, line) in enumerate(findings, 1)]
+        f"{index}. {found['finding'][0]}: `{found['finding'][1]}:{found['line']}`: {found['finding'][2]}"
+        for index, found in enumerate(findings, 1)]
     block = "\n".join(lines) + "\n"
     try:
         read_back = [request.lines for request in parse_follow_up_request_blocks_from_message_text(block)]
@@ -1110,8 +1373,8 @@ def main(argv=None):
         elif arguments.subcommand == "start-topic-branch":
             start_topic_branch(arguments.number, arguments.branch, arguments.finding_numbers)
         elif arguments.subcommand == "open-pull-request":
-            open_pull_request(arguments.number, arguments.handled_finding_numbers,
-                              arguments.confirm_dispatching_agent_checked_new_shared_names)
+            return open_pull_request(arguments.number, arguments.handled_finding_numbers,
+                                     arguments.confirm_dispatching_agent_checked_new_shared_names)
         elif arguments.subcommand == "record-finding-leave-out-reason":
             record_finding_leave_out_reason(arguments.number, arguments.finding, arguments.reason)
         elif arguments.subcommand == "record-finding-as-waiting-for-user-ruling":
