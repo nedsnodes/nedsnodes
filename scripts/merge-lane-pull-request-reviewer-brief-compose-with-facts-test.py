@@ -128,7 +128,8 @@ def commit_file(repository, path, text, message):
     return git(repository, "rev-parse", "HEAD")
 
 
-def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None):
+def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None,
+                environment_changes=None):
     specs_file = scratch / "brief-specs.json"
     specs_file.write_text(json.dumps(specs))
     stand_in_directory = scratch / "gh-stand-in"
@@ -158,7 +159,8 @@ def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKE
              "BRIEF_COMPOSE_TEST_GH_ROUTES": str(scratch / "gh-routes.json"),
              "BRIEF_COMPOSE_TEST_GH_CALL_LOG": str(scratch / "gh-calls.jsonl"),
              "BRIEF_COMPOSE_TEST_FOLLOW_UP_ROUTES": str(scratch / "follow-up-routes.json"),
-             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl")})
+             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl"),
+             **(environment_changes or {})})
 
 
 def gh_calls(scratch):
@@ -572,9 +574,19 @@ def main():
                   and "of entry `7r6`" in completed.stderr and "names no commit" not in completed.stderr
                   and "If git's error says the value is not a commit, set the field" in completed.stderr
                   and "If it says anything else, leave the field as it is and tell the user" in completed.stderr
+                  and "If the error names an entry of the specifications file" not in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
         object_file.unlink()
+
+        for trace_variable in ("GIT_TRACE", "GIT_TRACE2_EVENT"):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                    environment_changes={trace_variable: "2"})
+            check(f"with {trace_variable} set, a reviewed_before that names no commit is still reported as naming "
+                  "no commit, not as a commit git could not check",
+                  completed.returncode == 1 and "which names no commit" in completed.stderr
+                  and "git could not check it" not in completed.stderr,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         git_stand_in = scratch / "gh-stand-in" / "git"
         git_stand_in.write_text("#!/bin/sh\n"
@@ -585,7 +597,7 @@ def main():
         git_stand_in.unlink()
         check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
               "reviewed_before that names no commit, writing no brief",
-              completed.returncode == 1 and "exited -9" in completed.stderr
+              completed.returncode == 1 and "exit -9" in completed.stderr
               and "names no commit" not in completed.stderr
               and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
