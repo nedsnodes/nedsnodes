@@ -91,10 +91,20 @@ def _load_architecture_overview_path_reader():
     return module
 
 
-_dispatcher_spec = importlib.util.spec_from_file_location(
-    "bash_guard_hooks_dispatcher", REPO_ROOT / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
-bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
-_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
+BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+_bash_guard_hooks_dispatcher = None
+
+
+def bash_guard_hooks_dispatcher():
+    """The dispatcher module, loaded on first use: a copy of scripts/ that tests build may have no dispatcher."""
+    global _bash_guard_hooks_dispatcher
+    if _bash_guard_hooks_dispatcher is None:
+        specification = importlib.util.spec_from_file_location(
+            "bash_guard_hooks_dispatcher", REPO_ROOT / BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        _bash_guard_hooks_dispatcher = module
+    return _bash_guard_hooks_dispatcher
 
 ARCHITECTURE_OVERVIEW_PATH = re.compile(
     re.escape(_load_architecture_overview_path_reader().PATH_TEMPLATE).replace(
@@ -433,9 +443,9 @@ def registered_hook_commands(repo_root: Path, unchecked):
         event: [hook.get("command", "") for group in groups for hook in group.get("hooks", [])]
         for event, groups in json.loads(text).get("hooks", {}).items()
     }
-    dispatcher = bash_guard_hooks_dispatcher
     for event_commands in commands.values():
-        if any(dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in command for command in event_commands):
+        if any(BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in command for command in event_commands):
+            dispatcher = bash_guard_hooks_dispatcher()
             list_path = repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
             try:
                 guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)

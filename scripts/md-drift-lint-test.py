@@ -695,10 +695,13 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     check("a hook registered under no event is reported",
           findings == ["hook scripts/unregistered-hook.py is not registered under "
                        "Stop in .claude/settings.json"], str(findings))
-    dispatcher = lint.bash_guard_hooks_dispatcher
+    dispatcher = lint.bash_guard_hooks_dispatcher()
+    check("the lint names the dispatcher by the path the dispatcher gives itself",
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH == dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
     (root / ".claude" / "settings.json").write_text(
         '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": '
-        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
         encoding="utf-8")
     guard_list = root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
     guard_list.parent.mkdir(parents=True, exist_ok=True)
