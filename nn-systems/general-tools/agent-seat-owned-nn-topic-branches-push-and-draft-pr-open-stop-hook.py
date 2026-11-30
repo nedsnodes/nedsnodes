@@ -179,7 +179,7 @@ def emergency_stop_state_read_and_push_line_note_build(agent_seat):
     stop file, which counts as in force, or a stop state that could not be read.
     The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
     up the hook's budget and stop every push."""
-    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
+    state = emergency_stop.emergency_stop_file_state_read_within_deadline(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
         return f"the emergency-stop state was unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (

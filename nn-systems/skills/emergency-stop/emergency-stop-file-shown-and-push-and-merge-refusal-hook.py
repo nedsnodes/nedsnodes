@@ -207,7 +207,7 @@ def refusal_output(reason):
 
 def output_for(payload, environment):
     event = payload.get("hook_event_name") or "UserPromptSubmit"
-    state = common.read_state_within_deadline(common.emergency_stop_folder(environment))
+    state = common.emergency_stop_file_state_read_within_deadline(common.emergency_stop_folder(environment))
     record_path = note_record_path(payload.get("session_id"))
     if isinstance(state, common.NoStop):
         return None

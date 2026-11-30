@@ -416,7 +416,7 @@ class StopHookTest(unittest.TestCase):
             released.wait(60)
             return hook.emergency_stop.NoStop(folder)
 
-        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+        with mock.patch.object(hook.emergency_stop, "emergency_stop_file_state_read", hung_read), \
                 mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 0.3):
             stdout = self.run_hook_in_process_with_seconds_left(20)
         self.assertTrue(self.on_origin("topic-a"))
@@ -435,7 +435,7 @@ class StopHookTest(unittest.TestCase):
             return hook.emergency_stop.NoStop(folder)
 
         # Longer than all the time the hook has left, so the read always uses it up.
-        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
+        with mock.patch.object(hook.emergency_stop, "emergency_stop_file_state_read", hung_read), \
                 mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
             stdout = self.run_hook_in_process_with_seconds_left(5)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
