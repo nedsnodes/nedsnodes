@@ -963,7 +963,7 @@ with tempfile.TemporaryDirectory() as scratch:
           result.returncode == 64 and result.stderr
           and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER in result.stderr.splitlines()[0]
           and "could not snapshot the working tree" not in result.stderr
-          and "no pre-run snapshot of the working tree was taken" in result.stderr,
+          and agy_cell.common.STRAY_WRITE_CHECK_SKIPPED_PHRASE in result.stderr,
           f"exit {result.returncode}; stderr={result.stderr[-600:]!r}")
 
     installed_agy_prompt_limit_check_cases(scratch)
