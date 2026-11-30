@@ -755,7 +755,9 @@ with tempfile.TemporaryDirectory() as directory:
           earlier_run.returncode == 0 and result.returncode == 1 and failed_line in result.stderr
           and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
           and "database or disk is full" in result.stderr and "Traceback" in result.stderr
-          and result.stderr.index(failed_line) < result.stderr.index("Traceback"), described(result))
+          and result.stderr.index(failed_line) < result.stderr.index("Traceback")
+          and result.stderr.index(f"`python3 {PROGRAM.resolve()}` once more") < result.stderr.index("Traceback"),
+          described(result))
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.
 with tempfile.TemporaryDirectory() as directory:
