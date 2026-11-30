@@ -2834,6 +2834,37 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
 
 
+def test_a_task_notice_whose_newest_record_has_a_null_text_block_is_not_copied_as_his_words():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.transcript((case.walk / f"{WALK_NAME}.md").read_text())
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": "task-notification",
+                                  "message": {"role": "user", "content": [{"type": "text", "text": None}]}}) + "\n")
+    minutes = (case.walk / f"{WALK_NAME}-minutes.md").read_text()
+    result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
+    check("a task notice whose newest record holds a null text block prints nothing and copies nothing",
+          result.returncode == 0 and result.stdout == "" and (case.walk / f"{WALK_NAME}-minutes.md").read_text() == minutes,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_failure_before_the_prompts_author_is_known_gives_no_copy_instructions():
+    case = Case(next_to_present="item 4 of 9")
+    saved = HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended
+
+    def author_read_fails(payload):
+        raise RuntimeError("author read broke")
+    HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error = author_read_fails
+    HOOK_MODULE.agent_session_unattended = lambda: False
+    try:
+        lines = HOOK_MODULE.user_message_copied_to_walk_minutes({"prompt": "take the other option",
+                                                                 "cwd": str(case.checkout)})
+    finally:
+        HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended = saved
+    check("a failure before the prompt's author is known says so and tells the agent to add nothing",
+          len(lines) == 1 and "failed while finding out whether the user typed it" in lines[0]
+          and "author read broke" in lines[0] and "Add nothing to the walk-minutes" in lines[0], repr(lines))
+
+
 def test_settled_line_a_newest_turn_origin_record_with_no_message_is_no_match_not_a_failed_read():
     case = Case(next_to_present="item 4 of 9")
     document = (case.walk / f"{WALK_NAME}.md").read_text()

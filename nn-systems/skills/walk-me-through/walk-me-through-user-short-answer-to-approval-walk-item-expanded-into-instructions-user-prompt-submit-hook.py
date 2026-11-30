@@ -383,6 +383,11 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_
     "it could be lost at a session-handoff.",
     "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it, "
     "whatever a later line of this hook's message says.")
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUTHOR_COULD_NOT_BE_READ_LINE = (
+    "[rule walk-me-through-user-message-copied-to-walk-minutes] The hook did not copy this prompt into an "
+    "approval-walk's walk-minutes, because it failed while finding out whether the user typed it: {error}. Add nothing "
+    "to the walk-minutes for this prompt: if it came from a program or another agent-session, a line there would record "
+    "it as his words.")
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE = (
     "If the user typed this prompt, add this line as the last line of the walk-minutes {minutes}, word for word, so that "
     "a successor and a fresh-agent rewriting the item find his words:\n{line}")
@@ -1319,7 +1324,7 @@ def user_message_copied_to_walk_minutes(payload):
     """Copy the prompt into the open approval-walk's walk-minutes, as the docstring's EVERY MESSAGE HE TYPES IS COPIED
     says; return the lines the context adds: none, or, when the copy fails, what to do."""
     prompt = payload.get("prompt") or ""
-    minutes = line = None
+    minutes = line = typed = None
     author_unknown_lines = []
     try:
         if not prompt.strip() or agent_session_unattended():
@@ -1355,6 +1360,9 @@ def user_message_copied_to_walk_minutes(payload):
                         minutes=minutes, line=line)]
         walk_finder.append_to_minutes(minutes, [line], paragraph_of_its_own=True)
     except Exception as error:  # noqa: BLE001 - every failure to copy is reported to the agent
+        if typed is None:
+            return [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUTHOR_COULD_NOT_BE_READ_LINE.format(
+                error=repr(error))]
         if line is not None:
             return [text.format(minutes=minutes, error=repr(error), line=line)
                     for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES]
