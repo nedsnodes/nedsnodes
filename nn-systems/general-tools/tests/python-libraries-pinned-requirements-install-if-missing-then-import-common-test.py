@@ -366,15 +366,20 @@ markdown_parser_source = (REPOSITORY_ROOT / "nn-systems" / "general-tools"
                           / "markdown-commonmark-parser-with-tables-common.py").read_text(encoding="utf-8")
 timeout_pattern = re.compile(r"^INSTALL_TIMEOUT_SECONDS = (\d+)$", re.MULTILINE)
 registered_scripts = []
+dispatcher_timeouts = []
 for groups in settings["hooks"].values():
     for group in groups:
         for registered in group["hooks"]:
             script = re.search(r'"\$CLAUDE_PROJECT_DIR"/(\S+\.py)', registered.get("command", ""))
-            if script and script.group(1) != dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
+            if script and script.group(1) == dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
+                dispatcher_timeouts.append(registered.get("timeout"))
+            elif script:
                 registered_scripts.append((script.group(1), registered.get("timeout")))
-# The dispatcher stands for each guard in its guard list, with that guard's timeout.
+# The dispatcher stands for each guard in its guard list. Claude Code kills the dispatcher at its own timeout,
+# so a guard has the shorter of the two; a dispatcher registered without one counts as a missing timeout.
 bash_guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read()
-registered_scripts += bash_guards
+registered_scripts += [(guard_path, min(guard_timeout, dispatcher_timeout) if dispatcher_timeout else None)
+                       for guard_path, guard_timeout in bash_guards for dispatcher_timeout in dispatcher_timeouts]
 installing_hooks = []
 for script_path, registered_timeout in registered_scripts:
     if not (REPOSITORY_ROOT / script_path).is_file():
