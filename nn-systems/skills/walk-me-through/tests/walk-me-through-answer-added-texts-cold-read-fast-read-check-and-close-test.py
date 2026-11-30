@@ -9037,6 +9037,20 @@ def test_a_printed_recovery_command_keeps_the_explicit_path_overrides_as_absolut
           described(read))
 
 
+def test_a_relative_fast_read_program_reaches_the_read_ahead_worker_and_the_printed_command_as_one_path():
+    module = load_program()
+    seen = {}
+    module.walk_me_through_walk_document_timestamped_copy_save_on_ned_box_and_oldest_copies_prune = lambda arguments: None
+    module.close = lambda arguments: seen.update(
+        program=arguments.fast_read_program, printed=list(module.printed_command_path_override_words)) or 0
+    module.main(["close", "--cwd", "/nonexistent-walk", "--fast-read-program", "relative/reader.py"])
+    expected = Path(os.path.abspath("relative/reader.py"))
+    check("a relative --fast-read-program is resolved against the folder close ran in, both for the read-ahead "
+          "worker, which runs in the walk's checkout, and for the printed retry",
+          seen.get("program") == expected and seen.get("printed") == ["--fast-read-program", str(expected)],
+          repr(seen))
+
+
 def test_a_printed_command_gives_an_option_like_value_in_flag_equals_value_form():
     case = Case()
     failed = case.run("check", "--user-reply-as-typed=--no-cache", mode="failed", reply=None)
