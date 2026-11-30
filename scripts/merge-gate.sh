@@ -447,9 +447,10 @@ esac
 # Reviewed-since stays the one the first read gave, so a review seen only now never moves it.
 reviews_raw_read_before_state=$reviews_raw
 read_review_channel
-REVIEW_CHANNEL_FINGERPRINT='[.[][] | [.id, .state, .submitted_at, .body]] | sort'
+# A PENDING row is the merge account's own draft, which GitHub shows only to it; it is no review yet.
+REVIEW_CHANNEL_FINGERPRINT='[.[][] | select(.state != "PENDING") | [.id, .state, .submitted_at, .body]] | sort'
+# read_latest_approval has already parsed this same input with jq -s, so this parse cannot fail.
 reviews_before_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw_read_before_state")
-[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 reviews_after_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 [ "$reviews_before_state" = "$reviews_after_state" ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \

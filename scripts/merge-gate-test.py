@@ -897,6 +897,20 @@ def case_request_for_changes_posted_between_the_reads_without_a_decision_change_
     return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
 
 
+def case_merge_account_draft_review_started_between_the_reads_passes(gate):
+    """The merge account starts a draft review between the gate's first review read and its state read. GitHub
+    returns that PENDING row, which has no submitted_at, to the merge account in the second read only; the
+    pull request is ready, so the gate passes."""
+    routes = base_routes()
+    items = channel_items(Path(routes["reviews:paginated"]["stdout_file"]))
+    draft = {"id": 9000000001, "state": "PENDING", "body": "", "commit_id": BASE_APPROVAL["commit_id"],
+             "user": {"login": "ned-review-merge"}}
+    after = scratch_file("-channel.json", json.dumps(items + [draft]))
+    routes["reviews:paginated"]["after_route_served"] = {"route": "state", "stdout_file": str(after)}
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
+
+
 def case_live_chain_second_approval_by_merge_account(gate):
     """PR 667 as the chain gates it: mac-claude approved, then ned-review-merge,
     and reviewed-since is ned-review-merge's approval."""
@@ -2184,6 +2198,8 @@ CASES = [
      case_body_only_commented_review_posted_between_the_reads_refuses),
     ("E5 a request for changes posted between the gate's reads that the state does not show yet refuses",
      case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses),
+    ("E5 the merge account's draft review started between the gate's reads does not refuse a ready pull request",
+     case_merge_account_draft_review_started_between_the_reads_passes),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),
