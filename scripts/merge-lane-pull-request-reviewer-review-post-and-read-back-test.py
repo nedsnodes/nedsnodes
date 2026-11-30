@@ -1768,8 +1768,22 @@ def check_prints_a_failing_case_detail_that_is_not_a_string():
           "(1, 'out', 'err')" in printed.getvalue(), printed.getvalue())
 
 
+def program_mode_and_quoted_decision_cases():
+    check("the program can be run by its bare path, as the merge-lane seat-briefs give it",
+          os.access(PROGRAM, os.X_OK), oct(PROGRAM.stat().st_mode))
+    posting = load_posting_program()
+    decision = "Left out.\n**Codex findings graded:**\n- 0123456789ab (P2): fix-next, a quoted grade"
+    row = {"record_id": 17, "state": "decided-not-worth-fixing", "grade": "fix-next", "decision": decision}
+    body = posting.findings_record_rows_already_holding_lines(
+        {"aaaaaaaaaaaa": {"answer": "SAME", "record": row, "possible_regression": False}}, "Heading:")
+    check("a quoted decision's continuation lines are indented, so a grades heading inside it is not read as one",
+          posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
+          and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
+
+
 def main():
     check_prints_a_failing_case_detail_that_is_not_a_string()
+    program_mode_and_quoted_decision_cases()
     scratch = Path(tempfile.mkdtemp(prefix="reviewer-review-post-test-")).resolve()
     try:
         merge_lane_cases(scratch)

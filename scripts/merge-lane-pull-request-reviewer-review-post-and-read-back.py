@@ -436,9 +436,8 @@ def codex_grades_of_earlier_reviews_on_commit(reviews, head):
     CODEX_GRADES_BODY_HEADING are read, the ones this program appended, since the reviewer's own text, or a graded
     finding's heading, may quote the heading; a PENDING review, which GitHub shows its author unposted, is skipped.
     Not handled: a body that quotes the heading line after the grades this program appended, or in a review it
-    appended none to, as in a Markdown fence or a findings record decision's text; the read starts at the quoted
-    heading, so every grade this program appended to that review is skipped, and a grade line quoted right below
-    the heading is read as real.
+    appended none to, as in a Markdown fence; the read starts at the quoted heading, so every grade this program
+    appended to that review is skipped, and a grade line quoted right below the heading is read as real.
     A grade's third item is the rest of its line, from which earlier_grade_reason() reads a does-not-hold reason."""
     graded_line = re.compile(r"- ([0-9a-f]{12}) \(P[0-3]\): (" + "|".join(
         map(re.escape, (*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE))) + r")(?=[,:])")
@@ -925,6 +924,12 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
                                                              listed_with_own_grade={*grades, *graded_before})
 
 
+def indented_continuation_lines(text):
+    """text with each line after the first indented two spaces, so that a quoted line such as
+    CODEX_GRADES_BODY_HEADING is not read as the heading codex_grades_of_earlier_reviews_on_commit() looks for."""
+    return text.replace("\n", "\n  ")
+
+
 def findings_record_rows_already_holding_lines(recorded, heading, listed_with_own_grade=()):
     """The heading and one line per Codex finding the findings record already holds, quoting its row's state,
     grade and decision, but not the grade of a finding in listed_with_own_grade, so that a reader never sees two
@@ -936,7 +941,7 @@ def findings_record_rows_already_holding_lines(recorded, heading, listed_with_ow
         row = answer["record"]
         lines.append(f"- {finding}: the same defect as findings record row {row['record_id']}, state {row['state']}"
                      + (f", grade {row['grade']}" if finding not in listed_with_own_grade else "")
-                     + (f", decision: {row['decision']}" if row["decision"] else "")
+                     + (f", decision: {indented_continuation_lines(row['decision'])}" if row["decision"] else "")
                      + ("; a possible regression, since the row is fixed" if answer["possible_regression"] else ""))
     return "\n".join((heading, *lines))
 
