@@ -180,27 +180,27 @@ def main():
             released.wait(30)
             return hook.common.NoStop(_folder)
 
-        with mock.patch.object(hook.common, "READ_DEADLINE_SECONDS", 0.5), \
+        with mock.patch.object(hook.common, "READ_TIMEOUT_SECONDS", 0.5), \
                 mock.patch.object(hook.common, "emergency_stop_file_state_read", hung_read):
             started = time.monotonic()
-            state = hook.common.emergency_stop_file_state_read_within_deadline(folder)
+            state = hook.common.emergency_stop_file_state_read_with_timeout(folder)
             waited = time.monotonic() - started
             hung = decoded(hook.output_for(payload(session=hung_session), environment))
         released.set()
-        check("hung folder read: given up at the deadline, as state unknown, and work continues",
+        check("hung folder read: given up at the timeout, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
               and waited < 5 and hung and "emergency-stop state unknown" in hung["additionalContext"],
               (state, waited, hung))
-        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.common.READ_DEADLINE_SECONDS < 30)
+        check("the timeout sits under Claude Code's 30-second hook timeout", 0 < hook.common.READ_TIMEOUT_SECONDS < 30)
         check("folder read returning in time: its state is used",
-              isinstance(hook.common.emergency_stop_file_state_read_within_deadline(root / "gone"), hook.common.NoStop))
+              isinstance(hook.common.emergency_stop_file_state_read_with_timeout(root / "gone"), hook.common.NoStop))
 
         def failing_read(_folder):
             raise RuntimeError("injected")
 
         try:
             with mock.patch.object(hook.common, "emergency_stop_file_state_read", failing_read):
-                hook.common.emergency_stop_file_state_read_within_deadline(folder)
+                hook.common.emergency_stop_file_state_read_with_timeout(folder)
             raised = None
         except RuntimeError as error:
             raised = error
