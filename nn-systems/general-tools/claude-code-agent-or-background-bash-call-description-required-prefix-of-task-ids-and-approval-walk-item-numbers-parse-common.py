@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The opening an Agent call's or background Bash call's description starts with, naming the tasks
 and approval-walk items that work is for: one or more of `task #<digits>` and `walk item <digits>`, the item
-number optionally followed by `.<digits>` parts, joined by `, `, or else `none`; then `: `. Examples:
-`task #482: build the task-list program`, `task #482, walk item 21.2: ...`, `none: ...`.
+number optionally followed by `.<digits>` parts, joined by `, `, or else `none`; then `: `.
 
 Not a program to run: the idle sweep and the PreToolUse hook that refuses a description with no
 such opening both read the opening here, so both hold one grammar.
