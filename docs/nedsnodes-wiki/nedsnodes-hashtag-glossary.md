@@ -50,6 +50,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.
+- `#not_asked_replaced_pull_request_and_replacement_links#` — the approval-walk item evidence line that gives the link of a pull request to close, then `by` and the link of the newer pull request that replaces it, so the item can be settled without asking the user.
 - `#not_asked_search#` — the approval-walk item evidence line that gives the first and last day of a search for a problem, its count of cases and the places searched.
 - `#not_asked_source#` — the approval-walk item evidence line that cites the ruling, merged code or command a change rests on.
 - `#not_asked_test#` — the approval-walk item evidence line that names the test that fails before a fix and passes after it.

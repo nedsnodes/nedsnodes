@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Cases for pull-request-replaced-by-newer-close-with-linking-comment-and-branch-delete.py, with gh faked: a fake
+"""Cases for replaced-pr-close-with-linking-comment-and-branch-delete.py, with gh faked: a fake
 runner for each check and failure, and one run of the program itself against a stub `gh` on PATH. No case calls
 GitHub.
 
-Run: scripts/pull-request-replaced-by-newer-close-with-linking-comment-and-branch-delete-test.py
+Run: scripts/replaced-pr-close-with-linking-comment-and-branch-delete-test.py
 Exit codes: 0 all passed, 1 any failed.
 """
 
@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PROGRAM = HERE / "pull-request-replaced-by-newer-close-with-linking-comment-and-branch-delete.py"
+PROGRAM = HERE / "replaced-pr-close-with-linking-comment-and-branch-delete.py"
 SPEC = importlib.util.spec_from_file_location("replaced_close", PROGRAM)
 CLOSER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CLOSER)

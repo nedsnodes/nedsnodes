@@ -688,11 +688,11 @@ NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or 
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
 OPTION_NUMBERS = (2, 3)
-EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search|replaced_pull_request))"
+EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search|replaced_pull_request_and_replacement_links))"
                            rf"{MARKER_END}[*_`]*[:\s]*(.*)$")
 TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH, REPLACED_PULL_REQUEST = (
     f"#not_asked_{name}" for name in ("touches", "branch", "test", "source", "unused", "rename", "glossary_term",
-                                      "hashtag_marker", "search", "replaced_pull_request"))
+                                      "hashtag_marker", "search", "replaced_pull_request_and_replacement_links"))
 NotAskedEvidence = collections.namedtuple("NotAskedEvidence",
                                           "value rating found touched tests lines marks top item")
 # unchecked: what the agent judges after settling by the row, when it differs from NOT_ASKED_UNCHECKED.
@@ -864,7 +864,7 @@ def dropped_proposal_search_problems(found):
 
 PULL_REQUEST_LINK = r"<?https://github\.com/nedsnodes/nedsnodes/pull/(\d+)/?>?"
 REPLACED_PULL_REQUEST_LINE = re.compile(rf"{PULL_REQUEST_LINK}\s+by\s+{PULL_REQUEST_LINK}")
-REPLACED_PULL_REQUEST_CLOSER_COMMAND = "scripts/pull-request-replaced-by-newer-close-with-linking-comment-and-branch-delete.py"
+REPLACED_PULL_REQUEST_CLOSER_COMMAND = "scripts/replaced-pr-close-with-linking-comment-and-branch-delete.py"
 NOT_ASKED_REPLACED_PULL_REQUEST_SHAPE_PROBLEM = (
     "- its `{marker}` line `{value}` is not the older pull request's link, then `by` and the newer one's link, in the "
     "form `https://github.com/nedsnodes/nedsnodes/pull/5373 by https://github.com/nedsnodes/nedsnodes/pull/5823`.")
@@ -876,7 +876,7 @@ NOT_ASKED_REPLACED_PULL_REQUEST_ORDER_PROBLEM = (
 
 def replaced_pull_request_problems(found):
     """Return why an item that closes a pull request a newer one replaces cannot settle on its
-    `#not_asked_replaced_pull_request` line: the line gives the older pull request's link, then `by` and the newer
+    `#not_asked_replaced_pull_request_and_replacement_links` line: the line gives the older pull request's link, then `by` and the newer
     one's link, the newer numbered higher. What GitHub says of the two is checked by the program REPLACED_PULL_REQUEST_CLOSER_COMMAND names."""
     problems = rating_and_needed_lines_problems(found)
     for value in found.found[REPLACED_PULL_REQUEST]:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Close a pull request that a newer one replaces, with a comment linking the newer one, and delete its branch.
 
-Usage: pull-request-replaced-by-newer-close-with-linking-comment-and-branch-delete.py <older> <newer>
+Usage: replaced-pr-close-with-linking-comment-and-branch-delete.py <older> <newer>
 
 Each of <older> and <newer> is a pull request number or its github.com link. Whether the newer pull request
 replaces the older is the agent's judgement; this program checks what GitHub can say: the older is open and its

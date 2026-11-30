@@ -5575,7 +5575,7 @@ def test_a_system_glossary_entry_added_or_changed_settles_as_kind_7_and_close_re
                                      "<accepted>\n" in case.minutes.read_text(), described(closed))
 
 
-REPLACED_LINE = ("#not_asked_replaced_pull_request https://github.com/nedsnodes/nedsnodes/pull/5373 by "
+REPLACED_LINE = ("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5373 by "
                  "https://github.com/nedsnodes/nedsnodes/pull/5823")
 
 
@@ -5594,7 +5594,7 @@ def kind_10_case(line=REPLACED_LINE, rating="#case_against none."):
 
 def test_closing_a_pull_request_a_newer_one_replaces_settles_as_kind_10_and_close_records_it():
     for line in (REPLACED_LINE, REPLACED_LINE.replace("https", "`https").replace("5373 ", "5373` ") + "",
-                 "#not_asked_replaced_pull_request <https://github.com/nedsnodes/nedsnodes/pull/5373> by "
+                 "#not_asked_replaced_pull_request_and_replacement_links <https://github.com/nedsnodes/nedsnodes/pull/5373> by "
                  "<https://github.com/nedsnodes/nedsnodes/pull/5823/>"):
         case = kind_10_case(line)
         result = case.run("check", "--not-asked", "10")
@@ -5611,15 +5611,15 @@ def test_closing_a_pull_request_a_newer_one_replaces_settles_as_kind_10_and_clos
 
 def test_kind_10_is_refused_without_a_well_formed_replaced_pull_request_line():
     check("kind 10 is refused when the item has no replaced-pull-request line",
-          *refused(not_asked_case("item 4 of 7"), 10, "it has no `#not_asked_replaced_pull_request` line"))
+          *refused(not_asked_case("item 4 of 7"), 10, "it has no `#not_asked_replaced_pull_request_and_replacement_links` line"))
     check("kind 10 is refused when the line gives only the newer pull request",
-          *refused(kind_10_case("#not_asked_replaced_pull_request https://github.com/nedsnodes/nedsnodes/pull/5823"),
+          *refused(kind_10_case("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5823"),
                    10, "is not the older pull request's link, then `by` and the newer one's link"))
     check("kind 10 is refused when the line links an issue, not a pull request",
           *refused(kind_10_case(REPLACED_LINE.replace("pull/5823", "issues/5823")), 10,
                    "is not the older pull request's link, then `by` and the newer one's link"))
     check("kind 10 is refused when the pull request it closes is numbered after the one said to replace it",
-          *refused(kind_10_case("#not_asked_replaced_pull_request https://github.com/nedsnodes/nedsnodes/pull/5823 "
+          *refused(kind_10_case("#not_asked_replaced_pull_request_and_replacement_links https://github.com/nedsnodes/nedsnodes/pull/5823 "
                                 "by https://github.com/nedsnodes/nedsnodes/pull/5373"), 10,
                    "names pull request 5373 as the newer of the two, but 5823"))
     check("kind 10 is refused when the line names one pull request twice",
