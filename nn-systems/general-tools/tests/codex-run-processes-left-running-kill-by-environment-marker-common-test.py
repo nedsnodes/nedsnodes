@@ -491,11 +491,13 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         return real_environment_of_process(pid)
 
     def watcher_raised_again(raised, before, seconds=30):
-        """Under load the watcher may make no look for a while: wait until one has raised."""
+        """Under load the watcher may make no look for a while: wait for four raises. One look raises
+        at most three times, in its two child checks and its listing, so the fourth is in a later
+        look, and the first look, kill included, has finished."""
         deadline = time.monotonic() + seconds
-        while len(raised) <= before and time.monotonic() < deadline:
+        while len(raised) < before + 4 and time.monotonic() < deadline:
             time.sleep(0.01)
-        return len(raised) > before
+        return len(raised) >= before + 4
     with contextlib.redirect_stderr(io.StringIO()), \
             patch.object(module, "environment_of_process", environment_unreadable_for_child):
         with run_environment("a-program", environment_with_fake_codex) as environment:
