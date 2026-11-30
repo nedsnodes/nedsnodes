@@ -237,6 +237,26 @@ def side_c_cases(fixture):
     check("an unlisted chosen answer is refused", code == 2 and "side-d" in result["cause"], result)
 
 
+def verdict_field_cases(fixture):
+    def problem(point):
+        try:
+            arbitrate.verdicts_from_answer(json.dumps({"points": [{"id": "p1", "evidence": "e", **point}]}), ["p1"])
+        except arbitrate.ArbitratorFailure as failure:
+            return str(failure)
+        return None
+
+    for verdict, fields in FIELDS_BY_VERDICT.items():
+        whole = {"verdict": verdict, **{field: "f" for field in fields}}
+        check(f"a {verdict} verdict with every field fits", problem(whole) is None, problem(whole))
+        for field in fields:
+            cause = problem({key: value for key, value in whole.items() if key != field})
+            check(f"a {verdict} verdict without {field} fails", cause and f"no {field}" in cause, cause)
+            cause = problem({**whole, field: ""})
+            check(f"a {verdict} verdict with an empty {field} fails", cause and "shorter than 1" in cause, cause)
+            cause = problem({"verdict": "side-a", field: "f"})
+            check(f"a side-a verdict with {field} fails", cause and f"only a {verdict} verdict holds" in cause, cause)
+
+
 def tries_cases(fixture):
     fixture.plan(verdicts={"p1": "side-a", "p2": "side-b", "p3": "side-a"})
     fixture.arbitrate("counted", "p1")
@@ -516,7 +536,7 @@ def wrong_call_cases(fixture):
 def main():
     with tempfile.TemporaryDirectory(prefix="arbitrate-test-") as directory:
         fixture = Fixture(Path(directory))
-        for cases in (settled_and_to_the_user_cases, side_c_cases, tries_cases, model_cases, failing_arbitrator_cases, repeated_failure_cases, wrong_call_cases):
+        for cases in (settled_and_to_the_user_cases, side_c_cases, verdict_field_cases, tries_cases, model_cases, failing_arbitrator_cases, repeated_failure_cases, wrong_call_cases):
             cases(fixture)
     verdict_line.test_suite_verdict_line_print_and_exit(len(passed), len(failed))
 
