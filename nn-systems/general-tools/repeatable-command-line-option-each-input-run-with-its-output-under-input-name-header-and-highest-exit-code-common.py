@@ -42,6 +42,9 @@ _stop_signals_spec.loader.exec_module(stop_signals)
 # The exit codes of a child that SIGTERM or SIGHUP made clean up and end itself.
 STOPPED_CHILD_EXIT_CODES = frozenset({128 + signal.SIGTERM, 128 + signal.SIGHUP})
 
+# How long a child whose output could not be read gets to clean up after SIGTERM before SIGKILL.
+UNREADABLE_CHILD_CLEANUP_SECONDS = 5
+
 # The header `head` and `tail` print above each file when given several.
 INPUT_NAME_HEADER_LINE_TEMPLATE = "==> {option} {value} <=="
 
@@ -134,15 +137,16 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
         raise ValueError(f"no {option} input to run")
     if len(inputs) == 1:
         return run_one_input(inputs[0])
+    if at_most_at_once < 1:
+        raise ValueError(f"at_most_at_once is {at_most_at_once}; at least one {option} input must run at a time")
     running_lock = threading.Lock()
     running = {}
     stopping = threading.Event()
     killed_by_signal = set()
-    # Each worker takes the next input and records that it began under running_lock, and records its
-    # result and marks it done itself, so that a stop at any moment finds every input that began, without
-    # relying on which worker threads had finished starting.
+    # Each worker takes the next input under running_lock, so the inputs that began are always the first
+    # next_input[0], and records its result and marks it done itself, so that a stop at any moment finds
+    # every input that began, without relying on which worker threads had finished starting.
     next_input = [0]
-    began = set()
     results = {}
     done = [threading.Event() for _ in inputs]
 
@@ -156,8 +160,13 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
         try:
             stdout_bytes, stderr_bytes = child.communicate()
         except BaseException:
-            child.kill()
-            child.wait()
+            # SIGTERM first, so that a child such as a fast read stops what it started in a session of its own.
+            child.terminate()
+            try:
+                child.wait(timeout=UNREADABLE_CHILD_CLEANUP_SECONDS)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
             raise
         finally:
             with running_lock:
@@ -191,7 +200,6 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                     return
                 index = next_input[0]
                 next_input[0] += 1
-                began.add(index)
             run_child_and_record_result(index, inputs[index])
 
     def result_print(index):
@@ -203,7 +211,8 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
     with stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
         try:
             for _ in range(min(at_most_at_once, len(inputs))):
-                thread = threading.Thread(target=worker)
+                # A daemon, so that a second stop signal ends this process without waiting for the children.
+                thread = threading.Thread(target=worker, daemon=True)
                 thread.start()
                 threads.append(thread)
             while next_to_print < len(inputs):
@@ -211,9 +220,10 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                 result_print(next_to_print)
                 next_to_print += 1
         except BaseException as error:
+            # Set before the lock is taken, so that a worker waiting for the lock starts no child.
+            stopping.set()
             with running_lock:
-                stopping.set()
-                began_before_stop = set(began)
+                began_before_stop = range(next_input[0])
                 told_to_stop = set(running)
                 for child in running.values():
                     child.terminate()
