@@ -13,8 +13,11 @@ they have filled ned-box's /tmp. This program looks at each entry directly insid
 default ~/.cache/merge-lane-pull-request-reviewer-scratch-directories; and the head test run place,
 --pull-request-head-test-run-directories-parent-directory, default
 ~/.cache/run-all-test-suites-temporary-log-directories/nedschorus-pull-request-head-test-run, where
-scripts/pull-request-head-test-run.py run by hand keeps one directory per run. The head test run
-place may be absent, as it is until such a run makes it. It deletes each entry,
+scripts/pull-request-head-test-run.py run by hand, with neither --temporary-directory nor TMPDIR set,
+keeps one directory per run; a run given either writes under that directory instead, which this
+program does not look at unless told to. The head test run place may be absent, as it is until
+such a run makes it. Two options that name the same directory make one place, which must exist
+unless its only role is the head test run place. It deletes each entry,
 whatever its name, unless a keep-check below keeps it. It runs once a day on ned-box as the second step of
 claude-code-temp-folders-of-exited-agent-sessions-delete.py, which runs it when given
 --then-tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete; that job's entry in
@@ -74,8 +77,6 @@ GENERAL_TOOLS = Path(__file__).resolve().parent
 REPOSITORY_ROOT = GENERAL_TOOLS.parents[1]
 DEFAULT_TMP_PLACE = Path("/tmp")
 DEFAULT_REVIEWER_SCRATCH_DIRECTORIES_PLACE = Path.home() / ".cache" / "merge-lane-pull-request-reviewer-scratch-directories"
-DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY = (
-    Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories" / "nedschorus-pull-request-head-test-run")
 DEFAULT_DELETED_FOLDERS_LOG_FILE = Path("/home/nedlern/nedsnodes-logs/tmp-and-reviewer-scratch-folders-deleted-log/ned-box.txt")
 UNCHANGED_SECONDS = 24 * 60 * 60
 PULL_REQUEST_LISTING_LIMIT = 100000
@@ -104,6 +105,15 @@ _test_scratch_specification = importlib.util.spec_from_file_location(
     GENERAL_TOOLS / "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py")
 test_scratch = importlib.util.module_from_spec(_test_scratch_specification)
 _test_scratch_specification.loader.exec_module(test_scratch)
+
+_head_test_run_specification = importlib.util.spec_from_file_location(
+    "pull_request_head_test_run", REPOSITORY_ROOT / "scripts" / "pull-request-head-test-run.py")
+head_test_run = importlib.util.module_from_spec(_head_test_run_specification)
+_head_test_run_specification.loader.exec_module(head_test_run)
+# Built from the writer's own names, so that moving where a hand run writes moves the sweep too.
+DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY = (
+    head_test_run.run_all_test_suites.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    / head_test_run.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME)
 
 
 class NeededFileOrListingUnreadable(Exception):
@@ -193,11 +203,16 @@ def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
     tmp_place, reviewer_scratch_place = tmp_place.resolve(), reviewer_scratch_place.resolve()
     head_test_run_place = head_test_run_place.resolve()
     folders = []
-    for place in (tmp_place, reviewer_scratch_place, head_test_run_place):
+    # One place per directory, so a directory two options name is swept once; it may be absent
+    # only when none of its roles requires it.
+    place_must_exist = {}
+    for place, must_exist in ((tmp_place, True), (reviewer_scratch_place, True), (head_test_run_place, False)):
+        place_must_exist[place] = place_must_exist.get(place, False) or must_exist
+    for place, must_exist in place_must_exist.items():
         try:
             entries = sorted(os.scandir(place), key=lambda entry: entry.name)
         except OSError as error:
-            if place == head_test_run_place and isinstance(error, FileNotFoundError):
+            if not must_exist and isinstance(error, FileNotFoundError):
                 continue
             result["failures"].append(f"{place} was not checked: it could not be listed: {error.strerror}")
             continue
