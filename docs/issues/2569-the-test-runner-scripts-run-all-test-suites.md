@@ -1,5 +1,6 @@
 ---
 issue: "[The test runner `scripts/run-all-test-suites.py` reruns suites whose recorded inputs did not change, because it keeps one recording per suite for every branch and selects every suite that runs a content-reading git command on the checkout](https://github.com/nedsnodes/nedsnodes/issues/2569)"
+kind: design
 ---
 
 # The test runner `scripts/run-all-test-suites.py` reruns suites whose recorded inputs did not change, because it keeps one recording per suite for every branch and selects every suite that runs a content-reading git command on the checkout
@@ -38,7 +39,7 @@ Code, once the design sets the rules: matching recordings to the checkout, stori
 
 ## What the user has decided
 
-The user ruled on two items of the approval-walk agent-seat-git-worktrees-branches-checkout-refresh-and-cleanup-redesign-approval-walk-2026-11-03, whose walk-minutes are nedlern@ned-box:/home/nedlern/agents/reboot-test/docs/walk/agent-seat-git-worktrees-branches-checkout-refresh-and-cleanup-redesign-approval-walk-2026-11-03-minutes.md. He has not ruled on the rest of the proposed design below.
+The user ruled on two items of the approval-walk agent-seat-git-worktrees-branches-checkout-refresh-and-cleanup-redesign-approval-walk-2026-11-03, whose walk-minutes are nedlern@ned-box:/home/nedlern/agents/reboot-test/docs/walk/agent-seat-git-worktrees-branches-checkout-refresh-and-cleanup-redesign-approval-walk-2026-11-03-minutes.md.
 
 - Item 27.2 of 31, approved "A" on 2026-11-07 at 18:59: step 4 of Selection under Part 1 reads as item 27.2's approved text, now written there. At that step, a passing recording that matches the checkout is enough to deselect an nn-test-suite; it must also be unchanged since COMMIT only when its run ran a content-reading git command on the checkout. This replaces, for every other nn-test-suite, the condition "and none of that changed since COMMIT" in the change to design under Reason 1 above. Step 1 of Selection, which comes before step 4 and is not part of the ruling, still selects an nn-test-suite whose own file, or a file on its list of files only strace saw, differs since COMMIT.
 - Item 28.2 of 31, approved "A" on 2026-11-07 at 19:29, its Parts 1 to 3, which are the item's own parts, not the design's Part 1 and Part 2 below. Item 28.2's Part 1: the case "with nothing changed, a run does no hashing, copying or store work" of `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook-test.py` clones a test fixture repository holding the hook's guarded-files, as the first row of the table under Part 2 then said. The build, pull request 3299, runs that case, and the cases that add a worktree, in such a fixture repository directly, with no clone, as the row now says. Item 28.2's Part 2: `git ls-remote` joins `GIT_COMMANDS_THAT_ONLY_LIST`, as the table's `scripts/ghi-issue-write-test.py` row says. Item 28.2's Part 3 approved this text, to replace the table's row for `scripts/unvalidated-negative-result-check-test.py`: "In `scripts/run-all-test-suites.py`, `what_a_git_call_run_from_the_checkout_reads` counts a `git grep` whose only arguments are options, one pattern, then one commit id of 7 to 40 hex digits, with none of `-e`, `-f`, `--`, `--cached`, `--untracked` or `--no-index`, as seeing no file, as it counts `git rev-parse --show-toplevel`; every other `git grep` still reads the checkout. A fixed commit's content never changes, so such a call reads nothing a change can alter. This is built in its own pull request, with a test in `scripts/run-all-test-suites-test.py`."
@@ -47,9 +48,15 @@ After that user-ruling, [pull request 3182](https://github.com/nedsnodes/nedsnod
 
 Item 28.2's Part 3, the `git grep` rule, is not built: no recording shows an nn-test-suite running `git grep` on the checkout, and the rule as approved would count some `git grep` calls that read checkout files as seeing none, because without `--` git can take a short commit id, such as `deadbee`, for the path of a file in the checkout. (user-ruled 2026-11-18, approval-walk agent-seat-git-worktrees-branches-checkout-refresh-and-cleanup-redesign-approval-walk-2026-11-03, item 59, "A")
 
-## Proposed design, awaiting the user's ruling
+The user ruled on the rest of the design below in three items of the approval-walk test-systems-master-test-speed-items-approval-walk-2026-11-29, whose walk-minutes are nedlern@ned-box:/home/nedlern/agents/test-systems-master/docs/walk/test-systems-master-test-speed-items-approval-walk-2026-11-29-minutes.md.
 
-This section proposes a design for the two reasons above. The user has ruled on the parts that What the user has decided lists, and not yet on the rest; the build of the rest waits for his ruling, which comes to him as an item of an approval-walk of agent-seat reboot-test. Until then, the sections above stand as filed, except where What the user has decided or What changed since filing says otherwise; where they differ from this proposal, this proposal is what goes to the user. The front matter between the `---` lines at the top of this file gets the line `kind: design`, which the /ghi-write skill gives a GHI-MD that is a design, only when the agent that records the user's ruling on this proposal adds it.
+- Item 3 of 8, approved "A" on 2026-11-29 at 15:35 UTC: at most 32 recordings per nn-test-suite, and eviction of the oldest first, as step 3 of Saving and Why 32 under Part 1 say. A week after pull request (1) merges, its author makes the count Why 32 describes; when more than 5% of selections are counted, a higher number goes to the user.
+- Item 4 of 8, approved "A" on 2026-11-29 at 15:43 UTC: a saved recording removes the other recordings that match its checkout, as step 2 of Saving under Part 1 says, and a matching failing recording that remains decides, as step 3 of Selection says.
+- Item 7.2 of 8, approved "A" on 2026-11-30 at 00:46 UTC: step 4 of Selection does not require a recording made while the nn-test-suite ran a content-reading git command on the checkout to have been made at the checkout's own commit, as step 4 now says; and the rest of Part 1 is approved as this GHI-MD states it, to be built as pull request (1) under Build.
+
+## Design
+
+This section is the design for the two reasons above, which the user approved as What the user has decided records. Where the sections above differ from it, this design stands.
 
 ### What changed since filing
 
@@ -57,7 +64,7 @@ Reason 1, measured again: in the latest test run of each of the 21 pull requests
 
 Reason 2: `nn-systems/general-tools/tests/bash-guards-verdict-changes-between-git-refs-on-recorded-commands-check-test.py` now runs its git commands on a test fixture repository it builds from the checkout's files (`make_test_repository` in that file), and merge-lane-2's test runs of pull requests 2686 and 2687 on 2026-11-06 did not select it. In the same 21 test runs, the reason selected 4.3% of the run-seconds, in four nn-test-suites: the three of the table under Part 2 and `scripts/unvalidated-negative-result-check-test.py`, whose row pull request 3182 removed, as What the user has decided says.
 
-Both figures come from the PASS and FAIL lines of nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/pr*/stderr, the latest test run of each pull request, leaving out test runs where a file under `EVERY_SUITE_RUNS_WHEN_THESE_CHANGE` differed. [Pull request 2684](https://github.com/nedsnodes/nedsnodes/pull/2684), which merged on 2026-11-06 as a4cf4060b, changed `selective_test_run_selection_without_no_sandbox_suites`, which runs after `suites_selected_since`; this proposal does not touch it, so the two do not conflict.
+Both figures come from the PASS and FAIL lines of nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/pr*/stderr, the latest test run of each pull request, leaving out test runs where a file under `EVERY_SUITE_RUNS_WHEN_THESE_CHANGE` differed. [Pull request 2684](https://github.com/nedsnodes/nedsnodes/pull/2684), which merged on 2026-11-06 as a4cf4060b, changed `selective_test_run_selection_without_no_sandbox_suites`, which runs after `suites_selected_since`; this design does not touch it, so the two do not conflict.
 
 ### Part 1: several recordings per nn-test-suite
 
@@ -82,7 +89,7 @@ A recording is *newer* than another when its `recorded_at` is later; between equ
 
 When more than one passing recording meets step 4's conditions, "that recording" in step 4 is the newest of them. Step 4's selection line reads "a passing recording of <recorded_at>, at commit <its first 12 hex digits>, matches the checkout; it read <N> files", followed by today's clause about git calls that read no file of the checkout when there is one; it does not say that no file differs since COMMIT, because under step 4 files may differ.
 
-#open_question A recording made while the nn-test-suite ran a content-reading git command on the checkout, such as `git show HEAD:<path>`, does not hold the content git read from the object store. On a checkout that does not differ from COMMIT, such a recording made on another branch matches the checkout and is unchanged since COMMIT, so step 4 deselects the nn-test-suite though the content git reads here was never tested. Today's runner has the same gap. The user decides whether step 4 also requires such a recording to have been made at the checkout's own commit.
+Step 4 does not require a recording made while the nn-test-suite ran a content-reading git command on the checkout to have been made at the checkout's own commit. Such a recording, made while the suite ran a command such as `git show HEAD:<path>`, does not hold the content git read from the object store, so on a checkout that does not differ from COMMIT, one made on another branch deselects the nn-test-suite though the content git reads here was never tested. Today's runner has the same gap.
 
 A recording that does not match the checkout plays no part in the decision: it was made on other inputs, so it says nothing about this checkout. Step 5 only names the newest one in its reason.
 
@@ -126,7 +133,7 @@ The GHI-MD as filed weighed two options, which can be combined: option 1, an nn-
 
 Option 2 is not built. Of the calls in the table, `ls-tree` and `ls-remote` only list and read no file's content, and the `git diff` covers every file the branch changed; so mapping arguments to paths would deselect none of them.
 
-### What needs judgment and what is code in this proposal
+### What needs judgment and what is code in this design
 
 Code: both checks of a recording, the store, the selection order, saving, step 2 of Saving's removal of recordings on the same inputs, eviction, the readers' choice of recording, and `ls-remote` in `GIT_COMMANDS_THAT_ONLY_LIST`. Judgment, decided in this design: the number of recordings kept, 32, and which is evicted first, the oldest; which option each nn-test-suite of Part 2 gets. The fixture of the guarded-file hook's nn-test-suite takes its files from the hook's own list of guarded-files, so no agent chooses them; the case's assertion is about work done, not time, so a fixture holding every guarded-file of the checkout keeps it meaningful. Judgment, after the build: whether the count Why 32 describes calls for a number other than 32.
 
@@ -134,9 +141,9 @@ Code: both checks of a recording, the store, the selection order, saving, step 2
 
 [GHI 2259](https://github.com/nedsnodes/nedsnodes/issues/2259) is a placeholder with no design yet (2026-11-06). Its mapping from each test case to the code it covers belongs in a record of its own; if it is ever joined to these recordings, the join key is a recording's file name, defined under The store. [GHI 2384](https://github.com/nedsnodes/nedsnodes/issues/2384) reuses a passing test run of a whole tree; this design decides per nn-test-suite. This design and GHI 2384's do not depend on each other.
 
-### Build, once the user rules
+### Build
 
-Each in its own pull request, from main. Pull requests (2) and (3) the user approved on 2026-11-07, as What the user has decided records; pull request (1) waits until he approves the rest of this proposal and this GHI-MD records his ruling: (1) Part 1, in `scripts/run-all-test-suites.py`, its test and `scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py` with its test, and the runner's docstring sections RECORDED INPUTS and "SELECTION, with --only-suites-whose-recorded-inputs-changed-since COMMIT." rewritten to match; (2) `ls-remote` in `GIT_COMMANDS_THAT_ONLY_LIST`, with a test in `scripts/run-all-test-suites-test.py`; (3) the case of the guarded-file hook's nn-test-suite on a test fixture repository. Pull request (2) is built: [pull request 3274](https://github.com/nedsnodes/nedsnodes/pull/3274), "run-all-test-suites: git ls-remote counts as a command that only lists (GHI 2569, pull request 2)", merged at 2026-11-12T05:33:48Z, UTC, as b62fafc20. Pull request (3) is built: [pull request 3299](https://github.com/nedsnodes/nedsnodes/pull/3299), "Guarded-file hook test: speed case runs on a fixture repository of the guarded files, not a clone of the checkout", merged at 2026-11-12T08:06:28Z, UTC, as 65cd9577f. A week after pull request (1) merges, its author makes the count Why 32 describes and records it in this GHI-MD.
+Each in its own pull request, from main. The user approved pull requests (2) and (3) on 2026-11-07 and pull request (1) on 2026-11-30, as What the user has decided records: (1) Part 1, in `scripts/run-all-test-suites.py`, its test and `scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py` with its test, and the runner's docstring sections RECORDED INPUTS and "SELECTION, with --only-suites-whose-recorded-inputs-changed-since COMMIT." rewritten to match; (2) `ls-remote` in `GIT_COMMANDS_THAT_ONLY_LIST`, with a test in `scripts/run-all-test-suites-test.py`; (3) the case of the guarded-file hook's nn-test-suite on a test fixture repository. Pull request (2) is built: [pull request 3274](https://github.com/nedsnodes/nedsnodes/pull/3274), "run-all-test-suites: git ls-remote counts as a command that only lists (GHI 2569, pull request 2)", merged at 2026-11-12T05:33:48Z, UTC, as b62fafc20. Pull request (3) is built: [pull request 3299](https://github.com/nedsnodes/nedsnodes/pull/3299), "Guarded-file hook test: speed case runs on a fixture repository of the guarded files, not a clone of the checkout", merged at 2026-11-12T08:06:28Z, UTC, as 65cd9577f. A week after pull request (1) merges, its author makes the count Why 32 describes and records it in this GHI-MD.
 
 ## Evidence
 
@@ -148,7 +155,7 @@ On 2026-11-04, `scripts/ghi-guide-agent-ask.py --include-closed`, asked for a GH
 
 ## Next action
 
-1. The user rules on the rest of Proposed design, awaiting the user's ruling, which reaches him as an item of an approval-walk of agent-seat reboot-test, together with the `#open_question` line above. Pull request (1) waits for that ruling.
+1. test-systems-master builds pull request (1), Part 1, from main, as Build says.
 2. A week after pull request (1) merges, its author makes the count Why 32 describes and records it in this GHI-MD.
 
 ## Deferred-decisions
