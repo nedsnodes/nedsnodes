@@ -565,7 +565,9 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
     def dispatcher_base(guard_list):
         fixture.reset_fixture_to_base()
         fixture.write_fixture_file(".claude/settings.json", dispatcher_settings)
-        if guard_list is not None:
+        if isinstance(guard_list, bytes):
+            (fixture.repository / list_path).write_bytes(guard_list)
+        elif guard_list is not None:
             fixture.write_fixture_file(list_path, guard_list)
         head = fixture.commit_fixture_changes("main runs the dispatcher")
         fixture.git_command("update-ref", "refs/remotes/origin/main", head)
@@ -598,6 +600,32 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
               and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
                   "request's branch; then run this again." in result.stderr.splitlines(),
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    main_head = dispatcher_base(b'{"guards": [{"path": "scripts/sib\xffling.py", "timeout_seconds": 30}]}\n')
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
+    result = fixture.run_review_plan()
+    check("a guard list holding a byte that is not UTF-8 is refused, as the dispatcher refuses the file on disk",
+          result.returncode == 1 and list_path in result.stderr and "cannot be read" in result.stderr
+          and "Traceback" not in result.stderr, (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    readable_guard_list = json.dumps({"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n"
+    main_head = dispatcher_base(readable_guard_list)
+    fixture.write_fixture_file(list_path, '{"guards": [{"path": "scripts/sibling-program.py"}]}\n')
+    earlier = fixture.commit_fixture_changes("branch drops a guard's timeout, and that head is reviewed")
+    fixture.write_fixture_file(list_path, readable_guard_list)
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    head = fixture.commit_fixture_changes("branch restores the timeout")
+    fixture.configure_github_answers(head, reviews=[[fixture_review(101, earlier)]], live_base=main_head)
+    result = fixture.run_review_plan()
+    plan = fixture.read_review_plan() if result.returncode == 0 else None
+    check("only the earlier reviewed head's guard list is unreadable: the whole pull request is planned for review, "
+          "and the reason names the list's problem and that head",
+          plan is not None and plan["delta_only_review_applies"] is False and plan["delta_files"] == []
+          and plan["delta_tier"] is None and len(plan["delta_only_review_reasons"]) == 1
+          and earlier in plan["delta_only_review_reasons"][0]
+          and "holds the entry" in plan["delta_only_review_reasons"][0],
+          plan or (result.returncode, result.stderr[-1500:]))
 
 
 def run_hook_registration_and_delta_boundary_cases(fixture):
