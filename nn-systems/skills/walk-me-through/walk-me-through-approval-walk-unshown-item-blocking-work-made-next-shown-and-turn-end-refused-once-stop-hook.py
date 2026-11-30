@@ -33,7 +33,9 @@ NOTHING IS BUMPED, and the hook is silent:
   The answer line gives its time to the minute, so a line of the prompt's own
   minute counts as recording it only when it holds his words as typed, squeezed;
   otherwise the bump waits for a later turn, since a letter taken for the
-  blocking item would answer a question he has not seen;
+  blocking item would answer a question he has not seen. When the hook cannot
+  tell, because the payload names no transcript that exists or a letter's
+  record has no time, it bumps nothing either;
 - when the check program prints NOTHING_TO_BUMP or HELD.
 
 OUTPUT: {"decision": "block", "reason": <message>} when the check program
@@ -102,8 +104,8 @@ def load_module(name, path):
 
 
 def typed_prompts(records):
-    """(prompt text, record time as a UTC datetime) of each prompt the user typed in the transcript's last turn:
-    the prompt that opened it, when he typed it, and each he typed while it ran."""
+    """(prompt text, record time as a UTC datetime or None) of each prompt the user typed in the transcript's last
+    turn: the prompt that opened it, when he typed it, and each he typed while it ran."""
     reply_hook = load_module("walk_me_through_reply_hook_turn_helpers", REPLY_HOOK_FILE)
     start = reply_hook.turn_start(records)
     prompts = []
@@ -118,7 +120,8 @@ def typed_prompts(records):
     for record in records[(start or 0) + 1:]:
         if reply_hook.typed_while_working(record):
             prompts.append((record["attachment"].get("prompt") or "", record.get("timestamp")))
-    return [(text, datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))) for text, stamp in prompts if stamp]
+    return [(text, datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else None)
+            for text, stamp in prompts]
 
 
 def records_something(answer):
@@ -137,6 +140,8 @@ def letter_not_yet_recorded(records, minutes, parser):
                if records_something(answer_hook.parsed_answer(text))]
     if not letters:
         return False
+    if any(time is None for _, time in letters):
+        return True
     text, typed = max(letters, key=lambda letter: letter[1])
     line = last_answer_line_text(minutes, parser)
     stamp = answer_line_minute(line)
@@ -197,10 +202,11 @@ def run(stdin_text, environment, check_program=CHECK_PROGRAM):
     if not document.is_file() or BLOCKS_WORK_TAG not in document.read_text(encoding="utf-8"):
         return None
     transcript_path = payload.get("transcript_path")
-    if transcript_path and Path(transcript_path).expanduser().is_file():
-        reply_hook = load_module("walk_me_through_reply_hook_turn_helpers", REPLY_HOOK_FILE)
-        if letter_not_yet_recorded(reply_hook.transcript_records(Path(transcript_path).expanduser()), minutes, parser):
-            return None
+    if not transcript_path or not Path(transcript_path).expanduser().is_file():
+        return None
+    reply_hook = load_module("walk_me_through_reply_hook_turn_helpers", REPLY_HOOK_FILE)
+    if letter_not_yet_recorded(reply_hook.transcript_records(Path(transcript_path).expanduser()), minutes, parser):
+        return None
     finished = subprocess.run(
         [sys.executable, str(check_program), "check", "--bump-oldest-unshown-item-blocking-work", "--cwd", str(top)],
         capture_output=True, text=True, timeout=CHECK_TIMEOUT_SECONDS, cwd=top)

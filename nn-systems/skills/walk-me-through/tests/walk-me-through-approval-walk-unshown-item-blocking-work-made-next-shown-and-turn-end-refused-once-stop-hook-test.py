@@ -210,6 +210,17 @@ def test_the_hook_is_silent_where_it_must_not_bump():
     several = Case()
     (several.checkout / "docs" / "walk" / "other-2026-10-13-minutes.md").write_text("#next_to_present item 1 of 2\n")
     check("silent while more than one walk is open", several.run() is None)
+    untimed = Case()
+    record = opening("A")
+    del record["timestamp"]
+    untimed.prompts(record)
+    check("silent when a letter's record has no time, since the hook cannot tell it was recorded",
+          untimed.run() is None and "Bumped" not in untimed.minutes.read_text())
+    no_transcript = Case()
+    no_transcript.transcript.unlink()
+    check("silent when the transcript does not exist, since the hook cannot tell whether a letter waits",
+          no_transcript.run() is None and no_transcript.run(transcript_path=None) is None
+          and "Bumped" not in no_transcript.minutes.read_text())
     untagged = Case(document=WALK_DOCUMENT.replace("#approval_walk_item_blocks_work", "#approval_walk_item_note"))
     check("silent, without running the check program, when the walk-document holds no blocks-work line",
           untagged.run(check_program=untagged.stand_in(exit_code=3)) is None)
