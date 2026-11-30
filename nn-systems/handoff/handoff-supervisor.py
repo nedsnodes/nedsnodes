@@ -344,6 +344,10 @@ claude_code_session_transcript_lookup_and_text_search_common = importlib.util.mo
 _claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
 # Live supervisors resolve this path at import; moving the extractor would break those processes.
 EXTRACTOR_PATH = SCRIPTS_DIRECTORY / "handoff-extract-conversation.py"
+_handoff_extract_conversation_spec = importlib.util.spec_from_file_location(
+    "handoff_extract_conversation", EXTRACTOR_PATH)
+handoff_extract_conversation = importlib.util.module_from_spec(_handoff_extract_conversation_spec)
+_handoff_extract_conversation_spec.loader.exec_module(handoff_extract_conversation)
 CLEAN_WORKTREES_PATH = SCRIPTS_DIRECTORY / "clean-worktrees.py"
 FINISHED_WORKTREE_REMOVAL_TIMEOUT_SECONDS = 180
 WORKTREE_CLEANER_STOP_GRACE_SECONDS = 5
@@ -591,10 +595,19 @@ ITEMS_NEEDING_THE_USER_IN_ONE_APPROVAL_WALK_INSTRUCTION = (
 
 WAITING_APPROVAL_WALK_ITEM_INSTRUCTION_TEMPLATE = (
     "Approval-walk {walk}: item {count_and_point} is waiting for the user; its last page link is "
-    "{link}. Before your first message, open that page with the Artifact tool. If it is gone, publish "
-    "the item again from docs/walk/{walk}.md and append the line \"#item_page item {count} <new link>\" "
-    "to docs/walk/{walk}-minutes.md. Show the item in full, and end your first message with its closing "
-    "line, holding the link that opens."
+    "{link}. Before your first message, check, with the Artifact tool's read action, that the link "
+    "still works. If the read fails, publish the item again from docs/walk/{walk}.md and append the line "
+    "\"#item_page item {count} <new link>\" to docs/walk/{walk}-minutes.md. Show the item in full, and "
+    "end your first message with the item's closing line, holding the link that works: this one, or "
+    "the new link when you published again."
+)
+
+# The Artifact tool reads only claude.ai pages, and a `file:` page is recorded when publishing failed, so the
+# successor keeps that link rather than reading it and publishing again.
+WAITING_APPROVAL_WALK_ITEM_WITH_FILE_URL_PAGE_LINK_KEPT_WITHOUT_ARTIFACT_READ_INSTRUCTION_TEMPLATE = (
+    "Approval-walk {walk}: item {count_and_point} is waiting for the user; its last page link is "
+    "{link}, a file on ned-box, which the Artifact tool cannot read. Show the item in full, and end your "
+    "first message with the item's closing line, holding this link."
 )
 
 WAITING_APPROVAL_WALK_ITEM_WITHOUT_PAGE_LINK_INSTRUCTION_TEMPLATE = (
@@ -1028,8 +1041,12 @@ def supervisor_liveness(state_path: Path):
 
 
 def heartbeat_age_sentence(state_path: Path) -> str:
-    """Return a heartbeat-age suffix, or an empty string without a readable stamp."""
-    stamped = read_supervisor_state(state_path).get("last_poll_at")
+    """Return a suffix giving the heartbeat's age, or saying why there is none."""
+    # The process answer holds whether or not the state file can be read.
+    try:
+        stamped = read_supervisor_state(state_path).get("last_poll_at")
+    except OSError as error:
+        return f", heartbeat not read: {error}"
     if not stamped:
         return ", no heartbeat recorded yet"
     try:
@@ -1327,6 +1344,9 @@ def successor_initial_agent_instructions_line_naming_waiting_approval_walk_item(
     if link is None or link == walk_finder.ITEM_PAGE_PUBLISH_FAILED:
         return (WAITING_APPROVAL_WALK_ITEM_WITHOUT_PAGE_LINK_INSTRUCTION_TEMPLATE.format(**values)
                 + document_problem,)
+    if link.startswith("file:"):
+        return (WAITING_APPROVAL_WALK_ITEM_WITH_FILE_URL_PAGE_LINK_KEPT_WITHOUT_ARTIFACT_READ_INSTRUCTION_TEMPLATE.format(link=link, **values)
+                + document_problem,)
     return (WAITING_APPROVAL_WALK_ITEM_INSTRUCTION_TEMPLATE.format(link=link, **values) + document_problem,)
 
 
@@ -1394,8 +1414,9 @@ CONVERSATION_TAIL_LAST_LINES_FOOTER = "\n\nThe new session's first message:\n\n"
 
 def conversation_tail_last_lines_display_file_write(
         handoff_directory: Path, session_id: str, conversation_tail_path: Path) -> None:
-    """Leave the conversation-tail's last lines for the MessageDisplay hook that shows them to
-    the user above the successor's first message.
+    """Leave the last lines of the conversation-tail's dialog for the MessageDisplay hook that shows
+    them to the user above the successor's first message. The conversation-tail's header, whose
+    pointers are for the agent, is left out.
 
     The display is optional, and the caller runs after the handoff's counter is saved, where a
     raise would stop the successor's launch: a read or write failure is reported on stderr and
@@ -1416,7 +1437,8 @@ def conversation_tail_last_lines_display_file_write(
               f"No work is lost.",
               file=sys.stderr)
         return
-    lines = text.removesuffix("\n").split("\n")[-CONVERSATION_TAIL_LAST_LINE_COUNT_SHOWN_ABOVE_FIRST_MESSAGE:]
+    dialog = text.split(handoff_extract_conversation.CONVERSATION_TAIL_HEADER_END, 1)[-1]
+    lines = dialog.removesuffix("\n").split("\n")[-CONVERSATION_TAIL_LAST_LINE_COUNT_SHOWN_ABOVE_FIRST_MESSAGE:]
     try:
         display_path.write_text(
             CONVERSATION_TAIL_LAST_LINES_HEADING_TEMPLATE.format(
@@ -1557,19 +1579,16 @@ def run_git_here(arguments: list, working_directory: Path, timeout: int = 60):
         return subprocess.CompletedProcess(arguments, 1, "", f"{type(error).__name__}: {error}")
 
 
-# The handoff-supervisor restarts itself on main's code only after a report holding one of these.
-LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_CURRENT_WITH_MAIN = " is current with main"
-LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_FAST_FORWARDED_TO_MAIN = " fast-forwarded to main"
-
-
 class LaunchTimeGitSyncReport(str):
     """A launch-time-git-sync report's text, with the sync's outcome beside it: whether the fetch
-    of origin succeeded and the checkout then held all of main. A plain str report has no such
-    outcome, so it counts as not holding main."""
+    of origin succeeded and the checkout then held all of main, and whether the checkout's commit
+    is now origin/main's. A plain str report has no such outcome, so it counts as neither."""
 
-    def __new__(cls, text: str, checkout_has_main_after_a_fetch: bool):
+    def __new__(cls, text: str, checkout_has_main_after_a_fetch: bool,
+                checkout_is_at_main_commit: bool = False):
         report = super().__new__(cls, text)
         report.checkout_has_main_after_a_fetch = checkout_has_main_after_a_fetch
+        report.checkout_is_at_main_commit = checkout_is_at_main_commit
         return report
 
 
@@ -1652,8 +1671,9 @@ def launch_time_git_sync(working_directory: Path) -> str:
             ahead = answer(["rev-list", "--count", "origin/main..HEAD"], 30)
             if ahead == "0":
                 return LaunchTimeGitSyncReport(
-                    f"launch-time-git-sync: {branch}{LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_CURRENT_WITH_MAIN}{fetch_note}",
-                    checkout_has_main_after_a_fetch=fetched.returncode == 0)
+                    f"launch-time-git-sync: {branch} is current with main{fetch_note}",
+                    checkout_has_main_after_a_fetch=fetched.returncode == 0,
+                    checkout_is_at_main_commit=True)
             return LaunchTimeGitSyncReport(
                 f"launch-time-git-sync: {branch} is {ahead} commit(s) ahead of main and has all of "
                 f"it — nothing to pull{fetch_note}",
@@ -1677,11 +1697,13 @@ def launch_time_git_sync(working_directory: Path) -> str:
     try:
         tip = answer(["rev-parse", "--short", "HEAD"], 15)
     except git.GitCommandFailed as error:
-        return (f"launch-time-git-sync: {branch}{LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_FAST_FORWARDED_TO_MAIN} (its new commit could not be "
-                f"read: {error}){fetch_note}\n{launch_time_git_sync_git_failure_next_steps(error)}")
+        return LaunchTimeGitSyncReport(
+            f"launch-time-git-sync: {branch} fast-forwarded to main (its new commit could not be "
+            f"read: {error}){fetch_note}\n{launch_time_git_sync_git_failure_next_steps(error)}",
+            checkout_has_main_after_a_fetch=False, checkout_is_at_main_commit=True)
     return LaunchTimeGitSyncReport(
-        f"launch-time-git-sync: {branch}{LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_FAST_FORWARDED_TO_MAIN} ({tip}){fetch_note}",
-        checkout_has_main_after_a_fetch=fetched.returncode == 0)
+        f"launch-time-git-sync: {branch} fast-forwarded to main ({tip}){fetch_note}",
+        checkout_has_main_after_a_fetch=fetched.returncode == 0, checkout_is_at_main_commit=True)
 
 
 class OverviewCheckGitFailure(Exception):
@@ -2646,11 +2668,9 @@ def launch_time_git_sync_of_own_checkout_first_line_if_not_on_main() -> str:
     first line of the launch-time-git-sync's report, which says why not."""
     report = launch_time_git_sync(REPOSITORY_ROOT)
     print(f"handoff-supervisor: its own checkout {REPOSITORY_ROOT}: {report}")
-    first_line = report.splitlines()[0]
-    if (LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_FAST_FORWARDED_TO_MAIN in first_line
-            or LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_CURRENT_WITH_MAIN in first_line):
+    if getattr(report, "checkout_is_at_main_commit", False):
         return ""
-    return first_line
+    return report.splitlines()[0]
 
 
 def handoff_supervisor_not_restarted_notice_and_console_line(

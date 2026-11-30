@@ -155,12 +155,23 @@ _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_locat
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
-_rebase_or_replace_spec = importlib.util.spec_from_file_location(
-    "pull_request_conflict_with_main_rebase_or_replace_answer_common",
+_branch_lock_spec = importlib.util.spec_from_file_location(
+    "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "pull-request-conflict-with-main-rebase-or-replace-answer-common.py")
-rebase_or_replace = importlib.util.module_from_spec(_rebase_or_replace_spec)
-_rebase_or_replace_spec.loader.exec_module(rebase_or_replace)
+    / "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py")
+branch_lock = importlib.util.module_from_spec(_branch_lock_spec)
+_branch_lock_spec.loader.exec_module(branch_lock)
+
+_frozen_heads_record_spec = importlib.util.spec_from_file_location(
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
+_frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
+
+# Well under the Stop hook's 60-second default, which the fetch before it also spends. A turn end
+# that cannot take the lock leaves the checkout as it is; the next turn end catches it up.
+CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 20
 
 _reusable_prompt_rule_spec = importlib.util.spec_from_file_location(
     "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md_common",
@@ -1213,11 +1224,16 @@ def merges_from_main(checkout: Path):
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges. Raises GitCommandFailed when git cannot read a merge's
-    second parent or cannot say whether that parent is on origin/main.
+    branch's merges. Raises GitCommandFailed when git cannot read the checkout's
+    git directory or a merge's second parent, or cannot say whether that parent
+    is on origin/main.
 
     A merge of another nn-topic-branch is not the banned thing, so the second
     parent is tested for being on main rather than every merge being flagged.
+    Nor is a fix-round's merge of origin/main into its frozen-head, which the
+    fix-round check confirms git made without a conflict: a merge whose first
+    parent is a frozen-head the fix-round brief recorded in this checkout's git
+    directory is left out.
     A branch that carries older catch-up merges is flagged once, which is
     correct: those merges are real and the agent has not been told of them.
 
@@ -1252,6 +1268,8 @@ def merges_from_main(checkout: Path):
     merges = run_git(["rev-list", "--merges", "origin/main..HEAD"], checkout, timeout=30)
     if merges.returncode != 0:
         return None
+    git_directory = run_git_or_raise(["rev-parse", "--absolute-git-dir"], checkout, timeout=15).stdout.strip()
+    fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(Path(git_directory))
     flagged = []
     for sha in merges.stdout.split():
         second = run_git_or_raise(["rev-parse", "--verify", "--quiet", f"{sha}^2"], checkout,
@@ -1264,6 +1282,8 @@ def merges_from_main(checkout: Path):
         if on_main.returncode == 1:
             continue
         first = run_git(["rev-parse", "--verify", "--quiet", f"{sha}^1"], checkout, timeout=15)
+        if first.returncode == 0 and first.stdout.strip() in fix_round_frozen_heads:
+            continue
         # A first parent that does not resolve cannot be re-merged, so the merge
         # is reported: an error is not an answer.
         if first.returncode == 0 and merge_parents_conflict(checkout, first.stdout.strip(),
@@ -1450,9 +1470,13 @@ def fetch_failure_note(stamp: dict, what_may_be_stale: str = "this list") -> str
 def catch_up_session_checkout(checkout: Path, interval_seconds: int) -> None:
     """The Stop-hook body for the session's own checkout:
 
-      1. Misbehaviour detectors run EVERY turn, before and independent of the
-         drift path — a branch that merged main into itself is 0 behind, which
-         is exactly where a drift-first design would return early. What they
+      1. Misbehaviour detectors run every turn whose wait for the branch lock
+         succeeds, before and independent of the drift path — a branch that
+         merged main into itself is 0 behind, which is exactly where a
+         drift-first design would return early. A turn whose wait runs out,
+         because the turn-end push hook holds the lock, runs neither the
+         detectors nor the rest; the next turn whose wait succeeds runs
+         them. What they
          find is told to the AGENT, with what to do about it. Routine drift is
          not reported to the user at all.
       2. Drift is counted. If none, every "already said" key is cleared.
@@ -1471,6 +1495,16 @@ def catch_up_session_checkout(checkout: Path, interval_seconds: int) -> None:
     branch = current_branch(checkout)
     if branch is None:
         return
+    # Held from deciding the branch was never pushed until any rebase ends, so the turn-end push
+    # hook, running in parallel, pushes the branch either before that decision or after the rebase.
+    with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(
+            git_dir, CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS) as held:
+        if held:
+            catch_up_session_checkout_branch_under_lock(checkout, git_dir, stamp_path, stamp, branch)
+
+
+def catch_up_session_checkout_branch_under_lock(checkout: Path, git_dir: Path, stamp_path: Path,
+                                                stamp: dict, branch: str) -> None:
     state_key, state_text = head_state(checkout, branch)
 
     # 1. Misbehaviour, to the agent, once per distinct finding of each
@@ -1551,10 +1585,7 @@ def catch_up_session_checkout(checkout: Path, interval_seconds: int) -> None:
     # files just changed under the agent, and that is never deduplicated. A
     # skip or a conflict is told once per key, but ATTEMPTED every turn end,
     # so the moment the tree is clean it goes.
-    # A never-pushed branch has no pull request on origin.
-    if state_key == "unpushed" and (
-            rebase_or_replace.pull_request_conflict_with_main_rebase_or_replace_answer(False)
-            == rebase_or_replace.REBASE_ONTO_MAIN):
+    if state_key == "unpushed":
         outcome, detail = rebase_never_pushed_branch(checkout, git_dir)
         if outcome == "rebased":
             stamp["behind"], stamp["ahead"] = 0, stamp.get("own")

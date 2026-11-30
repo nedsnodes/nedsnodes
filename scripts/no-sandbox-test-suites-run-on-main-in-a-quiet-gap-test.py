@@ -82,11 +82,11 @@ if mode == "fail":
     print(f"FAIL outside-a-test.py exit 1 — log {log}")
     print("SUMMARY: 1 passed, 1 failed, 2 total")
     sys.exit(1)
-if mode == "not-run-weekly-limit":
-    # The runner's real output for a suite claude's weekly limit stopped: a progress line
+if mode == "not-run-claude-logged-out":
+    # The runner's real output for a suite stopped because claude is logged out: a progress line
     # without a log, then the closing list's line, and no FAIL line.
-    why = ("stopped by an outside cause: NOT RUN: the trial; claude stopped: account-limit — "
-           "weekly limit · resets Nov 16, 8pm (America/Los_Angeles)")
+    why = ("stopped by an outside cause: NOT RUN: the trial; claude stopped: logged-out — "
+           "Not logged in · Please run /login")
     print(f"NOT RUN outside-a-test.py {why} (1.4s)")
     print(f"NOT RUN outside-a-test.py {why} — log {log_dir}/outside-a-test.py.log")
     print("SUMMARY: 1 passed, 0 failed, 1 not run, 2 total")
@@ -306,19 +306,19 @@ with tempfile.TemporaryDirectory() as directory:
 
     passing_before = s.state()["passing_commit"]
     s.merge_on_origin(142)
-    code, printed, calls = s.run("not-run-weekly-limit")
+    code, printed, calls = s.run("not-run-claude-logged-out")
     state = s.state()
     record = Path(state["last_run"]["record"]).read_text()
-    check("a suite claude's weekly limit stopped makes a stopped run, not a failed one, whose "
+    check("a suite stopped because claude is logged out makes a stopped run, not a failed one, whose "
           "reason, record and notice carry claude's words, with no failing suite, and the "
           "passing commit kept",
           code == program.EXIT_RUN_STOPPED_BY_A_FAILED_STEP and state["last_run"]["result"] == "stopped"
-          and "weekly limit · resets Nov 16, 8pm" in state["last_run"]["reason"]
+          and "Not logged in · Please run /login" in state["last_run"]["reason"]
           and "outside-a-test.py" in state["last_run"]["reason"]
           and " — log " not in state["last_run"]["reason"]
           and state["last_run"]["failing_suites"] == [] and "failing suite:" not in record
-          and "result: stopped" in record and "weekly limit · resets Nov 16, 8pm" in record
-          and "weekly limit · resets Nov 16, 8pm" in s.notice()
+          and "result: stopped" in record and "Not logged in · Please run /login" in record
+          and "Not logged in · Please run /login" in s.notice()
           and state["passing_commit"] == passing_before, (code, printed, state, record))
 
     s.merge_on_origin(43)
@@ -628,6 +628,39 @@ with tempfile.TemporaryDirectory() as directory:
     check("when the fetch fails and the state file cannot be written either, both are said",
           code == program.EXIT_RUN_STOPPED_BY_A_FAILED_STEP and "git fetch origin failed" in printed
           and "could not be written either" in printed, (code, printed))
+
+# --- With no --temporary-directory and TMPDIR unset, as under cron, the run is on disk -------
+with tempfile.TemporaryDirectory() as directory:
+    s = Scratch(Path(directory))
+    parent = s.root / "home-cache-run-all-test-suites-temporary-log-directories"
+    # Stands in for /tmp, so a program that still used it would not touch the machine's real
+    # worktree of main there.
+    system_temporary = s.root / "system-temporary-directory"
+    system_temporary.mkdir()
+    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = parent
+    tempfile.tempdir = str(system_temporary)
+    arguments = s.arguments()
+    del arguments[arguments.index("--temporary-directory"):arguments.index("--temporary-directory") + 2]
+    os.environ["QUIET_GAP_TEST_RUNNER"] = "pass"
+    try:
+        # The program loads the runner afresh on each run; this one carries the stand-in parent.
+        with constants(runner_module=lambda: runner), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = program.main(arguments)
+    finally:
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+        tempfile.tempdir = saved_tempfile_tempdir
+        if saved_tmpdir is not None:
+            os.environ["TMPDIR"] = saved_tmpdir
+    calls = [json.loads(line) for line in s.calls.read_text().splitlines() if line]
+    check("with no --temporary-directory and TMPDIR unset, the worktree and the runner's "
+          "--log-dir are in the parent the runner makes its own log directories in, on disk, "
+          "not the tmpfs /tmp",
+          code == 0 and len(calls) == 1
+          and calls[0][calls[0].index("--log-dir") + 1] == str(parent / program.PROGRAM / "logs")
+          and not any(system_temporary.iterdir()), (code, calls))
 
 print(f"{len(failures)} failed" if failures else "all cases passed")
 sys.exit(1 if failures else 0)

@@ -14,7 +14,8 @@ PATH that records its arguments and runs the command it was handed here; the
 machine's name is set per case; and the moment and the clock are passed in,
 so no case run inside this process sleeps. The runner waits for the machine's
 lock itself, so the stand-in plays a wait by what it prints and exits with. A
-case is failed by whatever leaves the program's main.
+case is failed by whatever leaves the program's main, except a real Ctrl-C, which
+stops the suite.
 
 Prints one line per case and exits non-zero if any case fails.
 """
@@ -233,6 +234,11 @@ class StandInRunnerStepRaised(Exception):
     """Raised in place of running the runner, when a case says so."""
 
 
+class InjectedInterrupt(KeyboardInterrupt):
+    """The interrupt a case raises inside the program, which the fixture keeps as the result;
+    a real Ctrl-C is a plain KeyboardInterrupt and still stops the suite."""
+
+
 class RunResult:
     def __init__(self, code, stdout, stderr, ssh_calls, runner_calls, raised=None):
         # None when main did not return, and `raised` is what left it.
@@ -314,20 +320,23 @@ class Fixture:
         fake_ssh.chmod(0o755)
         return directory
 
-    def arguments(self, clone=None):
+    def arguments(self, clone=None, temporary_directory_given=True):
         return ["--clone", str(clone or self.clone), "--log-store-root", str(self.log_store),
-                "--temporary-directory", str(self.temporary)]
+                *(["--temporary-directory", str(self.temporary)] if temporary_directory_given
+                  else [])]
 
     def run(self, exits=(0,), lines=PASSING_RUNNER_LINES, hostname="ned-box",
             now=PACIFIC_EVENING_THAT_IS_TOMORROW_IN_UTC,
             ssh_body=SSH_THAT_RUNS_THE_COMMAND_HERE, extra_arguments=(), clone=None,
             lock_wait_bound_seconds=None, runner_step_raises=False,
-            stand_in_runner_behaviour=None, chmod_is_refused=False) -> RunResult:
+            stand_in_runner_behaviour=None, chmod_is_refused=False,
+            temporary_directory_given=True) -> RunResult:
         """main's exit code and output, with the fake ssh's calls, the stand-in
         runner's calls. The clock stands still, so a case takes no time. With
-        `runner_step_raises`, running the runner raises. Whatever leaves main is kept as
-        the result's `raised`, with no exit code, so it fails the case's check
-        and the suite goes on. With `chmod_is_refused`, every os.chmod made
+        `runner_step_raises`, running the runner raises. Whatever leaves main, except a
+        KeyboardInterrupt that is no InjectedInterrupt, is kept as the result's
+        `raised`, with no exit code, so it fails the case's check and the suite goes
+        on. With `chmod_is_refused`, every os.chmod made
         in this process while main runs raises PermissionError, which stands
         for a directory whose mode the program may not change."""
         scratch = self.scratch_for_next_run()
@@ -365,9 +374,12 @@ class Fixture:
             if chmod_is_refused:
                 os.chmod = refused_chmod
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                code = program.main([*self.arguments(clone), *extra_arguments], now=now,
+                code = program.main([*self.arguments(clone, temporary_directory_given),
+                                     *extra_arguments], now=now,
                                     monotonic=lambda: clock[0])
-        except Exception as error:  # every one fails the case that reads the result
+        except BaseException as error:  # every one but a real Ctrl-C fails the case that reads the result unless it expects it
+            if isinstance(error, KeyboardInterrupt) and not isinstance(error, InjectedInterrupt):
+                raise
             raised = error
         finally:
             os.environ["PATH"] = original_path
@@ -682,7 +694,7 @@ def run_cases_on_ned_box(workspace: Path):
         result = fixture.run(stand_in_runner_behaviour=behaviour, chmod_is_refused=True)
         record_lines = (fixture.record("ned-box") or "").splitlines()
         remedy = (f"chmod -R u+rwx {fixture.worktree} && rm -rf {fixture.worktree} && "
-                  f"git -C {fixture.clone} worktree prune")
+                  f"env -u GIT_DIR -u GIT_WORK_TREE git -C {fixture.clone} worktree prune")
         registered = fixture.worktree_is_registered()
         check(f"a worktree that was not removed, {registration}: the program exits 4, the "
               "record says the worktree was not removed, and stderr is what failed and the "
@@ -861,8 +873,8 @@ def run_cases_on_ned_box(workspace: Path):
     def another_run_fetches_after_this_ones_fetch(clone, *arguments):
         completed = real_git_for_overlap(clone, *arguments)
         if arguments[:1] == ("fetch",) and ref_of_other_run is not None:
-            real_git_for_overlap(clone, "update-ref", ref_of_other_run,
-                                 fixture.commit_the_clone_was_made_at)
+            fixture_git(clone, "update-ref", ref_of_other_run,
+                        fixture.commit_the_clone_was_made_at)
         return completed
 
     program.git = another_run_fetches_after_this_ones_fetch
@@ -918,13 +930,142 @@ def run_cases_on_ned_box(workspace: Path):
     record_lines = (fixture.record("ned-box") or "").splitlines()
     ref = program.scheduled_full_test_run_main_fetch_destination_git_ref_name_for_temporary_directory(
         fixture.temporary / program.SCHEDULED_FULL_TEST_RUN_DIRECTORY_NAME)
-    check("a failed delete of the ref main was fetched into is recorded, printed with the "
+    check("a failed delete of the ref main was fetched into is recorded, printed once with the "
           "command that deletes it, and makes the run exit 4 although the suites ran",
           result.code == 4 and len(result.runner_calls) == 1
+          and result.stderr.count(f"git update-ref -d {ref} failed in {fixture.clone}") == 1
           and f"git update-ref -d {ref} failed in {fixture.clone}: error: cannot lock ref "
               f"'{ref}': Permission denied" in record_lines
-          and f"delete the ref with: git -C {fixture.clone} update-ref -d {ref}\n" in result.stderr,
+          and f"delete the ref with: env -u GIT_DIR -u GIT_WORK_TREE git -C {fixture.clone} "
+              f"update-ref -d {ref}\n" in result.stderr,
           (repr(result), record_lines))
+
+    # The printed command is run as a reader would, from a shell whose GIT_DIR names
+    # another repository, which git would otherwise use in place of -C.
+    other_repository = workspace / "a-repository-the-readers-git-dir-names"
+    other_repository.mkdir()
+    fixture_git(other_repository, "init", "--quiet")
+    remedy = result.stderr.split("delete the ref with: ", 1)[-1].split("\n", 1)[0]
+    shell_with_a_git_dir = {**os.environ, "GIT_DIR": str(other_repository / ".git")}
+    ran = subprocess.run(["/bin/sh", "-c", remedy], env=shell_with_a_git_dir,
+                         capture_output=True, text=True, check=False)
+    check("the printed delete command deletes the ref in the clone from a shell whose "
+          "GIT_DIR names another repository",
+          ran.returncode == 0 and fixture_git(fixture.clone, "for-each-ref", ref) == "",
+          (remedy, ran))
+
+    git_calls = []
+
+    def git_recording_each_call(clone, *arguments):
+        git_calls.append(arguments[:2])
+        return real_git(clone, *arguments)
+
+    program.git = git_recording_each_call
+    try:
+        result = fixture.run()
+    finally:
+        program.git = real_git
+    check("the ref main was fetched into is deleted only after the worktree of its commit "
+          "is added, so a gc between the two cannot prune the commit",
+          result.code == 0 and ("worktree", "add") in git_calls
+          and ("update-ref", "-d") in git_calls
+          and git_calls.index(("worktree", "add")) < git_calls.index(("update-ref", "-d"))
+          and fixture_git(fixture.clone, "for-each-ref", ref) == "",
+          (repr(result), git_calls))
+
+    def run_with_git(stand_in_git):
+        program.git = stand_in_git
+        try:
+            return fixture.run()
+        finally:
+            program.git = real_git
+
+    def interrupted_at_rev_parse(clone, *arguments):
+        if arguments[:1] == ("rev-parse",):
+            raise InjectedInterrupt
+        return real_git(clone, *arguments)
+
+    result = run_with_git(interrupted_at_rev_parse)
+    check("an interrupt after the fetch still deletes the ref main was fetched into",
+          isinstance(result.raised, InjectedInterrupt)
+          and fixture_git(fixture.clone, "for-each-ref", ref) == "",
+          repr(result))
+
+    def interrupted_after_the_fetch_wrote_the_ref(clone, *arguments):
+        fetched = real_git(clone, *arguments)
+        if arguments[:1] == ("fetch",):
+            raise InjectedInterrupt
+        return fetched
+
+    result = run_with_git(interrupted_after_the_fetch_wrote_the_ref)
+    check("an interrupt that lands after git fetch wrote the ref, before the fetch returns, "
+          "still deletes the ref",
+          isinstance(result.raised, InjectedInterrupt)
+          and fixture_git(fixture.clone, "for-each-ref", ref) == "",
+          repr(result))
+
+    def interrupted_at_rev_parse_and_ref_delete_fails(clone, *arguments):
+        if arguments[:1] == ("rev-parse",):
+            raise InjectedInterrupt
+        return ref_delete_fails(clone, *arguments)
+
+    result = run_with_git(interrupted_at_rev_parse_and_ref_delete_fails)
+    check("a failed ref delete while an interrupt unwinds is printed with the command that "
+          "deletes the ref, since the interrupt writes no record",
+          isinstance(result.raised, InjectedInterrupt)
+          and f"git update-ref -d {ref} failed in {fixture.clone}" in result.stderr
+          and f"delete the ref with: env -u GIT_DIR -u GIT_WORK_TREE git -C {fixture.clone} "
+              f"update-ref -d {ref}\n" in result.stderr,
+          repr(result))
+    fixture_git(fixture.clone, "update-ref", "-d", ref)
+
+    def interrupted_runner_step(*_arguments):
+        raise InjectedInterrupt
+
+    real_runner_step = program.run_test_suite_runner_waiting_for_the_machine_lock
+    program.run_test_suite_runner_waiting_for_the_machine_lock = interrupted_runner_step
+    try:
+        result = run_with_git(ref_delete_fails)
+    finally:
+        program.run_test_suite_runner_waiting_for_the_machine_lock = real_runner_step
+    check("a failed ref delete is printed once, with the command that deletes the ref, when an "
+          "interrupt lands later, in the runner step",
+          isinstance(result.raised, InjectedInterrupt)
+          and result.stderr.count(f"git update-ref -d {ref} failed in {fixture.clone}") == 1
+          and result.stderr.count(f"update-ref -d {ref}\n") == 1,
+          repr(result))
+    fixture_git(fixture.clone, "update-ref", "-d", ref)
+
+    def interrupted_at_the_ref_delete(clone, *arguments):
+        if arguments[:2] == ("update-ref", "-d"):
+            raise InjectedInterrupt
+        return real_git(clone, *arguments)
+
+    interrupt_that_is_not_injected = KeyboardInterrupt()
+
+    def really_interrupted_at_rev_parse(clone, *arguments):
+        if arguments[:1] == ("rev-parse",):
+            raise interrupt_that_is_not_injected
+        return real_git(clone, *arguments)
+
+    try:
+        run_with_git(really_interrupted_at_rev_parse)
+        real_interrupt_left_the_fixture = False
+    except KeyboardInterrupt as error:
+        if error is not interrupt_that_is_not_injected:
+            raise
+        real_interrupt_left_the_fixture = True
+    check("a real Ctrl-C inside the program is not kept as the case's result, so it stops "
+          "the suite",
+          real_interrupt_left_the_fixture)
+
+    result = run_with_git(interrupted_at_the_ref_delete)
+    check("an interrupt during the ref delete, after the worktree was added, still removes "
+          "the worktree",
+          isinstance(result.raised, InjectedInterrupt) and not fixture.worktree.exists()
+          and str(fixture.worktree) not in fixture_git(fixture.clone, "worktree", "list"),
+          (repr(result), fixture_git(fixture.clone, "worktree", "list")))
+    fixture_git(fixture.clone, "update-ref", "-d", ref)
 
 
 def run_cases_on_the_mac(workspace: Path):
@@ -1256,12 +1397,41 @@ def pid_is_running(pid: int) -> bool:
     return True
 
 
+def run_cases_without_a_temporary_directory_argument(workspace: Path):
+    fixture = Fixture(workspace / "without-a-temporary-directory-argument")
+    runner = program.run_all_test_suites
+    parent = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
+    # Stands in for /tmp, so a program that still used it would not touch the machine's real
+    # scheduled run's directory there.
+    system_temporary = workspace / "system-temporary-directory"
+    system_temporary.mkdir()
+    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = parent
+    tempfile.tempdir = str(system_temporary)
+    try:
+        result = fixture.run(temporary_directory_given=False)
+    finally:
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+        tempfile.tempdir = saved_tempfile_tempdir
+        if saved_tmpdir is not None:
+            os.environ["TMPDIR"] = saved_tmpdir
+    logs = parent / "nedschorus-scheduled-full-test-run-of-main" / "logs"
+    check("with no --temporary-directory and TMPDIR unset, as under cron, the run's directory "
+          "is in the parent the runner makes its own log directories in, on disk, not the "
+          "tmpfs /tmp",
+          result.code == 0 and f"logs: {logs} on ned-box" in (fixture.record("ned-box") or "")
+          and not any(system_temporary.iterdir()),
+          f"{result!r}\nrecord: {fixture.record('ned-box')}")
+
+
 with tempfile.TemporaryDirectory() as temporary_directory:
     # Resolved, because the program resolves the paths it is given and the
     # Mac's temporary directory is reached through a symbolic link.
     workspace_root = Path(temporary_directory).resolve()
     run_cases_on_ned_box(workspace_root)
     run_cases_on_the_mac(workspace_root)
+    run_cases_without_a_temporary_directory_argument(workspace_root)
     run_cases_as_a_program(workspace_root)
     run_log_store_readme_cases()
     run_line_copying_cases(workspace_root)

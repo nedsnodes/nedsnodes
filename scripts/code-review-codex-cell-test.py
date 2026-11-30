@@ -676,10 +676,9 @@ with tempfile.TemporaryDirectory() as scratch:
     denied_table = next((override.split("=", 1)[1] for override in overrides_after_review
                          if override.startswith("permissions.code-review-no-credentials.filesystem=")),
                         "")
-    check("codex requests the Fast service tier, id \"priority\", after `review`",
-          'service_tier="priority"' in overrides_after_review
-          and not [override for override in overrides_before_review
-                   if override.startswith("service_tier=")],
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(launched_command)
+          and not [argument for argument in launched_command if "service_tier" in argument],
           repr(launched_command))
     check("codex runs under no --sandbox, which Codex will not combine with a profile",
           "--sandbox" not in launched_command, f"composed command was {launched_command}")
@@ -715,7 +714,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def parsed_override(override):
         """The override's text, or None where no tomllib can parse it."""
         if tomllib is None:
-            print("SKIP  a TOML parse of the override: no tomllib before Python 3.11")
+            print("SKIP  [this machine cannot run it] a TOML parse of the override: no tomllib before Python 3.11")
             return None
         try:
             return tomllib.loads(override)["developer_instructions"]

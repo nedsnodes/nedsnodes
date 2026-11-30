@@ -45,9 +45,7 @@ launcher's list holds the logged-out text alone, and a codex whose stderr
 carries the captured 401 line leaves the cell naming `cause: logged-out` in
 its own stderr, the line the grid lifts.
 
-The service tier is pinned for both cases: the deep tier asks codex for the
-Fast service tier, and the second-strongest-model tier asks for no service
-tier.
+No service tier is named, so codex runs at the standard speed.
 
 Everything else about this cell — the model and effort pins, the memory store
 being off for the launch, the stray-write detector, the provenance stamp's
@@ -112,7 +110,7 @@ def build_scratch_repository(scratch):
 # 0.153.4) from a scratch directory outside any checkout with an empty
 # CODEX_HOME: `CODEX_HOME=$(mktemp -d) codex exec --sandbox read-only
 # --skip-git-repo-check "say hi"`, exit 1, this line on stderr. Its source
-# is recorded beside recognised_failure_texts_for_model in the cell.
+# is recorded beside RECOGNISED_FAILURE_TEXTS in the cell.
 CODEX_LOGGED_OUT_LINE = (
     "2026-09-18T19:37:41.140816Z ERROR codex_api::endpoint::responses_websocket: "
     "failed to connect to websocket: HTTP error: 401 Unauthorized, "
@@ -285,7 +283,7 @@ with tempfile.TemporaryDirectory() as scratch:
         "cold_read_codex_cell_under_test", CELL_SCRIPT)
     codex_module = importlib.util.module_from_spec(codex_spec)
     codex_spec.loader.exec_module(codex_module)
-    recognised = codex_module.recognised_failure_texts_for_model("gpt-5-codex")
+    recognised = codex_module.RECOGNISED_FAILURE_TEXTS
     check("the launcher recognises one text, and it is logged-out",
           [text.cause_class for text in recognised] == ["logged-out"],
           repr(recognised))
@@ -438,24 +436,10 @@ with tempfile.TemporaryDirectory() as scratch:
           bool(added_directories) and not Path(added_directories[0]).exists(),
           repr(added_directories))
 
-    def service_tier_settings(argv):
-        return [argv[index + 1] for index, argument in enumerate(argv[:-1])
-                if argument == "-c" and argv[index + 1].startswith("service_tier=")]
-
-    check("the deep tier asks codex for the Fast service tier",
-          service_tier_settings(received_argv) == ['service_tier="priority"'],
-          repr(service_tier_settings(received_argv)))
-    second_tier_argv_dump = scratch / "second-strongest-model-cell-argv.json"
-    report.unlink(missing_ok=True)
-    result = run_cell(stubs, STUB_CODEX_WRITES_REPORT, report,
-                      "--cell", "defect-hunt", "--tier", "second-strongest-model",
-                      "--target", str(target), argv_path=second_tier_argv_dump)
-    second_tier_argv = (json.loads(second_tier_argv_dump.read_text(encoding="utf-8"))
-                        if second_tier_argv_dump.is_file() else None)
-    check("the second-strongest-model tier asks codex for no service tier",
-          result.returncode == 0 and second_tier_argv is not None
-          and service_tier_settings(second_tier_argv) == [],
-          f"exit {result.returncode}; argv={second_tier_argv!r}; stderr={result.stderr[-300:]!r}")
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(received_argv)
+          and not [argument for argument in received_argv if "service_tier" in argument],
+          repr(received_argv))
 
     # --- A report that cannot be moved to its destination fails the cell ----
     locked_directory = scratch / "a-directory-the-cell-cannot-write"

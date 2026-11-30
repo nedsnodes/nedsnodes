@@ -11,7 +11,9 @@ Run: python3 scripts/pull-request-review-plan-test.py
 Prints one line per case and exits non-zero if any case fails.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -96,7 +98,7 @@ os.execv(os.environ[{REAL_GIT_VARIABLE!r}], ["git", *sys.argv[1:]])
 BASELINE_FILE_CONTENTS = {
     "docs/review-note.md": "A prose heading\n\nOld prose.\n\n```python\nprint('old')\n```\n",
     "operative-note.md": "Old prose outside docs.\n",
-    "scripts/example-program.py": '"""Old module documentation."""\n# Old comment\nVALUE_MESSAGE = "old"\n\ndef show_value():\n    """Old function documentation."""\n    print(VALUE_MESSAGE)\n    return 1\n',
+    "scripts/example-program.py": '"""Old module documentation."""\n# Old comment\n\ndef show_value():\n    """Old function documentation."""\n    print("old")\n    return 1\n',
     "scripts/example-program-test.py": 'EXPECTED = "old"\nassert EXPECTED\n',
     "scripts/guard-example.py": 'REFUSED_GIT_SUBCOMMANDS = ["push", "reset"]\n\ndef refused(c):\n    return c in REFUSED_GIT_SUBCOMMANDS\n',
     "scripts/pattern-example.py": 'import re\nPATTERN = re.compile(r"^git push\\b")\nLIMIT = 1\n',
@@ -198,9 +200,11 @@ class ReviewPlanTemporaryRepositoryFixture:
         self.set_github_response("comments.json", comments if comments is not None else [[]])
         self.set_github_response("branch.json", {"commit": {"sha": live_base or self.base_head}})
 
-    def run_review_plan(self, *extra_arguments, json_output=True, environment=None):
+    def run_review_plan(self, *extra_arguments, json_output=True, environment=None,
+                        pull_requests=(FIXTURE_PULL_REQUEST_NUMBER,)):
         return subprocess.run(
-            [sys.executable, str(REVIEW_PLAN_SCRIPT), "--pull-request", str(FIXTURE_PULL_REQUEST_NUMBER),
+            [sys.executable, str(REVIEW_PLAN_SCRIPT),
+             *(word for number in pull_requests for word in ("--pull-request", str(number))),
              "--repository", str(self.repository), "--github-repository", FIXTURE_GITHUB_REPOSITORY,
              *(["--json"] if json_output else []), *extra_arguments],
             env=environment or self.environment, capture_output=True, text=True, timeout=FIXTURE_SUBPROCESS_TIMEOUT_SECONDS)
@@ -284,8 +288,13 @@ def run_unit_cases():
     for case_name, source in tool_message_to_agent_string_cases:
         check(f"normalized AST ignores a tool-message-to-agent string: {case_name}",
               normalized(source) == normalized(source.replace("old", "new")))
-    check("normalized AST ignores a printed module constant named as a message",
-          normalized('CHECK_MESSAGE = "old"\nprint(CHECK_MESSAGE)\n') == normalized('CHECK_MESSAGE = "new"\nprint(CHECK_MESSAGE)\n'))
+    for case_name, source in (
+            ("named as a message and printed", 'CHECK_MESSAGE = "old"\nprint(CHECK_MESSAGE)\n'),
+            ("only printed", 'NOTE = "old"\ndef main():\n    print(NOTE)\n'),
+            ("only raised", 'NOTE = "old"\ndef main():\n    raise ValueError(NOTE)\n'),
+            ("assigned inside a module-level if", 'if True:\n    NOTE_MESSAGE = "old"\nprint(NOTE_MESSAGE)\n')):
+        check(f"normalized AST keeps a module constant's value {case_name}",
+              normalized(source) != normalized(source.replace("old", "new")))
     steering_constant_source = 'MODE = "old"\ndef main(requested_mode):\n    print(MODE)\n    if requested_mode == MODE:\n        return 1\n'
     check("normalized AST keeps a printed module constant that is also compared",
           normalized(steering_constant_source) != normalized(steering_constant_source.replace("old", "new")))
@@ -700,7 +709,7 @@ def run_agent_text_cases(fixture):
     f_string_entry = next((entry for entry in entries if entry["label"] == "print in show_message()"), {})
     check("changed print f-strings retain placeholders and old/new text", "{name}" in f_string_entry.get("old_text", "") and "{name}" in f_string_entry.get("new_text", "") and "Old message" in f_string_entry["old_text"] and "New message" in f_string_entry["new_text"], entries)
     f_string_command = f_string_entry.get("fast_read_command")
-    f_string_target = Path(shlex.split(f_string_command)[-1]) if f_string_command else Path()
+    f_string_target = Path(shlex.split(f_string_command)[3]) if f_string_command else Path()
     check("an f-string message's target holds the text the agent reads, each field a <filled in: source> stand-in, "
           "not the f-string's Python source",
           f_string_entry.get("new_text") == "f'New message for {name}'"
@@ -861,8 +870,10 @@ def run_fast_read_command_cases(fixture):
         command_words = shlex.split(whole_entry["fast_read_command"])
     except ValueError:
         command_words = []  # An unquoted target can leave a quote unclosed; the case below then fails by name.
-    target = Path(command_words[-1]) if len(command_words) == 4 else Path()
-    check("each listed message gets a fast-read command whose target holds its new text",
+    target = (Path(command_words[3]) if len(command_words) == 6
+              and command_words[4:] == ["--text-intended-reader-category", "agent-readable"] else Path())
+    check("each listed message gets a fast-read command whose target holds its new text, "
+          "read as agent-readable",
           whole_entry["fast_read_command"].startswith(command_prefix) and whole_entry["fast_read_target_error"] is None
           and target.is_relative_to(fixture.message_target_temporary_directory)
           and target.read_text(encoding="utf-8") == "New failure\n", whole_entry)
@@ -896,7 +907,8 @@ def run_fast_read_command_cases(fixture):
           json_result.returncode == 3 and bool(blocked_entries)
           and all(entry["fast_read_command"] is None and entry["fast_read_target_error"] for entry in blocked_entries)
           and "1 listed tool-message-to-agent has no cold-read-fast-read command, because its text" in json_result.stderr
-          and "--target <that file's full path>" in json_result.stderr, json_result)
+          and "--target <that file's full path> --text-intended-reader-category agent-readable"
+          in json_result.stderr, json_result)
     blocked_entry = blocked_entries[0] if blocked_entries else {
         "path": "", "line": 0, "new_text_as_agent_reads_it_with_placeholder_stand_ins": ""}
     file_name = review_plan_module._message_reminder_hook.fast_read_target_path(
@@ -1204,6 +1216,66 @@ def run_repository_and_output_cases(fixture):
           subdirectory_result.stdout or subdirectory_result.stderr)
 
 
+def run_several_pull_requests_cases(fixture):
+    other_number = FIXTURE_PULL_REQUEST_NUMBER + 1
+    first_header = f"==> --pull-request {FIXTURE_PULL_REQUEST_NUMBER} <==\n"
+    other_header = f"==> --pull-request {other_number} <==\n"
+    both = (FIXTURE_PULL_REQUEST_NUMBER, other_number)
+    other_control_path = fixture.control_directory / f"pull-request-{other_number}.json"
+
+    fixture.reset_fixture_to_base()
+    payload = json.loads(json.loads((fixture.control_directory / "pull-request.json").read_text(encoding="utf-8"))["stdout"])
+    fixture.set_github_response(other_control_path.name, {**payload, "number": other_number, "author": {"login": "mac-claude"}})
+    alone = [fixture.run_review_plan(pull_requests=(number,), json_output=False) for number in both]
+    together = fixture.run_review_plan(pull_requests=both, json_output=False)
+    check("several pull requests print each plan as it prints alone, under its header, in the order given",
+          together.returncode == 0 and alone[0].stdout != alone[1].stdout
+          and together.stdout == first_header + alone[0].stdout + other_header + alone[1].stdout,
+          together.stdout + together.stderr)
+    check("one pull request prints no header", "==>" not in alone[0].stdout + alone[0].stderr, alone[0].stdout)
+    in_json = fixture.run_review_plan(pull_requests=both)
+    check("several pull requests with --json print each plan's JSON under its header",
+          [json.loads(part) for part in in_json.stdout.removeprefix(first_header).split(other_header)]
+          == [json.loads(fixture.run_review_plan(pull_requests=(number,)).stdout) for number in both],
+          in_json.stdout + in_json.stderr)
+
+    skeleton_path = fixture.control_directory / "several-pull-requests-brief.md"
+    result = fixture.run_review_plan("--brief-skeleton", str(skeleton_path), pull_requests=both)
+    check("several pull requests with --brief-skeleton are refused, with no plan and no skeleton",
+          refusal_has_expected_prefix(result) and not result.stdout and not skeleton_path.exists(),
+          result.stdout + result.stderr)
+
+    fixture.set_github_response("pull-request.json", stdout="", exit_code=1, stderr="not logged in\n")
+    result = fixture.run_review_plan(pull_requests=both, json_output=False)
+    check("a refused pull request leaves the other's plan printed and the exit code 1",
+          result.returncode == 1 and result.stdout == first_header + other_header + alone[1].stdout
+          and "not logged in" in result.stderr.split(other_header)[0], result.stdout + result.stderr)
+    real_plan = review_plan_module.compute_pull_request_review_plan
+
+    def plan_with_defect_for_first(arguments):
+        if arguments.pull_request == FIXTURE_PULL_REQUEST_NUMBER:
+            raise KeyError("injected defect")
+        return real_plan(arguments)
+    review_plan_module.compute_pull_request_review_plan = plan_with_defect_for_first
+    stdout, stderr = io.StringIO(), io.StringIO()
+    environment_before = dict(os.environ)
+    try:
+        os.environ.update(fixture.environment)
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = review_plan_module.main(
+                ["--pull-request", str(both[0]), "--pull-request", str(both[1]), "--repository", str(fixture.repository),
+                 "--github-repository", FIXTURE_GITHUB_REPOSITORY])
+    finally:
+        os.environ.clear()
+        os.environ.update(environment_before)
+        review_plan_module.compute_pull_request_review_plan = real_plan
+    check("a program defect on one of several pull requests counts as exit 2 and leaves the other's plan printed",
+          exit_code == 2 and "injected defect" in stderr.getvalue()
+          and stdout.getvalue() == first_header + other_header + alone[1].stdout,
+          stdout.getvalue() + stderr.getvalue())
+    other_control_path.unlink()
+
+
 def run_refusal_and_call_shape_cases(fixture):
     fixture.reset_fixture_to_base()
     git_refusal_message_text = ""
@@ -1226,7 +1298,7 @@ def run_refusal_and_call_shape_cases(fixture):
     check("a nonlocal head is refused with a fetch that creates no branch", refusal_has_expected_prefix(result) and f"fetch origin pull/{FIXTURE_PULL_REQUEST_NUMBER}/head`" in result.stderr, result.stderr)
     result = fixture.run_review_plan("--unknown-argument")
     check("malformed arguments are a refusal", refusal_has_expected_prefix(result), result.stderr)
-    result = fixture.run_review_plan("--pull-request", "0")
+    result = fixture.run_review_plan(pull_requests=(0,))
     check("a nonpositive pull request is refused", refusal_has_expected_prefix(result), result.stderr)
     result = fixture.run_review_plan("--repository", str(fixture.control_directory))
     check("a directory outside git is refused", refusal_has_expected_prefix(result) and "not inside a git repository" in result.stderr, result.stderr)
@@ -1543,6 +1615,7 @@ def main():
         run_named_cold_read_record_cases(fixture)
         run_repository_and_output_cases(fixture)
         run_refusal_and_call_shape_cases(fixture)
+        run_several_pull_requests_cases(fixture)
         run_git_failure_cases(fixture)
         run_architecture_overview_claim_check_cases(fixture)
         run_architecture_overview_checked_against_commit_cases(fixture)

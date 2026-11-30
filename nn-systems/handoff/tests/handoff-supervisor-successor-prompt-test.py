@@ -986,9 +986,11 @@ def run_launch_time_git_sync_cases(workspace: Path):
         Path("/tmp/dialog-0002.md"),
         {"written-at": "2026-11-22T09:00:00Z", "next-step": "finish the supervisor"},
         launch_time_git_sync_report=report)
-    check("a refused fast-forward whose error holds a success phrase stays in the successor's prompt",
+    check("a refused fast-forward whose error holds a success phrase stays in the successor's prompt, "
+          "and git's outcome, not the phrase, says the checkout is not at main",
           report.startswith("launch-time-git-sync: main left as is — ")
-          and supervisor.LAUNCH_TIME_GIT_SYNC_REPORT_PHRASE_CURRENT_WITH_MAIN in report
+          and " is current with main" in report
+          and not getattr(report, "checkout_is_at_main_commit", False)
           and report in phrase_prompt, phrase_prompt)
 
     # Bring the branch level, then put it one behind, for the diverged case.
@@ -2806,9 +2808,9 @@ def run_generation_continues_past_numbered_files_on_disk_cases(workspace: Path):
 
 
 def run_conversation_tail_last_lines_cases(workspace: Path):
-    """A successor's launch leaves the conversation-tail's last 100 lines, under a heading, in
+    """A successor's launch leaves the last 100 lines of the conversation-tail's dialog, under a heading, in
     the file the MessageDisplay hook shows the user, and none of them in the launched prompt,
-    which the agent reads; a shorter conversation-tail is left whole, and a launch whose
+    which the agent reads; a shorter dialog is left whole, without the conversation-tail's header, and a launch whose
     extraction failed leaves no file."""
     directory = workspace / "conversationtaillastlines"
     directory.mkdir(parents=True)
@@ -2846,7 +2848,12 @@ def run_conversation_tail_last_lines_cases(workspace: Path):
 
     def extract_dialog_writing(line_count):
         def writing_extract_dialog(session_id, working_directory, output_path):
-            output_path.write_text("".join(f"turn {number}\n" for number in range(1, line_count + 1)),
+            extractor = supervisor.handoff_extract_conversation
+            report = extractor.ExtractionReport(
+                session_id=session_id, transcript_path=Path("/stub/transcript.jsonl"), boundary_note="stub",
+                turns_left_behind=0, total_turns=1, skip_counts={}, companion_path=Path("/stub/complete-dialog.md"))
+            turn_text = "\n".join(f"turn {number}" for number in range(1, line_count + 1))
+            output_path.write_text(extractor.render_extraction([{"voice": "agent", "text": turn_text}], report),
                                    encoding="utf-8")
             return True
         return writing_extract_dialog
@@ -2855,10 +2862,11 @@ def run_conversation_tail_last_lines_cases(workspace: Path):
         return supervisor.successor_conversation_tail_display_hook.conversation_tail_last_lines_display_file_path_for_session_id(
             handoff_directory, session_id)
 
-    def expected_display_text(extract_path, first, last):
+    def expected_display_text(extract_path, first, last, lines_before=()):
+        lines = [*lines_before, *(f"turn {number}" for number in range(first, last + 1))]
         return (supervisor.CONVERSATION_TAIL_LAST_LINES_HEADING_TEMPLATE.format(
-                    line_count=last - first + 1, conversation_tail_path=extract_path)
-                + "\n".join(f"turn {number}" for number in range(first, last + 1))
+                    line_count=len(lines), conversation_tail_path=extract_path)
+                + "\n".join(lines)
                 + supervisor.CONVERSATION_TAIL_LAST_LINES_FOOTER)
 
     handoff_directory, launched = handoff_launch("tailedsuccessor", extract_dialog_writing(150))
@@ -2876,12 +2884,14 @@ def run_conversation_tail_last_lines_cases(workspace: Path):
           and display_path.read_text(encoding="utf-8") == expected_display_text(extract_path, 51, 150),
           repr(display_path and display_path.exists() and display_path.read_text(encoding="utf-8")[:300]))
 
-    handoff_directory, launched = handoff_launch("shorttailsuccessor", extract_dialog_writing(37))
+    handoff_directory, launched = handoff_launch("shorttailsuccessor", extract_dialog_writing(35))
     extract_path = handoff_directory / "shorttailsuccessor-dialog-0002.md"
     display_path = display_file(handoff_directory, launched[0][0]) if launched else None
-    check("CONVERSATION-TAIL LAST LINES: a conversation-tail of 37 lines is left whole",
+    check("CONVERSATION-TAIL LAST LINES: a dialog of 37 lines is left whole, "
+          "without the conversation-tail's header and its pointers to the complete dialog and the transcript",
           display_path is not None and display_path.is_file()
-          and display_path.read_text(encoding="utf-8") == expected_display_text(extract_path, 1, 37),
+          and display_path.read_text(encoding="utf-8") == expected_display_text(
+              extract_path, 1, 35, lines_before=("## Agent", "")),
           repr(display_path and display_path.exists() and display_path.read_text(encoding="utf-8")[:300]))
 
     def failing_extract_dialog(session_id, working_directory, output_path):

@@ -1,6 +1,6 @@
 ---
 issue: "[Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/issues/116)"
-status: design of record; build tracked in issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/issues/116)
+status: design of record; its issue was deleted on GitHub
 design-as-of: 2026-09-11
 kind: design
 ---
@@ -20,8 +20,7 @@ The recovery half already exists and its resume path is proven on both machines
 (2026-09-02) —
 [`scripts/recover-crashed-seats.py`](../../scripts/recover-crashed-seats.py)
 checks that a seat is dead, picks its last real transcript by a heuristic, and
-resumes it under a supervisor. What is missing is everything that decides to call it at boot, and
-one property of how it calls the launcher.
+resumes it under a supervisor.
 
 **The manual path works today and needs none of this:** after any reboot,
 `python3 scripts/recover-crashed-seats.py <seat>...` restores the named seats
@@ -349,13 +348,14 @@ reincarnate)."*
 
 Two halves, and they come apart:
 
-- **Supervised, so it can reincarnate** — already satisfied. The supervisor runs
-  *inside* the seat's tmux session, so a seat recovered headless still reincarnates
-  normally. Detached does not mean unsupervised.
-- **Interactive and visible** — not satisfied. `recover-crashed-seats.py` calls
-  the launcher with a hardcoded `--no-attach`
+- **Supervised, so it can reincarnate.** The supervisor runs *inside* the seat's
+  tmux session, so a seat recovered headless still reincarnates normally.
+  Detached does not mean unsupervised.
+- **Interactive and visible.** On the Mac, without the flag
+  `--open-iterm-window-per-seat` below, `recover-crashed-seats.py` calls the
+  launcher with `--no-attach`
   ([`scripts/recover-crashed-seats.py`](../../scripts/recover-crashed-seats.py),
-  in `launch_seat`), so recovered seats live in tmux with no window on them.
+  in `launch_seat`), so a recovered seat lives in tmux with no window on it.
 
 **The fix belongs in the existing script, not a new one, as an opt-in flag
 rather than a change to its default.** The issue [Crash recovery for seats that died without a handoff: find the last live transcript, resume it supervised](https://github.com/nedsnodes/nedsnodes/issues/120) overview specifies it:
@@ -435,11 +435,9 @@ asked about, and it is handled in five steps:
 5. **Launching by hand is an answer.** `launch-claude-mac <seat>` or
    `launch-claude-ubuntu <seat>`, with no waiting handoff and no recorded clean
    exit, tries again to resume the last transcript and clears the parked mark.
-   Measured 2026-09-02: today that command starts an empty session, because the
-   supervisor's first launch takes a waiting handoff, or `--resume-session-id`
-   (which only `recover-crashed-seats.py` passes), or else the prompt "No
-   handoff exists yet; ask what to work on" — so launching a crashed seat by
-   hand discards its context on both machines. A recorded clean exit still gives
+   Without this step, a crashed seat launched by hand would start empty and lose
+   its context, because only `recover-crashed-seats.py` passes the supervisor
+   `--resume-session-id`. A recorded clean exit still gives
    a fresh session. A resume that fails again is reported in the terminal and
    the summary offered there. This reaches into the supervisor's first-launch
    path; the launchers inherit it.
@@ -510,7 +508,6 @@ have helped: seats run in tmux and do not register in utmp.
    handling a seat it cannot bring back as ruled above. Both halves are built:
    PR [restart-live-seats-at-login launches the seats it decides on, and a Mac LaunchAgent runs it at login (#116 step 4)](https://github.com/nedsnodes/nedsnodes/pull/354), the Mac LaunchAgent,
    and PR [A systemd user unit runs restart-live-seats-at-login at boot on the box (#116 step 4, box half)](https://github.com/nedsnodes/nedsnodes/pull/358), the box systemd unit.
-   Next: the failed-seat handling above.
 
    **Its tests must not reboot the user's Mac** (ruled 2026-09-11): injected
    boot time and clock, `launchctl kickstart`, a throwaway canary seat.

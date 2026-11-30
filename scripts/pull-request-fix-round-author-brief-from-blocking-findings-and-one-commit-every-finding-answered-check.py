@@ -71,8 +71,9 @@ changes or untracked files, ignored files apart, or its HEAD is not the frozen-h
 commit on top of the frozen-head and the answers file, written after the round's review was submitted,
 has an entry for every finding, the refusal says to finish the round with --check. Refuse too when HEAD is
 the frozen-head and that answers file has an entry for every finding: the refusal says to finish the round
-with --check, or, when the answers describe fixes, whose commit was reset away, to delete the answers file
-and run this again; this program cannot tell the two apart. Otherwise write the answers file with a line
+with --check, or, when the answers describe fixes, whose commit was reset away, to move the answers file
+into the round's kept-copies directory and run this again, so that the brief names that copy; this program
+cannot tell the two apart. Otherwise write the answers file with a line
 "<n>. " per finding, replacing any file there, and print the brief:
 the frozen-head, ADVISOR_FIX_ROUND_INSTRUCTION when the round's number is ADVISOR_FIX_ROUND_NUMBER and on
 no other, each blocking finding word for word, then each nit word for word, numbered on from the blocking
@@ -87,9 +88,13 @@ topic-worktree's path.
 
 With --check, run in the topic-worktree, and refuse anywhere else, naming the topic-worktree when this
 clone has one: the commits from the frozen-head to --commit (default
-HEAD) must be none, or one non-merge commit, which may be followed by one more non-merge commit that changes
-only nn-architecture-overview pages, since an overview in a pull request that changes the code it describes
-names a commit earlier than the overview edit. The answers file holds one entry per blocking finding
+HEAD) must be none; or one non-merge commit; or a merge whose first parent is the frozen-head and whose
+second is on origin/main, alone or followed by one non-merge commit. Either of the last two may be followed by
+one more non-merge commit that changes only nn-architecture-overview pages, since an overview in a pull request
+that changes the code it describes names a commit earlier than the overview edit. The merge's tree must be the
+one git merge-tree --write-tree makes of its two parents with no conflict, since a conflict resolved by hand,
+or any other change made in the merge, would not show in a review of the fix commit; a conflict sends the
+pull request to the replace route. The answers file holds one entry per blocking finding
 and per nit, each starting "<n>. " on its own line; an entry that starts with MOVED_TO_PULL_REQUEST_PREFIX_PATTERN,
 in any case, must go on with MOVED_TO_PULL_REQUEST_PATTERN naming a pull request gh pr view finds, or --check refuses it;
 --check also refuses when, for any file of that pull request's gh pr diff, the file's whole patch reversed
@@ -147,7 +152,7 @@ Exit codes: 0 brief or replace steps printed, round passes or move step done; 1 
 a rule, said on stderr; 2 gh, git or the answers file could not be read, the answers file could not be written, the
 kept copies of the answers file could not be listed, the conflict check could not answer,
 the new shared names could not be listed, the worktree creator failed, or the suite runner stopped before
-judging every suite, said on stderr.
+judging every suite, said on stderr; 143 or 129 a --check stopped by SIGTERM or SIGHUP, its scratch worktree removed.
 """
 
 import argparse
@@ -169,6 +174,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_frozen_heads_record_spec = importlib.util.spec_from_file_location(
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
+_frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 _ready_command_spec = importlib.util.spec_from_file_location(
     "pull_request_ready_for_review_mark_after_description_defect_line_and_test_suites_check",
     Path(__file__).resolve().parent
@@ -951,7 +962,7 @@ def answers_file_with_one_line_per_finding_write(path, finding_count, kept_copie
 
 
 def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, finding_count, review_submitted_at,
-                                  merge_lane):
+                                  round_review_id, merge_lane):
     """The pull request's topic-worktree, made when this clone has none; refuse unless it is clean at frozen_head,
     and say how to finish the round when a stopped fix-round subagent left every answer, with its commit or none."""
     worktree = topic_worktree_of_branch(branch) or topic_worktree_made_by_creator(branch)
@@ -992,12 +1003,22 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     answers = worktree / answers_name
     if head == frozen_head:
         if answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at):
+            kept_copies_directory = (
+                pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
+                    worktree, number, round_review_id))
+            # Named by the file's modification time, so that a second move in the same round cannot overwrite the
+            # first; .md, so that answers_kept_copies_oldest_first lists it.
+            moved = kept_copies_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
             raise Refused(f"Pull request {number}'s topic-worktree {worktree} is at the frozen-head "
                           f"{frozen_head[:12]} with no fix-round commit, and its answers file {answers} answers "
                           "every finding of this round, so a fix-round subagent wrote every answer.\n"
                           "If that subagent is still working there, wait for it to finish.\n"
                           "If the answers describe fixes, which means the fix-round commit was reset away, or if you "
-                          f"mean to start the round again: delete {answers}, then run this command:\n"
+                          "mean to start the round again: move the answers file into this round's kept-copies "
+                          "directory with this command, then run the command after it, whose brief names the moved "
+                          "copy for the next subagent to read:\n"
+                          f"mkdir -p {shlex.quote(str(kept_copies_directory))} && "
+                          f"mv {shlex.quote(str(answers))} {shlex.quote(str(moved))}\n"
                           f"{rerun}\n" + finish)
         return worktree
     if (git([*in_worktree, "rev-list", "--parents", "-n", "1", head]).split()[1:] == [frozen_head]
@@ -1047,7 +1068,11 @@ def print_brief(number, reviewer_login):
                          REPLACE_INSTEAD_OF_ROUND_INSTRUCTION.format(number=number, merge_lane=merge_lane)]))
         return
     worktree = topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, len(findings) + len(nits),
-                                             review_submitted_at, merge_lane)
+                                             review_submitted_at, round_review_id, merge_lane)
+    # Step 1 may merge origin/main into the frozen-head; the record tells scripts/checkout-freshness-catch-up.py
+    # that merge is this round's, not the catch-up merge it reports.
+    frozen_heads_record.pull_request_fix_round_frozen_head_record_add(
+        Path(git(["-C", str(worktree), "rev-parse", "--absolute-git-dir"]).strip()), frozen_head)
     answers_path = worktree / ANSWERS_FILE_NAME_FORMAT.format(number=number)
     kept_copies_directory = pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
         worktree, number, round_review_id
@@ -1072,9 +1097,10 @@ def print_brief(number, reviewer_login):
         f"The round's reviews: {review_link}",
     ]
     for kept_answers in kept_copies:
-        lines.append(f"The answers file held text, which may be numbered for another round, so this program copied it "
-                     f"unchanged to {kept_answers} and wrote a new answers file. Read that copy, and copy into the "
-                     "new file each answer that still answers a finding below, under that finding's number.")
+        lines.append(f"The answers file held text, now kept unchanged at {kept_answers}, which may be numbered for "
+                     "another round; this program wrote a new answers file. Read that copy, and copy into the new "
+                     "file each answer that still answers a finding below, under that finding's number. An answer "
+                     "that describes a fix answers its finding only when that fix is in the topic-worktree.")
     # A copies directory named by another review on this frozen-head: one an earlier version of this program
     # named by the round's latest changes-requested review, or one named by a first review since dismissed.
     for kept_answers in other_reviews_kept_copies:
@@ -1112,6 +1138,15 @@ def print_brief(number, reviewer_login):
         f"what it printed: that agent runs {program_command(number, reviewer_login)} again, which prints what to do "
         "instead.",
         "   If it reports VERDICT: CONFLICT with any other answer, do what its report says.",
+        "   Then, if a finding can be fixed or tested only with what origin/main has and the branch lacks, such as "
+        "a function main has changed that the branch calls, or a file only main has, merge origin/main once, "
+        f"before changing anything: {in_worktree}git fetch origin && git merge --no-edit origin/main",
+        "   Resolve nothing by hand and change nothing in the merge's commit: the check in step 6 refuses a merge "
+        "that differs from the merge git makes. If git stops on a conflict, run "
+        f"{in_worktree}git merge --abort, then stop and tell the agent that dispatched you what git printed: "
+        f"that agent runs {program_command(number, reviewer_login)} again, which prints the replace route. Merge "
+        "nothing but "
+        "origin/main.",
         "2. Check each finding against the code. Fix each one that holds, root cause included, "
         "with a test that fails without the fix; a nit needs no test.",
         fix_round_brief_guarded_file_change_carrying_out_user_ruling_paragraph_compose(
@@ -1122,10 +1157,10 @@ def print_brief(number, reviewer_login):
         MOVE_CHANGE_TO_OWN_PULL_REQUEST_INSTRUCTION.format(program_command=program_command(number, reviewer_login),
                                                            worktree=shlex.quote(str(worktree)),
                                                            pull_request_branch=branch),
-        "4. Put every change in one commit on top of the branch as step 1 left it. "
-        "If no finding holds, make no commit. The one other commit a round may have is the one "
-        "nn-architecture-overview commit the check in step 6 asks for when the round changes code an overview "
-        "of the pull request describes.",
+        "4. Put every change in one commit on top of the branch as step 1 left it, after the merge when step 1 "
+        "made one. If no finding holds, or the merge alone fixes every finding that holds, make no commit of "
+        "your own. The one other commit a round may have is the one nn-architecture-overview commit the check "
+        "in step 6 asks for when the round changes code an overview of the pull request describes.",
         f"5. Fill in the answers file {answers_path}, which this program wrote with a line \"<n>. \" for each "
         "finding above: after each number, on the same line, write what you fixed, why the finding does not hold, "
         "or, for a change moved as step 3 says, the new pull request; further lines of an entry may follow. "
@@ -1298,10 +1333,49 @@ def commits_since(frozen_head, commit):
                       "its history, so the round rewrote or replaced the reviewed commits.\n"
                       "Put the fix in one commit on top of the frozen-head; never amend or rebase "
                       "a pushed head.")
-    # --first-parent lists a merge as one commit with two parents, which the round's rule refuses,
-    # instead of listing every commit the merge brings in.
+    # --first-parent lists a merge as one commit with two parents, instead of listing every commit
+    # the merge brings in.
     listing = git(["rev-list", "--reverse", "--first-parent", "--parents", f"{frozen_head}..{commit}"])
     return [(fields[0], fields[1:]) for fields in (line.split() for line in listing.splitlines())]
+
+
+ROUND_SHAPE_RULE = ("A fix-round is, on top of the frozen-head, one non-merge commit; or a merge of origin/main "
+                    "that git makes without a conflict, alone or followed by one non-merge commit; either may be "
+                    "followed by one non-merge commit that changes only nn-architecture-overview pages.")
+
+
+def refuse_merge_other_than_clean_merge_of_origin_main(number, reviewer_login, frozen_head, merge, main_side,
+                                                       merge_lane):
+    """A merge hides a conflict resolution or any other change made in it from a review of the fix commit,
+    so the round's merge must be exactly the merge git makes by itself of origin/main."""
+    if not is_ancestor(main_side, "origin/main"):
+        raise Refused(f"The merge {merge[:12]} brings in {main_side[:12]}, which is not on origin/main. "
+                      f"{ROUND_SHAPE_RULE}\n"
+                      "If origin/main is out of date, run git fetch origin and check again.\n"
+                      "If the merge is not pushed, make the round again on the frozen-head "
+                      f"{frozen_head[:12]}, merging origin/main itself or nothing.\n"
+                      f"If it is pushed, tell {merge_lane} with SendMessage; do not force-push.")
+    output = git(["merge-tree", "--write-tree", "--name-only", "-z", frozen_head, main_side],
+                 accepted_exit_codes=(0, 1))
+    conflicted = git_output.merge_tree_conflicted_names(output)
+    if conflicted:
+        raise Refused(f"The merge {merge[:12]} of origin/main's {main_side[:12]} into the frozen-head "
+                      f"{frozen_head[:12]} has conflicts in {', '.join(conflicted)}, resolved by hand. A "
+                      "conflict with main is not resolved in a fix-round: the pull request is replaced.\n"
+                      "Do not push. If you are the fix-round subagent, tell the agent that dispatched you what "
+                      f"this printed: that agent runs {program_command(number, reviewer_login)} again, which prints "
+                      "the replace route.\n"
+                      f"If the merge is pushed, tell {merge_lane} with SendMessage; do not force-push.")
+    clean_tree = output.split("\0", 1)[0]
+    if git(["rev-parse", f"{merge}^{{tree}}"]).strip() != clean_tree:
+        raise Refused(f"The merge {merge[:12]} differs from the merge git makes of the frozen-head "
+                      f"{frozen_head[:12]} and origin/main's {main_side[:12]}, so it holds changes of its own, "
+                      f"which a review of the round's fix commit would not show. {ROUND_SHAPE_RULE}\n"
+                      f"If it is not pushed, save every change of the round with git diff {clean_tree} HEAD > "
+                      f"<a file outside this worktree>, run git reset --hard {frozen_head} and git merge "
+                      f"--no-edit {main_side}, apply the saved changes with git apply <that file>, and commit "
+                      "them as the one commit after the merge.\n"
+                      f"If it is pushed, tell {merge_lane} with SendMessage; do not force-push.")
 
 
 def commit_changes_only_architecture_overviews(commit):
@@ -1311,7 +1385,7 @@ def commit_changes_only_architecture_overviews(commit):
         for path in changed)
 
 
-def fix_commit_range(frozen_head, commits, merge_lane):
+def fix_commit_range(number, reviewer_login, frozen_head, commits, merge_lane):
     """Check the shape of the round; return (base, the round's last commit) for its file list, or None."""
     if not commits:
         return None
@@ -1319,17 +1393,27 @@ def fix_commit_range(frozen_head, commits, merge_lane):
         return frozen_head, commits[0][0]
     # An overview in a pull request that changes the code it describes names a commit earlier than the overview
     # edit, which the round's own fix commit can only be when the edit is a commit of its own.
-    if (len(commits) == 2 and commits[0][1] == [frozen_head] and commits[1][1] == [commits[0][0]]  # pragma: no mutate, a one-commit round reaches this line only when commits[0][1] is not [frozen_head], so `<= 2` stops at that test as `== 2` does; and commits_since lists by --first-parent, so commits[1][1] starts with commits[0][0] and never sorts before [commits[0][0]], so `<=` there says what `==` says
-            and commit_changes_only_architecture_overviews(commits[1][0])):
-        return frozen_head, commits[1][0]
+    overview = None
+    core = commits
+    if (len(commits) >= 2 and commits[-1][1] == [commits[-2][0]]
+            and commit_changes_only_architecture_overviews(commits[-1][0])):
+        overview, core = commits[-1][0], commits[:-1]
+    if len(core) == 1 and core[0][1] == [frozen_head]:
+        return frozen_head, overview or core[0][0]
+    merge, merge_parents = core[0]
+    if (len(merge_parents) == 2 and merge_parents[0] == frozen_head and len(core) <= 2
+            and all(len(parents) == 1 for _, parents in core[1:])):
+        refuse_merge_other_than_clean_merge_of_origin_main(number, reviewer_login, frozen_head, merge,
+                                                           merge_parents[1], merge_lane)
+        last = overview or (core[1][0] if len(core) == 2 else None)
+        return (merge, last) if last else None
     described = ", ".join(f"{sha[:12]} ({len(parents)} parent{'' if len(parents) == 1 else 's'})"
                           for sha, parents in commits)
     raise Refused(f"The round has {len(commits)} commits after the frozen-head {frozen_head[:12]}: "
-                  f"{described}. A fix-round is one non-merge commit whose parent is the frozen-head, "
-                  "followed at most by one non-merge commit that changes only nn-architecture-overview pages.\n"
-                  "If the commits are not pushed, squash them into one commit on top of the "
-                  "frozen-head; drop any merge of main. If an overview must name that commit, run this check "
-                  "again once it is squashed, and do what it prints.\n"
+                  f"{described}. {ROUND_SHAPE_RULE}\n"
+                  "If the commits are not pushed, squash them into one commit on top of the frozen-head, or "
+                  "on top of the round's merge of origin/main when it has one. If an overview must name that "
+                  "commit, run this check again once it is squashed, and do what it prints.\n"
                   f"If they are pushed, tell {merge_lane} with SendMessage; do not force-push.")
 
 
@@ -1372,6 +1456,18 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
     its output through as it arrives; return each suite it reports failing, once, in its order."""
     failing = []
     unfinished = []
+
+    def line_received(line):
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
+            suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
+            if suite not in failing:
+                failing.append(suite)
+        elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
+                              *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
+            unfinished.append(line.strip())
+
     with tempfile.TemporaryDirectory(prefix="fix-round-check-suites-") as scratch:
         checkout = Path(scratch) / "checkout"
         git(["worktree", "add", "--quiet", "--detach", str(checkout), commit])
@@ -1379,19 +1475,7 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
             command = command_for_checkout(checkout)
             print(f"Running the nn-test-suites in a scratch worktree of {commit[:12]}: {shlex.join(command)}",
                   flush=True)
-            with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  text=True) as runner:
-                for line in runner.stdout:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
-                    if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
-                        suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
-                        if suite not in failing:
-                            failing.append(suite)
-                    elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
-                                          *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
-                        unfinished.append(line.strip())
-            status = runner.returncode
+            status = ready_command.run_passing_on_each_output_line(command, checkout, line_received)
         finally:
             git(["worktree", "remove", "--force", str(checkout)])
     # The runner exits 1 when a suite failed even if others never ran, so a failure the
@@ -1567,8 +1651,9 @@ def check_round(number, reviewer_login, answers_path, commit_name,
     commit = git(["rev-parse", "--verify", f"{commit_name}^{{commit}}"]).strip()
     refuse_moved_change_still_here(answers, commit, answers_path, merge_lane)
     git(["cat-file", "-e", f"{frozen_head}^{{commit}}"])
-    round_commits = commits_since(frozen_head, commit)
-    fix_range = fix_commit_range(frozen_head, round_commits, merge_lane)
+    commits = commits_since(frozen_head, commit)
+    fix_range = fix_commit_range(number, reviewer_login, frozen_head, commits, merge_lane)
+    merge = commits[0] if commits and len(commits[0][1]) == 2 else None
     refuse_committed_answers_file(frozen_head, commit, merge_lane)
     leftovers = unnamed_files(*(fix_range or (None, None)), findings)
     lines = [f"PASS: the fix-round on {url} keeps to its rules; {len(findings)} findings answered."]
@@ -1597,10 +1682,12 @@ def check_round(number, reviewer_login, answers_path, commit_name,
             raise Refused(f"The round does not pass: these nn-test-suites fail at the round's commit {commit[:12]} "
                           f"and not at the frozen-head {frozen_head[:12]}, so the round's change broke them: "
                           f"{', '.join(broken)}. Each one's log is named in the runner's output above.{too}\n"
-                          "Fix the cause of each failure in the round's commit, which is not pushed yet, amend "
-                          "it with git commit --amend, and run the check again. If the round also has an "
-                          "nn-architecture-overview commit on top of it, first run git reset --mixed HEAD~1, and "
-                          "after the amend make that overview commit again as the check prints.\n"
+                          "Fix the cause of each failure in the round's one non-merge fix commit, which is not "
+                          "pushed yet: amend it with git commit --amend, or, when the round is a merge of "
+                          "origin/main alone, make that commit on top of the merge; then run the check again. If "
+                          "the round also has an nn-architecture-overview commit on top of the fix commit, first "
+                          "run git reset --mixed HEAD~1, and after the amend make that overview commit again as "
+                          "the check prints.\n"
                           "If a suite named here fails for a cause outside the round's change, such as a test "
                           "case that fails only now and then, run the check again once; if that suite fails "
                           f"again, tell {merge_lane} with SendMessage the suite and its log, and do not push.")
@@ -1614,10 +1701,16 @@ def check_round(number, reviewer_login, answers_path, commit_name,
                   f"same command again to get the message for {merge_lane}."]
         print("\n".join(lines))
         return
-    pushed = (f"New head {commit}, the round's {len(round_commits)} commit{'' if len(round_commits) == 1 else 's'} "  # pragma: no mutate, this text is built only when commit is not the frozen-head, where the round has one or two commits, so `<= 1` says what `== 1` says
-              f"on top of the frozen-head {frozen_head}."
-              if commit != frozen_head else
-              f"Nothing pushed; the head stays the frozen-head {frozen_head}.")
+    if merge:
+        pushed = (f"New head {commit}: on top of the frozen-head {frozen_head}, a merge {merge[0]} of origin/main's "
+                  f"{merge[1][1]} that git makes without a conflict, as --check confirmed"
+                  + {1: ", and no other commit.", 2: f", then one fix commit {commit}."}.get(
+                      len(commits), f", then one fix commit and one nn-architecture-overview commit, ending in {commit}."))
+    elif commit != frozen_head:
+        pushed = (f"New head {commit}, the round's {len(commits)} commit{'' if len(commits) == 1 else 's'} "
+                  f"on top of the frozen-head {frozen_head}.")
+    else:
+        pushed = f"Nothing pushed; the head stays the frozen-head {frozen_head}."
     message = [f"Fix-round on pull request {url}, answering the round's reviews "
                f"{review_link}. {pushed}"]
     message += [f"{index}. {finding_place(findings[index - 1])}{' (nit)' if index > len(blocking) else ''}: "
@@ -1873,10 +1966,12 @@ def main(argv=None):
         elif arguments.move_finish:
             move_finish(arguments.number, arguments.reviewer_login, arguments.title, arguments.body_file)
         elif arguments.check:
-            check_round(arguments.number, arguments.reviewer_login, arguments.answers,
-                        arguments.commit,
-                        arguments.confirm_dispatching_agent_checked_new_shared_names,
-                        arguments.overview_write_architecture_overview_claim_check_report_directory)
+            # A stop by SIGTERM or SIGHUP still removes the scratch worktree.
+            with ready_command.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                check_round(arguments.number, arguments.reviewer_login, arguments.answers,
+                            arguments.commit,
+                            arguments.confirm_dispatching_agent_checked_new_shared_names,
+                            arguments.overview_write_architecture_overview_claim_check_report_directory)
         else:
             print_brief(arguments.number, arguments.reviewer_login)
     except Refused as refusal:

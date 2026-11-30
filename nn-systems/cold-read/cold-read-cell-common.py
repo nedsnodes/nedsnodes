@@ -85,10 +85,12 @@ CREDENTIAL_FILES_ON_NED_BOX = tuple(pathlib.Path.home() / path for path in (
 # the patterns only find files to ask the user about: nn-systems/cold-read/
 # cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py reports each file so
 # named that CREDENTIAL_FILES_ON_NED_BOX leaves out. The keychain remains accessible because masking it logs the
-# agent-binaries out. gh still fails inside the Mac sandbox, though its login is in the keychain: with GH_CONFIG_DIR
-# and XDG_CONFIG_HOME unset, gh reads its configuration directory ~/.config/gh, denied here, and exits with "failed to
-# read configuration" before it looks for a stored login. The launchers keep both variables, so when either points gh
-# at a readable directory, gh starts and can use the keychain login.
+# agent-binaries out. gh still fails inside the Mac sandbox, though its login is in the keychain: gh reads its
+# configuration directory, which is $GH_CONFIG_DIR when set and nonempty, else $XDG_CONFIG_HOME/gh when that is set
+# and nonempty, else ~/.config/gh, denied here, and when that directory is denied gh exits with "failed to read
+# configuration" before it looks for a stored login. The launchers keep both variables, so when the directory they
+# select is readable, gh starts; `gh auth status` then reports no login unless that directory's hosts.yml names the
+# host, or GH_TOKEN is set, though an old keychain token stored for the host without a user still signs API requests.
 CREDENTIAL_DIRECTORIES = (
     pathlib.Path.home() / ".config" / "nedsnodes",
     pathlib.Path.home() / ".config" / "gh",
@@ -344,26 +346,34 @@ class WriteDetectorUnavailable(Exception):
 CAUSE_PHRASE = "cause:"
 CAUSE_SEPARATOR = " — "
 # Match line starts to avoid quoted document text, allowing the Codex tracing timestamp.
-AGENT_BINARY_WIDE_CAUSE_CLASSES = frozenset(
-    {"account-limit", "logged-out", "agent-binary-missing"})
-USER_CLEARABLE_CAUSE_CLASSES = frozenset(
-    {"logged-out", "agent-binary-missing", "account-limit", "model-limit"})
+# A cause the user can clear also fails every cold-read-cell of its agent-binary.
+USER_CLEARABLE_CAUSE_CLASSES = frozenset({"logged-out", "agent-binary-missing"})
 CAUSE_DETAIL_MAX_CHARACTERS = 120
 # Drop per-attempt timestamps from details that the grid reports for an entire agent-binary.
-DETAIL_IS_REST_OF_LINE = "rest-of-line"
 DETAIL_IS_WHOLE_LINE = "whole-line"
 LEADING_TRACING_LOGGER_TIMESTAMP = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\s+")
 
 
+AGY_ERROR_LINE_PREFIX = "AGY_ERROR:"
+# Gemini's words when the Ultra sign-in's quota is used up; a retry fails the
+# same way until the quota resets. They count only on a line agy opens with its
+# error prefix: the cell's output also carries the model's own text, which can quote them.
+GEMINI_ULTRA_QUOTA_TEXT = "Individual quota reached"
+
+
+def gemini_ultra_quota_error_line(output: str) -> str:
+    """agy's own error line in `output` when it names the Ultra sign-in's quota, else ""."""
+    return next((line for line in output.splitlines()
+                 if line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_ULTRA_QUOTA_TEXT in line), "")
+
+
 class RecognisedFailureText(typing.NamedTuple):
-    """An agent-binary failure prefix, cause class, rule for extracting the detail, and an
-    optional pattern the rest of the line after the prefix must start with."""
+    """An agent-binary failure prefix, cause class, and rule for extracting the detail."""
 
     cause_class: str
     line_prefix: str
     detail: str
-    rest_of_line_pattern: typing.Optional[re.Pattern] = None
 
 
 def classify_failed_attempt(
@@ -375,15 +385,8 @@ def classify_failed_attempt(
         timestamp = LEADING_TRACING_LOGGER_TIMESTAMP.match(stripped)
         untimestamped = stripped[timestamp.end():] if timestamp else stripped
         for text in recognised_texts or ():
-            if untimestamped.startswith(text.line_prefix) and (
-                    text.rest_of_line_pattern is None
-                    or text.rest_of_line_pattern.match(untimestamped[len(text.line_prefix):])):
-                if text.detail == DETAIL_IS_REST_OF_LINE:
-                    detail = untimestamped[len(text.line_prefix):].lstrip(" \t·")
-                elif text.detail == DETAIL_IS_WHOLE_LINE:
-                    detail = untimestamped
-                else:
-                    detail = text.detail
+            if untimestamped.startswith(text.line_prefix):
+                detail = untimestamped if text.detail == DETAIL_IS_WHOLE_LINE else text.detail
                 return text.cause_class, detail
     if start_error:
         return "agent-binary-missing", start_error
@@ -866,11 +869,13 @@ def run_model_chain(
     prompt: str, report: pathlib.Path, cell: str, tier: str, target_argument: str,
     baseline, cell_started_at: float, prompt_file_argument: str = "",
     recover_report_from_stdout=None, model_to_effort=None,
-    recognised_failure_texts_for_model=None, child_environment=None,
+    recognised_failure_texts=(), child_environment=None,
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
-    report_wait_after_result_line_seconds: float = 0.0,
+    report_wait_after_result_line_seconds: float = 0.0, model_run_slot=None,
 ) -> int:
-    """Try models until one produces a report, then stamp the report."""
+    """Try models until one produces a report, then stamp the report. Each model
+    run takes and releases `model_run_slot`, when given, an object with take(),
+    release() and pass_fds."""
     # parse_agent_binary_final_result_from_stdout_line takes effect only with per_model_run_timeout_seconds.
     # build_invocation must apply the same per-model effort mapping used by the stamp.
     failed_attempts: list[str] = []
@@ -879,6 +884,16 @@ def run_model_chain(
     for model in chain:
         # Clear failed attempts' reports so the next model cannot receive credit for their text.
         report.unlink(missing_ok=True)
+        if model_run_slot is not None:
+            try:
+                model_run_slot.take()
+            except OSError as error:
+                # No cause line, so the reader names exit-1: start_error's class, agent-binary-missing,
+                # would tell the user to repair an agent-binary that is not broken.
+                failed_attempts.append(f"{model}(run-slot-not-taken)")
+                print(f"{program}: {model} was not started: its slot among the runs allowed at once could not be taken: {error}",
+                      file=sys.stderr)
+                continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.
         attempt_started_at = time.time()
         command, stdin_text = build_invocation(model, prompt)
@@ -890,6 +905,8 @@ def run_model_chain(
         # The reviewer program holds the record's being-written lock too, so a cell killed while its
         # reviewer still writes the report leaves the record unshipped until the reviewer exits.
         pass_fds = record_names.record_directory_being_written_lock_pass_fds_for_child_writers(report.parent)
+        if model_run_slot is not None:
+            pass_fds = (*pass_fds, *model_run_slot.pass_fds)
         # Both streams carry failure diagnostics; stderr also carries the agent-binary's token total.
         try:
             if per_model_run_timeout_seconds is None:
@@ -916,8 +933,9 @@ def run_model_chain(
                 stdout="", stderr="", exit_code=None, recognised_texts=(),
                 start_error=str(error))), file=sys.stderr)
             continue
-        recognised_texts = (recognised_failure_texts_for_model(model)
-                            if recognised_failure_texts_for_model else ())
+        finally:
+            if model_run_slot is not None:
+                model_run_slot.release()
         if completed.stderr:
             print(completed.stderr, file=sys.stderr, end="")
         if isinstance(completed, ReviewerRunEndedByResultLine):
@@ -942,7 +960,7 @@ def run_model_chain(
             print(f"{program}: {model} failed (exit {completed.returncode})", file=sys.stderr)
             print(cause_line(program, *classify_failed_attempt(
                 stdout=completed.stdout or "", stderr=completed.stderr or "",
-                exit_code=completed.returncode, recognised_texts=recognised_texts)),
+                exit_code=completed.returncode, recognised_texts=recognised_failure_texts)),
                 file=sys.stderr)
             continue
         # Recover only after exit 0; a failed model's leftover file is not an accepted review.
@@ -962,7 +980,7 @@ def run_model_chain(
             print(str(refusal), file=sys.stderr)
             print(cause_line(program, *classify_failed_attempt(
                 stdout=completed.stdout or "", stderr=completed.stderr or "",
-                exit_code=0, recognised_texts=recognised_texts)), file=sys.stderr)
+                exit_code=0, recognised_texts=recognised_failure_texts)), file=sys.stderr)
             continue
         produced_by = model
         # Use only this attempt's stderr: stdout may quote token counts, and earlier attempts cost other models.
@@ -1024,18 +1042,20 @@ def record_directory_being_written_lock_hold_shared_until_exit_unless_parent_pas
 def run_cell(
     *, program: str, runtime: str, description: str, model_help: str,
     tier_to_model_chain: dict, tier_to_effort: dict, invocation_builder,
-    recover_report_from_stdout=None, recognised_failure_texts_for_model=None,
+    recover_report_from_stdout=None, recognised_failure_texts=(),
     stage_report_outside_checkout: bool = False, child_environment=None,
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
     report_wait_after_result_line_seconds: float = 0.0,
     cold_read_cell_launcher_own_command_line_options_adder=None,
-    pass_cold_read_tier_to_invocation_builder: bool = False,
+    per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
+    model_run_slot=None,
 ) -> int:
     """cold_read_cell_launcher_own_command_line_options_adder, when given, adds
     one launcher's own options to the parser, and invocation_builder then also
-    gets the parsed arguments as parsed_arguments=. With
-    pass_cold_read_tier_to_invocation_builder, invocation_builder also gets the
-    cold-read-tier as tier=."""
+    gets the parsed arguments as parsed_arguments=.
+    per_model_run_timeout_seconds_from_parsed_arguments_getter, when given,
+    takes the parsed arguments and returns the value used in place of
+    per_model_run_timeout_seconds. model_run_slot is run_model_chain's."""
     # Include failed attempts in the cell's total cost.
     cell_started_at = time.time()
     parser = build_argument_parser(
@@ -1043,6 +1063,8 @@ def run_cell(
         cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         tier_to_effort=tier_to_effort)
     args = parser.parse_args()
+    if per_model_run_timeout_seconds_from_parsed_arguments_getter is not None:
+        per_model_run_timeout_seconds = per_model_run_timeout_seconds_from_parsed_arguments_getter(args)
 
     # Snapshot before execution so pre-existing edits are not reported as changes from this run.
     try:
@@ -1090,8 +1112,6 @@ def run_cell(
     launcher_own_option_arguments = (
         {"parsed_arguments": args}
         if cold_read_cell_launcher_own_command_line_options_adder else {})
-    if pass_cold_read_tier_to_invocation_builder:
-        launcher_own_option_arguments["tier"] = args.tier
     build_invocation = (invocation_builder(effort, staging_directory, **launcher_own_option_arguments)
                         if stage_report_outside_checkout
                         else invocation_builder(effort, **launcher_own_option_arguments))
@@ -1105,11 +1125,12 @@ def run_cell(
             cell_started_at=cell_started_at,
             prompt_file_argument=args.prompt_file or "",
             recover_report_from_stdout=recover_report_from_stdout,
-            recognised_failure_texts_for_model=recognised_failure_texts_for_model,
+            recognised_failure_texts=recognised_failure_texts,
             child_environment=child_environment,
             per_model_run_timeout_seconds=per_model_run_timeout_seconds,
             parse_agent_binary_final_result_from_stdout_line=parse_agent_binary_final_result_from_stdout_line,
             report_wait_after_result_line_seconds=report_wait_after_result_line_seconds,
+            model_run_slot=model_run_slot,
         )
         if exit_code == 0 and staging_directory is not None:
             exit_code = move_staged_report(program, reviewer_report, report)
@@ -1193,8 +1214,7 @@ def git_command_requoted_on_one_line(line: str) -> str:
         arguments = shlex.split(line)
     except ValueError:
         return escaped_where_it_splits_a_line(line)
-    return " ".join(shell_quoted_on_one_line(argument) if holds_a_line_breaking_character(argument)
-                    else shlex.quote(argument) for argument in arguments)
+    return " ".join(map(shell_quoted_on_one_line, arguments))
 
 
 def report_stray_writes(program: str, baseline, own_report_path=None) -> None:
