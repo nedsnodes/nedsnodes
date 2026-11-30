@@ -384,7 +384,7 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_
     "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it, "
     "whatever a later line of this hook's message says.")
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUTHOR_COULD_NOT_BE_READ_LINE = (
-    "[rule walk-me-through-user-message-copied-to-walk-minutes] The hook did not copy this prompt into an "
+    "[rule walk-me-through-prompt-not-copied-because-its-author-could-not-be-read] The hook did not copy this prompt into an "
     "approval-walk's walk-minutes, because it failed while finding out whether the user typed it: {error}. Add nothing "
     "to the walk-minutes for this prompt: if it came from a program or another agent-session, a line there would record "
     "it as his words.")
