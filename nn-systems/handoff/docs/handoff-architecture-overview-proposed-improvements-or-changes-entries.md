@@ -202,12 +202,12 @@ State: open
 
 ## E21 — possible problem: an assertion of the overview is contradicted
 
-Claim: `NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER`: set by `scripts/ghi-guide-agent-ask.py` for the `claude` it starts; silences `handoff-context-threshold-hook.py`; removed by the supervisor from every agent-session it starts.
+Claim: `NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER`: set by `scripts/ghi-guide-ask.py` for the `claude` it starts; silences `handoff-context-threshold-hook.py`; removed by the supervisor from every agent-session it starts.
 Found by: the overview claim check of 2026-11-05 against commit d08dc058fd63a331f346678ce36f067e533aa856; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f1e208f47643e513f48ee18957408dc1df2de05-2026-11-05T22-27-21-827479Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - The setter, the threshold-hook read and the removal hold: ghi-guide-agent-ask.py:575; handoff-context-threshold-hook.py:513-514 `if os.environ.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE): return 0`; handoff-supervisor.py:325.
+> - The setter, the threshold-hook read and the removal hold: ghi-guide-ask.py:575; handoff-context-threshold-hook.py:513-514 `if os.environ.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE): return 0`; handoff-supervisor.py:325.
 > - It silences more hooks than the threshold hook: agent-seat-due-task-raise-hook.py:754 `if environment.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE):`, absence-claim-locator-reminder-hook.py:460, cold-read-fast-read-due-for-linked-document-reminder-hook.py:509, ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py:268, and nn-systems/general-tools/shell-command-tree-sitter-bash-reader-common.py:474.
 > - An agent renaming or changing the variable from this entry alone would miss them.
 State: open
@@ -867,13 +867,13 @@ State: open
 
 ## E74 — possible problem: an assertion of the overview is contradicted
 
-Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, apart from `scripts/ghi-guide-agent-ask.py`, which starts and resumes the ghi-guide-agent's agent-sessions itself.
+Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, apart from `scripts/ghi-guide-ask.py`, which starts and resumes the ghi-guide's agent-sessions itself.
 Found by: the overview claim check of 2026-11-14 against commit 8b7af67ce5344461608f1b010f4a1ef2a2845c10; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/79ff41aec0a056755c485ecb8d1cbd4d082ddd85-2026-11-14T11-55-04-444110Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - docs/nedsnodes-wiki/nedsnodes-glossary.md:60: "**guide-agent** — ... It is not an agent-seat: a script runs it one question at a time, with no seat-brief and no handoffs". ghi-guide-agent is a guide-agent (glossary:56), so `ghi-guide-agent-ask.py` is not an exception to a rule about agent-seats; the "apart from" clause wrongly implies that ghi-guide-agent is an agent-seat.
-> - The rule itself holds. A search for `--resume` in *.py found these callers outside the handoff-system: ghi-guide-agent-ask.py:580, merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py:394 and run-codex-task-from-brief.py. None of them starts an agent-seat's agent-session.
+> - docs/nedsnodes-wiki/nedsnodes-glossary.md:60: "**guide-agent** — ... It is not an agent-seat: a script runs it one question at a time, with no seat-brief and no handoffs". ghi-guide is a guide-agent (glossary:56), so `ghi-guide-ask.py` is not an exception to a rule about agent-seats; the "apart from" clause wrongly implies that ghi-guide is an agent-seat.
+> - The rule itself holds. A search for `--resume` in *.py found these callers outside the handoff-system: ghi-guide-ask.py:580, merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py:394 and run-codex-task-from-brief.py. None of them starts an agent-seat's agent-session.
 > - No agent would act wrongly on it: the wording is loose, not wrong.
 State: open
 
@@ -1283,4 +1283,28 @@ The claim check's evidence:
 > - nn-systems/handoff/handoff-supervisor.py:2587-2588 "Store a rename the launched agent-session's last turn end did not, and, when the name changed during that agent-session, add the instruction to tell the other agent-seats."
 > - nn-systems/handoff/handoff-supervisor.py:2621 "the Stop hook may have stored a name the agent-session handed off before announcing."; :2622-2625 `heard_names = ([launched_remote_control_name] ...) + recorded_names + ...`; `old_names = [name for ... if name != stored_name ...]`
 > - The rest holds: :3009, :3027, :3032-3035, :3039-3043 (rename step before `carry_over_to_successor`), and nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:2 "Restart an agent-seat's old handoff-supervisor onto main's code".
+State: open
+
+## E110 — possible problem: an assertion of the overview is contradicted
+
+Claim: Before it runs the extractor, the handoff-supervisor stores as the agent-seat's Remote Control name a new title that the outgoing agent-session's transcript holds and the rename hook did not store, and then adds to the successor's initial-agent-instructions the instruction to tell the other agent-seats the new name.
+Found by: the overview claim check of 2026-11-26 against commit a0c4ae7e7c94df549833c314475cb29bccdfb5c9; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f7bb24b453c98f9b097d062ae2510e15811b6fc-2026-11-26T19-53-23-420718Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - nn-systems/handoff/handoff-supervisor.py:2620-2621: `# Any name the others may know the agent-seat by, other than the current one, gets a line:` / `# the Stop hook may have stored a name the agent-session handed off before announcing.`
+> - nn-systems/handoff/handoff-supervisor.py:2622-2625: the old names come from the launched name, the names announced since launch, and `rename.old_name`. The instruction is added whenever the stored name differs from any of them, even when the rename hook stored the name. The overview ties the instruction to a name the handoff-supervisor stored itself.
+State: open
+
+## E111 — possible problem: an assertion of the overview is contradicted
+
+Claim: `CLAUDE_CODE_TASK_LIST_ID` and `GIT_AUTHOR_NAME` are set by the launchers and by recovery on ned-box. The first is required by the handoff-supervisor and names the task list the writer prunes; the second names the agent-seat in `uncommitted-work-snapshots.py`.
+Found by: the overview claim check of 2026-11-26 against commit a0c4ae7e7c94df549833c314475cb29bccdfb5c9; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f7bb24b453c98f9b097d062ae2510e15811b6fc-2026-11-26T19-53-23-420718Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The setters are borne out (row 81).
+> - The readers are incomplete. Two components the overview lists elsewhere also read these variables:
+>   - scripts/worktree-owner-file-read-and-write.py:47-48: `--agent-session names the nearest \`claude\` process among this program's` / `parent processes, and the agent-seat GIT_AUTHOR_NAME names`
+>   - nn-systems/handoff/uncommitted-work-snapshots.py:950: `task_list = Path.home() / ".claude" / "tasks" / environment[TASK_LIST_ENVIRONMENT_VARIABLE]` (restore needs the first too, line 45)
 State: open

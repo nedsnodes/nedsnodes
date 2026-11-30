@@ -294,7 +294,7 @@ if __name__ == "__main__":
         stream.write(operation + "\\n" + path.read_text(encoding="utf-8") + "\\n=====\\n")
     if "RULINGFAILS" in path.read_text(encoding="utf-8"):
         print("x" * 3000)
-        print("Edited GHI 42. ghi-guide-agent thinks it repeats GHI 9.")
+        print("Edited GHI 42. ghi-guide thinks it repeats GHI 9.")
         print("Dispatch a forked subagent now to settle the entry in that file.")
         print("an open pull request already holds this file", file=sys.stderr)
         sys.exit(1)
@@ -320,7 +320,7 @@ if __name__ == "__main__":
     print("Once the pull request from step 4 merges, pull main and rerun: scripts/ghi-issue-write.py "
           f"{operation} {path}")
     if "RULING" in path.read_text(encoding="utf-8"):
-        print(f"{'Filed' if operation == 'create' else 'Edited'} GHI {number}. ghi-guide-agent thinks it repeats GHI 9.")
+        print(f"{'Filed' if operation == 'create' else 'Edited'} GHI {number}. ghi-guide thinks it repeats GHI 9.")
         print("The question is entry E1 of nedlern@ned-box:/home/nedlern/nedsnodes-logs/ghi-guide-agent/x.md, "
               "in the log-store, not in the pull request.")
         print("Dispatch a forked subagent now to settle the entry in that file.")
@@ -413,7 +413,7 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
         check("a ghi-issue-write.py that raises a ruling question and then fails fails the move", False)
     except program.MoveFailed as error:
         check("a ruling question ghi-issue-write.py printed past the cut excerpt reaches a failed move's report",
-              "ghi-guide-agent thinks it repeats GHI 9" in str(error)
+              "ghi-guide thinks it repeats GHI 9" in str(error)
               and "Dispatch a forked subagent now" in str(error), error)
 
     try:
@@ -446,8 +446,8 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     for target in (42, "A ruled GHI"):
         calls.unlink()
         move = program.move_tasks_into_ghi(target, ["9"], tasks, "testseat", NOW, clone)
-        check(f"ghi-guide-agent's ruling question, printed after the result line, is kept with the move ({target!r})",
-              "ghi-guide-agent thinks it repeats GHI 9" in move["ruling_question"]
+        check(f"ghi-guide's ruling question, printed after the result line, is kept with the move ({target!r})",
+              "ghi-guide thinks it repeats GHI 9" in move["ruling_question"]
               and "Dispatch a forked subagent now" in move["ruling_question"], move)
 
     calls.unlink()
@@ -477,7 +477,7 @@ def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path)
     directory = new_list(workspace, "ruling-question")
     write_task(directory, 1)
     tasks = program.read_task_list(directory)
-    question = ("Edited GHI 12. ghi-guide-agent thinks it repeats GHI 9.\n"
+    question = ("Edited GHI 12. ghi-guide thinks it repeats GHI 9.\n"
                 "Dispatch a forked subagent now to settle the entry in that file: run `printf 'a  b'`.")
 
     def mover(target, task_ids, tasks, agent_seat, now, repository_root):
