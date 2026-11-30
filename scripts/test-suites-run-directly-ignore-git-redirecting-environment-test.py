@@ -142,6 +142,8 @@ FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
     "nn-systems/cold-read/cold-read-record-names-common.py",
     "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
     "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py",
+    "nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py",
+    "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py",
 )
 
 # Where each variable points, relative to the named repository's top

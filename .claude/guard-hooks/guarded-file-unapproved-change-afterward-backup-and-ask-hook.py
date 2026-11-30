@@ -63,6 +63,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 HOOK_PATH = Path(__file__).resolve()
 CLONE_ROOT = HOOK_PATH.parents[2]
@@ -105,6 +106,10 @@ STATE_FILE_NAME = HOOK_NAME + "-state.json"
 # stat cache, which forgets a file git stops listing, and by blob id, not by commit, so a
 # pruned commit cannot lose it.
 FIRST_RUN_VERSIONS_KEY = "first_run_versions"
+# A state's key for {path: key} of every version its first run found, saved before that run's store
+# work and gone once a run's store work has finished. A run cut off there leaves the state with no
+# file, so the next run approves these versions as the first run's, and no other.
+GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY = "first_run_found_versions_until_store_work_finishes"
 # The key under which a state written before FIRST_RUN_VERSIONS_KEY held the first run's commit.
 BASE_COMMIT_KEY = "base_commit"
 APPROVED_FILE_NAME = "approved"
@@ -438,8 +443,7 @@ def write_backup_store_operation_done_mark_to_parent_pipe():
 
 def answers_the_store(method):
     """A Store method whose return marks an answer from the store, also when the method knew from
-    this run that the path's directory is missing and did not ask the store. append and copy open
-    the path's directory through path_directory first, so each of their calls answers too."""
+    this run that the path's directory is missing and did not ask the store."""
     def answered(*arguments, **keywords):
         result = method(*arguments, **keywords)
         write_backup_store_operation_done_mark_to_parent_pipe()
@@ -546,6 +550,7 @@ class Store:
     def log(self, path: str):
         return [body.split("\t") for body in valid_line_bodies(self.read(path, LOG_FILE_NAME))]
 
+    @answers_the_store
     def append(self, path: str, name: str, body: str):
         """Append one checked line in one O_APPEND write; nothing is ever rewritten."""
         fd = self.path_directory(path, create=True)
@@ -565,6 +570,7 @@ class Store:
     def approve(self, path: str, key: str):
         self.append(path, APPROVED_FILE_NAME, key)
 
+    @answers_the_store
     def copy(self, path: str, copy_hash: str, data: bytes):
         """Keep one copy of a version, named by its copy hash, git's blob id of the version. A
         copy that matches its name or data's own hash is never replaced, even by an identical
@@ -1332,9 +1338,17 @@ def scan(files, state_files, hash_function):
     return changed, unsettled
 
 
+class HookRunResult(NamedTuple):
+    """texts: the messages for the agent, possibly none. checkout: the one the run checked, or
+    None. unapproved: the paths this run left unapproved, in checkout and outside every checkout."""
+    texts: list
+    checkout: object
+    unapproved: list
+
+
 def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC):
-    """Messages for the agent, possibly none. On the Mac the store work is stopped
-    run_limit_seconds after this run started."""
+    """A HookRunResult. On the Mac the store work is stopped run_limit_seconds after this run
+    started."""
     started = time.monotonic()
     session =str(payload.get("session_id") or "unknown-session")
     tool = payload.get("tool_name") or ""
@@ -1409,6 +1423,10 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                          if repository else (lambda paths: {}))
         files_before = {path: list(value) for path, value in state["files"].items()}
         changed, unsettled = scan(files, state["files"], hash_function)
+        if stocking:
+            state[GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY] = {path: value[2]
+                                                        for path, value in changed.items()}
+        unfinished = state.get(GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY)
         approvals, quiet, new_position, held = [], False, None, set()
         at_base, base_versions = set(), {}
         if repository is not None:
@@ -1456,12 +1474,19 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
         else:
             main_blobs = {}
         plans.append([kind, state_path, state, files, changed, unsettled, approvals, quiet,
-                      new_position, stocking,
+                      new_position, unfinished,
                       state["files"] != files_before,
                       held, main_blobs,
                       repository, at_base, base_versions])
+        if stocking:
+            # The reflog position and stat data stay unsaved until the store work has succeeded;
+            # only the versions found are saved now.
+            started_state = dict(state)
+            if repository is not None:
+                started_state[FIRST_RUN_VERSIONS_KEY] = {path: changed[path][2] for path in at_base}
+            write_state(state_path, started_state)
 
-    nothing_to_do = all(not plan[4] and not plan[5] and not plan[6] and not plan[9]
+    nothing_to_do = all(not plan[4] and not plan[5] and not plan[6] and plan[9] is None
                         for plan in plans)
     if nothing_to_do:
         for plan in plans:
@@ -1472,12 +1497,12 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                 if moved:
                     plan[2]["reflog"] = plan[8]
                 write_state(plan[1], plan[2])
-        return []
+        return HookRunResult([], checkout, [])
 
     def work(store):
         results = []
         for plan in plans:
-            (kind, state_path, state, files, changed, unsettled, approvals, quiet, _, stocking, _,
+            (kind, state_path, state, files, changed, unsettled, approvals, quiet, _, unfinished, _,
              held, main_blobs, repository, at_base, base_versions) = plan
             # Approved before git's own work and the change, so each of those is recorded after
             # it, and --restore and the diff go back to the newest of them, not to this one.
@@ -1518,7 +1543,7 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
                                  and path in seat_files and not store.approved(path))
                 if main_blobs.get(path) == key:
                     how = HOW_ORIGIN_MAIN
-                elif stocking or seat_stocking:
+                elif (unfinished or {}).get(path) == key or seat_stocking:
                     log = store.log(path)
                     if not (key not in store.approved(path) and seen_lines(log, key)):
                         how = HOW_STOCK
@@ -1548,13 +1573,16 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
     try:
         results = with_store(machine, work, run_limit_seconds - (time.monotonic() - started))
     except GuardedFileBackupStoreOperationsTotalSecondsLimitReached:
-        return [GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_SECONDS_LIMIT_REACHED_INSTRUCTIONS]
+        return HookRunResult(
+            [GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_SECONDS_LIMIT_REACHED_INSTRUCTIONS],
+            checkout, [])
     except (StoreUnreachable, OSError, RuntimeError) as error:
         remedy = (REMEDY_MAC if machine == "mac" else REMEDY_NED_BOX).format(
             store=store_directory(machine))
-        return [STORE_FAILED.format(reason=str(error).rstrip("."), remedy=remedy)]
+        return HookRunResult([STORE_FAILED.format(reason=str(error).rstrip("."), remedy=remedy)],
+                             checkout, [])
 
-    asks, reminders, lost = [], [], []
+    asks, reminders, lost, unapproved = [], [], [], []
     for plan, (plan_asks, plan_reminders, settled, skipped, unreadable) in zip(plans, results):
         state, changed = plan[2], plan[4]
         if plan[13] is not None:
@@ -1580,11 +1608,14 @@ def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOT
             state["reflog"] = plan[8]
         if "stopped" in state:
             state["stopped"] = plan[7]
+        state.pop(GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY, None)
         write_state(plan[1], state)
+        unapproved += [path for path, value in state["files"].items() if not value[6]]
         asks += plan_asks
         reminders += plan_reminders
-    return [FIRST_RUN_VERSION_LOST.format(path=path, blob=blob, program=HOOK_PATH)
-            for path, blob in lost] + messages(asks, reminders)
+    return HookRunResult([FIRST_RUN_VERSION_LOST.format(path=path, blob=blob, program=HOOK_PATH)
+                          for path, blob in lost] + messages(asks, reminders),
+                         checkout, sorted(unapproved))
 
 
 def renames(store, changed, state_files, approved_first):
@@ -1862,17 +1893,10 @@ def hook_texts(payload, run_limit_seconds):
     try:
         return run_hook(payload, run_limit_seconds)
     except Exception as error:
-        return [STORE_FAILED.format(reason=f"{type(error).__name__}: {error}",
-                                    remedy="tell the user the hook failed, with this message.")]
-
-
-def unsettled_paths(checkout):
-    """The paths whose version the last run recorded as unapproved, in checkout and outside every
-    checkout."""
-    git_directory = Path(git_text(checkout, "rev-parse", "--absolute-git-dir").strip())
-    states = [read_state(outside_state_path()), read_state(git_directory / STATE_FILE_NAME)]
-    return sorted(path for state in states if state
-                  for path, value in state["files"].items() if not value[6])
+        return HookRunResult(
+            [STORE_FAILED.format(reason=f"{type(error).__name__}: {error}",
+                                 remedy="tell the user the hook failed, with this message.")],
+            None, [])
 
 
 def main(arguments=None):
@@ -1908,19 +1932,18 @@ def main(arguments=None):
         print("\n".join(lines))
         return EXIT_DONE
     if arguments == [BACK_UP_AND_CHECK_EVERY_CHANGED_GUARDED_FILE_IN_ONE_LONG_RUN_OPTION]:
-        texts = hook_texts({"session_id": os.environ.get(SESSION_ID_VARIABLE),
-                            "hook_event_name": "PostToolUse", "tool_name": "Bash",
-                            "cwd": os.getcwd()}, math.inf)
+        texts, checkout, unapproved = hook_texts(
+            {"session_id": os.environ.get(SESSION_ID_VARIABLE), "hook_event_name": "PostToolUse",
+             "tool_name": "Bash", "cwd": os.getcwd()}, math.inf)
         if any(text.startswith(BACKUP_DID_NOT_RUN) for text in texts):
             print("\n\n".join(texts))
             return EXIT_REFUSED
-        checkout = guard().enclosing_repository_root(Path.cwd())
         if checkout is None:
             texts.append(f"The guarded-file backup checked no checkout: {Path.cwd()} is in none, so "
                          "it checked only the guarded files outside every checkout.")
         # Nothing to ask does not mean all is settled: a stopped git operation, or another
         # session that was asked, keeps a version unsettled without a text.
-        elif not texts and (unapproved := unsettled_paths(checkout)):
+        elif not texts and unapproved:
             texts.append("The guarded-file backup copied and checked every changed guarded file "
                          "of this checkout. This run did not ask about a version the user has not "
                          "approved, in these files, because a git operation is stopped here, "
@@ -1945,7 +1968,7 @@ def main(arguments=None):
         payload, texts = {}, [STORE_FAILED.format(reason=f"the hook's input was not JSON: {error}",
                                                   remedy="tell the user this hook got bad input.")]
     else:
-        texts = hook_texts(payload, GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC)
+        texts = hook_texts(payload, GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC).texts
     if texts:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": payload.get("hook_event_name") or "PostToolUse",

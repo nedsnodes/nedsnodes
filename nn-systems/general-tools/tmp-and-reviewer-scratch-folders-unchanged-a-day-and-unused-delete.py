@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
-"""Delete each folder in /tmp and in the merge-lane reviewers' scratch place that no keep-check keeps.
+"""Delete each folder in /tmp, the merge-lane reviewers' scratch place and the head test run place that no keep-check keeps.
 
     python3 <this file> [--dry-run] [--tmp-directory-whose-folders-are-swept DIR]
         [--merge-lane-pull-request-reviewer-scratch-directories-parent-directory DIR]
+        [--pull-request-head-test-run-directories-parent-directory DIR]
         [--deleted-folders-log-file FILE] [--proc-filesystem-directory DIR]
 
-Killed tests and finished reviews leave folders that nothing removes, and they have filled
-ned-box's /tmp. This program looks at each entry directly inside two places: the tmp place,
---tmp-directory-whose-folders-are-swept, default /tmp; and the reviewer scratch place,
+Killed tests, finished reviews and head test runs leave folders that nothing else removes, and
+they have filled ned-box's /tmp. This program looks at each entry directly inside three places: the tmp place,
+--tmp-directory-whose-folders-are-swept, default /tmp; the reviewer scratch place,
 --merge-lane-pull-request-reviewer-scratch-directories-parent-directory,
-default ~/.cache/merge-lane-pull-request-reviewer-scratch-directories. It deletes each entry,
+default ~/.cache/merge-lane-pull-request-reviewer-scratch-directories; and the head test run place,
+--pull-request-head-test-run-directories-parent-directory, default
+~/.cache/run-all-test-suites-temporary-log-directories/nedschorus-pull-request-head-test-run, where
+scripts/pull-request-head-test-run.py run by hand, with neither --temporary-directory nor TMPDIR set,
+keeps one directory per run; a run given either writes under that directory instead, which this
+program does not look at unless told to. The head test run place may be absent, as it is until
+such a run makes it. Two options that name the same directory make one place, which must exist
+unless its only role is the head test run place. It deletes each entry,
 whatever its name, unless a keep-check below keeps it. It runs once a day on ned-box as the second step of
 claude-code-temp-folders-of-exited-agent-sessions-delete.py, which runs it when given
 --then-tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete; that job's entry in
@@ -98,6 +106,15 @@ _test_scratch_specification = importlib.util.spec_from_file_location(
 test_scratch = importlib.util.module_from_spec(_test_scratch_specification)
 _test_scratch_specification.loader.exec_module(test_scratch)
 
+_head_test_run_specification = importlib.util.spec_from_file_location(
+    "pull_request_head_test_run", REPOSITORY_ROOT / "scripts" / "pull-request-head-test-run.py")
+head_test_run = importlib.util.module_from_spec(_head_test_run_specification)
+_head_test_run_specification.loader.exec_module(head_test_run)
+# Built from the writer's own names, so that moving where a hand run writes moves the sweep too.
+DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY = (
+    head_test_run.run_all_test_suites.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    / head_test_run.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME)
+
 
 class NeededFileOrListingUnreadable(Exception):
     """A file or listing this run needs could not be read as it must be."""
@@ -177,17 +194,26 @@ def pull_request_number_of(folder: Path, reviewer_scratch_place: Path):
 
 
 def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
-        tmp_place: Path, reviewer_scratch_place: Path, deleted_folders_log_file: Path, proc: Path,
+        tmp_place: Path, reviewer_scratch_place: Path, head_test_run_place: Path,
+        deleted_folders_log_file: Path, proc: Path,
         dry_run: bool, now=time.time, repository: Path = REPOSITORY_ROOT) -> dict:
     """Delete each folder no keep-check keeps, and return the counts and failures."""
     result = {"deleted": 0, "kept_open_pull_request": 0, "kept_in_use": 0, "failures": []}
     # Resolved, because /proc gives each process's paths with every symlink resolved.
     tmp_place, reviewer_scratch_place = tmp_place.resolve(), reviewer_scratch_place.resolve()
+    head_test_run_place = head_test_run_place.resolve()
     folders = []
-    for place in (tmp_place, reviewer_scratch_place):
+    # One place per directory, so a directory two options name is swept once; it may be absent
+    # only when none of its roles requires it.
+    place_must_exist = {}
+    for place, must_exist in ((tmp_place, True), (reviewer_scratch_place, True), (head_test_run_place, False)):
+        place_must_exist[place] = place_must_exist.get(place, False) or must_exist
+    for place, must_exist in place_must_exist.items():
         try:
             entries = sorted(os.scandir(place), key=lambda entry: entry.name)
         except OSError as error:
+            if not must_exist and isinstance(error, FileNotFoundError):
+                continue
             result["failures"].append(f"{place} was not checked: it could not be listed: {error.strerror}")
             continue
         for entry in entries:
@@ -273,13 +299,18 @@ def main(arguments=None):
                         default=DEFAULT_REVIEWER_SCRATCH_DIRECTORIES_PLACE,
                         help="the merge-lane reviewers' scratch place, whose folders are also kept "
                              "until their pull request is merged or closed")
+    parser.add_argument("--pull-request-head-test-run-directories-parent-directory", type=Path,
+                        default=DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY,
+                        help="the head test run place, whose directories are deleted unless a keep-check "
+                             "keeps them; it may be absent")
     parser.add_argument("--deleted-folders-log-file", type=Path, default=DEFAULT_DELETED_FOLDERS_LOG_FILE,
                         help="the log in the log-store each deleted folder is appended to")
     parser.add_argument("--proc-filesystem-directory", type=Path, default=Path("/proc"),
                         help="the process table, for the paths each process uses")
     options = parser.parse_args(arguments)
     result = tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
-        options.tmp_directory_whose_folders_are_swept, options.merge_lane_pull_request_reviewer_scratch_directories_parent_directory, options.deleted_folders_log_file,
+        options.tmp_directory_whose_folders_are_swept, options.merge_lane_pull_request_reviewer_scratch_directories_parent_directory,
+        options.pull_request_head_test_run_directories_parent_directory, options.deleted_folders_log_file,
         options.proc_filesystem_directory, options.dry_run)
     for failure in result["failures"]:
         print(failure, file=sys.stderr)

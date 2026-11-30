@@ -16,12 +16,14 @@ directory, so the machine's own slot files are never touched.
   - A cold-read-cell's wait, longer than its limit, does not use the limit up, and a cell
     sent SIGTERM while it waits ends without starting agy.
   - Each of the three programs, when the slot files cannot be made, fails and starts no agy.
+  - A slot file whose lock fails once it is open: the error comes out and the file is closed.
   - Off Linux no slot is taken and no directory made.
 
 Linux only, as the limit is. Prints one line per case and exits non-zero if any fails.
 """
 
 import contextlib
+import errno
 import fcntl
 import importlib.util
 import os
@@ -31,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest import mock
 
 GENERAL_TOOLS = pathlib.Path(__file__).resolve().parents[1]
 COLD_READ = GENERAL_TOOLS.parent / "cold-read"
@@ -196,8 +199,10 @@ def thirteen_at_once():
         agy_pid = one.started_pids()[0]
         # The stand-in bwrap replaces itself with agy, so agy's parent is the program.
         program_pid = int(pathlib.Path(f"/proc/{agy_pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        check("the first agy's parent is one of the programs", program_pid in [run.pid for run in runs],
-              repr(program_pid))
+        parent_is_a_program = program_pid in [run.pid for run in runs]
+        check("the first agy's parent is one of the programs", parent_is_a_program, repr(program_pid))
+        if not parent_is_a_program:
+            return  # SIGKILL would go to a process this suite did not start.
         os.kill(program_pid, signal.SIGKILL)
         time.sleep(2.5 * slots.AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS)
         check("a program killed while its agy lives on leaves the slot taken",
@@ -338,6 +343,30 @@ def slot_files_cannot_be_made():
                   repr((run.returncode, text, one.started_pids())))
 
 
+def slot_lock_fails_after_open():
+    with scratch() as one, mock.patch.dict(os.environ, {"HOME": str(one.home)}):
+        def lock(descriptor, operation):
+            opened.append(descriptor)
+            raise OSError(errno.ENOLCK, "No locks available")
+
+        opened = []
+        slot = slots.AgyRunSlotOnNedBox("test")
+        raised = None
+        with mock.patch.object(slots.fcntl, "flock", lock):
+            try:
+                slot.take()
+            except OSError as error:
+                raised = error.errno
+        still_open = []
+        for descriptor in opened:
+            with contextlib.suppress(OSError):
+                os.fstat(descriptor)
+                still_open.append(descriptor)
+        check("a lock that fails after the slot file is open raises the error and closes the descriptor",
+              raised == errno.ENOLCK and len(opened) == 1 and not still_open and slot.pass_fds == (),
+              repr((raised, opened, still_open, slot.pass_fds)))
+
+
 def off_linux():
     with scratch() as one:
         saved_platform, saved_home = sys.platform, os.environ.get("HOME")
@@ -363,7 +392,7 @@ def main():
         print("SKIP  [this machine cannot run it] every case: the limit is on Linux only.")
         return 0
     for case in (thirteen_at_once, waiting_run_killed, child_left_behind, gemini_wait_does_not_use_the_deadline,
-                 cell_wait, slot_files_cannot_be_made, off_linux):
+                 cell_wait, slot_files_cannot_be_made, slot_lock_fails_after_open, off_linux):
         case()
     print(f"\n{len(failures)} case(s) failed" if failures else "\nall cases passed")
     return 1 if failures else 0

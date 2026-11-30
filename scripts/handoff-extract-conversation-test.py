@@ -15,6 +15,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_PATH = Path(__file__).with_name("handoff-extract-conversation.py")
 
@@ -738,7 +739,15 @@ with tempfile.TemporaryDirectory() as workspace:
     path = write_transcript(workspace, "dequeue-shows-nothing.jsonl", [
         *ordinary_records(), enqueue_record("/logout"), enqueue_record("typed later"), dequeue_record(),
     ])
-    check("a dequeue that no prompt shows takes the oldest message",
+    check("a dequeue at the transcript's end, before the record delivering it is written, takes nothing",
+          extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path) == ["/logout", "typed later"],
+          extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path))
+
+    path = write_transcript(workspace, "dequeue-shows-nothing-before-agent-record.jsonl", [
+        *ordinary_records(), enqueue_record("/logout"), enqueue_record("typed later"), dequeue_record(),
+        assistant_record("an agent turn after the dequeue"),
+    ])
+    check("a dequeue that no prompt before the next agent record shows takes the oldest message",
           extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path) == ["typed later"],
           extractor.claude_code_session_transcript_queued_user_messages_never_read_by_agent(path))
 
@@ -1066,6 +1075,42 @@ with tempfile.TemporaryDirectory() as workspace:
     extractor.main(["--transcript-path", str(path), "--output", str(output)])
     check("with nothing unread, a short final agent turn is still left out",
           "Approve the short change?" not in output.read_text(encoding="utf-8"))
+
+    path = write_transcript(workspace, "delivered-after-the-first-read.jsonl", [
+        *ordinary_records(), enqueue_record("a reply delivered while extracting"),
+    ])
+    unpatched_open = Path.open
+    extraction_reads = []
+
+    def open_then_deliver_reply_after_first_read(self, mode="r", *arguments, **keywords):
+        if self != path or mode != "rb":
+            return unpatched_open(self, mode, *arguments, **keywords)
+        with unpatched_open(self, "rb") as handle:
+            content = handle.read()
+        if not extraction_reads:
+            with unpatched_open(self, "a", encoding="utf-8") as handle:
+                for record in (dequeue_record(), user_record("a reply delivered while extracting")):
+                    handle.write(json.dumps(record) + "\n")
+        extraction_reads.append(len(content))
+        return io.BytesIO(content)
+
+    output = Path(workspace) / "seat-dialog-0006.md"
+    with mock.patch.object(Path, "open", open_then_deliver_reply_after_first_read):
+        exit_code = extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    check("a reply delivered after the transcript is first read is shown once",
+          exit_code == 0 and extraction_reads and tail.count("a reply delivered while extracting") == 1,
+          (exit_code, extraction_reads, tail))
+
+    path = write_transcript(workspace, "read-ends-at-the-dequeue.jsonl", [
+        *ordinary_records(), enqueue_record("a reply whose delivery is not yet written"), dequeue_record(),
+    ])
+    output = Path(workspace) / "read-ends-at-the-dequeue-dialog.md"
+    exit_code = extractor.main(["--transcript-path", str(path), "--output", str(output)])
+    tail = output.read_text(encoding="utf-8")
+    check("a reply whose read ends at its dequeue is shown once, as unread",
+          exit_code == 0 and tail.count("a reply whose delivery is not yet written") == 1,
+          (exit_code, tail))
 
     path = write_transcript(workspace, "all-read.jsonl", [
         *ordinary_records(), enqueue_record("read"), remove_record("read", "absorbed_mid_turn"),

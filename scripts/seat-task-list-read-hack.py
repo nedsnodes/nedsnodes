@@ -10,10 +10,13 @@ store that cannot be read is a failure, not an empty task list.
 Not handled, for the store copied from the other machine:
 - A task list that is a symlink there is reported and not read, because tar
   sends the link alone.
-- A task file that is a symlink there, or a second hard link to another task
-  file, is dropped without a word, and its task list counts as read.
-- An OSError while unpacking or listing the copied store ends the run with a
-  traceback, and neither machine's task lists are shown."""
+- A task file that is a symlink there, a FIFO, a device or a directory, or a
+  hard link to one of these, is reported and not read; the list's other task
+  files are read.
+- An OSError while unpacking the copied store, or while listing the copied
+  store itself, ends the run with a traceback, and neither machine's task
+  lists are shown; a child of it that cannot be examined is reported, and the
+  readable lists are kept."""
 
 import argparse
 import importlib.util
@@ -226,8 +229,9 @@ def unpack_task_store_archive(archive_bytes, into_directory, machine):
 
 def unpack_task_store_members(archive, store, machine):
     """Write archive members under store and return encountered problems."""
-    problems = []
+    problems, members_seen = [], {}
     for member in archive.getmembers():
+        members_seen[os.path.normpath(member.name)] = member
         parts = Path(member.name).parts
         if not all(stays_inside(part) for part in parts):
             continue
@@ -244,9 +248,31 @@ def unpack_task_store_members(archive, store, machine):
                 f"Read it on {machine} itself if it is a task list you "
                 f"want.")
             continue
-        if not member.isfile() or len(parts) != 2:
+        if len(parts) != 2:
             continue
-        extracted = archive.extractfile(member)
+        if not is_task_file_name(parts[1]):
+            continue
+        data_member, kind = member, None
+        if member.islnk():
+            # A second hard link arrives as a link member naming an earlier one. tarfile's
+            # extractfile() would follow that earlier member if it is a symlink, reading
+            # another file's task in this one's place, so only a plain file's data is used.
+            data_member = members_seen.get(os.path.normpath(member.linkname))
+            if data_member is not None and not data_member.isfile():
+                kind = (f"is a hard link to {data_member.name}, which "
+                        f"{not_plain_file_kind(data_member)}")
+        elif not member.isfile():
+            # tar sends a symlinked task file as the link alone, without the task behind it.
+            kind = not_plain_file_kind(member)
+        if kind is not None:
+            problems.append(
+                f"{member.name} in {machine}'s task store, "
+                f"~/{STORE_UNDER_HOME}, {kind}, so it was not read. The "
+                f"list's other task files were read.\n"
+                f"Read it on {machine} itself if the task you want is "
+                f"in it.")
+            continue
+        extracted = None if data_member is None else archive.extractfile(data_member)
         if extracted is None:
             problems.append(
                 f"{member.name} on {machine} could not be read out of "
@@ -342,6 +368,17 @@ def sort_key(task):
     return (0, int(identifier)) if identifier.isdigit() else (1, identifier)
 
 
+def not_plain_file_kind(member):
+    """Return how a member that is not a plain file is described in a problem."""
+    return (f"is a symlink to {member.linkname}" if member.issym()
+            else "is not a plain file")
+
+
+def is_task_file_name(name):
+    """Return whether a file of that name in a task list holds a task."""
+    return name.endswith(".json")
+
+
 def read_tasks(directory):
     """Return (tasks_in_id_order, names of what could not be read) for one list.
 
@@ -350,7 +387,7 @@ def read_tasks(directory):
     tasks, unreadable = [], []
     try:
         # Path.glob() yields nothing, and does not raise, for a directory it cannot list.
-        paths = sorted(path for path in directory.iterdir() if path.name.endswith(".json"))
+        paths = sorted(path for path in directory.iterdir() if is_task_file_name(path.name))
     except OSError:
         return tasks, [directory.name]
     for path in paths:

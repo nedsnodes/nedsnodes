@@ -273,7 +273,8 @@ def mark_irrelevant(message_id):
     """The sentence every rule 2 and rule 5 message and every escalation carries, with its id."""
     return ("If this reminder does not help, for example because the work is done, a task, GHI or "
             "monitor already tracks it, or you will get a message when it ends, run `python3 "
-            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then stops this reminder.")
+            f"{MARK_IRRELEVANT_PROGRAM} {message_id}`; the idle sweep then sends no repeat or "
+            "escalation about this reminder.")
 
 
 def mark_irrelevant_call(message_id, when, tool_id="t-mark"):
@@ -992,6 +993,27 @@ check("rule 5: a message its sender reports failed that the transcript holds: fo
       [event["found"] for event in machine.events("delivery_checked")] == [True]
       and machine.owner_task_subjects() == [HEADLESS_FAILED_TASK_SUBJECT]
       and not machine.claude_calls(), (machine.events(), machine.claude_calls()))
+
+# The sender rewrites the message without naming the command, and reports a failure, but the rewrite
+# arrived.
+machine = Machine()
+machine.seat("alpha", [
+    user("go"),
+    *background_bash_launch("bk1", "python3 scripts/a.py", at(-30), "tb1", description="A"),
+    assistant("Waiting."), turn_end()])
+machine.script(judged(True, BK1_ASKED), {"sends": [send_to("alpha", "Are you still working?",
+                                                           is_error=True)],
+                                         "answer": {"sent": False, "reason": "r"}})
+machine.run(0)
+machine.append("alpha", cross_session("Are you still working?", at(0.5)))
+answered_with_a_tool_call_and_idle_again(machine, 1)
+machine.script(judged(False, reason="r"))
+machine.run(8)
+calls, judge_facts = rule_five_judge_facts(machine)
+check("rule 5: a command the text sent does not name, though code's text did, is handed to the judge "
+      "again", [event["found"] for event in machine.events("delivery_checked")] == [True]
+      and machine.events("judge_answer")[0]["running_work_asked_about"] == []
+      and ids_handed_to_judge(judge_facts) == ["bk1"], (calls, machine.events()))
 
 # The send succeeded, but to a stale agent-session of the same name, so the transcript the delivery
 # check reads never holds the message.
@@ -2355,10 +2377,12 @@ machine.seat("alpha", [user("go"), usage_limit(RESET_PASSED + 86400)])
 machine.script()
 machine.run(0)
 machine.account("account-2")
-machine.script({"answer": {"sent": True, "reason": "r"}})
+machine.script({"answer": {"sent": True, "reason": "r"}}, sent_ok())
 machine.run(1)
-check("a notice the headless agent-session did not send: no second wake at the limit",
-      len(machine.claude_calls()) == 1 and len(machine.events("limit_wake")) == 1, machine.events())
+check("a notice the headless agent-session did not send: the limit wake itself follows in the same run",
+      len(machine.claude_calls()) == 2
+      and [event["why"] == "the account-change notice is its wake"
+           for event in machine.events("limit_wake")] == [False], machine.events())
 code, _ = machine.run(3)
 check("a notice missing from a listed agent-seat's transcript: a task for reboot-test, exit 1",
       code == 1 and not machine.alerts() and machine.owner_task_subjects() == [DELIVERY_TASK_SUBJECT]
@@ -2628,8 +2652,8 @@ def handoff_supervisor_running(machine, seat):
     program = machine.home / "handoff-supervisor.py"
     program.write_text("import time\ntime.sleep(600)\n")
     process = subprocess.Popen([sys.executable, str(program), "--agent", seat])
-    (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
     try:
+        (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
         yield
     finally:
         process.kill()
@@ -2669,6 +2693,57 @@ for case, breaks in (
           and all(text in tasks[0]["description"]
                   for text in ("alpha", "s-1", str(machine.log), "launched_session_id")),
           (code, machine.claude_calls(), machine.events(), machine.alerts(), tasks))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+(machine.handoffs / "alpha-supervisor.lock").write_text("garbled\n")
+code, _ = machine.run(0)
+check("no running agent-session, and a garbled lock, so whether the handoff-supervisor runs cannot be "
+      "told: a task for reboot-test, exit 1",
+      code == 1 and not machine.claude_calls() and not machine.alerts()
+      and ["cannot tell whether a supervisor is watching" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
+      (code, machine.events(), machine.owner_tasks(), machine.alerts()))
+
+# The supervisor state becomes unreadable after the verdicts read it.
+STATE_UNREADABLE_AFTER_VERDICT = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
+sweep = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sweep)
+read = sweep.verdicts_print.verdict_for_seat
+def read_then_make_unreadable(seat, *arguments):
+    verdict = read(seat, *arguments)
+    if seat == "alpha":
+        os.chmod(state, 0)
+    return verdict
+sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
+sys.exit(sweep.main(sys.argv[2:]))
+"""
+
+machine = Machine()
+for seat, session in (("alpha", "s-1"), ("beta", "s-beta")):
+    machine.seat(seat, DONE_TURN, session=session)
+    machine.handoff_put_off(session)
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+machine.script(sent_ok("beta"))
+state_path = machine.handoffs / "alpha-supervisor-state.json"
+with handoff_supervisor_running(machine, "alpha"):
+    code, output = machine.run(0, runner_source=(
+        f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
+state_path.chmod(0o600)
+check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
+      "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
+      code == 1 and "Traceback" not in output and not machine.alerts()
+      and ["supervisor alive" in event["handoff_supervisor"]
+           and "Permission denied" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT]
+      and [event["agent_seat"] for event in machine.events("message_sent")] == ["beta"],
+      (code, output, machine.events(), machine.owner_tasks(), machine.alerts()))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -3195,6 +3270,13 @@ check("an account notice whose sender failed: a send to every agent-seat is logg
       and not [event for event in machine.events("limit_wake")
                if event["why"] == "the account-change notice is its wake"], machine.events())
 
+machine = account_notice_whose_sender({"sends": [send_to("alpha", is_error=True), send_to("beta")],
+                                       "answer": {"sent": False, "reason": "r"}})
+check("an account notice whose send to an agent-seat idle at a limit failed is no limit wake for it, "
+      "though its sender ended without an error",
+      [event["why"] == "the account-change notice is its wake"
+       for event in machine.events("limit_wake")] == [False], machine.events())
+
 machine = account_notice_whose_sender({"exit": 1})
 check("an account notice whose sender called no SendMessage: no send for the delivery check",
       machine.events("headless_failed")[0]["purpose"] == "send the account-change notice"
@@ -3435,6 +3517,46 @@ check("a failed invocation whose task cannot be written: one user-alert naming b
 machine.run(3)
 check("the same failed invocation, its task still unwritable: alerted once",
       len(machine.alerts()) == 1, machine.alerts())
+
+
+def log_status_and_read_denied(log):
+    """os.stat and Path.read_bytes raising PermissionError for this log alone, as for a log in a
+    directory the sweep cannot search. Patched in this process, which the forked run inherits, not
+    made with chmod, since a suite run as root searches a directory of any mode. Both are patched:
+    a log whose status reads passed the old exists() check, and its failed read already exited 1."""
+    real_stat, real_read_bytes = os.stat, Path.read_bytes
+
+    def stat(path, *arguments, **keywords):
+        if os.fspath(path) == str(log):
+            raise PermissionError(13, "Permission denied", str(log))
+        return real_stat(path, *arguments, **keywords)
+
+    def read_bytes(self):
+        if str(self) == str(log):
+            raise PermissionError(13, "Permission denied", str(log))
+        return real_read_bytes(self)
+
+    return (unittest.mock.patch("os.stat", stat),
+            unittest.mock.patch.object(Path, "read_bytes", read_bytes))
+
+
+machine = Machine()
+machine.log.parent.mkdir(parents=True)
+machine.log.write_text('{"event": "account_seen", "account": "account-1", "at": "' + at(-5) + '"}\n')
+denied_stat, denied_read_bytes = log_status_and_read_denied(machine.log)
+with denied_stat, denied_read_bytes:
+    code, output = machine.run(0)
+check("a log whose status and read are both denied: exit 1 and a task for reboot-test, not an "
+      "empty log read and exit 0",
+      code == 1 and "PermissionError" in output and not machine.alerts()
+      and len(machine.owner_tasks()) == 1 and machine.owner_task_subjects()[0].startswith(
+          "Idle sweep: an invocation failed: PermissionError"),
+      (code, output, machine.owner_task_subjects()))
+
+machine = Machine()
+code, output = machine.run(0)
+check("a log that does not exist yet is read as an empty log: exit 0, and the log is made",
+      code == 0 and machine.log.exists(), (code, output))
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.log.parent.mkdir(parents=True)
