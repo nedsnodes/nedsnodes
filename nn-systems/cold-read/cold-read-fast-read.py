@@ -585,8 +585,8 @@ _claude_cell_spec = importlib.util.spec_from_file_location(
 claude_cell = importlib.util.module_from_spec(_claude_cell_spec)
 _claude_cell_spec.loader.exec_module(claude_cell)
 SONNET_BACKUP_MODEL = claude_cell.TIER_TO_CLAUDE_MODEL_CHAIN[FAST_READ_TIER][0]
-# Loaded only for stop_process_tree, which stops the Question 4 cell's
-# process group, the model it started included, at its time limit.
+# Loaded for stop_process_tree, which stops a cell's process group, the model
+# it started included, and for exit_on_sigterm.
 _cell_common_spec = importlib.util.spec_from_file_location(
     "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
