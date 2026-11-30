@@ -742,6 +742,8 @@ def earlier_review_grade_cases(scratch):
     check("a settled answer for a finding a must-fix-now comment in the same file names is refused",
           result.code == 2 and result.posted is None and f"- {finding_id}: named by the comment(s) on "
           f"{blocking['path']}:{blocking['line']}\n" in result.stderr, result.detail)
+    check("the settled-yet-blocking refusal says to split a comment that names findings of different new grades",
+          "split it into one comment per grade" in result.stderr, result.detail)
     quoting_title = [earlier_review(5, round_one_body.replace(
         f": must-fix-now: {text}", f": must-fix-now: {text}\n- 0123456789ab (P2): fix-next: Quote "
                                    f"**Codex findings graded:** here"))]
@@ -1791,6 +1793,15 @@ def program_mode_and_quoted_decision_cases():
     check("a quoted decision's continuation lines are indented, so a grades heading inside it is not read as one",
           posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
           and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
+    for name, separator in (("U+2028", "\u2028"), ("a lone carriage return", "\r")):
+        separated = {"record_id": 18, "state": "decided-not-worth-fixing", "grade": "fix-next",
+                     "decision": decision.replace("\n", separator)}
+        body = posting.findings_record_rows_already_holding_lines(
+            {"aaaaaaaaaaaa": {"answer": "SAME", "record": separated, "possible_regression": False}}, "Heading:")
+        check(f"a quoted decision whose lines {name} separates is indented on those boundaries, so a grades "
+              f"heading inside it is not read as one",
+              posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
+              and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
 
 
 def main():

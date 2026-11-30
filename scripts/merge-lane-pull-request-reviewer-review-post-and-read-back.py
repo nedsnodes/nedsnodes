@@ -884,6 +884,9 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
               f"If it describes only defects that do not block the merge, change its \"finding_category\" to the first "
               f"of {', '.join(category for category in FINDING_CATEGORIES if category != BLOCKING_CATEGORY)} that one of "
               f"them has.\n"
+              f"If it names findings whose new grades differ, split it into one comment per grade, each naming only "
+              f"the findings of that grade and with that grade as its \"finding_category\", since one comment holds "
+              f"one category and each finding needs a comment with its own grade.\n"
               f"If any finding still blocks the merge, from Codex or not, make the file's \"verdict\" "
               f"REQUEST_CHANGES; otherwise make it APPROVE.\n"
               f"Then run the same command again.")
@@ -933,7 +936,8 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
 def indented_continuation_lines(text):
     """text with each line after the first indented two spaces, so that a quoted line such as
     CODEX_GRADES_BODY_HEADING is not read as the heading codex_grades_of_earlier_reviews_on_commit() looks for."""
-    return text.replace("\n", "\n  ")
+    # The reader splits with str.splitlines(), so indent on the same line boundaries, \r and U+2028 included.
+    return "\n  ".join(text.splitlines())
 
 
 def findings_record_rows_already_holding_lines(recorded, heading, listed_with_own_grade=()):
