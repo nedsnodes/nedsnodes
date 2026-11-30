@@ -278,7 +278,7 @@ MARK_IRRELEVANT_TEXT = (
     "already tracks it, or you will get a message when it ends, run `python3 "
     + str(_SCRIPTS / Path(
         verdicts_print.AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH).name)
-    + " {message_id}`; the idle sweep then stops this reminder.")
+    + " {message_id}`; the idle sweep then sends no repeat or escalation about this reminder.")
 # Added after a rule 5 message that names running work.
 RUNNING_WORK_TRACKED_AUTOMATICALLY_TEXT = (
     "A background command or subagent you started tells you itself when it ends. If you are "
@@ -513,8 +513,11 @@ class SweepLog:
         # the read, so that an append need not read the log again.
         self.truncate_to = None
         self.add_newline = False
-        if path.exists():
+        try:
             data = path.read_bytes()
+        except FileNotFoundError:
+            data = None
+        if data is not None:
             lines = data.split(b"\n")
             for number, raw in enumerate(lines, start=1):
                 if not raw.strip():
