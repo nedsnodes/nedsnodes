@@ -43,3 +43,11 @@ What is left is the second half of the user's aim: finding which additions, such
 ## Next action
 
 agent-instructions-editor, which owns the walk-me-through skill, builds item 5.1's wider condition, which the user approved on 2026-10-27, as line 69 of the walk-minutes `nedlern@ned-box:/home/nedlern/agents/agent-instructions-editor/docs/walk/agent-instructions-editor-open-decisions-2026-10-26-minutes.md` records: "item 5.1 of 29: the user answered approved (2026-10-27 13:39), which makes its change." agent-instructions-editor also builds the user's 2026-10-30 user-ruling, quoted under Why, which waited for pull request [Walk items settle without the user by kind, and every answer records its case-against rating](https://github.com/nedsnodes/nedsnodes/pull/2042) and can be built now that it has merged: additions whose case against is rated weak and names only code, work, time or more items for him settle without him, except one that is hard to undo, reaches outside the project, changes what needs his approval or changes a design decision of his; each is listed to him in one line that D undoes, with the walk check program counting the ones he undoes. By the 2026-11-01 user-ruling, also quoted under Why, such an addition still comes to him when its `#not_asked_touches` line names a Markdown file the instruction-file guard protects, or is missing, or when it widens an agent's permissions or turns off a guard; the 2026-10-30 user-ruling's own exceptions still apply.
+
+## Provisional additions (not yet vetted by the user)
+
+### Task #87 of agent-seat helper2: GHI 1809 GHI-MD: fold kind-9 remark after PR 4636 merges, then run edit-GHI
+
+Moved here from that agent-seat's task list at its session-handoff of 2026-11-30.
+
+Ready (PR 4636 merged; walk item 15 approved A 2026-11-30). Fold the kind-9 remark into GHI 1809's GHI-MD, then run edit-GHI. Left for the successor: the handoff-threshold rule (2026-11-30) forbids this session starting new subagents.
