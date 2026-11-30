@@ -24,7 +24,9 @@ THE ANSWERS, one line per task in the answers file; a line that opens with `#` i
 
 A task that is a question waiting on the user, a commitment to him, or a user-ruling not yet
 carried out is answered CLOSE only when its work is done. The program refuses `CLOSE
-not-needed` for a task whose subject marks it as an approval-walk's unanswered question.
+not-needed` for a task whose subject marks it as an approval-walk's unanswered question, and
+refuses MOVE for a task `uncommitted-work-snapshots.py restore` opened, because
+scripts/clean-worktrees.py closes that task on the task list and would never close a GHI.
 
 WHAT EACH ANSWER DOES. CLOSE marks the task completed, recording the answer in its metadata, so
 the writer's prune copies it to the log-store and removes it. KEEP changes nothing. MOVE groups
@@ -77,6 +79,8 @@ due_task_hook = _load_module_by_path(
 new_task_write = _load_module_by_path(
     "agent_seat_task_list_new_pending_task_write_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+work_snapshots = _load_module_by_path(
+    "uncommitted_work_snapshots", REPOSITORY_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py")
 task_file_rewrite = _load_module_by_path(
     "agent_seat_task_list_task_file_rewrite_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
@@ -232,6 +236,15 @@ def parse_answers(text: str, tasks: dict, needing: list) -> "tuple[dict, list, l
             problems.append(f"line {line_number} of the answers file was refused, because task {task_id} "
                             "is a question waiting on the user: answer it CLOSE done once he has "
                             "answered it, and until then KEEP or MOVE")
+            refused_ids.add(task_id)
+            continue
+        if (parsed.word == MOVE and str(tasks[task_id].get("subject", "")).startswith(
+                work_snapshots.RESTORED_BRANCH_TASK_SUBJECT_PREFIX)):
+            problems.append(f"line {line_number} of the answers file was refused, because task {task_id} "
+                            "is a restored branch's task, which scripts/clean-worktrees.py closes on "
+                            "this task list once its restore commit is on main or on no branch, and a "
+                            "GHI it would never close: answer it KEEP, or CLOSE done if its branch is "
+                            "already merged or deleted")
             refused_ids.add(task_id)
             continue
         answers[task_id] = parsed

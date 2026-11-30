@@ -146,6 +146,17 @@ def run_answer_parsing_cases(workspace: Path):
     _answers, problems, _ignored = program.parse_answers("1 KEEP\n1 CLOSE done\n", tasks, ["1"])
     check("a second answer for one task is refused", any("a second time" in p for p in problems), problems)
 
+    write_task(directory, 5, subject="Restored branch restored-1-2-abc: open its pull request or delete it")
+    tasks = program.read_task_list(directory)
+    for move in ("MOVE 940", "MOVE new Restored branch work"):
+        answers, problems, _ignored = program.parse_answers(f"5 {move}\n", tasks, ["5"])
+        check(f"a restored branch's task is never answered {move}, since only the task list's copy is closed by code",
+              "5" not in answers and any("restored branch's task" in p and "answer it KEEP" in p
+                                         for p in problems)
+              and not any(p.startswith("task 5 has no answer") for p in problems), problems)
+    answers, problems, _ignored = program.parse_answers("5 KEEP\n", tasks, ["5"])
+    check("a restored branch's task may be answered KEEP", not problems and answers["5"].word == "KEEP", problems)
+
 
 def run_review_cases(workspace: Path):
     directory = new_list(workspace, "review")
