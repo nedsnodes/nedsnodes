@@ -6165,12 +6165,9 @@ def run_design_decisions_line_form_cases(scratch: Path):
     plain = written(scratch, "plain.md",
                     malformed.replace("kind: design", "status: draft"))
     filing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
-    try:
+    # The stubs run out after the filing, so what follows it may raise.
+    with contextlib.suppress(Exception):
         tool.create(plain, REPO, scratch, filing, quiet)
-    except tool.Refused:
-        pass
-    except Exception:
-        pass
     check("create does not judge those lines in a file that is not a design",
           filing.ran("gh issue create"), str(filing.commands()))
 

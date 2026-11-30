@@ -165,6 +165,12 @@ class LineFormCheckTest(unittest.TestCase):
         self.assertEqual((status, out), (2, ""))
         self.assertIn(f"the Markdown parser {broken} could not be loaded: markdown-it-py is missing", err)
 
+    def test_help_exits_0_and_prints_the_usage(self):
+        for option in ("--help", "-h"):
+            status, out, err = run_check(option)
+            self.assertEqual((status, err), (0, ""))
+            self.assertIn("Usage:", out)
+
     def test_no_file_or_an_option_exits_2_with_the_usage(self):
         for arguments in ((), ("--all",)):
             status, out, err = run_check(*arguments)

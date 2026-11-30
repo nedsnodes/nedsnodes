@@ -133,6 +133,9 @@ def instructions():
 
 
 def main(arguments):
+    if arguments in (["--help"], ["-h"]):
+        print(__doc__)
+        return EXIT_WELL_FORMED
     if not arguments or any(argument.startswith("-") for argument in arguments):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return EXIT_COULD_NOT_RUN

@@ -440,7 +440,7 @@ pre_push_conflict_check = _load_sibling_script(
     "git-client-side-hooks-pre-push-conflict-check.py")
 design_to_main_deferred_and_rejected_decisions_line_form_check_module = _load_sibling_script(
     "design_to_main_deferred_and_rejected_decisions_line_form_check",
-    "design-to-main/design-to-main-deferred-and-rejected-decisions-line-form-check.py")
+    Path("design-to-main", "design-to-main-deferred-and-rejected-decisions-line-form-check.py"))
 
 DEFAULT_REPO = "nedsnodes/nedsnodes"
 GHI_MD_DIRECTORY = "docs/issues"
