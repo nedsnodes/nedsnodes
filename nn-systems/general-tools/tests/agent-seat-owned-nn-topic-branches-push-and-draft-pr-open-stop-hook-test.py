@@ -409,7 +409,8 @@ class StopHookTest(unittest.TestCase):
                 mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
             stdout = self.run_hook_in_process_with_seconds_left(5)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state in ", context)
+        self.assertIn(f"branch topic-a: not pushed, because reading the emergency-stop state in "
+                      f"{self.root / 'emergency-stop'} used up", context)
         self.assertNotIn("git push", context)
         self.assertNotIn("so the hook stopped there", context)
         self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
@@ -520,8 +521,12 @@ class StopHookTest(unittest.TestCase):
 
     def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
         scripts = REPO_ROOT / "scripts"
-        self.assertIn(f'echo "{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}',
-                      (scripts / "git-client-side-hooks" / "pre-push").read_text())
+        shell_hook = (scripts / "git-client-side-hooks" / "pre-push").read_text()
+        self.assertIn(f'\npre_push_hook_message_line_prefix="{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}"\n', shell_hook)
+        shell_code_lines = [line for line in shell_hook.splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual(sum(line.count('"pre-push: ') for line in shell_code_lines), 1,
+                         "only the prefix variable's own definition spells it out")
+        self.assertIn('echo "${pre_push_hook_message_line_prefix}', shell_hook)
         for name in ("git-client-side-hooks-pre-push-conflict-check.py",
                      "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
             with self.subTest(name=name):
@@ -530,7 +535,9 @@ class StopHookTest(unittest.TestCase):
 
     def test_pre_push_conflict_check_prints_the_push_goes_on_line_with_the_prefix_constant(self):
         source = (REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-conflict-check.py").read_text()
-        self.assertEqual(source.count('"pre-push: '), 1, "only the prefix constant's own definition spells it out")
+        code_lines = [line for line in source.splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual(sum(line.count('"pre-push: ') for line in code_lines), 1,
+                         "only the prefix constant's own definition spells it out")
         self.assertIn("PUSH_GOES_ON_LINE = PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + (", source)
 
     def test_branch_is_pushed_when_the_pre_push_hooks_programs_are_missing(self):
