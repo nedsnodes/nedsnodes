@@ -1320,17 +1320,12 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     def printed_start_command():
         return shlex.split(next(line for line in output.splitlines() if "run: python3 " in line)
                            .split("run: ", 1)[1])
-    words = printed_start_command()
-    parsed = queue.parse_arguments(words[2:])
-    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
-          "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
-          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
-          and queue_program.is_file() and "stopped notice says" not in output,
-          output)
-    check("with an outputs directory other than the default, the printed command names it and asks "
-          "for the merge batches directory, so the queue program takes it",
-          parsed.merge_program_outputs_directory == outputs.resolve()
-          and words[words.index("--merge-batches-directory") + 1].startswith("<"), str(words))
+    check("with an outputs directory other than the default, no runnable command is printed: it "
+          "says to run the queue program's merge-batch-start with the two directories that started "
+          "the merge batch, naming the outputs directory, and names no stopped notice",
+          "run: python3 " not in output and f"python3 {shlex.quote(str(queue_program))} "
+          f"merge-batch-start with the two directories that started the merge batch" in output
+          and shlex.quote(str(outputs)) in output and "stopped notice says" not in output, output)
     saved_default = program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
     program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = (
         scratch / "stop-file-present-default-outputs" / "outputs")
@@ -1342,6 +1337,11 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
         program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
     words = printed_start_command()
     parsed = queue.parse_arguments(words[2:])
+    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
+          "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
+          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
+          and queue_program.is_file() and "stopped notice says" not in output,
+          output)
     check("with the default outputs directory, the printed command names neither directory, and the "
           "queue program takes it with both defaults",
           words[1:] == [str(queue_program), "merge-batch-start"]
