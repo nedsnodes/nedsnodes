@@ -73,7 +73,8 @@ review is the record that its author read everything posted before it, and with 
 program's --merge-program-outputs-directory as its outputs directory.
 
 The merge program is given --after-merge-test-run-in-background-record-file, a record file
-in the after-merge-test-runs-in-background directory of the merge batches directory, for
+in the after-merge-test-runs-in-background directory of the merge program's outputs
+directory, where the merge program finds it when run without that option, for
 every merge but the one --merge-only names, whose after-merge test run the merge program
 waits for, so the merge batch knows that run's result before any other merge. When the
 merge program exits 5, the pull request has merged and its after-merge test run goes on in
@@ -112,7 +113,11 @@ sends the merge notices, handles each notice, moves it into handled/, and runs
 merge-batch-resume once a stopped merge batch is handled.
 
 merge-batch-resume refuses while a merge batch holds merge-batch.lock; otherwise, holding
-that lock, it removes the stop file and the in-progress file, then starts a merge batch. With --merge-only, that
+that lock, it removes the stop file and the in-progress file, then starts a merge batch. With
+--merge-only, it first handles each ended after-merge test run in the background whose
+record is not yet handled, as one a merge batch that died left, writing a STOPPED notice for
+each that did not pass and printing it, since the merge program, run without the record
+file option, merges nothing while such a record is there; then that
 pull request, which must be waiting, merges first, its after-merge test run in the
 foreground; the merge batch goes on only when it merged and its after-merge test run
 passed, and otherwise stops again, with the stop file and a stopped notice naming its
@@ -185,7 +190,6 @@ HIGH_PRIORITY_LABEL = "high-priority"
 REPOSITORY_ROOT = common.REPOSITORY_ROOT
 MERGE_IN_PROGRESS_FILE_NAME = "merge-batch-merge-in-progress.txt"
 MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME = "merge-batch-outcome-notices-for-merge-lane-2"
-AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME = "after-merge-test-runs-in-background"
 MERGES_AFTER_THE_OLDEST_AFTER_MERGE_TEST_RUN_STILL_GOING_AT_WHICH_THE_NEXT_MERGE_WAITS = 2
 NEXT_MERGE_STARTS, NEXT_MERGE_WAITS, NEXT_MERGE_STOPS = "STARTS", "WAITS", "STOPS"
 SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS = 15
@@ -276,7 +280,8 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.in_progress_file = self.directory / MERGE_IN_PROGRESS_FILE_NAME
         self.notices = self.directory / MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME
         self.prose_only_merges_in_a_row_file = self.directory / PROSE_ONLY_MERGES_IN_A_ROW_FILE_NAME
-        self.records = self.directory / AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+        self.records = (arguments.merge_program_outputs_directory
+                        / merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME)
         self.handled_records = self.records / "handled"
         # Reported once each, so a wait for the runs still going ends.
         self.records_that_could_not_be_handled = set()
@@ -1053,9 +1058,29 @@ class MergeQueuePullRequestMergeBatchRunner:
                       f"{self.directory / MERGE_BATCH_LOG_FILE_NAME}, and run merge-batch-resume "
                       f"only after a stopped notice appears in {self.notices}.")
                 return 2
+            if merge_only is not None:
+                self.ended_runs_handled_before_the_merge_only_merge()
             self.stop_file.unlink(missing_ok=True)
             self.in_progress_file.unlink(missing_ok=True)
         return self.start(quiet=False, merge_only=merge_only)
+
+    def ended_runs_handled_before_the_merge_only_merge(self):
+        """Handle each ended after-merge test run in the background not yet handled, as one a
+        merge batch that died left, each that did not pass getting a STOPPED notice.
+
+        Run without the record file option, the merge program exits 2 while such a record
+        did not pass, so without this the --merge-only fix for main could never merge.
+        """
+        while True:
+            try:
+                self.background_runs_ended_handled()
+                return
+            except ReadOrWriteFailed:
+                raise
+            except Stop as stop:
+                self.stopped(str(stop), write_stop_file=False, holds_lock=False)
+                print(f"HANDLED: {stop}\n"
+                      f"Its STOPPED notice is in {self.notices}; the --merge-only merge goes on.")
 
     def list_waiting(self):
         for line in self.waiting(self.queue_lines()):

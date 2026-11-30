@@ -149,8 +149,19 @@ code; the merge queue program starts no merge while that file exists, and this
 program, once it holds the lock, merges nothing and exits 2 while it exists. When
 the lock file cannot be opened, the program merges nothing and exits 2.
 
-Only the merge queue program gives --after-merge-test-run-in-background-record-file;
-without it the program waits for the after-merge test run, as above. With it, once the
+Without --after-merge-test-run-in-background-record-file, whether run by cron, by hand
+or by the merge queue program for its --merge-only merge, the program, once it holds the
+lock and has read no stop file, waits, holding the lock, until no after-merge test run in
+the background whose record is in the after-merge-test-runs-in-background directory of
+--merge-lane-worktrees-and-outputs-directory is still going, printing that it is waiting.
+A record the merge queue program moves into that directory's handled/ directory counts as
+ended. Then, if merge-queue-stopped.txt is now there, or a record not yet handled holds an
+exit code other than 0, or none at all, as when its run was killed, or cannot be read, the
+program merges nothing and exits 2.
+
+Only the merge queue program gives --after-merge-test-run-in-background-record-file, a
+file in the after-merge-test-runs-in-background directory; without it the program waits
+for the after-merge test run, as above. With it, once the
 pull request has merged and the steps before the test run are done, the program starts a
 process of its own that runs every step from the after-merge test run on, the go-ahead
 program below included, writing all it prints to FILE with .out in place of FILE's
@@ -274,6 +285,7 @@ EXITS_THAT_STOP_THE_MERGE_QUEUE = (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DO
 # Both in --merge-lane-worktrees-and-outputs-directory; the merge queue program reads them.
 MERGE_PROGRAM_RUN_LOCK_FILE_NAME = "merge-program.lock"
 MERGE_QUEUE_STOP_FILE_NAME = "merge-queue-stopped.txt"
+AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME = "after-merge-test-runs-in-background"
 MERGE_GATE_DOCUMENTED_EXITS = (0, 1, 2)
 MERGE_GATE = Path("scripts") / "merge-gate.sh"
 SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = Path(__file__).resolve().with_name(
@@ -1636,8 +1648,8 @@ def main(argv=None, wait=time.sleep):
               f"{error}. A subagent tells the agent that dispatched it instead.")
         return EXIT_COULD_NOT_RUN
     with lock:
-        # Held through the after-merge test run, so no caller's merge starts while main's
-        # latest test run is still running.
+        # Held through the after-merge test run, or the wait for those in the background, so
+        # no caller's merge starts while main's latest test run is still running.
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -1645,35 +1657,93 @@ def main(argv=None, wait=time.sleep):
                   f"testing main; this run goes on by itself when that one ends", flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
         # Read only once the lock is held, since the run that held it may have just written it.
-        stop_file = outputs / MERGE_QUEUE_STOP_FILE_NAME
-        try:
-            stop_reason = stop_file.read_text().strip()
-        except FileNotFoundError:
-            stop_reason = None
-        except OSError as error:
-            stop_reason = f"it exists but could not be read: {error}"
-        if stop_reason is not None:
-            queue_program = Path(__file__).resolve().with_name(
-                "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
-            start_command = f"python3 {shlex.quote(str(queue_program))} "
-            if outputs.resolve() != common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY.resolve():
-                # The queue program refuses this directory alone, and only the caller knows the other.
-                start_command += ("--merge-batches-directory '<the merge batches directory used with "
-                                  "this outputs directory>' --merge-program-outputs-directory "
-                                  f"{shlex.quote(str(outputs))} ")
-            print(f"STOP: not merged: the merge queue is stopped, because {stop_file} says: "
-                  f"{stop_reason}\n"
-                  f"No merge may start until main is handled. If you are merge-lane-2, run: "
-                  f"{start_command}merge-batch-start\n"
-                  f"and do what its STOPPED line says, which covers a stop with or without a "
-                  f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
-                  f"SendMessage tool, naming pull request {arguments.pull_request}.")
+        if merge_queue_stop_printed(outputs, arguments.pull_request):
             return EXIT_COULD_NOT_RUN
+        if arguments.after_merge_test_run_in_background_record_file is None:
+            records = outputs / AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+            not_passed = background_after_merge_test_runs_waited_for(records, lock_path)
+            # A run that fails writes the stop file before it ends.
+            if merge_queue_stop_printed(outputs, arguments.pull_request):
+                return EXIT_COULD_NOT_RUN
+            if not_passed:
+                print("STOP: not merged: " + "\n".join(not_passed) + "\n"
+                      + merge_lane_2_next_step(outputs, arguments.pull_request))
+                return EXIT_COULD_NOT_RUN
         exit_code = merged_and_main_tested(arguments, wait, lock)
         if exit_code in EXITS_THAT_STOP_THE_MERGE_QUEUE:
             merge_queue_stopped(outputs / MERGE_QUEUE_STOP_FILE_NAME, arguments.pull_request,
                                 exit_code)
     return exit_code
+
+
+def merge_lane_2_next_step(outputs, pull_request):
+    queue_program = Path(__file__).resolve().with_name(
+        "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
+    start_command = f"python3 {shlex.quote(str(queue_program))} "
+    if outputs.resolve() != common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY.resolve():
+        # The queue program refuses this directory alone, and only the caller knows the other.
+        start_command += ("--merge-batches-directory '<the merge batches directory used with "
+                          "this outputs directory>' --merge-program-outputs-directory "
+                          f"{shlex.quote(str(outputs))} ")
+    return (f"No merge may start until main is handled. If you are merge-lane-2, run: "
+            f"{start_command}merge-batch-start\n"
+            f"and do what its STOPPED line says, which covers a stop with or without a "
+            f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
+            f"SendMessage tool, naming pull request {pull_request}.")
+
+
+def merge_queue_stop_printed(outputs, pull_request):
+    """Print why no merge may start and return True when the stop file exists."""
+    stop_file = outputs / MERGE_QUEUE_STOP_FILE_NAME
+    try:
+        stop_reason = stop_file.read_text().strip()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        stop_reason = f"it exists but could not be read: {error}"
+    print(f"STOP: not merged: the merge queue is stopped, because {stop_file} says: "
+          f"{stop_reason}\n" + merge_lane_2_next_step(outputs, pull_request))
+    return True
+
+
+def background_after_merge_test_runs_waited_for(records_directory, lock_path):
+    """Wait until no after-merge test run in the background is still going; return a line
+    for each record not yet handled whose run did not record exit 0."""
+    record_files = sorted(records_directory.glob("*.json"))
+    going = []
+    for record_file in record_files:
+        try:
+            if after_merge_test_run_in_background_record_read(record_file)["still_going"]:
+                going.append(record_file)
+        except (OSError, ValueError):
+            pass
+    if going:
+        print(f"waiting, holding {lock_path}: after-merge test runs in the background are "
+              f"still going, whose records are {', '.join(str(path) for path in going)}; this "
+              f"run goes on by itself once each has ended, and merges only if each passed",
+              flush=True)
+    not_passed = []
+    for record_file in record_files:
+        try:
+            record = after_merge_test_run_in_background_record_read(record_file, until_ended=True)
+        except (OSError, ValueError) as error:
+            # The merge queue program moves a handled record into handled/, which ends it.
+            if record_file.exists():
+                not_passed.append(
+                    f"the record {record_file} of an after-merge test run in the background "
+                    f"could not be read ({error}), so whether main passes is unknown; its "
+                    f"output is in {record_file.with_suffix('.out')}")
+            continue
+        exit_code = record.get("exit_code")
+        if exit_code != EXIT_MERGED:
+            what = (f"exited {exit_code}" if exit_code is not None else
+                    "ended with no exit code recorded, as when it is killed")
+            not_passed.append(
+                f"pull request {record['pull_request']}'s after-merge test run in the "
+                f"background, of {record['merge_commit']}, process {record['process_id']}, "
+                f"{what}, so main may be failing; its record is {record_file}, which the merge "
+                f"queue program has not handled, and its output is in {record['output_file']}")
+    return not_passed
 
 
 def merge_queue_stopped(stop_file, pull_request, exit_code):
@@ -1693,9 +1763,10 @@ def merge_queue_stopped(stop_file, pull_request, exit_code):
     print(f"merge queue stopped: {stop_file} says: {reason}")
 
 
-def after_merge_test_run_in_background_record_read(record_file):
+def after_merge_test_run_in_background_record_read(record_file, until_ended=False):
     """Return the record of an after-merge test run started in the background, with
-    "still_going" added; raise OSError or ValueError when it cannot be read or is malformed."""
+    "still_going" added, once the run has ended when until_ended; raise OSError or ValueError
+    when it cannot be read or is malformed."""
     def read():
         record = json.loads(record_file.read_text())
         if (not isinstance(record, dict) or not isinstance(record.get("pull_request"), int)
@@ -1708,7 +1779,7 @@ def after_merge_test_run_in_background_record_read(record_file):
     record = read()
     with open(record["output_file"]) as output:
         try:
-            fcntl.flock(output, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(output, fcntl.LOCK_SH | (0 if until_ended else fcntl.LOCK_NB))
         except BlockingIOError:
             return {**record, "still_going": True}
     # Read again: the flock is free only once the run's process, which writes the exit code

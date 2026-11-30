@@ -136,7 +136,7 @@ if background is not None and record_option in sys.argv:
                 return json.load(open(record_file))
             except (OSError, ValueError):
                 return None
-        batches = os.path.dirname(os.path.dirname(record_file))
+        batches = os.path.join(os.path.dirname(state_file), "merge-queue-merge-batches")
         wait_until(lambda: len(open(state_file + ".merge-calls").read().splitlines())
                    >= background.get("waits_for_merge_calls", 0)
                    and set(background.get("waits_for_runs_of", [])) <= set(runs_ended())
@@ -284,7 +284,7 @@ class Case:
         return seen.read_text() if seen.exists() else None
 
     def records_left(self):
-        records = self.batches / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+        records = self.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
         return sorted(str(path.relative_to(records)) for path in records.rglob("*.json"))
 
     def notices(self):
@@ -1493,6 +1493,42 @@ def starting_cases(scratch):
           exit_code == 0 and output.startswith("STARTED: ") and case.stop_text() is None
           and "MERGED 10" in case.queue_text() and "DONE" in log.read_text(),
           f"{output}\n{log.read_text() if log.exists() else ''}")
+
+    for name, exit_code_left in (("resume-merge-only-after-a-dead-batch-left-a-failed-run", 3),
+                                 ("resume-merge-only-after-a-dead-batch-left-a-killed-run", None)):
+        case = Case(scratch, name, [approved(10, A)], {"10": pr(A)})
+        (case.outputs / STOP_FILE_NAME).write_text("stopped\n")
+        records = case.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+        records.mkdir()
+        (records / "1-pr9.out").write_text("SUMMARY: 1 failed\n")
+        (records / "1-pr9.json").write_text(json.dumps(
+            {"pull_request": 9, "merge_commit": "9" * 40, "process_id": 1,
+             "output_file": str(records / "1-pr9.out"),
+             **({} if exit_code_left is None else {"exit_code": exit_code_left})}))
+        saved = dict(os.environ)
+        os.environ.update(case.environment)
+        try:
+            exit_code, output = case.run("merge-batch-resume", "--merge-only", "10")
+            log = case.batches / program.MERGE_BATCH_LOG_FILE_NAME
+            deadline = time.monotonic() + 60
+            # The log already holds the STOPPED line resume writes for the run it handles.
+            while time.monotonic() < deadline and not any(
+                    word in (log.read_text() if log.exists() else "")
+                    for word in ("DONE", "STOPPED pull request 10")):
+                time.sleep(0.2)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        check(f"{name}: resume --merge-only first handles the run a dead merge batch left, with "
+              f"a STOPPED notice naming it, so the merge program, which merges nothing while "
+              f"such a record is not handled, is free to merge the fix",
+              exit_code == 0 and "\nHANDLED: pull request 9: " in output
+              and "STARTED: " in output and case.stop_text() is None
+              and case.records_left() == []
+              and any("pull request 9: " in text for name_, text in case.notices().items()
+                      if name_.startswith("stopped-"))
+              and "MERGED 10" in case.queue_text() and "DONE" in log.read_text(),
+              f"{output}\n{case.records_left()}\n{log.read_text() if log.exists() else ''}")
 
     case = Case(scratch, "list-waiting", [approved(10, A), approved(11, B, hold="HOLD-x ")],
                 {"10": pr(A), "11": pr(B)})

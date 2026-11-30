@@ -1453,7 +1453,7 @@ def after_merge_test_run_in_background_cases(scratch):
     second_output = (directory / "second-merge-program.out").read_text()
     first_still_going = program.after_merge_test_run_in_background_record_read(record_file)
     check("a second merge program merges and tests main while the first one's after-merge test "
-          "run is still going",
+          "run, whose record is outside the directory a merge program waits on, is still going",
           second_exit == 0 and RUNNER_PASSED_SUMMARY in second_output
           and "checked out origin/main in " in second_output
           and len((directory / "gate-calls.log").read_text().splitlines()) == 2
@@ -1534,6 +1534,94 @@ def after_merge_test_run_in_background_cases(scratch):
           exit_code == 5 and not record["still_going"] and "exit_code" not in record
           and "STOP: this after-merge test run's exit code, 0, could not be written" in run_output,
           f"{record}\n{run_output}")
+
+
+def background_runs_waited_for_without_the_option_cases(scratch):
+    """A run in the background still going, then the merge program run without the option."""
+    def run_still_going_then(end):
+        seen = {}
+
+        def before(directory):
+            outputs = directory / "outputs"
+            records = outputs / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+            records.mkdir(parents=True)
+            record_file = records / "1-pr9.json"
+            holder = open(record_file.with_suffix(".out"), "w")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            record_file.write_text(json.dumps({
+                "pull_request": 9, "merge_commit": "9" * 40, "process_id": 4242,
+                "output_file": str(record_file.with_suffix(".out"))}))
+
+            def ended():
+                time.sleep(1)
+                seen["lock held"] = not lock_free(outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME)
+                seen["gate not run"] = not (directory / "gate-calls.log").exists()
+                end(record_file, outputs)
+                fcntl.flock(holder, fcntl.LOCK_UN)
+                holder.close()
+            threading.Thread(target=ended, daemon=True).start()
+        return before, seen
+
+    def exit_code_recorded(code):
+        def end(record_file, outputs):
+            record = json.loads(record_file.read_text())
+            record_file.write_text(json.dumps({**record, "exit_code": code}))
+        return end
+
+    def moved_into_handled(record_file, outputs):
+        (record_file.parent / "handled").mkdir()
+        os.replace(record_file, record_file.parent / "handled" / record_file.name)
+
+    def passed_and_stop_file_written(record_file, outputs):
+        exit_code_recorded(0)(record_file, outputs)
+        (outputs / program.MERGE_QUEUE_STOP_FILE_NAME).write_text("stopped by a run\n")
+
+    for name, end, merges, says in (
+            ("waits-for-a-background-run-that-passes", exit_code_recorded(0), True, ""),
+            ("waits-for-a-background-run-that-fails", exit_code_recorded(3), False,
+             "after-merge test run in the background, of " + "9" * 40 + ", process 4242, "
+             "exited 3, so main may be failing; its record is "),
+            ("waits-for-a-background-run-killed", lambda *_: None, False,
+             "ended with no exit code recorded, as when it is killed, so main may be failing; "
+             "its record is "),
+            ("waits-for-a-background-run-whose-record-is-handled-meanwhile", moved_into_handled,
+             True, ""),
+            ("waits-for-a-background-run-that-writes-the-stop-file",
+             passed_and_stop_file_written, False, "stopped by a run")):
+        before, seen = run_still_going_then(end)
+        exit_code, output, gh_calls, gate_calls, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            before_the_program_runs=before)
+        waited = (seen.get("lock held") and seen.get("gate not run")
+                  and "waiting, holding " in output and "1-pr9.json" in output)
+        if merges:
+            check(f"{name}: run without the option, the merge program waits, holding "
+                  f"merge-program.lock, for the run in the background, then merges",
+                  waited and exit_code == 0 and len(gate_calls) == 1,
+                  f"exit {exit_code} {seen}\n{output}")
+        else:
+            check(f"{name}: run without the option, the merge program waits, holding "
+                  f"merge-program.lock, for the run in the background, then merges nothing "
+                  f"and exits 2, saying why",
+                  waited and exit_code == 2 and says in output and "STOP: not merged: " in output
+                  and ("its record is " not in says or "1-pr9.out" in output)
+                  and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
+                  f"exit {exit_code} {seen}\n{output}")
+
+    def record_unreadable(directory):
+        records = (directory / "outputs"
+                   / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME)
+        records.mkdir(parents=True)
+        (records / "1-pr9.json").write_text("not a record\n")
+    exit_code, output, gh_calls, gate_calls, _ = run_case(
+        scratch, "background-run-record-unreadable", [(GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), before_the_program_runs=record_unreadable)
+    check("a record of a run in the background that cannot be read makes the merge program "
+          "merge nothing and exit 2, naming the record",
+          exit_code == 2 and "1-pr9.json of an after-merge test run in the background could "
+                             "not be read" in output
+          and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
+          f"exit {exit_code}\n{output}")
 
 
 def failed_suites_kept_in_view_cases(scratch):
@@ -3541,6 +3629,7 @@ def main():
 
         merge_program_lock_and_merge_queue_stop_file_cases(scratch)
         after_merge_test_run_in_background_cases(scratch)
+        background_runs_waited_for_without_the_option_cases(scratch)
         failed_suites_kept_in_view_cases(scratch)
         suite_selection_main_commit_cases(scratch)
 
