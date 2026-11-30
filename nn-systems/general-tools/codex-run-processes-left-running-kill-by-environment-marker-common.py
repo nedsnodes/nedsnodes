@@ -29,7 +29,8 @@ stderr, at two times:
   the generator resumes is raised there, and the cleanup runs when the generator is closed.
 A process still found KILLED_PROCESS_END_WAIT_SECONDS after the block ends is printed as such,
 saying whether SIGKILL was sent to it or could not be; a process first found, or not yet signalled,
-once that time has passed gets one more such wait. Each is printed
+once that time has passed gets one more such wait, and one first found at the end of that wait is
+sent SIGKILL once and looked for again before it is reported. Each is printed
 on a line holding CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE, and
 exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(), which the program
 passes its exit code through, turns exit 0 into
@@ -54,6 +55,12 @@ What it does not handle:
   of its environment, when the listing finds no other: its child is not found.
 - A process Codex left that holds Codex's output pipes open and survives SIGKILL, as one stuck in
   the kernel: subprocess.run waits for it until its timeout, and the program's timeout path follows.
+- /proc mounted with hidepid, where another user's process is listed but its stat cannot be read:
+  every look fails, the watcher stops, and what Codex left is killed only when the block ends. Such a
+  process cannot be told from a child of this process that made itself non-dumpable, as Codex does,
+  without the stat that hidepid hides.
+- A stop signal that a line tracer, such as a debugger, lets a handler take on the yield line: it is
+  held, so the body runs, and it is raised when the block ends.
 - macOS, which has no /proc: nothing is killed, and the programs do what they do without this.
 """
 
@@ -164,14 +171,21 @@ def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors
     printed = set() if printed is None else printed
     deadline = time.monotonic() + KILLED_PROCESS_END_WAIT_SECONDS
     found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
-    signalled, waited_again = set(), False
+    signalled, waited_again, seen = set(), False, set(found)
     # A process first found, or not yet signalled, once the deadline has passed, as one still in exec
     # at the listing before, gets one more wait of its own, and no more, so the loop always ends.
     while found:
         signalled |= kill_and_print_processes_found(program, marker, found, printed)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
         found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+        first_found = set(found) - seen
+        seen |= first_found
         if time.monotonic() >= deadline:
+            if waited_again and first_found:
+                signalled |= kill_and_print_processes_found(
+                    program, marker, {pid: found[pid] for pid in first_found}, printed)
+                time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
+                found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
             if waited_again or signalled.issuperset(found):
                 break
             waited_again = True
@@ -273,7 +287,7 @@ def codex_start_environment_variables_with_run_marker_whose_processes_left_runni
     try:
         for number in previous_handlers:
             signal.signal(number, raise_or_hold_stop_signal)
-        # Nothing between this assignment and the yield lets a signal handler run.
+        # Without a line tracer, nothing between this assignment and the yield lets a signal handler run.
         cleanup_holds_stop_signals = True
         yield started_environment
     finally:

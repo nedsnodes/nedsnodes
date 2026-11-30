@@ -106,18 +106,33 @@ def kill_if_running(pid):
         os.kill(pid, signal.SIGKILL)
 
 
-def wait_until_environment_readable(pid):
+def wait_until_environment_readable(pid, seconds=30):
     """Until exec, /proc shows the environment of this test; during exec, comm already names the
-    new program while /proc/<pid>/environ still reads empty, so a sweep then finds nothing."""
-    while not (pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "sleep"
-               and pathlib.Path(f"/proc/{pid}/environ").read_bytes()):
+    new program while /proc/<pid>/environ still reads empty, so a sweep then finds nothing.
+    Return "" once readable, or why it never became so: the process ended, or `seconds` passed."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if (pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "sleep"
+                    and pathlib.Path(f"/proc/{pid}/environ").read_bytes()):
+                return ""
+        except (FileNotFoundError, ProcessLookupError):
+            return f"process {pid} ended before its environment could be read"
+        if not running(pid):
+            return f"process {pid} ended before its environment could be read"
+        if time.monotonic() >= deadline:
+            return f"process {pid}'s environment was not readable as sleep's after {seconds} s"
         time.sleep(0.01)
 
 
 @contextlib.contextmanager
 def sleeping_process(environment):
     process = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
-    wait_until_environment_readable(process.pid)
+    not_ready = wait_until_environment_readable(process.pid)
+    if not_ready:
+        process.kill()
+        process.wait()
+        raise RuntimeError(not_ready)
     try:
         yield process
     finally:
@@ -153,6 +168,19 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         pid = int(left_pid_file.read_text())
         left_pid_file.unlink()
         return pid
+
+    # The suite's readiness wait, which the watcher cases rely on, ends with a reason, never spins.
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    not_sleep = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
+    try:
+        check("the readiness wait ends with a reason when the process has ended",
+              "ended before its environment could be read" in wait_until_environment_readable(gone.pid))
+        check("the readiness wait ends with a reason when its deadline passes",
+              "was not readable as sleep's after 0.2 s" in wait_until_environment_readable(not_sleep.pid, 0.2))
+    finally:
+        not_sleep.kill()
+        not_sleep.wait()
 
     # --- The module ---
     stderr = io.StringIO()
@@ -277,6 +305,20 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
     check("a process first found after the deadline is sent SIGKILL before it is reported as a survivor",
           102 in signalled and "process 102, which Codex left running" in stderr.getvalue(), (signalled, stderr.getvalue()))
+
+    # A process first found by the listing that ends the second wait is sent SIGKILL and looked for
+    # again, and, gone by then, is no survivor.
+    listings, signalled = iter([{101: "a"}, {102: "b"}, {103: "c"}]), []
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr), \
+            patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
+            patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                         lambda marker: next(listings, {})), \
+            patch.object(module, "kill_process_whose_environment_holds_codex_run_marker",
+                         lambda pid, marker: signalled.append(pid) or True):
+        module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+    check("a process first found as the second wait ends is sent SIGKILL and listed again, not reported unsignalled",
+          signalled == [101, 102, 103] and "could not be killed" not in stderr.getvalue(), (signalled, stderr.getvalue()))
 
     # Every listing after the deadline finds a pid not seen before: the loop must still end.
     listing_count = [0]
@@ -506,8 +548,8 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
             pid = left_pid_after_run()
-            wait_until_environment_readable(pid)
-            left_alone_while_unreadable_child_ran = (
+            not_ready = wait_until_environment_readable(pid)
+            left_alone_while_unreadable_child_ran = not not_ready and (
                 watcher_raised_again(unreadable_raised_in_watcher, len(unreadable_raised_in_watcher))
                 and running(pid))
             unreadable_codex.kill()
@@ -515,7 +557,7 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             killed_once_it_ended = ended(pid)
     check("while a child whose environment cannot be read runs, what holds the marker is left alone, and killed once it ends",
           left_alone_while_unreadable_child_ran and killed_once_it_ended,
-          (left_alone_while_unreadable_child_ran, killed_once_it_ended))
+          (not_ready, left_alone_while_unreadable_child_ran, killed_once_it_ended))
     kill_if_running(pid)
 
     # A live child's stat read fails with too many open files, while the marker listing succeeds.
@@ -535,13 +577,13 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
             pid = left_pid_after_run()
-            wait_until_environment_readable(pid)
-            left_alone_while_stat_unreadable = (
+            not_ready = wait_until_environment_readable(pid)
+            left_alone_while_stat_unreadable = not not_ready and (
                 watcher_raised_again(stat_raised_in_watcher, len(stat_raised_in_watcher)) and running(pid))
             stat_unreadable_codex.kill()
             stat_unreadable_codex.wait()
     check("a child whose stat cannot be read, but that has not ended, may be Codex, so what holds the marker is left alone",
-          left_alone_while_stat_unreadable and ended(pid), left_alone_while_stat_unreadable)
+          left_alone_while_stat_unreadable and ended(pid), (not_ready, left_alone_while_stat_unreadable))
     kill_if_running(pid)
 
     # /proc cannot be listed at any look: the watcher stops after its limit, and the last kill still runs.
@@ -554,7 +596,9 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             patch.object(module, "CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS", 3):
         with run_environment("a-program", environment_with_fake_codex) as environment:
             left_in_block = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
-            wait_until_environment_readable(left_in_block.pid)
+            if not_ready := wait_until_environment_readable(left_in_block.pid):
+                left_in_block.kill()
+                raise RuntimeError(not_ready)
             deadline = time.monotonic() + 30
             while "times in a row" not in stderr.getvalue() and time.monotonic() < deadline:
                 time.sleep(0.01)
