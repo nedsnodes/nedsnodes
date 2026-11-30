@@ -4,12 +4,15 @@ the index file and the anchor list that hooks read.
 
 Usage:
   scripts/standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py
-      [--log-store DIR] [--agents-directory DIR] [--repository-checkout DIR]
+      [--log-store DIR] [--agents-directory DIR] [--repository-checkout DIR] [--failures-only]
 
   --log-store            default /home/nedlern/nedsnodes-logs, the log-store on ned-box
   --agents-directory     default /home/nedlern/agents, whose agent-seats' docs/walk/*-minutes.md are read
   --repository-checkout  default the checkout this file is in; its origin/main, as last fetched, resolves the
                          repository paths and GHI-MD paths that become tags and anchors. Nothing is fetched.
+  --failures-only        print the FAILED lines and their follow-up text only: no summary line, and nothing when
+                         another run holds the lock. The exit codes are the same. Cron runs it so, each minute, from
+                         nn-systems/general-tools/scheduled-jobs-on-each-machine.json, so its log holds failures only.
 
 This is the index program of the ruling-agent design, docs/issues/2118-ruling-agent-keeps-user-rulings-
 checks-approval-walk.md, part 1 of its build order. It runs on ned-box and writes three files in
@@ -84,9 +87,10 @@ An anchor is a literal string a hook finds in a tool's file path: "/<path>" for 
 "/nn-systems/<system>/" for a tagged system, and "/docs/issues/<number>-<words>.md" for a tagged GHI whose
 GHI-MD is on origin/main; a GHI without one has no anchor, nor has a pull request or a task. The leading
 "/" keeps "scripts/x.py" from matching "other-scripts/x.py". Each file is written beside itself and renamed
-over the old one, so a reader sees a whole file; the index file is written first.
+over the old one, so a reader sees a whole file; the index file is written first, and when it cannot be
+written the anchor list is not written either, so the two stay in step.
 
-OUTPUT AND EXIT. One line on stdout: what was added, and the two files' entries, anchors and sizes. Each
+OUTPUT AND EXIT. One line on stdout, none with --failures-only: what was added, and the two files' entries, anchors and sizes. Each
 failure prints a line on stderr starting FAILED. Exit 0 when nothing failed; 1 when a transcript or
 walk-minutes file could not be read (the others are still added, and the next run tries it again) or the
 index file or the anchor list could not be written (the store keeps what was added); 2 when it could not
@@ -303,8 +307,9 @@ NOT_THE_USERS_WORDS_CHECK_FAILED_INSTRUCTIONS = (
     OWNER_REPORT_INSTRUCTION,
 )
 OUTPUT_FAILED_INSTRUCTIONS = (
-    "The store keeps every entry this run added; hooks go on reading the last index file and anchor list "
-    "written whole, since each is renamed into place only once written.",
+    "The store keeps every entry this run added. Each file a FAILED line above names is left as an earlier run "
+    "wrote it whole, since each is renamed into place only once written, and hooks go on reading it; a file no "
+    "FAILED line names was replaced with this run's.",
     "If the error says the disk is full, free space on the log-store's disk first.",
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
@@ -756,12 +761,14 @@ def index_lines(connection, repository, built_at):
 def write_whole(path, lines):
     """Write the lines beside the file, then rename over it; return the size written."""
     partial = path.with_name(path.name + ".partial")
-    partial.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    data = "".join(line + "\n" for line in lines).encode("utf-8")
+    partial.write_bytes(data)
+    # Nothing may fail after the rename: a failure reported here must mean the earlier file is still in place.
     os.replace(partial, path)
-    return path.stat().st_size
+    return len(data)
 
 
-def run(log_store, agents_directory, repository_checkout):
+def run(log_store, agents_directory, repository_checkout, failures_only=False):
     store_directory = log_store / STORE_DIRECTORY_NAME
     try:
         store_directory.mkdir(parents=True, exist_ok=True)
@@ -773,7 +780,8 @@ def run(log_store, agents_directory, repository_checkout):
     try:
         fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print(LOCK_HELD_LINE.format(lock=store_directory / LOCK_FILE_NAME))
+        if not failures_only:
+            print(LOCK_HELD_LINE.format(lock=store_directory / LOCK_FILE_NAME))
         return EXIT_LOCK_HELD
     try:
         repository = Repository(repository_checkout)
@@ -823,28 +831,40 @@ def run(log_store, agents_directory, repository_checkout):
     built_at = utc_now_text()
     lines, anchors = index_lines(connection, repository, built_at)
     index_path, anchor_path = store_directory / INDEX_FILE_NAME, store_directory / ANCHOR_LIST_FILE_NAME
-    index_bytes = anchor_bytes = "not written"
+    written_bytes = {index_path: "not written", anchor_path: "not written"}
     try:
-        index_bytes = write_whole(index_path, lines)
-        anchor_bytes = write_whole(anchor_path, anchors)
+        written_bytes[index_path] = write_whole(index_path, lines)
     except OSError as error:
-        failures_with_instructions.append((FAILED_LINE.format(what="the index file or the anchor list", error=error),
+        failures_with_instructions.append((FAILED_LINE.format(what=f"the index file {index_path}", error=error),
                                            OUTPUT_FAILED_INSTRUCTIONS))
+        # The anchor list must hold the anchors of the index file on disk, which is the earlier run's.
+        failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
+                                                              error="not written, because the index file was not, "
+                                                                    "and the two must hold the same entries"),
+                                           OUTPUT_FAILED_INSTRUCTIONS))
+    else:
+        try:
+            written_bytes[anchor_path] = write_whole(anchor_path, anchors)
+        except OSError as error:
+            failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
+                                                                  error=error), OUTPUT_FAILED_INSTRUCTIONS))
     failures = [line for line, _ in failures_with_instructions]
-    with connection:
-        connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
-                           "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
-                           (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
-    connection.close()
+    # Printed before the run-history write, so a full disk that fails that write too cannot hide them.
     for instructions in dict.fromkeys(instructions for _, instructions in failures_with_instructions):
         for line, its_instructions in failures_with_instructions:
             if its_instructions == instructions:
                 print(line, file=sys.stderr)
         print("\n".join(instructions), file=sys.stderr)
-    print(SUMMARY_LINE.format(user_words=user_words_added, walk=walk_added, set_count=set_count,
-                              cleared_count=cleared_count, index=index_path,
-                              entries=len(lines) - 1, index_bytes=index_bytes, anchors_path=anchor_path,
-                              anchors=len(anchors), anchor_bytes=anchor_bytes))
+    with connection:
+        connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
+                           "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
+                           (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
+    connection.close()
+    if not failures_only:
+        print(SUMMARY_LINE.format(user_words=user_words_added, walk=walk_added, set_count=set_count,
+                                  cleared_count=cleared_count, index=index_path, entries=len(lines) - 1,
+                                  index_bytes=written_bytes[index_path], anchors_path=anchor_path,
+                                  anchors=len(anchors), anchor_bytes=written_bytes[anchor_path]))
     return EXIT_SOURCE_OR_OUTPUT_FAILED if failures else EXIT_OK
 
 
@@ -853,8 +873,10 @@ def main(argv=None):
     parser.add_argument("--log-store", type=Path, default=DEFAULT_LOG_STORE)
     parser.add_argument("--agents-directory", type=Path, default=DEFAULT_AGENTS_DIRECTORY)
     parser.add_argument("--repository-checkout", type=Path, default=HERE.parent)
+    parser.add_argument("--failures-only", action="store_true")
     arguments = parser.parse_args(argv)
-    return run(arguments.log_store, arguments.agents_directory, arguments.repository_checkout)
+    return run(arguments.log_store, arguments.agents_directory, arguments.repository_checkout,
+               failures_only=arguments.failures_only)
 
 
 if __name__ == "__main__":

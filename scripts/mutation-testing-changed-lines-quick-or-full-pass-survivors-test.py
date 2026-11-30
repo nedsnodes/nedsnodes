@@ -298,16 +298,18 @@ def calls(control):
 
 
 def run_script(repository, control, *flags, path_override=None,
-               extra_environment=None, dropped_variables=()):
+               extra_environment=None, dropped_variables=(), temporary_directory_variable="TMPDIR"):
     command, environment = script_command_and_environment(
         repository, control, *flags, path_override=path_override,
-        extra_environment=extra_environment, dropped_variables=dropped_variables)
+        extra_environment=extra_environment, dropped_variables=dropped_variables,
+        temporary_directory_variable=temporary_directory_variable)
     return subprocess.run(command, capture_output=True, text=True, check=False, env=environment,
                           timeout=120)
 
 
 def script_command_and_environment(repository, control, *flags, path_override=None,
-                                   extra_environment=None, dropped_variables=()):
+                                   extra_environment=None, dropped_variables=(),
+                                   temporary_directory_variable="TMPDIR"):
     environment = {name: value for name, value in os.environ.items()
                    if name not in dropped_variables}
     environment[CONTROL_DIRECTORY_VARIABLE] = str(control)
@@ -322,7 +324,7 @@ def script_command_and_environment(repository, control, *flags, path_override=No
     # see, and is removed with the case.
     temporary_directory = control / "temporary-directory"
     temporary_directory.mkdir(exist_ok=True)
-    environment["TMPDIR"] = str(temporary_directory)
+    environment[temporary_directory_variable] = str(temporary_directory)
     environment.update(extra_environment or {})
     # The full mutation pass, unless the case names a pass: it mutates every changed line.
     passes = (load_script_module().QUICK_MUTATION_PASS_COMMAND_LINE_FLAG,
@@ -487,7 +489,7 @@ def suites_named(control):
 def run_recorded_mutant_killed_check(scratch_name, head_files, diff_text, *flags,
                                      origin_main_files=None, before_run=None,
                                      extra_environment=None, more_diff_texts=(),
-                                     origin_main_earlier_files=None):
+                                     origin_main_earlier_files=None, run_script_options=None):
     """Run --recorded-mutant-killed-check on a scratch repository holding head_files, given
     mutant.diff holding diff_text, then mutant-2.diff and on holding more_diff_texts.
 
@@ -529,7 +531,8 @@ def run_recorded_mutant_killed_check(scratch_name, head_files, diff_text, *flags
         before_run(repository)
     completed = run_script(repository, control,
                            survivors.RECORDED_MUTANT_KILLED_CHECK_COMMAND_LINE_FLAG,
-                           *diff_files, *flags, extra_environment=extra_environment)
+                           *diff_files, *flags, extra_environment=extra_environment,
+                           **(run_script_options or {}))
     return completed, repository, worktrees_before, head
 
 
@@ -900,6 +903,15 @@ def run_recorded_mutant_killed_check_cases():
          "replaced line and the branch changed it, exit 2",
          {"scripts/thing.py": "def double(x):\n    # doubled\n    return x + x\n"},
          could_not_be_judged_line, "so your branch changed them", 2),
+        ("origin/main still has the replaced line and the branch changed it: the verdict says to "
+         "edit the lines back, never to reset the whole file, exit 2",
+         {"scripts/thing.py": "def double(x):\n    # doubled\n    return x + x\n"},
+         could_not_be_judged_line,
+         "Otherwise, edit the lines the diff replaces back as origin/main has them, which git diff "
+         "origin/main -- scripts/thing.py shows, keep your test in another file, commit both, and "
+         "run this command again. Do not run git checkout origin/main -- scripts/thing.py: it "
+         "would also throw away every other change your branch and your uncommitted work made to "
+         "scripts/thing.py.", 2),
         ("origin/main renamed the file and kept the line, so it is not gone, exit 2",
          {"scripts/renamed-thing.py": HEAD_FILES["scripts/thing.py"]}, could_not_be_judged_line,
          "git blame follows a line it replaces to scripts/renamed-thing.py:2 on origin/main, so "
@@ -907,8 +919,11 @@ def run_recorded_mutant_killed_check_cases():
          "If your branch removed or changed that line on purpose: the mutant is gone from your "
          "branch; leave the survivor task that names this diff file open, and the nightly "
          "mutation pass rechecks it once your branch is merged.\n"
-         "If your branch changed that line by accident: run git checkout origin/main -- "
-         "scripts/renamed-thing.py, commit, and run this command again.\n"
+         "If your branch changed that line by accident: edit the line back as origin/main has "
+         "it at scripts/renamed-thing.py:2, which git diff origin/main -- scripts/renamed-thing.py "
+         "shows, commit, and run this command again. Do not run git checkout origin/main -- on "
+         "the file: it would also throw away every other change your branch and your "
+         "uncommitted work made to the file.\n"
          "Otherwise, make the diff's change by hand at scripts/renamed-thing.py:2, run that "
          "file's suites, and put the line back before you commit.\n"
          "If a suite fails: the mutant is killed, so no new test is needed; mark the survivor "
@@ -1152,6 +1167,25 @@ def run_test_suite_runner_log_directories_cases():
               and f"are kept in {parents[0]};" in completed.stderr,
               f"left={runner_log_directories + parents} kept={kept} err={completed.stderr}")
 
+    # TEMP, which Python's gettempdir() also reads, stands in for /tmp, so a script that still
+    # used gettempdir() would write in the case's directory and not in the machine's /tmp.
+    with tempfile.TemporaryDirectory() as scratch_name:
+        home = Path(scratch_name) / "home"
+        home.mkdir()
+        completed, _, _, _ = run_recorded_mutant_killed_check(
+            scratch_name, {**HEAD_FILES, "scripts/thing-test.py": "import sys\nsys.exit(1)\n"},
+            SURVIVOR_DIFF, extra_environment={"HOME": str(home)},
+            run_script_options={"dropped_variables": ("TMPDIR",),
+                                "temporary_directory_variable": "TEMP"})
+        runner_log_directories, parents = log_directories_left_in(Path(scratch_name) / "control")
+        kept_in = (home / ".cache" / "run-all-test-suites-temporary-log-directories").resolve()
+        check("with TMPDIR unset, the log directories parent is made where the runner makes its "
+              "own log directories, under ~/.cache, on disk, not the tmpfs /tmp",
+              completed.returncode == 2 and runner_log_directories == [] and parents == []
+              and f"are kept in {kept_in}/{survivors.TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX}"
+              in completed.stderr,
+              f"left={runner_log_directories + parents} err={completed.stderr}")
+
     # The fake cosmic-ray's baseline runs the test command, so the suite runner runs for real.
     with tempfile.TemporaryDirectory() as scratch_name:
         repository, base, head = scratch_repository(scratch_name, HEAD_FILES)
@@ -1290,7 +1324,8 @@ def run_log_directories_parent_retention_and_stop_signal_cases():
                     survivors.load_test_suite_runner, tempfile.tempdir)
             survivors.quick_or_full_mutation_pass_or_recorded_mutant_killed_check = raising
             survivors.load_test_suite_runner = lambda: types.SimpleNamespace(
-                launch_environment_for_a_test_suite_with_git_redirecting_agent_session_attendance_and_credential_variables_removed=dict)
+                launch_environment_for_a_test_suite_with_git_redirecting_agent_session_attendance_and_credential_variables_removed=dict,
+                temporary_log_directories_parent_from_tmpdir_or_home_cache=lambda: Path(scratch_name))
             tempfile.tempdir = scratch_name
             err = io.StringIO()
             try:
@@ -3837,7 +3872,7 @@ def run_cases():
                   f"rc={completed.returncode} out={completed.stdout[-600:]} "
                   f"err={completed.stderr[-600:]}")
     else:
-        print("SKIP  the signal sandbox cases: bwrap is used only on Linux")
+        print("SKIP  [this machine cannot run it] the signal sandbox cases: bwrap is used only on Linux")
 
     run_quick_mutation_pass_cases()
 
