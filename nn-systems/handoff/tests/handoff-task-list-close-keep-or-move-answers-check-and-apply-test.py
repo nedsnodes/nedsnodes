@@ -19,6 +19,15 @@ from pathlib import Path
 SYSTEM_DIRECTORY = Path(__file__).resolve().parent.parent
 PROGRAM_PATH = SYSTEM_DIRECTORY / "handoff-task-list-close-keep-or-move-answers-check-and-apply.py"
 
+REPOSITORY_ROOT = SYSTEM_DIRECTORY.parent.parent
+
+_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    REPOSITORY_ROOT / "scripts" / "git-redirecting-environment-removal-test-fixture.py")
+_fixture = importlib.util.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(_fixture)
+_fixture.remove_git_redirecting_environment_variables_from_this_process()
+
 _spec = importlib.util.spec_from_file_location("handoff_task_list_answers", PROGRAM_PATH)
 program = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program)
