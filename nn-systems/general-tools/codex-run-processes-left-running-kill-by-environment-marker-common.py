@@ -14,8 +14,9 @@ stderr, at two times:
   runs. A process Codex left can hold Codex's output pipes open, and subprocess.run waits for them to
   close until its timeout; this kill closes them. A child of this process is left alone then, since
   it may be the next Codex run of the same block. A Codex that exits within
-  CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS of its start is not seen; what it leaves is
-  killed when the block ends.
+  CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS of its start is not seen, nor one whose exit
+  cannot be watched, as when this process is out of file descriptors, which a line on stderr says;
+  what either leaves is killed when the block ends.
 - when the block ends, however it ends; in the main thread, SIGTERM and SIGHUP are turned into
   SystemExit while the block runs, so that a program stopped by either, as cold-read-grid.py stops a
   cell, still gets here.
@@ -23,8 +24,10 @@ A process that still runs KILLED_PROCESS_END_WAIT_SECONDS after the block ends i
 on a line holding CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE, and
 exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(), which the program
 passes its exit code through, turns exit 0 into
-CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS: Codex's result is valid, and a
-program that reads this one's exit keeps the result and prints that line.
+CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS and only then says that Codex's
+result is kept and the task is not to be run again: Codex's result is valid, and a program that reads
+this one's exit keeps the result and prints that line. A nonzero exit code stays, and the survivor's
+line says nothing of the result.
 
 The variable's name, not its value, is unique, so a Codex run started by a command of another Codex
 run holds the outer run's variable too: the inner run kills only its own processes, the outer run
@@ -137,23 +140,20 @@ def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors
             if kill_process_whose_environment_holds_codex_run_marker(pid, marker) and pid not in printed:
                 printed.add(pid)
                 print(f"{program}: Codex ended and left process {pid} running, so it was killed, "
-                      f"because nothing else would end it; no action is needed. Codex's result is "
-                      f"kept. The killed process's command line: {command_line}", file=sys.stderr)
+                      f"because nothing else would end it; no action is needed. "
+                      f"The killed process's command line: {command_line}", file=sys.stderr)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
     if not report_survivors:
         return
     for pid, command_line in found.items():
-        killed_processes_still_running.append(pid)
+        killed_processes_still_running.append((program, pid))
+        # Whether Codex's result is usable is said only once the exit is known, by the exit code function.
         print(f"{program}: process {pid}, {CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE}: it still "
               f"runs after {KILLED_PROCESS_END_WAIT_SECONDS:g} s of trying, and uses "
-              f"{socket.gethostname()} until it ends. Codex's result is kept and usable, but this "
-              f"program will exit {CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS}. "
-              f"The process's command line: {command_line}\n"
-              f"Use Codex's result as this program's output gives it, and do not run the task again: "
-              f"the exit status is for this process alone. Leave the process alone, since SIGKILL "
-              f"has already failed on it, and copy the whole line beginning \"{program}: process "
-              f"{pid}\" into your report of this task, to the user or, if you are a subagent, to the "
-              f"agent that dispatched you.", file=sys.stderr)
+              f"{socket.gethostname()} until it ends. The process's command line: {command_line}\n"
+              f"Leave the process alone, since SIGKILL has already failed on it, and copy the whole "
+              f"line beginning \"{program}: process {pid}\" into your report of this task, to the "
+              f"user or, if you are a subagent, to the agent that dispatched you.", file=sys.stderr)
 
 
 def child_of_this_process_holding_marker(marker):
@@ -174,8 +174,16 @@ def kill_what_codex_leaves_each_time_it_exits(program, marker, block_ended, prin
             continue
         try:
             codex_descriptor = os.pidfd_open(codex)
-        except OSError:
+        except ProcessLookupError:
+            # Codex exited and was reaped after it was found.
             codex_descriptor = None
+        except OSError as error:
+            # Sweeping now would kill the commands of a Codex that still runs.
+            print(f"{program}: Codex, process {codex}, could not be watched for its exit: {error}. "
+                  f"What it leaves running is killed when this program has finished with Codex "
+                  f"instead, so this program may wait until its time limit for one that holds "
+                  f"Codex's output open; no action is needed.", file=sys.stderr)
+            return
         if codex_descriptor is not None:
             try:
                 # Readable once Codex has exited, before it is reaped.
@@ -218,5 +226,11 @@ def codex_start_environment_variables_with_run_marker_whose_processes_left_runni
 
 def exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(exit_code):
     if exit_code == 0 and killed_processes_still_running:
+        program, pid = killed_processes_still_running[0]
+        print(f"{program}: Codex's result is kept and usable, but this program exits "
+              f"{CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS}, because a process "
+              f"Codex left running could not be killed, as the line beginning \"{program}: process "
+              f"{pid}\" says.\nUse Codex's result as this program's output gives it, and do not run "
+              f"the task again: the exit status is for that process alone.", file=sys.stderr)
         return CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS
     return exit_code

@@ -11,6 +11,7 @@ the suite prints SKIP.
 """
 
 import contextlib
+import errno
 import importlib.util
 import io
 import os
@@ -297,6 +298,37 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
                 check("while the block runs, a child of this process, the next Codex, is not killed",
                       running(next_codex.pid))
 
+    # Watching Codex for its exit fails, as with too many open files; killing what it left still works.
+    real_pidfd_open = os.pidfd_open
+
+    def pidfd_open_refused_for_a_child_of_this_process(pid, *flags):
+        if module.parent_pid(pid) == os.getpid():
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real_pidfd_open(pid, *flags)
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr), patch.object(module.os, "pidfd_open", pidfd_open_refused_for_a_child_of_this_process):
+        with run_environment("a-program", environment_with_fake_codex) as environment:
+            unwatched_codex = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import os, subprocess, time\n"
+                 "child = subprocess.Popen(['sleep', '600'], start_new_session=True)\n"
+                 "open(os.environ['FAKE_CODEX_LEFT_PID_FILE'], 'w').write(str(child.pid))\n"
+                 "time.sleep(600)"], env=environment)
+            deadline = time.monotonic() + 30
+            while not left_pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(4 * module.CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS)
+            pid = left_pid_after_run()
+            ran_while_codex_ran = running(pid)
+            unwatched_codex.kill()
+            unwatched_codex.wait()
+    check("a Codex whose exit cannot be watched keeps its commands while it runs",
+          ran_while_codex_ran, stderr.getvalue())
+    check("a Codex whose exit cannot be watched is said so, and what it left is killed when the block ends",
+          f"could not be watched for its exit: [Errno {errno.EMFILE}]" in stderr.getvalue() and not running(pid),
+          stderr.getvalue())
+    kill_if_running(pid)
+
     # The cold-read grid stops a cell by SIGTERM to the launcher's process group.
     cold_read_cell = subprocess.Popen(
         [sys.executable, str(REPOSITORY_ROOT / "nn-systems" / "cold-read" / "cold-read-codex-cell.py"),
@@ -331,7 +363,26 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
     pid = left_pid_after_run()
     check("the task runner: a process that cannot be killed makes it exit nonzero, its report kept",
           completed.returncode == module.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS and running(pid) and report.read_text() == "finished"
-          and f"process {pid}, which Codex left running when it ended, could not be killed" in completed.stderr,
+          and f"process {pid}, which Codex left running when it ended, could not be killed" in completed.stderr
+          and "Codex's result is kept and usable, but this program exits 75" in completed.stderr
+          and "do not run the task again" in completed.stderr,
+          (completed.returncode, completed.stderr))
+    kill_if_running(pid)
+    report.unlink()
+    completed = subprocess.run(
+        [sys.executable, "-c",
+         "import os, runpy, sys\n"
+         "def refuse(pid): raise OSError('refused')\n"
+         "os.pidfd_open = refuse\n"
+         "sys.argv = sys.argv[1:]\n"
+         "runpy.run_path(sys.argv[0], run_name='__main__')", str(task_runner), *task_arguments],
+        env={**environment_with_fake_codex, "FAKE_CODEX_EXIT": "3"}, capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=120)
+    pid = left_pid_after_run()
+    check("the task runner: a survivor on a failed run keeps the failure's exit and says nothing of a usable result",
+          completed.returncode == 1 and f"process {pid}, which Codex left running when it ended, could not be killed" in completed.stderr
+          and "kept and usable" not in completed.stderr and "do not run the task again" not in completed.stderr
+          and "Codex exited 3" in completed.stderr,
           (completed.returncode, completed.stderr))
     kill_if_running(pid)
 

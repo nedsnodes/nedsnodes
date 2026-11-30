@@ -43,7 +43,9 @@ merge-lane helper and merge-gate.sh read.
 
 Exit codes: the review's exit code, except 0 for the Codex cell's
 CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS, a valid review after which a
-process Codex left could not be killed, whose line it prints; 2 when the token, the description,
+process Codex left could not be killed, whose line it prints. Not handled: the `codex` executable
+itself exiting 75, which the cell passes through as the same status; this program then returns 0, and
+the posting program refuses over the report the cell deleted. 2 when the token, the description,
 --review-tools-worktree-at-main's scripts/code-review-codex-cell.py or its
 docs/agents/pr-reviewer-instructions.md could not be read, before the review
 runs, or when the pull request's head commit could not be read or is not
