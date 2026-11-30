@@ -8,21 +8,13 @@ issue: "[Study mutation testing best practices before the project builds any mut
 
 Some time in the future, study how other projects and the research literature do mutation testing, and write down what the study finds. Mutation testing puts a small fault, a mutant, into code on purpose and runs the tests, to see whether a test fails; a mutant no test catches is a surviving mutant.
 
-Build no mutation testing program, scheduled job or hook until this study is written and the user has read it. The study has no deadline: the user asked for it "at some point in the future".
+The study has no deadline: the user asked for it "at some point in the future".
 
 ## Why
 
 On 2026-11-30 at 04:17Z the user ruled: "as for mutation testing, we should remove it for now. All we need is a GHI to look at best practices in mutation testing at some point in the future." The ruling is recorded at line 21 of `nedlern@ned-box:/home/nedlern/agents/pr-review-maintenance-findings-batch-fix-agent/docs/walk/open-tasks-census-cleanup-approval-walk-2026-11-30-minutes.md`, a file outside the repository.
 
 Pull request https://github.com/nedsnodes/nedsnodes/pull/5915 removes the project's two mutation testing programs, which ran cosmic-ray, a Python mutation testing tool, on changed lines and opened a task for each line with surviving mutants. The project built them without first comparing them with how others do this work.
-
-## What the study answers
-
-- Which tools are in use for Python and for shell code, and what each one costs to run.
-- Which lines or modules are worth mutating, and when: before a push, during a review, or as a background job.
-- How projects keep mutation runs from competing for CPU with test runs that block merges.
-- What projects do with a surviving mutant: who receives it, and how an equivalent mutant, one that no test could ever catch, is set aside.
-- When mutation testing gives a false picture, such as praising a test whose expected result is wrong.
 
 ## Evidence the project already has
 
@@ -35,6 +27,13 @@ Pull request https://github.com/nedsnodes/nedsnodes/pull/5915 removes the projec
 
 `scripts/run-suite-in-signal-sandbox.py --mutant` still runs one suite against one hand-written mutant, and reviewers still use it. The glossary term nn-mutation-testing still names that practice.
 
-## Next action
+## Provisional additions (not yet vetted by the user)
 
-When an agent-seat takes this up, write the study in `docs/issues/<this issue's number>-mutation-testing-best-practices-study.md`, beside this GHI-MD, and bring it to the user in an approval-walk. When he has ruled on it, record his ruling in this GHI-MD and close the issue with close-GHI.
+- Build no mutation testing program, scheduled job or hook until this study is written and the user has read it.
+- The study answers these questions:
+  - Which tools are in use for Python and for shell code, and what each one costs to run.
+  - Which lines or modules are worth mutating, and when: before a push, during a review, or as a background job.
+  - How projects keep mutation runs from competing for CPU with test runs that block merges.
+  - What projects do with a surviving mutant: who receives it, and how an equivalent mutant, one that no test could ever catch, is set aside.
+  - When mutation testing gives a false picture, such as praising a test whose expected result is wrong.
+- Next action: when an agent-seat takes this up, write the study in `docs/issues/<this issue's number>-mutation-testing-best-practices-study.md`, beside this GHI-MD, and bring it to the user in an approval-walk. When he has ruled on it, record his ruling in this GHI-MD and close the issue with close-GHI.
