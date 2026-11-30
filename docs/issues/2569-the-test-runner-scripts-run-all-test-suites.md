@@ -52,7 +52,7 @@ The user ruled on the rest of the design below in three items of the approval-wa
 
 - Item 3 of 8, approved "A" on 2026-11-29 at 15:35 UTC: at most 32 recordings per nn-test-suite, and eviction of the oldest first, as step 3 of Saving and Why 32 under Part 1 say. A week after pull request (1) merges, its author makes the count Why 32 describes; when more than 5% of selections are counted, a higher number goes to the user.
 - Item 4 of 8, approved "A" on 2026-11-29 at 15:43 UTC: a saved recording removes the other recordings that match its checkout, as step 2 of Saving under Part 1 says, and a matching failing recording that remains decides, as step 3 of Selection says.
-- Item 7.2 of 8, approved "A" on 2026-11-30 at 00:46 UTC: step 4 of Selection does not require a recording made while the nn-test-suite ran a content-reading git command on the checkout to have been made at the checkout's own commit, as the paragraph after Selection's five steps now says; and the rest of Part 1 is approved as this GHI-MD states it, to be built as pull request (1) under Build.
+- Item 7.2 of 8, approved "A" on 2026-11-30 at 00:46 UTC: step 4 of Selection does not require a recording made while the nn-test-suite ran a content-reading git command on the checkout to have been made at the checkout's own commit, as the paragraph under Selection that opens "Step 4 does not require" now says; and the rest of Part 1 is approved as this GHI-MD states it, to be built as pull request (1) under Build.
 
 ## Design
 
