@@ -53,17 +53,24 @@ is only as
 tight as the cold reads' own agy runs. On macOS the working directory is a fresh empty
 temporary directory, removed afterwards.
 
+On Linux agy starts once this program has taken one of ned-box's 12 agy run slots, which
+limit how many agy runs go on at once:
+nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+says how. This program waits while all are taken, with no time limit, and the wait counts
+toward any limit its caller sets.
+
 Exit codes, and where each comes from:
 - 2: argument parsing, on any argument error, such as a missing --model or
   PROMPT or an unknown option. Nothing was run.
-- 1, with a line on stderr: agy or the sandbox program is not on PATH.
-  Nothing was run.
+- 1, with a line on stderr: agy or the sandbox program is not on PATH, or the
+  run slot could not be taken. Nothing was run.
 - any other outcome: the code the sandbox program exited with. That is agy's
   own code when agy ran. When the sandbox program failed before agy started,
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
   make, and a code of sandbox-exec's own choosing on macOS.
 The same code can come from more than one place: a 1 can mean a program
-missing from PATH, a bwrap failure or a failure inside agy, a 2 can come from
+missing from PATH, an agy run slot that could not be taken, a bwrap failure or a
+failure inside agy, a 2 can come from
 agy as well as from argument parsing, and no code from bwrap or sandbox-exec
 can be told from the same code from agy. Only stderr tells them apart.
 Nothing is retried.
@@ -83,6 +90,14 @@ PROGRAM = "agy-print-prompt-run-in-empty-home-sandbox"
 AGY_PATH_INSIDE_SANDBOX = "/run/agy-bin/agy"
 GEMINI_LAUNCHER_PATH = (pathlib.Path(__file__).resolve().parents[1]
                         / "cold-read" / "cold-read-agy-cell.py")
+
+
+_agy_run_slot_spec = importlib.util.spec_from_file_location(
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    pathlib.Path(__file__).resolve().parent
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
+_agy_run_slot_spec.loader.exec_module(agy_run_slot)
 
 
 def empty_home_sandbox_prefix(home: pathlib.Path, agy_path: str) -> list:
@@ -135,8 +150,18 @@ def main() -> int:
             command = [*empty_home_sandbox_prefix(pathlib.Path.home(), agy_path),
                        AGY_PATH_INSIDE_SANDBOX, *agy_arguments]
         environment = launcher.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ)
-        exit_code = subprocess.run(command, stdin=subprocess.DEVNULL, cwd=working_directory,
-                                   env=environment).returncode
+        slot = agy_run_slot.AgyRunSlotOnNedBox(PROGRAM)
+        try:
+            slot.take()
+        except OSError as error:
+            print(f"{PROGRAM}: refused: its agy run slot, one of those that limit how many agy runs go on at once, could not be taken, so agy was not run: {error}",
+                  file=sys.stderr)
+            return 1
+        try:
+            exit_code = subprocess.run(command, stdin=subprocess.DEVNULL, cwd=working_directory,
+                                       env=environment, pass_fds=slot.pass_fds).returncode
+        finally:
+            slot.release()
     if exit_code != 0:
         print(f"{PROGRAM}: the sandboxed agy run failed with exit code {exit_code}; "
               f"{sandbox_program}'s or agy's own message is above.", file=sys.stderr)
