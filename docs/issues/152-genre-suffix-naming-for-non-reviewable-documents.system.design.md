@@ -30,7 +30,7 @@ Search receipt: `gh issue list --state all --search "naming convention suffix"` 
 ## Deferred-decisions
 
 - Whether `nn-systems/cold-read/cold-read-fast-read.py`, which was added after this design was filed, refuses these targets too, to be settled when the remaining instruments are built.
-- Whether the refusal exempts a GHI-MD, which `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` exempts only from being a log: `cold-read-grid.py` refuses this GHI-MD, a design, because its name ends in `-log`. To be settled when the remaining instruments are built.
+- Whether the refusal exempts a GHI-MD, which `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` exempts only from being a log: `cold-read-grid.py` refuses a GHI-MD whose name ends in a genre suffix, as it refused this one, a design, while its name ended in `-log`. To be settled when the remaining instruments are built.
 - The full list of committed files the rename pass covers, beyond the two named, to be settled by a search of the tracked files when the pass is built.
 - Which suffix each file the rename pass covers takes, decided per file when the pass is built.
 - How a genre suffix composes with `-draft` or `-candidate` (defined in that standards page), such as a draft log, to be settled when the first such file appears.
