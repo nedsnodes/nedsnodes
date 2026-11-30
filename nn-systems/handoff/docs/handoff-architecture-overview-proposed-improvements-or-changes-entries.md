@@ -1308,3 +1308,58 @@ The claim check's evidence:
 >   - scripts/worktree-owner-file-read-and-write.py:47-48: `--agent-session names the nearest \`claude\` process among this program's` / `parent processes, and the agent-seat GIT_AUTHOR_NAME names`
 >   - nn-systems/handoff/uncommitted-work-snapshots.py:950: `task_list = Path.home() / ".claude" / "tasks" / environment[TASK_LIST_ENVIRONMENT_VARIABLE]` (restore needs the first too, line 45)
 State: open
+
+## E112 — possible problem: an assertion of the overview is contradicted
+
+Claim: A caller can name another checkout with `recover-crashed-seats.py --checkout` or `launch-claude-mac --supervisor-checkout`; the launcher runs the handoff-supervisor from that checkout as it stands, without fast-forwarding it.
+Found by: the overview claim check of 2026-11-30 against commit 6eb2a073b21a69830440ec80cdfad2cd8eead9af; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e2a56228d389b737e7609c2322c30fec0ce31a3c-2026-11-30T16-44-24-151905Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - On the Mac, `recover-crashed-seats.py --checkout X` runs X's own launcher:
+>   - `scripts/recover-crashed-seats.py:1454-1456` `durable_checkout = Path(os.path.abspath(Path(arguments.checkout).expanduser()))`
+>   - `:649` `return durable_checkout / LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT`
+> - That launcher fast-forwards the main worktree of X's own repository:
+>   - `scripts/launch-claude-mac:271` `REPOSITORY=$(cd "$SCRIPT_DIRECTORY/.." && pwd)`
+>   - `:306` `checkout-freshness-catch-up.py --reference-pull --repo "$REPOSITORY"`
+>   - `scripts/checkout-freshness-catch-up.py:1720-1725` `return Path(records[0].path)`
+> - So when X is a separate clone on branch main, X itself is fast-forwarded.
+> - On ned-box no launcher is involved: the handoff-supervisor is run directly (`scripts/recover-crashed-seats.py:831`).
+> - `launch-claude-mac --supervisor-checkout`, run from the reference-checkout, leaves the named checkout alone, as stated.
+State: open
+
+## E113 — possible problem: an assertion of the overview is contradicted
+
+Claim: `<seat>-supervisor.lock`: held with flock by `handoff-supervisor.py`, which writes its process ID there; read for liveness by the writer script, `resupervise-seat.py`, `recover-crashed-seats.py` and `worktree-owner-file-read-and-write.py`, and by the restart program for the process ID to freeze.
+Found by: the overview claim check of 2026-11-30 against commit 6eb2a073b21a69830440ec80cdfad2cd8eead9af; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e2a56228d389b737e7609c2322c30fec0ce31a3c-2026-11-30T16-44-24-151905Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The listed readers are borne out:
+>   - `nn-systems/handoff/handoff-write-and-check-supervisor.py:1122`
+>   - `scripts/resupervise-seat.py:438`
+>   - `scripts/recover-crashed-seats.py:983`
+>   - `scripts/worktree-owner-file-read-and-write.py:245`
+>   - the restart program `:288-290`
+> - The list leaves readers out:
+>   - The restart program also reads it for liveness: `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:625` `alive, liveness = supervisor.supervisor_liveness(`
+>   - `scripts/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py:1097` `liveness, explanation = verdicts_print.supervisor.supervisor_liveness_or_cannot_tell(state_path)`, which reads the lock (`nn-systems/handoff/handoff-supervisor.py:994-1002`).
+State: open
+
+## E114 — possible problem: an assertion of the overview is contradicted
+
+Claim: The agent-seat's task list under `~/.claude/tasks/`: written by Claude Code, on ned-box by the agent-crash-watcher, which adds a task for a failure an agent can fix, by the `restore` command of `uncommitted-work-snapshots.py`, which opens a task naming the branch it restores, and by `clean-worktrees.py`, which marks such a task completed once its branch's work is done; completed tasks removed by the writer script, which compares each with its copy in the log-store, `agent-session-files-by-machine/<machine>/tasks/` on ned-box, written by `transcript-mirror-to-log-store.py` and by the writer script itself just before it removes the task.
+Found by: the overview claim check of 2026-11-30 against commit 6eb2a073b21a69830440ec80cdfad2cd8eead9af; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e2a56228d389b737e7609c2322c30fec0ce31a3c-2026-11-30T16-44-24-151905Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The writer script also marks open tasks completed and writes a new task, through `nn-systems/handoff/handoff-task-list-close-keep-or-move-answers-check-and-apply.py`:
+>   - `:282-290` `task["status"] = due_task_hook.COMPLETED_TASK_STATUS`
+>   - `:473-476` `rerun_id = new_task_write.agent_seat_task_list_new_pending_task_write(`
+>   - it is called from `nn-systems/handoff/handoff-write-and-check-supervisor.py:1076`, `:929`
+> - `scripts/clean-worktrees.py:236-238` marks a restored-branch task completed "when that commit is reachable from origin/main, or when `git for-each-ref --contains` names no ref holding it". That is not only "once its branch's work is done".
+> - The rest is borne out:
+>   - `nn-systems/handoff/handoff-agent-crash-watcher.py:1209`
+>   - `nn-systems/handoff/uncommitted-work-snapshots.py:36`
+>   - `nn-systems/handoff/handoff-write-and-check-supervisor.py:854`, `:875-893`
+State: open
