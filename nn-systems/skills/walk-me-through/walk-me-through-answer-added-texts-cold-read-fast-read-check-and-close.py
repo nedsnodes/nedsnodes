@@ -1462,9 +1462,7 @@ WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_T
                                 + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
-# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
-# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
-NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+NEW_TEXT_PAIR_MARK_LINE = load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN
 # A line outside code that holds one of these and is not a whole mark line is refused, whatever its form.
 NEW_TEXT_PAIR_MARK_WORD = re.compile(r"#new(?:_if_d)?_(?:start|end)(?![A-Za-z])\w*")
 # Fenced code may show the words in an example, so there only a line that opens with one is refused.
