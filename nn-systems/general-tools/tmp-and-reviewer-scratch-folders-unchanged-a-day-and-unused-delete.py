@@ -18,7 +18,9 @@ keeps one directory per run; a run given either writes under that directory inst
 not made a place of its own, though a place that holds it, such as /tmp, still sweeps it. The
 head test run place may be absent, as it is until such a run makes it. A directory that two
 options name is swept once, and must exist unless only the head test run place's option names it.
-An entry that is or holds another place is left to that place's own sweep. It deletes each entry,
+An entry that is another place is left to that place's own sweep; an entry that holds another place
+that exists is not deleted, and each entry inside it is swept as if it were directly in the place,
+down to the other place. It deletes each entry,
 whatever its name, unless a keep-check below keeps it. It runs once a day on ned-box as the second step of
 claude-code-temp-folders-of-exited-agent-sessions-delete.py, which runs it when given
 --then-tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete; that job's entry in
@@ -211,28 +213,37 @@ def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
     for place, must_exist in ((tmp_place, True), (reviewer_scratch_place, True), (head_test_run_place, False)):
         place_must_exist[place] = place_must_exist.get(place, False) or must_exist
     for place, must_exist in place_must_exist.items():
-        try:
-            entries = sorted(os.scandir(place), key=lambda entry: entry.name)
-        except OSError as error:
-            if not must_exist and isinstance(error, FileNotFoundError):
-                continue
-            result["failures"].append(f"{place} was not checked: it could not be listed: {error.strerror}")
-            continue
-        for entry in entries:
-            if place == tmp_place and entry.name == CLAUDE_CODE_TEMP_FOLDER_THE_FIRST_STEP_LOOKS_AFTER:
-                continue
-            # A folder that holds another place is left to that place's own scan, which keeps
-            # what is in use there; deleting the whole folder would also make that scan fail.
-            if any(Path(entry.path) == other or Path(entry.path) in other.parents
-                   for other in place_must_exist if other != place):
-                continue
+        directories = [place]
+        while directories:
+            directory = directories.pop(0)
             try:
-                if entry.is_dir(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_uid == os.getuid():
-                    folders.append(Path(entry.path))
-            except FileNotFoundError:
-                continue
+                entries = sorted(os.scandir(directory), key=lambda entry: entry.name)
             except OSError as error:
-                result["failures"].append(f"{entry.path} was kept: it could not be checked: {error.strerror}")
+                if directory == place and not must_exist and isinstance(error, FileNotFoundError):
+                    continue
+                result["failures"].append(f"{directory} was not checked: it could not be listed: {error.strerror}")
+                continue
+            for entry in entries:
+                if directory == tmp_place and entry.name == CLAUDE_CODE_TEMP_FOLDER_THE_FIRST_STEP_LOOKS_AFTER:
+                    continue
+                path = Path(entry.path)
+                others = [other for other in place_must_exist if other != place]
+                # Another place is left to its own scan, which keeps what is in use there.
+                if path in others:
+                    continue
+                # A folder that holds another place is not deleted, since that would also delete the
+                # place, but what else it holds is swept as if it were directly in this place.
+                if any(path in other.parents and other.exists() for other in others):
+                    if not entry.is_symlink():
+                        directories.append(path)
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_uid == os.getuid():
+                        folders.append(path)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    result["failures"].append(f"{entry.path} was kept: it could not be checked: {error.strerror}")
     # The pull requests are looked up before the age check and the process snapshot, so that a
     # folder changed or put to use during the lookup, which may take minutes, is still seen.
     states = None
