@@ -2764,7 +2764,7 @@ def explicit_path_override_words(arguments):
     for directory in arguments.cold_read_records or []:
         words += ["--cold-read-records", os.path.abspath(directory)]
     if arguments.fast_read_program != FAST_READ_PROGRAM:
-        words += ["--fast-read-program", os.path.abspath(arguments.fast_read_program)]
+        words += ["--fast-read-program", str(arguments.fast_read_program)]
     if arguments.counts_log:
         words += ["--counts-log", os.path.abspath(arguments.counts_log)]
     return words
@@ -5645,6 +5645,8 @@ def main(argv=None):
     if len(arguments.already_decided or []) > 1:
         parser.error(ALREADY_DECIDED_REPEATED)
     arguments.already_decided, *arguments.already_decided_answers = (arguments.already_decided or [[None]])[0]
+    # Resolved here, against the folder this ran in, because a read-ahead worker runs in the walk's checkout.
+    arguments.fast_read_program = Path(os.path.abspath(arguments.fast_read_program))
     printed_command_path_override_words[:] = explicit_path_override_words(arguments)
     copy_problem = None if arguments.step == READ_AHEAD_WORKER_STEP else walk_me_through_walk_document_timestamped_copy_save_on_ned_box_and_oldest_copies_prune(arguments)
     try:
