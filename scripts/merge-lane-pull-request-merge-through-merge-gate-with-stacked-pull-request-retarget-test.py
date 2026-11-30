@@ -1313,12 +1313,40 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     queue_program = Path(program.__file__).resolve().with_name(
         "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
     outputs = scratch / "stop-file-present" / "outputs"
+    specification = importlib.util.spec_from_file_location("merge_queue_program", queue_program)
+    queue = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(queue)
+
+    def printed_start_command():
+        return shlex.split(next(line for line in output.splitlines() if "run: python3 " in line)
+                           .split("run: ", 1)[1])
+    words = printed_start_command()
+    parsed = queue.parse_arguments(words[2:])
     check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
           "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
-          f"run: python3 {queue_program} --merge-program-outputs-directory "
-          f"{shlex.quote(str(outputs))} merge-batch-start\n" in output
+          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
           and queue_program.is_file() and "stopped notice says" not in output,
           output)
+    check("with an outputs directory other than the default, the printed command names it and asks "
+          "for the merge batches directory, so the queue program takes it",
+          parsed.merge_program_outputs_directory == outputs.resolve()
+          and words[words.index("--merge-batches-directory") + 1].startswith("<"), str(words))
+    saved_default = program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = (
+        scratch / "stop-file-present-default-outputs" / "outputs")
+    try:
+        exit_code, output, _, _, _ = run_case(
+            scratch, "stop-file-present-default-outputs", [(GATE_PASSED, 0)],
+            default_routes(STACKED_AND_NOT), before_the_program_runs=stop_file_present)
+    finally:
+        program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
+    words = printed_start_command()
+    parsed = queue.parse_arguments(words[2:])
+    check("with the default outputs directory, the printed command names neither directory, and the "
+          "queue program takes it with both defaults",
+          words[1:] == [str(queue_program), "merge-batch-start"]
+          and parsed.merge_program_outputs_directory == saved_default
+          and parsed.merge_batches_directory == queue.DEFAULT_MERGE_BATCHES_DIRECTORY, str(words))
 
 
 def failed_suites_kept_in_view_cases(scratch):
