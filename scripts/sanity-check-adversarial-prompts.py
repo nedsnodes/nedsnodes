@@ -819,9 +819,14 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         "--output-last-message", str(last_message_path),
         "-m", CODEX_MODEL,
         "-c", f"model_reasoning_effort={REASONING_EFFORT}",
+        # `codex exec` does not accept --search; this config key is what that flag sets.
+        "-c", 'web_search="live"',
         # The prompt goes on stdin: Linux refuses one argument of 131,072 bytes or more.
         "-",
     ]
+    environment, token_note = common.process_environment_copy_with_agent_seat_github_tokens_replaced_by_read_only_github_token(os.environ)
+    if token_note:
+        print(f"sanity-check Codex cell: {token_note}", file=sys.stderr)
     try:
         # Both streams are captured, where they used to go to DEVNULL: a Codex
         # launch that is logged out, or whose model is at capacity, says so on
@@ -840,7 +845,7 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         # encoding is named, so a run started where the locale is not UTF-8
         # reads the review as the CLI wrote it.
         with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
-                "sanity-check-adversarial-prompts") as environment:
+                "sanity-check-adversarial-prompts", environment) as environment:
             completed = run_agent_binary_unless_run_stopped(
                 command, input=prompt, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
@@ -855,6 +860,8 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
             # would otherwise have what it had written so far saved as its
             # report.
             return 1, "", CODEX_MODEL, "", None
+        common.sandboxed_model_run_output_gh_read_only_github_token_refused_by_github_check_and_report(
+            "sanity-check Codex cell", completed.stdout, completed.stderr)
         if completed.returncode != 0:
             for stream in (completed.stderr, completed.stdout):
                 print(last_lines_of_stream(
