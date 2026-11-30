@@ -73,9 +73,10 @@ walk-me-through-approval-walk-unshown-item-blocking-work-made-next-shown-and-tur
 beside this program runs at the end of each turn, bumps as --bump does the
 oldest item not yet shown whose lines, outside code, hold a line
 `#approval_walk_item_blocks_work [<agent-seat>: ]<what is stopped>`, the
-agent-seat named when its work is the work stopped; an agent-seat name is a
-run of lower-case letters, digits and single hyphens right before a colon and
-a space. Oldest is by its
+agent-seat named when its work is the work stopped; the word before a colon
+and a space names an agent-seat only when the user-alerts module's
+agent_home_on_ned_box_found finds its agent-home, so `merges: 90 waiting`
+names none. Oldest is by its
 `#approval_walk_item_first_entered` date, today when it has none, then in
 walk-document order. Its bump line says the item blocks work and what it
 stops, and holds no words of the user's. It prints, as its first line, exactly
@@ -1338,7 +1339,12 @@ WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
 WALK_BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
 WALK_BLOCKS_WORK_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_BLOCKS_WORK_TAG) + MARKER_END
-                                   + r"[*_`]*[:\s]*(?:(?P<seat>[a-z0-9]+(?:-[a-z0-9]+)*):\s+)?(?P<stopped>.*?)[*_`\s]*$")
+                                   + r"[*_`]*[:\s]*(?P<stopped>.*?)[*_`\s]*$")
+# The prefix is an agent-seat only when blocks_work_line_agent_seat_and_what_is_stopped's lookup says so: a line
+# such as `merges: 90 waiting` names none.
+WALK_BLOCKS_WORK_AGENT_SEAT_PREFIX = re.compile(r"(?P<seat>[^\s:]+):\s+(?P<stopped>.*)")
+USER_ALERTS_COMMON_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                           / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
 # `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
 NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
@@ -5209,10 +5215,28 @@ def unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, l
     return items_named([str(number)], count)
 
 
-def unit_blocks_work_line(prose, unit):
-    """The WALK_BLOCKS_WORK_LINE match of the first such line among unit's own lines, prose as the walk finder's
-    prose_lines gives them, or None."""
-    return next(filter(None, map(WALK_BLOCKS_WORK_LINE.match, prose[unit[3] + 1:unit[4]])), None)
+def agent_home_found(agent_seat):
+    """Whether agent_seat has an agent-home on ned-box, in the agent-homes directory the title search's override
+    names when it is set."""
+    alerts = load_module("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+                         USER_ALERTS_COMMON_FILE)
+    override = load_module("title_search", TITLE_SEARCH_PROGRAM).AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE
+    return alerts.agent_home_on_ned_box_found(agent_seat, os.environ.get(override))
+
+
+def blocks_work_line_agent_seat_and_what_is_stopped(match, agent_seat_found=agent_home_found):
+    """{"seat": the agent-seat a WALK_BLOCKS_WORK_LINE match names, or None, "stopped": the rest of the line}."""
+    prefix = WALK_BLOCKS_WORK_AGENT_SEAT_PREFIX.fullmatch(match["stopped"])
+    if prefix and agent_seat_found(prefix["seat"]):
+        return {"seat": prefix["seat"], "stopped": prefix["stopped"]}
+    return {"seat": None, "stopped": match["stopped"]}
+
+
+def unit_blocks_work_line(prose, unit, agent_seat_found=agent_home_found):
+    """blocks_work_line_agent_seat_and_what_is_stopped of the first WALK_BLOCKS_WORK_LINE among unit's own lines,
+    prose as the walk finder's prose_lines gives them, or None."""
+    match = next(filter(None, map(WALK_BLOCKS_WORK_LINE.match, prose[unit[3] + 1:unit[4]])), None)
+    return blocks_work_line_agent_seat_and_what_is_stopped(match, agent_seat_found) if match else None
 
 
 def units_holding_items(units, numbers):
