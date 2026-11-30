@@ -485,16 +485,29 @@ def main():
             started.write_text(line)
             raise RuntimeError("stopped")
 
+        reported, ended = Path(scratch, "reported"), Path(scratch, "ended")
         try:
             program.run_passing_on_each_output_line(
-                [sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); "
-                                       "time.sleep(60)"], scratch, stop_at_first_line)
+                [sys.executable, "-c",
+                 "import os, pathlib, signal, sys, time\n"
+                 "def stop(signal_number, frame):\n"
+                 "    left = b'x' * 200000\n"  # more than a pipe holds
+                 "    while left:\n"
+                 "        left = left[os.write(1, left):]\n"
+                 f"    pathlib.Path({str(reported)!r}).touch()\n"
+                 "    sys.exit(2)\n"
+                 "signal.signal(signal.SIGTERM, stop)\n"
+                 "print(os.getpid(), flush=True)\n"
+                 "time.sleep(60)\n"
+                 f"pathlib.Path({str(ended)!r}).touch()\n"], scratch, stop_at_first_line)
             stopped = None
         except RuntimeError as error:
             stopped = str(error)
-        check("an error while a line is received ends the test run and is raised",
-              stopped == "stopped" and not Path("/proc", started.read_text().strip()).exists(),
-              stopped)
+        check("an error while a line is received is raised, once the test run has been sent SIGTERM "
+              "and has ended itself, its output read to the end",
+              stopped == "stopped" and reported.exists() and not ended.exists()
+              and not Path("/proc", started.read_text().strip()).exists(),
+              (stopped, reported.exists(), ended.exists()))
 
         try:
             program.run_passing_on_each_output_line(
@@ -524,6 +537,24 @@ def main():
             pass
         check("the test run is stopped with SIGTERM, on which the runner kills its suites",
               stopped_by.exists() and stopped_by.read_text() == "SIGTERM", "SIGTERM not received")
+
+    # This command's own output cannot be written while the test run goes on.
+    class OutputGone(io.StringIO):
+        def write(self, text):
+            if text.startswith("test run line"):
+                raise BrokenPipeError(32, "Broken pipe")
+            return super().write(text)
+
+    output, errors = OutputGone(), io.StringIO()
+    runner = FakeRunner(suites=answers("test run line\n"))
+    status = program.main(["77"], runner=runner, output=output, errors=errors,
+                          lines_runner=lines_run_by(runner))
+    check("a failure to write this command's own output during the run is reported as that",
+          status == program.EXIT_MARK_READY_REFUSED_OR_FAILED and "ready" not in runner.calls
+          and "copying the test run's output to this command's output failed ([Errno 32] Broken pipe), "
+              "so the test run was stopped before its end. " in errors.getvalue()
+          and RETRY_LINE in errors.getvalue() and "could not be run" not in errors.getvalue(),
+          (status, runner.calls, errors.getvalue()))
 
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.
     for label, runner in [
@@ -575,8 +606,8 @@ def main():
                                         VERDICT_LINE.test_suite_verdict_line(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, "timeout: fast", RECORDED_COMMIT)],
-             [f"shares the name of {SUITE}: timeout: fast, so which of them",
-              "which no other case's name starts with, followed by \": \""]),
+             [f"{SUITE}: timeout: fast. So which of the cases main's",
+              "or a name that starts with another case's name and \": \": "]),
             ("a recorded failing test case in a suite whose log does not end with its failed "
              "verdict line",
              FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], verdict_line=False,
@@ -657,20 +688,20 @@ def main():
                                         VERDICT_LINE.test_suite_verdict_line(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
-             [f"shares the name of {SUITE}: {RECORDED_CASE}, so which of them"]),
+             [f"{SUITE}: {RECORDED_CASE}. So which of the cases main's"]),
             ("a failing test case in a real suite, its recorded name a passing case's name and a "
              "detail",
              FakeRunner(suites=sh_suite("PASS: a shared case", "FAIL: a shared case: ''",
                                         VERDICT_LINE.test_suite_verdict_line(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, "a shared case: ''", RECORDED_COMMIT)],
-             [f"shares the name of {SUITE}: a shared case: '', so which of them"]),
+             [f"{SUITE}: a shared case: ''. So which of the cases main's"]),
             ("two failing test cases of a real suite that share one recorded name",
              FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}", f"FAIL: {RECORDED_CASE}",
                                         VERDICT_LINE.test_suite_verdict_line(0, 2)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
-             [f"shares the name of {SUITE}: {RECORDED_CASE}, so which of them"]),
+             [f"{SUITE}: {RECORDED_CASE}. So which of the cases main's"]),
             ("a recorded failing test case in a suite with a process killed at its memory ceiling",
              FakeRunner(suites=suites_failing(
                  [(SUITE, RECORDED_CASE)],
