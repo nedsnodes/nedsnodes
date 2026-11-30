@@ -11,17 +11,20 @@ Codex passes to its commands, and the processes that hold it are read from /proc
 Each process that holds the run's variable is sent SIGKILL, and its pid and command line go to
 stderr, at two times:
 - while the block runs, at each look, every CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS,
-  that finds processes holding the variable and no running child of this process holding it: Codex
+  that finds processes holding the variable and no running child of this process that may be Codex:
+  one whose environment holds the variable, reads empty, as during exec, or cannot be read. Codex
   has ended, or not started, so what holds the variable was left behind. A process Codex left can
   hold Codex's output pipes open, and subprocess.run waits for them to close until its timeout; this
   kill closes them. A child of this process is left alone, since it may be the next Codex run of the
   same block. An ended Codex that subprocess.run has not yet reaped holds nothing, so however soon
-  Codex exits, what it left is killed at the next look.
+  Codex exits, what it left is killed at the next look. A look that cannot read /proc is printed on
+  stderr and made again at the next.
 - when the block ends, however it ends; in the main thread, SIGTERM and SIGHUP are turned into
   SystemExit while the block runs, so that a program stopped by either, as cold-read-grid.py stops a
-  cell, still gets here, and one that arrives while this last kill runs is held until it is done,
-  then raised.
-A process that still runs KILLED_PROCESS_END_WAIT_SECONDS after the block ends is printed as such,
+  cell, still gets here, and one that arrives once the block's own code runs again, from the first
+  line of its cleanup, is held until the last kill is done, then raised.
+A process that still runs KILLED_PROCESS_END_WAIT_SECONDS after the block ends, and that was sent
+SIGKILL at least once, is printed as such,
 on a line holding CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE, and
 exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(), which the program
 passes its exit code through, turns exit 0 into
@@ -79,14 +82,19 @@ PRINTED_COMMAND_LINE_END_CHARACTERS = 200
 killed_processes_still_running = []
 
 
-def process_holds_marker(pid, marker):
+def environment_of_process(pid):
     with open(f"/proc/{pid}/environ", "rb") as environ:
-        return marker in environ.read().split(b"\0")
+        return environ.read()
 
 
-def parent_pid(pid):
+def process_holds_marker(pid, marker):
+    return marker in environment_of_process(pid).split(b"\0")
+
+
+def state_and_parent_pid(pid):
     with open(f"/proc/{pid}/stat", "rb") as stat:
-        return int(stat.read().rpartition(b")")[2].split()[1])
+        state, parent = stat.read().rpartition(b")")[2].split()[:2]
+    return state.decode(), int(parent)
 
 
 def command_line_on_one_line_with_middle_cut(words):
@@ -105,7 +113,7 @@ def command_lines_of_processes_whose_environment_holds_codex_run_marker(marker, 
         # A process that ended, or that this user may not read, is not the run's to kill.
         with contextlib.suppress(OSError):
             if process_holds_marker(pid, marker) and not (
-                    children_left_alone and parent_pid(pid) == os.getpid()):
+                    children_left_alone and state_and_parent_pid(pid)[1] == os.getpid()):
                 with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
                     words = cmdline.read().decode(errors="replace").rstrip("\0").split("\0")
                 found[int(pid)] = command_line_on_one_line_with_middle_cut(words)
@@ -144,13 +152,15 @@ def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors
     printed = set() if printed is None else printed
     deadline = time.monotonic() + KILLED_PROCESS_END_WAIT_SECONDS
     found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
-    # Each found process is signalled at least once, however slow the listing; a survivor is one
-    # still found after a kill once the deadline has passed.
+    signalled = set()
+    # Each found process is signalled at least once, however slow the listing, even one first found
+    # after the deadline; a survivor is one still found after a kill once the deadline has passed.
     while found:
         kill_and_print_processes_found(program, marker, found, printed)
+        signalled.update(found)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
         found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= deadline and signalled.issuperset(found):
             break
     for pid, command_line in found.items():
         killed_processes_still_running.append((program, pid))
@@ -163,24 +173,39 @@ def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors
               f"user or, if you are a subagent, to the agent that dispatched you.", file=sys.stderr)
 
 
-def child_of_this_process_holding_marker(marker):
-    for children in pathlib.Path("/proc/self/task").glob("*/children"):
-        with contextlib.suppress(OSError):
-            for pid in children.read_text().split():
-                with contextlib.suppress(OSError):
-                    if process_holds_marker(pid, marker):
-                        return int(pid)
+def running_child_of_this_process_that_may_be_codex(marker):
+    """A child of this process, not a zombie, whose environment holds `marker`, reads empty or cannot be
+    read, or None. /proc is listed, not /proc/<pid>/task/*/children, which may omit a live child while
+    another child exits."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            state, parent = state_and_parent_pid(pid)
+        except OSError:
+            continue
+        if parent != os.getpid() or state == "Z":
+            continue
+        try:
+            environment = environment_of_process(pid)
+        except OSError:
+            return int(pid)
+        if not environment or marker in environment.split(b"\0"):
+            return int(pid)
     return None
 
 
 def kill_what_codex_leaves_while_no_child_of_this_process_holds_marker(program, marker, block_ended, printed):
     while not block_ended.wait(CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS):
-        if child_of_this_process_holding_marker(marker) is not None:
-            continue
-        found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker, children_left_alone=True)
-        # A Codex started while /proc was listed has not yet started commands of its own.
-        if found and child_of_this_process_holding_marker(marker) is None:
-            kill_and_print_processes_found(program, marker, found, printed)
+        try:
+            if running_child_of_this_process_that_may_be_codex(marker) is not None:
+                continue
+            found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker, children_left_alone=True)
+            # A Codex started while /proc was listed has not yet started commands of its own.
+            if found and running_child_of_this_process_that_may_be_codex(marker) is None:
+                kill_and_print_processes_found(program, marker, found, printed)
+        except OSError as error:
+            print(f"{program}: looking in /proc for processes Codex left running failed ({error}), so "
+                  f"the look is made again in {CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS:g} s; "
+                  f"no action is needed.", file=sys.stderr)
 
 
 @contextlib.contextmanager
@@ -196,13 +221,19 @@ def codex_start_environment_variables_with_run_marker_whose_processes_left_runni
     watcher = threading.Thread(target=kill_what_codex_leaves_while_no_child_of_this_process_holds_marker,
                                args=(program, marker, block_ended, printed), daemon=True)
     watcher.start()
-    in_last_kill, held_stop_signals = threading.Event(), []
+    held_stop_signals = []
+    this_frame = sys._getframe()
 
-    def raise_or_hold_stop_signal(signal_number, _frame):
-        if in_last_kill.is_set():
-            held_stop_signals.append(signal_number)
-        else:
-            raise SystemExit(128 + signal_number)
+    # While the block's body runs, this generator is suspended at its yield, so its frame is not among
+    # those running; from the first line of the cleanup on, it is, and a raise there would skip the
+    # last kill.
+    def raise_or_hold_stop_signal(signal_number, frame):
+        while frame is not None:
+            if frame is this_frame:
+                held_stop_signals.append(signal_number)
+                return
+            frame = frame.f_back
+        raise SystemExit(128 + signal_number)
     previous_handlers = {}
     if threading.current_thread() is threading.main_thread():
         previous_handlers = {number: signal.signal(number, raise_or_hold_stop_signal)
@@ -210,7 +241,6 @@ def codex_start_environment_variables_with_run_marker_whose_processes_left_runni
     try:
         yield started_environment
     finally:
-        in_last_kill.set()
         try:
             block_ended.set()
             watcher.join()
