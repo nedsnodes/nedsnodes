@@ -184,6 +184,10 @@ MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT = r"(?:(?:[-*+]|\d+[.)
 APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
     rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b#?[:\s]*(.*)$")
 
+# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
+APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+
 
 def load_module(name, path):
     specification = importlib.util.spec_from_file_location(name, path)
@@ -365,6 +369,25 @@ def prose_lines(text, parser, tokens=None):
     return lines
 
 
+def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
+    """Return the 0-based numbers of the lines between each pair's start mark and its end mark, marks in code
+    left out; tokens are the parse of the lines. A pair's text is a proposed text, so a heading in it, such as a
+    drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading. A start mark with no
+    matching end mark makes no lines inside; the check step refuses it."""
+    shown = prose_lines("\n".join(lines), None, tokens)
+    inside, open_pair = set(), None
+    for number, line in enumerate(shown):
+        mark = APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)
+        if not mark:
+            continue
+        if mark[2] == "start" and open_pair is None:
+            open_pair = (mark[1], mark[3], number)
+        elif mark[2] == "end" and open_pair and open_pair[:2] == (mark[1], mark[3]):
+            inside.update(range(open_pair[2] + 1, number))
+            open_pair = None
+    return inside
+
+
 def item_opening_lines(text, parser, tokens=None):
     """Return {line: (item numbers, M or None)} for each opening the module docstring lists: on the first line
     of a top-level paragraph, a label ITEM_LABEL reads or a running count `Item N of M` after any emphasis; on
@@ -378,11 +401,14 @@ def item_opening_lines(text, parser, tokens=None):
     openings = {}
     tokens = parser.parse(text) if tokens is None else tokens
     unit_starts = {start[0] for start in item_unit_starts(tokens, text.split("\n"))}
+    in_pairs = approval_walk_new_text_pair_inside_line_numbers(text.split("\n"), tokens)
     # The items the Withdrawn headings since the last unit start name.
     withdrawn_items = set()
     for index, token in enumerate(tokens):
         if index in unit_starts:
             withdrawn_items = set()
+        if token.map is not None and token.map[0] in in_pairs:
+            continue
         if token.type == "heading_open" and token.map is not None and token.level == 0:
             if WITHDRAWN_HEADING.match(tokens[index + 1].content):
                 openings[token.map[0]] = ([], None)
@@ -673,12 +699,14 @@ def item_unit_spans(document_text, parser):
     """
     lines = document_text.split("\n")
     tokens = parser.parse(document_text)
+    in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
-                 and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
+                 and token.map[0] not in in_pairs and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
     headings = [(token.map[0], heading_level(token), label_numbers(tokens[index + 1].content))
                 for index, token in enumerate(tokens)
-                if token.type == "heading_open" and token.map is not None and token.level == 0]
+                if token.type == "heading_open" and token.map is not None and token.level == 0
+                and token.map[0] not in in_pairs]
     raw_starts = item_unit_starts(tokens, lines)
     levels = [heading_level(tokens[start[0]]) if tokens[start[0]].type == "heading_open" else 0
               for start in raw_starts]
@@ -733,8 +761,10 @@ def item_unit_starts(tokens, lines):
     # A walk-document with `##` part or section headings over `###` items: its `##` headings are not items.
     # Only whole-number counts decide, so `### Item 1.1 of 3` sub-steps under `##` items change nothing.
     count_heading_markups = set()
+    in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     for index, token in enumerate(tokens):
-        if token.type == "heading_open" and token.map is not None and token.level == 0:
+        if (token.type == "heading_open" and token.map is not None and token.level == 0
+                and token.map[0] not in in_pairs):
             count = HEADING_COUNT.match(approval_walk_item_heading_with_deferred_note_removed(
                 tokens[index + 1].content.split("\n")[0]))
             if count and "." not in count[1]:
@@ -743,7 +773,8 @@ def item_unit_starts(tokens, lines):
     # The level of the Withdrawn heading whose section the headings read now sit in, or None.
     withdrawn_level = None
     for index, token in enumerate(tokens):
-        if token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open"):
+        if (token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open")
+                or token.map[0] in in_pairs):
             continue
         if token.type == "heading_open":
             if withdrawn_level is not None and heading_level(token) > withdrawn_level:
