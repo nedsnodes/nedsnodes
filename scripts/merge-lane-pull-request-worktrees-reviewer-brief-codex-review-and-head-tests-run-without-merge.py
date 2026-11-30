@@ -195,8 +195,8 @@ def fetched_commit(checkout, reference):
 def resolved_commit(checkout, commit):
     """Return commit's full name, or None when it names no object in the checkout."""
     try:
-        return common.commit_full_name_or_none(checkout, commit)
-    except common.CommitLookupFailed as failure:
+        return common.commit_full_sha_or_none(checkout, commit)
+    except common.git_output.GitCommandFailed as failure:
         raise RefusedBeforeAnyStep(
             f"git could not check whether {commit} is a commit: {failure}",
             instruction="If git's error says the value is not a commit, correct whichever of the brief "

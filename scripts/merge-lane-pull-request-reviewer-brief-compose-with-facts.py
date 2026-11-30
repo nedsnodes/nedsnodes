@@ -302,8 +302,8 @@ def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_be
     if not isinstance(reviewed_before, str):
         raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
     try:
-        found = common.commit_full_name_or_none(review_tools_worktree, reviewed_before)
-    except common.CommitLookupFailed as failure:
+        found = common.commit_full_sha_or_none(review_tools_worktree, reviewed_before)
+    except common.git_output.GitCommandFailed as failure:
         raise StepFailed(
             f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}",
             instruction="If git's error says the value is not a commit, set the field to that commit's name and run "

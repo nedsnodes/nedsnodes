@@ -597,7 +597,7 @@ def main():
         git_stand_in.unlink()
         check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
               "reviewed_before that names no commit, writing no brief",
-              completed.returncode == 1 and "exited -9" in completed.stderr
+              completed.returncode == 1 and "exit -9" in completed.stderr
               and "names no commit" not in completed.stderr
               and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")

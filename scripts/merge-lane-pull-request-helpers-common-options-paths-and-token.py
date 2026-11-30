@@ -42,6 +42,12 @@ _runner_spec = importlib.util.spec_from_file_location(
     "run_all_test_suites", Path(__file__).resolve().with_name("run-all-test-suites.py"))
 run_all_test_suites = importlib.util.module_from_spec(_runner_spec)
 _runner_spec.loader.exec_module(run_all_test_suites)
+_git_output_spec = importlib.util.spec_from_file_location(
+    "git_machine_readable_output_runner_and_parser_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "git-machine-readable-output-runner-and-parser-common.py")
+git_output = importlib.util.module_from_spec(_git_output_spec)
+_git_output_spec.loader.exec_module(git_output)
 
 
 class MergeAccountTokenUnusable(Exception):
@@ -68,31 +74,26 @@ def read_merge_account_token():
     return token
 
 
-class CommitLookupFailed(Exception):
-    """git could not say whether a value names a commit; the text gives git's command, exit status and error."""
+def commit_full_sha_or_none(directory, value):
+    """Return the full SHA of the commit `value` names in `directory`, or None when it names no object.
 
-
-def commit_full_name_or_none(directory, value):
-    """Return the full name of the commit `value` names in `directory`, or None when it names no object.
-
-    Raise CommitLookupFailed when git cannot read the object, the object is not a commit,
+    Raise git_output.GitCommandFailed when git cannot read the object, the object is not a commit,
     or git fails in any other way.
     """
     # Trace output goes to standard error, where it would be read as git's error.
     environment = {name: setting for name, setting
                    in run_all_test_suites.environment_without_git_redirecting_variables().items()
                    if not name.startswith("GIT_TRACE")}
-    command = ["git", "-C", str(directory), "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
-    completed = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                               env=environment)
+    arguments = ["rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
+    completed = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, env=environment)
     if completed.returncode == 0:
         return completed.stdout.strip()
     # --verify --quiet exits 1 and prints nothing when the value names no object. It also exits 1,
     # with an error on standard error, when it cannot read the object or the object is not a commit.
     if completed.returncode == 1 and not completed.stderr.strip():
         return None
-    raise CommitLookupFailed(f"git {' '.join(command[3:])} in {directory} exited {completed.returncode}: "
-                             f"{completed.stderr.strip()}")
+    raise git_output.GitCommandFailed(arguments, directory, completed.returncode, completed.stderr)
 
 
 def fix_round_reviewed_whole_because(git, checkout, head_reviewed_before, head):

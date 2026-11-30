@@ -348,7 +348,7 @@ def main():
         check("git failing while resolving --head-commit-reviewed-before exits 2 with git's "
               "exit code and error, not as a commit missing from the checkout",
               completed.returncode == 2 and calls == []
-              and "exited 128: fatal: injected repository failure" in completed.stdout
+              and "exit 128: fatal: injected repository failure" in completed.stdout
               and "is not a commit in" not in completed.stdout, detail)
 
         completed, calls, _ = run_program(
