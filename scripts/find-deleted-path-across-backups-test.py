@@ -169,7 +169,7 @@ class LocalShellRunner(FakeRunner):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        return completed.returncode, completed.stdout.decode(), completed.stderr.decode()
+        return completed.returncode, completed.stdout.decode(errors="replace"), completed.stderr.decode(errors="replace")
 
 
 # --------------------------------------------------------------------------
@@ -1719,7 +1719,8 @@ check("--skip timeshift still greps the box's transcripts",
 # timeshift on the box
 # --------------------------------------------------------------------------
 
-# Loaded here rather than at the top: scripts/run-all-test-suites.py cites this file's line 793 by number.
+# Imported and loaded here rather than at the top: scripts/run-all-test-suites.py cites this file's line 793 by number.
+import gzip  # noqa: E402
 _list_writer_spec = importlib.util.spec_from_file_location(
     "timeshift_newest_snapshot_file_name_list_write",
     Path(__file__).resolve().with_name("timeshift-newest-snapshot-file-name-list-write.py"))
@@ -1727,7 +1728,7 @@ list_writer = importlib.util.module_from_spec(_list_writer_spec)
 _list_writer_spec.loader.exec_module(list_writer)
 
 timeshift_hit = FakeRunner([
-    ("ssh", (0, "NEWEST\x002026-08-14_11-35-50\x00" + "".join(
+    ("ssh", (0, "LISTED\x002026-08-14_11-35-50\x00" + "".join(
         "HIT\x00%s\x00%s\x00" % (path, path) for path in (
             "/mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/agents/seat-b/a/b.md",
             "/mnt/backup/timeshift/snapshots/2026-08-14_11-35-50/localhost/home/nedlern/Projects/nedsnodes/a/b.md")), "")),
@@ -1743,12 +1744,10 @@ check("timeshift reports FOUND from the newest snapshot's list, and says it sear
 list_probe = FakeRunner([("ssh", (0, "", ""))])
 finder.search_timeshift("a/b.md", "nedlern@ned-box", "/root", "~/lists", list_probe)
 generated = list_probe.calls[0]
-check("a bare-name search reads the newest snapshot's list under the box's own home, not this machine's",
-      'list="$HOME"/lists/"$newest"' in generated and os.path.expanduser("~") not in generated, generated)
-check("a bare-name search runs no find over the snapshots' trees", "find " not in generated, generated)
-check("the list is read through a pipe whose failure fails the probe", "set -o pipefail" in generated, generated)
-check("the wanted name reaches awk through the environment, quoted, so awk cannot read it as code",
-      "WANTED=/a/b.md awk" in generated and 'ENVIRON["WANTED"]' in generated, generated)
+check("a bare-name search reads the list under the box's own home, not this machine's",
+      'list "$ROOT" "$HOME"/lists /a/b.md' in generated and os.path.expanduser("~") not in generated, generated)
+check("a bare-name search runs no find over the snapshots' trees, and no zcat, which on macOS wants a .Z name",
+      "find " not in generated and "zcat" not in generated, generated)
 
 # The generated script runs for real against a fake snapshot tree and a list written by the list writer.
 with tempfile.TemporaryDirectory() as tmp:
@@ -1764,6 +1763,9 @@ with tempfile.TemporaryDirectory() as tmp:
     Path(snapshots, "2026-08-14_11-35-50", "localhost", "seat-a", "name with 'quote' and [glob].md").write_text("x\n")
     lists = Path(box, "lists")
     lists.mkdir()
+    Path(snapshots, "2026-08-14_11-35-50", "localhost", "seat-a", "dir\nwith newline").mkdir()
+    Path(snapshots, "2026-08-14_11-35-50", "localhost", "seat-a", "dir\nwith newline", "under.md").write_text("x\n")
+    Path(snapshots, "2026-08-14_11-35-50", "localhost", "seat-a", "name\nwith newline.md").write_text("x\n")
     written = list_writer.write_list(str(snapshots), "2026-08-14_11-35-50", str(lists), ("/seat-a", "/seats/*"))
 
     def timeshift(wanted, root=str(snapshots), list_directory=str(lists)):
@@ -1788,6 +1790,11 @@ with tempfile.TemporaryDirectory() as tmp:
     report = timeshift("name with 'quote' and [glob].md")
     check("timeshift, real shell: a name holding spaces, quotes and brackets is FOUND as written",
           report.status == FOUND, "%s %s" % (report.status, report.lines))
+    for asked in ("under.md", "name\nwith newline.md"):
+        report = timeshift(asked)
+        check("timeshift, real shell: a listed path holding a newline is FOUND, asked as %r" % asked,
+              report.status == FOUND and Path(report.versions[0].source).is_file(),
+              "%s %s" % (report.status, report.lines))
     report = timeshift("only-in-the-older-snapshot.md")
     check("timeshift, real shell: a file only an older snapshot holds is NOT FOUND, and the line says only the "
           "newest snapshot was searched and how to search them all",
@@ -1803,29 +1810,49 @@ with tempfile.TemporaryDirectory() as tmp:
           "%s %s" % (report.status, report.lines))
     Path(box, "empty-root", "2026-08-16_09-00-00", "localhost").mkdir(parents=True)
     report = timeshift("dispositions.md", root=str(Path(box, "empty-root")))
-    check("timeshift, real shell: a snapshot root with no complete snapshot is UNAVAILABLE",
-          report.status == UNAVAILABLE and any("holds no complete snapshot, one with info.json" in l
-                                               for l in report.lines),
-          "%s %s" % (report.status, report.lines))
-    Path(snapshots, "2026-08-15_09-00-00", "localhost").mkdir(parents=True)
-    report = timeshift("md-review-records/x/dispositions.md")
-    check("timeshift, real shell: a newest snapshot Timeshift is still writing, with no info.json, is passed over "
-          "for the newest complete one, whose list is read",
-          report.status == FOUND and "2026-08-14" in report.versions[0].source, "%s %s" % (report.status, report.lines))
-    Path(snapshots, "2026-08-15_09-00-00", finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
-    report = timeshift("dispositions.md")
-    check("timeshift, real shell: a newest snapshot with no list yet is UNAVAILABLE, not NOT FOUND, and names the "
+    check("timeshift, real shell: no list of a snapshot under the root is UNAVAILABLE, not NOT FOUND, and names the "
           "writer and the full-path search",
           report.status == UNAVAILABLE
-          and report.lines[0] == "not searched — the newest snapshot, 2026-08-15_09-00-00, has no file-name list "
-                                 "in %s on nedlern@ned-box yet" % lists
+          and report.lines[0] == "not searched — no snapshot under %s has its file-name list in %s on nedlern@ned-box "
+                                 "yet" % (Path(box, "empty-root"), lists)
           and finder.TIMESHIFT_FILE_NAME_LIST_WRITE_PROGRAM_PATH in report.lines[1], "%s %s" % (report.status, report.lines))
-    shutil.rmtree(Path(snapshots, "2026-08-15_09-00-00"))
-    Path(written).write_bytes(b"not gzip")
-    report = timeshift("dispositions.md")
-    check("timeshift, real shell: a list zcat cannot read makes the search UNAVAILABLE, not NOT FOUND",
-          report.status == UNAVAILABLE and any("did not complete" in l for l in report.lines),
+    Path(snapshots, "2026-08-15_09-00-00", "localhost").mkdir(parents=True)
+    Path(snapshots, "2026-08-15_09-00-00", finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
+    report = timeshift("md-review-records/x/dispositions.md")
+    check("timeshift, real shell: while the newest complete snapshot has no list yet, the previous snapshot's list is "
+          "read, and the report names that snapshot",
+          report.status == FOUND and "2026-08-14" in report.versions[0].source
+          and any(l.startswith("searched only snapshot 2026-08-14_11-35-50 ") for l in report.lines),
           "%s %s" % (report.status, report.lines))
+    shutil.rmtree(Path(snapshots, "2026-08-15_09-00-00"))
+    gone = Path(lists, "2026-08-16_09-00-00" + finder.TIMESHIFT_FILE_NAME_LIST_SUFFIX)
+    gone.write_bytes(gzip.compress(b""))
+    report = timeshift("dispositions.md")
+    check("timeshift, real shell: a list whose snapshot is gone is passed over for the newest one whose snapshot is "
+          "there", report.status == FOUND and "2026-08-14" in report.versions[0].source,
+          "%s %s" % (report.status, report.lines))
+    gone.unlink()
+    whole = Path(written).read_bytes()
+    for name, damaged, words in (
+            ("is empty", b"", "is empty"),
+            ("is not gzip", b"not gzip", "Not a gzipped file"),
+            ("is cut off", whole[:-10], "ended before the end-of-stream"),
+            ("holds damaged data", whole[:20] + b"\xff" * 40 + whole[60:], "could not be read to its end"),
+            ("ends inside a path", gzip.compress(gzip.decompress(whole)[:-1]), "ends inside a path"),
+            ("names a path outside the snapshot root", gzip.compress(b"/live/dispositions.md\0"), "which is not under")):
+        Path(written).write_bytes(damaged)
+        report = timeshift("nowhere.md" if name == "ends inside a path" else "dispositions.md")
+        check("timeshift, real shell: a list that %s is said not to have been read to its end, and is not NOT FOUND"
+              % name, report.status != NOT_FOUND and any("could not be read to its end" in l for l in report.lines)
+              and any(words in l for l in report.lines)
+              and not any(l.startswith("searched only snapshot") for l in report.lines),
+              "%s %s" % (report.status, report.lines))
+        report = timeshift(["/seat-a/md-review-records/x/dispositions.md", "dispositions.md"])
+        check("timeshift, real shell: a list that %s does not hide a full path's hit" % name,
+              report.status == FOUND and any("so the rest of it was not searched for dispositions.md — " in l
+                                             for l in report.lines)
+              and not any("not looked up" in l for l in report.lines),
+              "%s %s" % (report.status, report.lines))
 
 # A full path, or a listed one, is resolved inside each snapshot: every FOUND names a file whose real path is under
 # that snapshot, and the bytes recovered are the snapshot's, however the snapshot's own symlinks point.
@@ -2004,6 +2031,29 @@ with tempfile.TemporaryDirectory() as tmp:
           "that name, not a symlink out to the live file", recovered("w.md") == (FOUND, b"SNAP-ASKED"),
           repr(recovered("w.md")))
 
+    latin_name = os.fsdecode(b"caf\xe9.md")
+    try:
+        held_in(newest, seat + "/t/" + latin_name, "SNAP-LATIN")
+    except OSError:
+        print("SKIP  timeshift: this file system refuses a name that is not UTF-8, so no symlink can lead to one")
+    else:
+        held_in(newest, seat + "/t/to-latin.md", link=latin_name)
+        list_writer.write_list(str(snapshots), newest.name, str(lists), (seat,))
+        for asked in (seat + "/t/to-latin.md", "to-latin.md"):
+            report = finder.search_timeshift(asked, "nedlern@ned-box", str(snapshots), str(lists),
+                                             LocalShellRunner([], box))
+            check("timeshift, real shell: %s, a symlink to a name that is not UTF-8, is UNAVAILABLE and says so"
+                  % ("a full path" if asked.startswith("/") else "a listed name"), report.status == UNAVAILABLE
+                  and any("leads to a name that is not UTF-8" in l and "caf\\udce9.md" in l for l in report.lines),
+                  "%s %s" % (report.status, report.lines))
+        report = finder.search_timeshift_after(
+            finder.git_blob_id_of(b"SNAP-LATIN"), seat + "/t/to-latin.md",
+            int(time.mktime(time.strptime("2026-08-14 11:00:00", "%Y-%m-%d %H:%M:%S")) * 1e9), "", str(snapshots),
+            on_ned_box=True)
+        check("blob id, real shell: a symlink to a name that is not UTF-8 is UNAVAILABLE and says so",
+              report.status == UNAVAILABLE and any("leads to a name that is not UTF-8" in l for l in report.lines),
+              "%s %s" % (report.status, report.lines))
+
     repo, other = tmp + "/repo", tmp + "/zz-other"
     held_in(newest, tmp + "/a-target.md", "SNAP-REPO")
     held_in(newest, repo + "/docs/y.md", link=tmp + "/a-target.md")
@@ -2097,12 +2147,17 @@ with tempfile.TemporaryDirectory() as tmp:
 
     held_at("/home/nedlern/Projects/nedsnodes/docs/gone.md", "SNAP-GONE")
     held_at("/home/nedlern/agents/seat-a/scripts/only-a-seat-had.py", "SNAP-SEAT")
+    # Sorts after the checkout's, so it is recovered whenever the exact path does not rank first.
+    held_at("/home/nedlern/agents/seat-a/docs/gone.md", "SNAP-SEAT-GONE")
     Path(snapshot, finder.TIMESHIFT_SNAPSHOT_COMPLETE_MARKER).write_text("{}\n")
     list_writer.write_list(str(snapshots), snapshot.name, str(lists), finder.DEFAULT_BOX_SEARCH_ROOTS)
 
     def through_main(path, on_ned_box, repo=checkout, use_list=True):
-        """Run main() for path with Timeshift alone searched; return its report and what main printed."""
+        """Run main() for path with Timeshift alone searched; return its report and what main printed. The ssh a
+        copy is read over runs its command in a local bash."""
         real_search, real_where, home_before = finder.search_timeshift, finder.running_on_ned_box, os.environ.get("HOME")
+        real_fetch_bytes = finder.fetch_bytes
+        finder.fetch_bytes = lambda argv: real_fetch_bytes(["bash", "-c", argv[-1]])
         reports, out = [], io.StringIO()
         finder.search_timeshift = lambda wanted, host, root, directory, runner, **keywords: reports.append(real_search(
             wanted, "nedlern@ned-box", str(snapshots), str(lists if use_list else box),
@@ -2111,21 +2166,27 @@ with tempfile.TemporaryDirectory() as tmp:
         os.environ["HOME"] = home
         try:
             with contextlib.redirect_stdout(out):
-                finder.main([path, "--repo", repo, "--transcripts-dir", "/nonexistent",
-                             "--found-copies-root", tmp + "/found", "--skip", "timemachine", "--skip",
-                             "localsnapshots", "--skip", "git", "--skip", "reflog", "--skip", "logstore",
-                             "--skip", "transcripts"],
-                            runner=FakeRunner([("rev-parse --show-toplevel", (0, repo + "\n", ""))]))
+                code = finder.main([path, "--repo", repo, "--transcripts-dir", "/nonexistent",
+                                    "--found-copies-root", tmp + "/found", "--skip", "timemachine", "--skip",
+                                    "localsnapshots", "--skip", "git", "--skip", "reflog", "--skip", "logstore",
+                                    "--skip", "transcripts"],
+                                   runner=FakeRunner([("rev-parse --show-toplevel", (0, repo + "\n", ""))]))
         finally:
             finder.search_timeshift, finder.running_on_ned_box = real_search, real_where
+            finder.fetch_bytes = real_fetch_bytes
             if home_before is None:
                 del os.environ["HOME"]
             else:
                 os.environ["HOME"] = home_before
+        expected = {FOUND: finder.EXIT_FOUND, NOT_FOUND: finder.EXIT_NOT_FOUND_EVERYWHERE,
+                    UNAVAILABLE: finder.EXIT_INCOMPLETE}[reports[0].status]
+        check("timeshift, through main: %s exits %d for %s" % (path.replace(tmp, ""), expected, reports[0].status),
+              code == expected, "exit %s %s" % (code, out.getvalue()))
         return reports[0], out.getvalue()
 
     def texts(report):
-        return [Path(version.source).read_text() for version in report.versions]
+        """Return what the copies hold, in the order they were made."""
+        return [Path(copied).read_text() for copied in report.copied]
 
     report, _ = through_main(checkout + "/docs/gone.md", on_ned_box=False)
     check("timeshift, through main: a Mac full path inside --repo is searched as ned-box spells it, and FOUND",
@@ -2173,7 +2234,11 @@ with tempfile.TemporaryDirectory() as tmp:
     held_at(checkout + "/mirror/x.md", "SNAP-TYPED")
     report, _ = through_main(checkout + "/mirror/x.md", on_ned_box=True)
     check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
-          "typed first", report.status == FOUND and texts(report) == ["SNAP-TYPED", "SNAP-TARGET"],
+          "typed first, and the report names which copy is which",
+          report.status == FOUND and texts(report) == ["SNAP-TYPED", "SNAP-TARGET"]
+          and "copied below in this order: %s" % "; ".join(
+              "%s from %s/localhost%s" % (checkout + name, snapshot, checkout + name)
+              for name in ("/mirror/x.md", "/other/x.md")) in report.lines,
           "%s %s" % (report.status, report.lines))
 
 # A path that cannot be looked at is not a miss, and a file on the way is.

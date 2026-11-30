@@ -233,6 +233,12 @@ _git_machine_readable_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_machine_readable_output = importlib.util.module_from_spec(_git_machine_readable_output_spec)
 _git_machine_readable_output_spec.loader.exec_module(git_machine_readable_output)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 # Loaded only for the Question 4 prompt, heading, model and effort, so the
 # cold-read-full-run asks Question 4 exactly as the cold-read-fast-read does.
 _fast_read_spec = importlib.util.spec_from_file_location(
@@ -1238,7 +1244,13 @@ def wait_for_cells(running: dict,
                 report_path.is_file()
                 and report_path.read_text(encoding="utf-8").strip() != ""
             )
-            if attempt.process is not None and code == 0 and has_report:
+            leftover_survived = (
+                code == left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS)
+            if attempt.process is not None and (code == 0 or leftover_survived) and has_report:
+                # The report is valid; only the cleanup after it failed, and the launcher's line says how.
+                for line in log_lines if leftover_survived else ():
+                    if left_running_kill.CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE in line:
+                        print(f"{name}: the report is saved, but: {line}", flush=True)
                 attempt.stderr_path.unlink(missing_ok=True)
                 print(f"saved: {report_path}", flush=True)
                 if not is_question_4:

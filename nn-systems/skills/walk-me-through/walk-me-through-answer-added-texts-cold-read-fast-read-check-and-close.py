@@ -93,9 +93,7 @@ walk's marker. A check without --user-reply-as-typed is refused, writing
 nothing, and so is one that gives it with any of those four. A reply that is a
 navigation word alone, next, N, continue or go, whatever its case and any
 trailing period or exclamation mark, is refused for every answer but
---moved-on-no-decision, writing nothing: it approves nothing, and the
-walk-me-through skill lets it advance only an item with no recommendation
-outstanding.
+--moved-on-no-decision, writing nothing: it approves nothing.
 
 The texts an answer adds are the item's lines that begin with the answer's
 mark, `#new` or `#new_if_d`, as CHECK below describes them. A, AO, Aa, O2 and
@@ -125,8 +123,9 @@ meaning, evidence, check and what the agent then does. It checks what code can
 from the item's evidence lines, each opening with its marker:
 `#not_asked_touches` lists the files the change edits or deletes;
 `#not_asked_branch` names the branch on origin, such as an open pull request's,
-that holds each touched file not in the checkout: CHECK fetches it and takes a
-file on it as one that exists;
+that holds each touched file not in the checkout: CHECK fetches it, takes a
+file on it as one that exists, and searches it, beside the checkout, for a
+removed or old name and for a program that reads an added marker;
 `#not_asked_test` names the test that fails before a fix and passes after it;
 `#not_asked_source` cites the ruling, merged code or command; `#not_asked_unused`
 names a thing removed; `#not_asked_rename` gives the old name, then the new one,
@@ -421,18 +420,13 @@ APPROVAL-WALK-WAITING-ITEM-COLD-READ-FAST-READ gives the item the
 item's lines in the walk-document, heading and fenced code included, keyed by
 the sha256 of that text unchanged, whitespace included. It first refuses,
 as CHECK does and before it starts any read, an item with a `#new` or
-`#new_if_d` mark whose text would not be read whole; then it refuses, also
-before any read, an item whose text up to its first `###` sub-step, or one of
-whose `###` sub-steps, holds more than 500 words, counting every run of
-characters between spaces that holds a letter or a digit, on every line but
-those opening `#approval_walk_item_`. When the line names one `##` item
+`#new_if_d` mark whose text would not be read whole. When the line names one `##` item
 whose `###` sub-step headings hold no running count, and none of its
 sub-steps has one, the step first writes `Item K.1 of M: `, `Item K.2 of M: `
 and so on into them, K the item's number and M its heading's, leaving the
 headings of its Withdrawn versions as they are, and starts again; unnumbered,
 the sub-steps would be read as the item's own lines, so one answer would
-decide every one of them. A sub-step that the count's four words take over
-the limit is refused with its heading numbered. Then, for an item that is to be shown, it
+decide every one of them. Then, for an item that is to be shown, it
 refuses, before any read, an item whose text states the
 current status of something outside the walk, such as an agent-seat offline,
 `claude` logged out, a machine down or work on hold, as
@@ -646,6 +640,8 @@ RECORD_NAMES_FILE = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold-read-rec
 FINDING_OUTCOMES_COMMON_FILE = (REPOSITORY_TOP / "nn-systems" / "cold-read"
                                 / "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
 TITLE_SEARCH_PROGRAM = HERE / "walk-me-through-approval-walk-item-title-search-user-messages-in-session-dialogs-and-lines-in-walk-minutes-print.py"
+GIT_ENVIRONMENT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                        / "git-redirecting-environment-variables-removal-common.py")
 PATH_CONSTANTS_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
                        / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
 COUNTS_LOG_FILE_NAME = "walk-me-through-answer-added-texts-cold-read-fast-read-already-done-or-had-to-run-counts-per-check.tsv"
@@ -663,6 +659,13 @@ def load_module(name, path):
 def load_walk_finder():
     return load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
                        WALK_FINDER_FILE)
+
+
+def git_run(top, *arguments, **options):
+    """Return the result of running git in the checkout top, whatever repository the caller's environment names."""
+    environment = load_module("git_redirecting_environment_variables_removal_common", GIT_ENVIRONMENT_FILE)
+    return subprocess.run(["git", "-C", str(top), *arguments], capture_output=True, text=True,
+                          env=environment.environment_without_git_redirecting_variables(), **options)
 
 
 NEW_MARK, NEW_IF_D_MARK = "#new", "#new_if_d"
@@ -753,41 +756,56 @@ def adds_nothing_problems(found):
     return [NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
 
 
+def branch_ref(branch):
+    return f"refs/remotes/origin/{branch}"
+
+
 @functools.cache
-def fetched(top, branch):
-    """Return the result of fetching the branch from origin; cached because every row of the table asks for it."""
-    return subprocess.run(["git", "-C", str(top), "fetch", "--quiet", "origin",
-                           f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], capture_output=True, text=True)
+def fetch_failure(top, branch):
+    """Fetch the branch from origin; return what went wrong, or None. Cached because every row of the table asks
+    for it."""
+    try:
+        fetch = git_run(top, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}",
+                        stdin=subprocess.DEVNULL, timeout=GIT_FETCH_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"did not end within {GIT_FETCH_TIMEOUT_SECONDS} seconds"
+    return f"exited {fetch.returncode}: {fetch.stderr.strip()}" if fetch.returncode else None
 
 
-def on_branch(found, path, branch):
-    fetch = fetched(found.top, branch)
-    if fetch.returncode:
-        facts = dict(code=fetch.returncode, top=found.top, item=found.item, branch=branch, marker=BRANCH,
-                     error=fetch.stderr.strip())
-        raise EvidenceCheckFailed(
-            GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
-                                                                            str(found.value))),
-            GIT_FETCH_FAILED_REASON.format(**facts))
-    return subprocess.run(["git", "-C", str(found.top), "cat-file", "-e", f"origin/{branch}:{path}"],
-                          capture_output=True).returncode == 0
+def fetched_branch_refs(found, paths):
+    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
+    checkout, and none otherwise."""
+    if all((found.top / path).exists() for path in paths):
+        return []
+    branches = words(found.found.get(BRANCH, []))
+    for branch in branches:
+        error = fetch_failure(found.top, branch)
+        if error:
+            facts = dict(error=error, top=found.top, item=found.item, branch=branch, marker=BRANCH)
+            raise EvidenceCheckFailed(
+                GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
+                                                                                str(found.value))),
+                GIT_FETCH_FAILED_REASON.format(**facts))
+    return [branch_ref(branch) for branch in branches]
 
 
-def missing_touched_paths(found):
-    """Return the touched paths neither in the checkout nor on a branch the item's branch line names."""
-    return [path for path in found.touched if not (found.top / path).exists()
-            and not any(on_branch(found, path, branch) for branch in words(found.found.get(BRANCH, [])))]
+def find_touched_paths_in_neither_checkout_nor_item_named_branches(found, paths):
+    """Return the paths neither in the checkout nor on a branch the item's branch line names."""
+    refs = fetched_branch_refs(found, paths)
+    return [path for path in paths if not (found.top / path).exists()
+            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0 for ref in refs)]
 
 
 def touched_files_exist_problems(found):
     return [NOT_ASKED_MISSING_PATH_PROBLEM.format(marker=TOUCHES, path=path, top=found.top, branch=BRANCH)
-            for path in missing_touched_paths(found)]
+            for path in find_touched_paths_in_neither_checkout_nor_item_named_branches(found, found.touched)]
 
 
 def code_fix_files_problems(found):
     # A code fix may add the test that shows it; any other new file is an addition the user sees.
+    looked_for = [path for path in found.touched if path not in found.tests]
     problems = [NOT_ASKED_NEW_FILE_PROBLEM.format(marker=TOUCHES, path=path, top=found.top)
-                for path in missing_touched_paths(found) if path not in found.tests]
+                for path in find_touched_paths_in_neither_checkout_nor_item_named_branches(found, looked_for)]
     for path in found.tests:
         if "test" not in Path(path).name or not ((found.top / path).is_file() or path in found.touched):
             problems.append(NOT_ASKED_NOT_A_TEST_PROBLEM.format(marker=TEST, path=path, top=found.top))
@@ -800,7 +818,7 @@ def removal_problems(found):
     # Without a touches line, which rating_and_needed_lines_problems reports as missing, every file that still
     # names the removed thing would count against it; the item then lacks only that line.
     for word in unused if found.touched else ():
-        others = sorted(files_naming(found.top, word, found.item, found.value) - set(found.touched))
+        others = sorted(files_naming(found, word) - set(found.touched))
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=word, marker=UNUSED, files=", ".join(others),
                                                                touches=TOUCHES))
@@ -821,7 +839,7 @@ def rename_problems(found):
         old, new = names
         if not glossary_entry_files(found.top, new, found.item, found.value):
             problems.append(NOT_ASKED_NOT_IN_GLOSSARY_PROBLEM.format(new=new, pattern=GLOSSARY_FILES))
-        others = (sorted(files_naming(found.top, old, found.item, found.value) - set(found.touched))
+        others = (sorted(files_naming(found, old) - set(found.touched))
                   if found.touched else [])
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=old, marker=RENAME, files=", ".join(others),
@@ -830,7 +848,7 @@ def rename_problems(found):
 
 
 def term_or_marker_problems(found):
-    return glossary_term_or_marker_problems(found.found, found.touched, found.top, found.item)
+    return glossary_term_or_marker_problems(found)
 
 
 def system_glossary_problems(found):
@@ -1396,8 +1414,8 @@ USER_WORDS_NOT_ASKED = (
 NAVIGATION_WORD_REFUSED = (
     "nothing written: the user's reply \"{words}\" is a navigation word alone, which does not approve, disapprove "
     "or defer {item}, so check does not record it as {answered}.\n"
-    "If {item} ends with a recommendation, ask the user to answer it with A, AO, Aa, D or Z, because the "
-    "walk-me-through skill lets a navigation word alone advance only when no recommendation is outstanding.\n"
+    "If {item} ends with a recommendation, ask the user to answer it with A, AO, Aa, D or Z, because a navigation "
+    "word answers no recommendation.\n"
     "If {item} asks for no decision, such as a summary item, run `{command}`, then close.")
 MOVED_ON_NO_DECISION_REFUSED = (
     "nothing written: {item} recommends \"{recommendation}\", so it asks for a decision, and --moved-on-no-decision "
@@ -1606,8 +1624,9 @@ GIT_GREP_FAILED_REASON = "`git grep` failed with exit {code} in {top} while chec
 GIT_GREP_FAILED = (GIT_GREP_FAILED_REASON + "\n"
                    "Run `{command}` again once; if it fails the same way, "
                    "present {item} to the user and run check with the flag for his answer, as `--help` lists it.")
-GIT_FETCH_FAILED_REASON = ("`git fetch` of {branch}, named on the `{marker}` line, failed with exit {code} in {top} while "
-                           "checking {item}'s evidence: {error}")
+GIT_FETCH_FAILED_REASON = ("`git fetch` of {branch}, named on the `{marker}` line, failed in {top} while checking "
+                           "{item}'s evidence: it {error}")
+GIT_FETCH_TIMEOUT_SECONDS = 60  # pragma: no mutate, a limit a second longer or shorter behaves the same
 GIT_FETCH_FAILED = (GIT_FETCH_FAILED_REASON + "\n"
                     "If origin has no such branch, correct the `{marker}` line.\n"
                     "Then run `{command}` again once; if it fails the same way, "
@@ -1842,7 +1861,7 @@ FRESH_AGENT_REWRITE_DUE_LINES = (
 FRESH_AGENT_REWRITE_BRIEF_LINES = (
     "Write afresh the text of one item of an approval-walk, the item {title}. Its earlier texts are left out of "
     "this brief on purpose: write it from the user's words and the files below, not from any earlier text.",
-    "Read {skill} for how an item is written, and keep the item within the word limit it gives.",
+    "Read {skill} for how an item is written.",
     "The user's words on this item, and on the item whose held answer raised it, in the lines of the walk-minutes "
     "{minutes} that hold them:",
 )
@@ -1922,28 +1941,7 @@ READ_AHEAD_NOT_STARTED = ("No cold-read-fast-read could be started ahead for the
                           "from you now, since when that item waits its read step reads it or reports the problem "
                           "again. The problem: {problem}")
 GIT_LS_FILES_FAILED = "every changed word, since `git ls-files` failed in {top} ({error}) and file names were not known"
-APPROVAL_WALK_ITEM_WORD_LIMIT = 500
-# The user has not decided whether the hashtag marker lines, such as `#new`, `#new_if_d` and `#case_against`, and
-# the texts quoted on `#old` and `#new` lines count toward the limit; until he does, only a line opening with one
-# of these, which the item page shows apart from the item's text, is left out of the count.
-APPROVAL_WALK_ITEM_WORD_COUNT_LEFT_OUT_LINE_OPENINGS = ("#approval_walk_item_",)
-APPROVAL_WALK_ITEM_WORD_COUNT_LEFT_OUT_LINE = re.compile(
-    LINE_OPENING_MARKERS + "(?:" + "|".join(map(re.escape, APPROVAL_WALK_ITEM_WORD_COUNT_LEFT_OUT_LINE_OPENINGS)) + ")")
-# A run of characters between spaces that holds a letter or a digit, so Markdown's `##`, `-`, `>` and `|` are no words.
-APPROVAL_WALK_ITEM_WORD = re.compile(r"\S*[^\W_]\S*")
 APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP = "###"
-APPROVAL_WALK_ITEM_OVER_WORD_LIMIT = (
-    "nothing read: {item} was not given its cold-read-fast-read, because the text from line {line} of the "
-    "walk-document {document}, `{heading}`, has {count} words, over the limit of {limit} words for an item or a "
-    "sub-step, and the user is shown no item longer than that. A word here is a run of characters between spaces or line "
-    "breaks that holds a letter or a digit; every line of the item counts, heading, code and hashtag marker lines "
-    "included, except a line opening with {left_out}, and each `###` sub-step, numbered or not, counts on its own.\n"
-    "Split that text into `###` sub-steps, each within {limit} words, headed and ended as the walk-me-through skill's "
-    "paragraph opening \"Limit each item to {limit} words\" says; do not cut the text down to fit, since the user wants "
-    "long material broken into steps, not compressed.\n"
-    "Then run `{command}` again.\n"
-    "From now on, write each item and each sub-step within {limit} words when you write it into the walk-document.")
-
 SYSTEM_STATUS_CLAIM_PHRASES_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
                                     / "agent-text-possibly-stale-system-status-claim-phrases-match-common.py")
 SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG = "--possibly-stale-system-status-claims-rechecked"
@@ -2189,64 +2187,6 @@ def item_text(walk_finder, minutes, value, numbers, total, parser, named_by=None
                                                   command=command))
     lines = text.split("\n")
     return document, "\n".join(line for first, end in ranges for line in lines[first:end]).strip()
-
-
-def approval_walk_item_word_counted_line_ranges(walk_finder, text, tokens, parser, spans, numbers):
-    """Return the (first, end) line ranges counted for the items numbered, one per text the skill counts on its
-    own: each numbered item's own lines, even under a heading it shares with other items; when several items
-    are shown together, the lines of their shared heading above the first item's opening; and each of the
-    item's numbered sub-steps, such as `### Item 3.1 of 9`, which item_unit_spans reads as units of their own,
-    taken as approval_walk_item_sub_step_units_below_item_in_walk_document takes them, with the lines of a heading
-    several sub-steps share above the first sub-step's opening."""
-    openings = walk_finder.item_opening_lines(text, parser, tokens)
-    all_units = walk_finder.item_unit_spans(text, parser)
-
-    def own_range(unit, number):
-        unit_numbers, unit_total, _, first, end = unit
-        return walk_finder.approval_walk_item_line_range_within_heading_shared_by_several_items(
-            openings, first, end, number, unit_numbers, unit_total)
-
-    def shared_heading_text(unit):
-        first_opening = min(own_range(unit, part)[0] for part in unit[0])
-        return [(unit[3], first_opening)] if first_opening > unit[3] else []
-
-    ranges = []
-    for number in numbers:
-        unit = next(unit for unit in spans if number in unit[0])
-        ranges.append(own_range(unit, number))
-        if len(numbers) > 1 and len(unit[0]) > 1:
-            ranges += shared_heading_text(unit)
-        for each in walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit, [number]):
-            parts =[part for part in each[0] if part.startswith(number + ".") and part not in numbers]
-            ranges += [own_range(each, part) for part in parts]
-            if parts and len(each[0]) > 1:
-                ranges += shared_heading_text(each)
-    return sorted(set(ranges))
-
-
-def approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value, numbers, total, parser, item, command,
-                                                    skipped_start=None):
-    """Raise Failure when an item's text up to its first `###` sub-step, a sub-step, or the text of a heading
-    several items or sub-steps share above the first of them, has more words than APPROVAL_WALK_ITEM_WORD_LIMIT,
-    naming the first such text; the text starting at line skipped_start, such as a sub-step about to be rewritten,
-    is not counted. A sub-step is a `###` heading, numbered or not; a deeper heading is part of the text it falls
-    in."""
-    document, text, tokens, _, spans = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
-    lines = text.split("\n")
-    sub_steps = {token.map[0] for token in tokens if token.type == "heading_open" and token.level == 0
-                 and token.map is not None and token.markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP}
-    for first, end in approval_walk_item_word_counted_line_ranges(walk_finder, text, tokens, parser, spans, numbers):
-        starts = sorted({first} | {line for line in sub_steps if first < line < end})
-        for start, stop in zip(starts, starts[1:] + [end]):
-            if start == skipped_start:
-                continue
-            count = sum(len(APPROVAL_WALK_ITEM_WORD.findall(line)) for line in lines[start:stop]
-                        if not APPROVAL_WALK_ITEM_WORD_COUNT_LEFT_OUT_LINE.match(line))
-            if count > APPROVAL_WALK_ITEM_WORD_LIMIT:
-                raise Failure(APPROVAL_WALK_ITEM_OVER_WORD_LIMIT.format(
-                    item=item, line=start + 1, document=document, heading=lines[start].strip(), count=count,
-                    limit=APPROVAL_WALK_ITEM_WORD_LIMIT, command=command,
-                    left_out=" or ".join(f"`{opening}`" for opening in APPROVAL_WALK_ITEM_WORD_COUNT_LEFT_OUT_LINE_OPENINGS)))
 
 
 def proposed_texts(marks_found, marks):
@@ -2813,19 +2753,18 @@ def rename_names(value):
             if (quoted or word).strip(",;")]
 
 
-def files_matching(top, options, pattern, item, kind, pathspec=None):
-    """Return the checkout files, tracked or untracked, outside the walk directory, in which `git grep` with
-    the options given finds the pattern."""
-    command = ["git", "-C", str(top), "grep", "--untracked", "-l", *options, "-e", pattern]
-    if pathspec:
-        command += ["--", pathspec]
-    result = subprocess.run(command, capture_output=True, text=True)
+def files_matching(top, options, pattern, item, kind, pathspec=None, ref=None):
+    """Return the files outside the walk directory in which `git grep` with the options given finds the pattern: the
+    checkout's, tracked or untracked, or the ref's when one is given."""
+    result = git_run(top, "grep", *([] if ref else ["--untracked"]), "-l", *options, "-e", pattern,
+                     *([ref] if ref else []), *(["--", pathspec] if pathspec else []))
     if result.returncode not in (0, 1):
         facts = dict(code=result.returncode, top=top, item=item, error=result.stderr.strip())
         raise EvidenceCheckFailed(
             GIT_GREP_FAILED.format(**facts, command=check_command_with_cwd(top, "--not-asked", str(kind))),
             GIT_GREP_FAILED_REASON.format(**facts))
-    return {path for path in result.stdout.split("\n") if path and not path.startswith("docs/walk/")}
+    paths = (path.removeprefix(f"{ref}:") for path in result.stdout.split("\n"))
+    return {path for path in paths if path and not path.startswith("docs/walk/")}
 
 
 def spellings(name):
@@ -2840,13 +2779,17 @@ def spellings(name):
     return sorted(found)
 
 
-def files_naming(top, name, item, kind):
+def files_matching_in_checkout_and_named_branches(found, options, pattern, pathspec=None):
+    """files_matching's files in the checkout and, when a touched file is only there, on the branches the item names."""
+    return set().union(*(files_matching(found.top, options, pattern, found.item, found.value, pathspec, ref)
+                         for ref in (None, *fetched_branch_refs(found, found.touched))))
+
+
+def files_naming(found, name):
     """Return the files outside the walk directory that hold one of the name's spellings, ignoring case,
     anywhere: a name written `poem-list` in prose is `poem_list_path` or `PoemList` in code."""
-    found = set()
-    for spelling in spellings(name):
-        found |= files_matching(top, ["-i", "-F"], spelling, item, kind)
-    return found
+    return set().union(*(files_matching_in_checkout_and_named_branches(found, ["-i", "-F"], spelling)
+                         for spelling in spellings(name)))
 
 
 def glossary_entry_files(top, name, item, kind):
@@ -2908,18 +2851,19 @@ def marker_reader_pattern(marker):
     return "|".join(f"({part})" for part in parts)
 
 
-def glossary_term_or_marker_problems(found, touched, top, item):
+def glossary_term_or_marker_problems(facts):
     """Return why a kind 6 item, a glossary term put in or a hashtag marker added to Markdown prose, cannot settle.
 
     Not handled: an item that adds a hashtag no page uses yet. The hashtag glossary test then needs the hashtag
     glossary to list it, and naming that glossary in `#not_asked_touches` is refused here, so such an item is asked."""
     problems = []
+    found, top, item = facts.found, facts.top, facts.item
     terms = [name for value in found[GLOSSARY_TERM] for name in rename_names(value)]
     markers = [HASHTAG_MARKER_CLOSING_HASH.sub(r"\1", value) for value in words(found[ADDED_HASHTAG_MARKER])]
     if not terms and not markers:
         problems.append(MissingEvidenceLine(NOT_ASKED_NO_TERM_OR_MARKER_PROBLEM.format(term=GLOSSARY_TERM,
                                                                                        marker=ADDED_HASHTAG_MARKER)))
-    for path in touched:
+    for path in facts.touched:
         if not path.endswith(".md") or fnmatch.fnmatch(Path(path).name, GLOSSARY_FILES):
             problems.append(NOT_ASKED_GLOSSARY_OR_NOT_MARKDOWN_PROBLEM.format(touches=TOUCHES, path=path))
     for term in terms:
@@ -2929,7 +2873,8 @@ def glossary_term_or_marker_problems(found, touched, top, item):
         if not HASHTAG_MARKER.fullmatch(value):
             problems.append(NOT_ASKED_MARKER_SHAPE_PROBLEM.format(value=value, marker=ADDED_HASHTAG_MARKER))
             continue
-        readers = sorted(files_matching(top, ["-E", "-i"], marker_reader_pattern(value), item, 6, NOT_MARKDOWN_FILES))
+        readers = sorted(files_matching_in_checkout_and_named_branches(facts, ["-E", "-i"], marker_reader_pattern(value),
+                                                                      NOT_MARKDOWN_FILES))
         if readers:
             problems.append(NOT_ASKED_MARKER_READ_PROBLEM.format(value=value, files=", ".join(readers)))
     return problems
@@ -3276,7 +3221,7 @@ def start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, t
 
 def tracked_names(top):
     """Return the paths `git ls-files` lists in top, their directories and their file names, or raise OSError."""
-    result = subprocess.run(["git", "-C", str(top), "ls-files", "-z"], capture_output=True, text=True)
+    result = git_run(top, "ls-files", "-z")
     if result.returncode != 0:
         raise OSError(f"exit {result.returncode}: {result.stderr.strip()}")
     names = set()
@@ -4267,8 +4212,8 @@ def waiting_item_read(arguments, sub_step_of=None):
     item split into numbered sub-steps: the sub-step is read in its place, and its line is added to the walk-minutes,
     and each such item's earlier read texts are kept as withdrawn versions, only once every refusal has passed, so a
     refused read leaves the walk-minutes and the walk-document as they were, except for the running counts
-    approval_walk_item_unnumbered_sub_step_headings_numbered writes into the item's sub-step headings, which
-    a sub-step those four words take over the word limit is refused with, and which a rerun keeps."""
+    approval_walk_item_unnumbered_sub_step_headings_numbered writes into the item's sub-step headings,
+    which a rerun keeps."""
     walk_finder = load_walk_finder()
     top, minutes, value, parser = the_open_walk(walk_finder, arguments.cwd)
     if sub_step_of:
@@ -4301,12 +4246,6 @@ def waiting_item_read(arguments, sub_step_of=None):
     document, text = item_text(walk_finder, minutes, value, numbers, total, parser,
                                refused_unless_marks_read=(item, command))
     rewrite_file = arguments.approval_walk_item_fresh_agent_rewrite_file
-    # Before the kept versions are written, so a refused item's document is left as it was. With a rewrite, the
-    # rewrite's own text is checked once it is in place: a rerun after an over-limit rewrite whose count reset failed
-    # must reach the rewrite branch to finish that reset.
-    if rewrite_file is None:
-        approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value, numbers, total, parser, item,
-                                                        command)
     # Unnumbered, the sub-steps are read as the item's own lines, so one answer would decide them all.
     if approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minutes, value, numbers, total, parser):
         return waiting_item_read(arguments, sub_step_of)
@@ -4319,10 +4258,6 @@ def waiting_item_read(arguments, sub_step_of=None):
     whole_number = numbers[0].split(".")[0]
     if rewrite_file is not None:
         unit = walk_finder.waiting_item_units(document, value, numbers, total, parser)[1][0]
-        # A read that started from the whole item checks the whole item, as the read without a rewrite does before
-        # it turns to the sub-step: the other sub-steps before anything is written, the rewrite once it is in place.
-        for above in (sub_step_of[2] if sub_step_of else []):
-            approval_walk_item_text_over_word_limit_refused(*above[:6], above[7], command, skipped_start=unit[3])
         # Run again, this command finds the rewrite already in place and only counts, so it is the one to repeat.
         rewrite_command = read_step_command_with_cwd(top, FRESH_AGENT_REWRITE_FLAG, str(rewrite_file))
         for line in approval_walk_item_text_replace_with_fresh_agent_rewrite_file(
@@ -4337,8 +4272,6 @@ def waiting_item_read(arguments, sub_step_of=None):
         # The rewrite stays in place when it is refused, as an agent's own revision does, and is fixed the same way.
         _, text = item_text(walk_finder, minutes, value, numbers, total, parser,
                             refused_unless_marks_read=(item, command))
-        approval_walk_item_text_over_word_limit_refused(walk_finder, minutes, value, numbers, total, parser, item,
-                                                        command)
     # Before anything is written, so a refused item leaves the walk-minutes and the walk-document as they were; an
     # item settled without being shown is not refused, since no status in it reaches the user.
     recheck_line, past_words = None, ([], lambda: [])

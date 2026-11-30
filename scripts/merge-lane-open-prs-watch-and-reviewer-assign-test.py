@@ -2733,27 +2733,44 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
         check(f"{name}: a line held in place and released starts one batch again, and the poll after "
               "it starts none", counts == expected, f"{counts}")
 
-    machine = machine_for("merge-batch-start-not-forgotten", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine = machine_for("merge-batch-start-forgotten-by-the-poll's-one-state-write", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
     machine.run()
     machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
     saved_write = watcher_module.poll_state_write
+    writes = []
 
-    def write_refused_once_it_forgets_the_start(path, state):
-        if "merge_batch_started_for" not in state:
-            raise OSError("disk full")
+    def write_counted(path, state):
+        writes.append("merge_batch_started_for" in state)
         saved_write(path, state)
 
-    watcher_module.poll_state_write = write_refused_once_it_forgets_the_start
+    watcher_module.poll_state_write = write_counted
+    try:
+        code = machine.run()
+    finally:
+        watcher_module.poll_state_write = saved_write
+    check("a poll that sees other inputs forgets the last merge batch start in its one state write",
+          code == 0 and writes == [False], f"{code} {writes}")
+
+    machine = machine_for("merge-batch-start-not-forgotten", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
+
+    def write_refused(_path, _state):
+        raise OSError("disk full")
+
+    watcher_module.poll_state_write = write_refused
     try:
         code = machine.run()
     finally:
         watcher_module.poll_state_write = saved_write
     tasks = machine.tasks_read()
-    check("a merge batch start that cannot be forgotten in the state file makes --poll-once exit 1 and "
-          "open one task", code == 1 and len(tasks) == 1
-          and "forget the last merge batch start" in tasks[0]["subject"]
-          and "disk full" in tasks[0]["description"], f"{code} {tasks}")
+    check("a poll whose state write fails as it forgets a merge batch start exits 1 and opens one task "
+          "saying no merge batch starts", code == 1 and len(tasks) == 1
+          and "could not record or deliver events" in tasks[0]["subject"]
+          and "disk full" in tasks[0]["description"]
+          and "No merge batch starts until this is repaired." in tasks[0]["description"], f"{code} {tasks}")
 
     for option in ("--merge-batches-directory", "--merge-program-outputs-directory"):
         machine = machine_for(f"merge-batch-only{option}", f"MERGED 7 {'b' * 40}\n")

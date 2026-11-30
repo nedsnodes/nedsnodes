@@ -127,12 +127,12 @@ grep -q "new-session" "$WORKSPACE/tmux-calls-failcase"; check "the seat is still
 
 # Per-seat tmux servers: the seat is created on its OWN server
 # (-L <name>) so one server crash cannot take the whole Mac fleet down, and
-# the set-titles options ride the same invocation (chained with \;) because
-# the seat's server does not exist before its first session does.
+# the set-titles options come after it because the seat's server does not
+# exist before its first session does.
 grep -q -- "-L seat-okcase new-session" "$WORKSPACE/tmux-calls-okcase"
 check "the mac seat is created on its own tmux server (-L <name>)" $?
-grep -q -- "-L seat-okcase new-session .*; set-option -g set-titles on" "$WORKSPACE/tmux-calls-okcase"
-check "the mac launcher chains set-titles onto the seat's own server" $?
+grep -q -- "-L seat-okcase set-option -g set-titles on" "$WORKSPACE/tmux-calls-okcase"
+check "the mac launcher turns set-titles on in the seat's own server" $?
 # The window title starts with the machine, so a Mac seat's window cannot be
 # mistaken for a box seat's window with a similar name.
 grep -qF -- "<set-titles-string><[mac] #S>" "$WORKSPACE/tmux-calls-okcase.arguments"

@@ -19,7 +19,8 @@ second-strongest model.
 The reviewer writes its findings to --report. This program prints progress
 to stderr and nothing to stdout.
 
-Exit codes: 0 a model produced a report; 1 every model in the cold-read-tier's
+Exit codes: 0 a model produced a report; 75 a model produced a report, but a
+process Codex left running could not be killed afterwards; 1 every model in the cold-read-tier's
 chain failed to produce one -- which covers every way `codex exec` itself can
 fail, AND the case where codex never started at all because the binary is not
 on PATH. That last one is worth naming rather than leaving implied: an
@@ -162,6 +163,12 @@ _common_spec = importlib.util.spec_from_file_location(
 )
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    common.REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 PROGRAM = "cold-read-codex-cell"
 
@@ -178,14 +185,6 @@ TIER_TO_REASONING_EFFORT = {
 }
 
 
-# "priority" is the id `codex debug models` gives the Fast tier: 2x speed for
-# gpt-6.2-sol, 1.5x for gpt-6-luna. A tier left out runs at the default speed.
-TIER_TO_SERVICE_TIER = {
-    "deep": "priority",
-    "second-strongest-model": "priority",
-}
-
-
 CREDENTIAL_DENYING_PERMISSION_PROFILE = "cold-read-no-credentials"
 
 
@@ -195,7 +194,7 @@ def credential_denying_permission_profile_arguments(platform: str = sys.platform
         CREDENTIAL_DENYING_PERMISSION_PROFILE, ":workspace", platform, network=True)
 
 
-def invocation_builder(effort: str, report_staging_directory: pathlib.Path = None, tier: str = None):
+def invocation_builder(effort: str, report_staging_directory: pathlib.Path = None):
     """Return a callback producing (argv, stdin text) for each model and prompt."""
     # `-` reads the prompt from stdin: Linux refuses one argument of 131,072 bytes or more.
     def build_invocation(model: str, prompt: str):
@@ -210,8 +209,6 @@ def invocation_builder(effort: str, report_staging_directory: pathlib.Path = Non
         if model:
             command += ["-m", model]
         command += ["-c", f"model_reasoning_effort={effort}"]
-        if tier in TIER_TO_SERVICE_TIER:
-            command += ["-c", f'service_tier="{TIER_TO_SERVICE_TIER[tier]}"']
         command += ["-c", 'web_search="live"']
         command.append("-")
         return command, prompt
@@ -230,20 +227,22 @@ RECOGNISED_FAILURE_TEXTS = (
 
 
 def main() -> int:
-    return common.run_cell(
-        program=PROGRAM, runtime="codex", description=__doc__,
-        model_help="explicit Codex model id; overrides the tier mapping",
-        tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
-        tier_to_effort=TIER_TO_REASONING_EFFORT,
-        invocation_builder=invocation_builder,
-        recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
-        stage_report_outside_checkout=True,
-        child_environment={
-            name: value for name, value in os.environ.items()
-            if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES},
-        pass_cold_read_tier_to_invocation_builder=True,
-    )
+    environment_without_github_tokens = {
+        name: value for name, value in os.environ.items()
+        if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES}
+    with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+            PROGRAM, environment_without_github_tokens) as environment:
+        return common.run_cell(
+            program=PROGRAM, runtime="codex", description=__doc__,
+            model_help="explicit Codex model id; overrides the tier mapping",
+            tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
+            tier_to_effort=TIER_TO_REASONING_EFFORT,
+            invocation_builder=invocation_builder,
+            recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
+            stage_report_outside_checkout=True,
+            child_environment=environment,
+        )
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

@@ -907,7 +907,7 @@ def run_model_chain(
                 # No cause line, so the reader names exit-1: start_error's class, agent-binary-missing,
                 # would tell the user to repair an agent-binary that is not broken.
                 failed_attempts.append(f"{model}(run-slot-not-taken)")
-                print(f"{program}: {model} was not started: its run slot could not be taken: {error}",
+                print(f"{program}: {model} was not started: its slot among the runs allowed at once could not be taken: {error}",
                       file=sys.stderr)
                 continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.
@@ -1063,17 +1063,15 @@ def run_cell(
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
     report_wait_after_result_line_seconds: float = 0.0,
     cold_read_cell_launcher_own_command_line_options_adder=None,
-    pass_cold_read_tier_to_invocation_builder: bool = False,
     per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
     model_run_slot=None,
 ) -> int:
     """cold_read_cell_launcher_own_command_line_options_adder, when given, adds
     one launcher's own options to the parser, and invocation_builder then also
-    gets the parsed arguments as parsed_arguments=. With
-    pass_cold_read_tier_to_invocation_builder, invocation_builder also gets the
-    cold-read-tier as tier=. per_model_run_timeout_seconds_from_parsed_arguments_getter,
-    when given, takes the parsed arguments and returns the value used in place
-    of per_model_run_timeout_seconds. model_run_slot is run_model_chain's."""
+    gets the parsed arguments as parsed_arguments=.
+    per_model_run_timeout_seconds_from_parsed_arguments_getter, when given,
+    takes the parsed arguments and returns the value used in place of
+    per_model_run_timeout_seconds. model_run_slot is run_model_chain's."""
     # Include failed attempts in the cell's total cost.
     cell_started_at = time.time()
     parser = build_argument_parser(
@@ -1130,8 +1128,6 @@ def run_cell(
     launcher_own_option_arguments = (
         {"parsed_arguments": args}
         if cold_read_cell_launcher_own_command_line_options_adder else {})
-    if pass_cold_read_tier_to_invocation_builder:
-        launcher_own_option_arguments["tier"] = args.tier
     build_invocation = (invocation_builder(effort, staging_directory, **launcher_own_option_arguments)
                         if stage_report_outside_checkout
                         else invocation_builder(effort, **launcher_own_option_arguments))

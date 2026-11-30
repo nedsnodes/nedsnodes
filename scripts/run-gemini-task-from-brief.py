@@ -41,6 +41,9 @@ streams to REPORT.run.log, or to
 --run-log; an existing log at that path is overwritten. The
 deadline covers model discovery and task execution after sandbox setup;
 the Codex launcher's process-group cleanup stops agy and its children.
+A deadline longer than the selector's millisecond timeout can hold, about
+24 days, is not handled: writing the prompt to agy's stdin then raises
+OverflowError.
 
 On ned-box, before its first agy starts, the run takes one of the agy run slots
 of nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py,

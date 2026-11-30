@@ -1313,12 +1313,40 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     queue_program = Path(program.__file__).resolve().with_name(
         "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
     outputs = scratch / "stop-file-present" / "outputs"
+    specification = importlib.util.spec_from_file_location("merge_queue_program", queue_program)
+    queue = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(queue)
+
+    def printed_start_command():
+        return shlex.split(next(line for line in output.splitlines() if "run: python3 " in line)
+                           .split("run: ", 1)[1])
+    words = printed_start_command()
+    parsed = queue.parse_arguments(words[2:])
     check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
           "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
-          f"run: python3 {queue_program} --merge-program-outputs-directory "
-          f"{shlex.quote(str(outputs))} merge-batch-start\n" in output
+          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
           and queue_program.is_file() and "stopped notice says" not in output,
           output)
+    check("with an outputs directory other than the default, the printed command names it and asks "
+          "for the merge batches directory, so the queue program takes it",
+          parsed.merge_program_outputs_directory == outputs.resolve()
+          and words[words.index("--merge-batches-directory") + 1].startswith("<"), str(words))
+    saved_default = program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = (
+        scratch / "stop-file-present-default-outputs" / "outputs")
+    try:
+        exit_code, output, _, _, _ = run_case(
+            scratch, "stop-file-present-default-outputs", [(GATE_PASSED, 0)],
+            default_routes(STACKED_AND_NOT), before_the_program_runs=stop_file_present)
+    finally:
+        program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
+    words = printed_start_command()
+    parsed = queue.parse_arguments(words[2:])
+    check("with the default outputs directory, the printed command names neither directory, and the "
+          "queue program takes it with both defaults",
+          words[1:] == [str(queue_program), "merge-batch-start"]
+          and parsed.merge_program_outputs_directory == saved_default
+          and parsed.merge_batches_directory == queue.DEFAULT_MERGE_BATCHES_DIRECTORY, str(words))
 
 
 def failed_suites_kept_in_view_cases(scratch):
@@ -2233,8 +2261,10 @@ def failed_suites_kept_in_view_cases(scratch):
           f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly("0" * 40, newer, passed)
     check("a commit git cannot judge keeps the test and is a STOP",
-          not worked and "scripts/x-test.py" in left and "STOP: merged, but scripts/x-test.py stays"
-          in output, f"{worked} {left}\n{output}")
+          not worked and "scripts/x-test.py" in left
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether the commit it last failed at, {'0' * 40}, is an ancestor of {newer}: "
+          in output and "earliest commit" not in output, f"{worked} {left}\n{output}")
 
     still_failing = x_suite('<testcase name="scripts/x-test.py"><failure message="x"/></testcase>')
     worked, left, _ = kept_in_view_directly(older, newer, still_failing)
@@ -2262,10 +2292,20 @@ def failed_suites_kept_in_view_cases(scratch):
               "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly(newer, older, still_failing,
                                                  first_recorded=newer, earliest="0" * 40)
-    check("an earliest commit git cannot judge is left as it was and is a STOP",
+    check("an earliest commit git cannot judge is left as it was and is a STOP that names it, not "
+          "the commit the test last failed at",
           not worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
               "earliest_failed_commit"] == "0" * 40
-          and "STOP: merged, but scripts/x-test.py stays" in output, f"{worked} {left}\n{output}")
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether {older} is an ancestor of the earliest commit it is known to fail at, "
+              f"{'0' * 40}: " in output
+          and "it last failed at" not in output, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly("0" * 40, newer, still_failing,
+                                                 first_recorded="0" * 40, earliest="1" * 40)
+    check("when git can judge neither the last nor the earliest commit, one STOP names both",
+          not worked and output.count("STOP: merged, but scripts/x-test.py stays") == 1
+          and f"it last failed at, {'0' * 40}, " in output
+          and f"it is known to fail at, {'1' * 40}: " in output, f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly(older, newer, still_failing)
     check("a record written before earliest_failed_commit existed is read with it taken as the "
           "test's commit, and written back with it",

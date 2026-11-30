@@ -8,7 +8,8 @@ the slot of a run that is killed. A test overrides the directory by setting HOME
 The caller passes the slot's descriptor to agy with pass_fds, so when the program that
 started agy is killed and agy outlives it, the slot stays taken until agy, and whatever it
 started, is gone. A run that ends releases its slot even when a process agy left behind
-still holds the descriptor.
+still holds the descriptor, and so does scripts/run-gemini-task-from-brief.py when SIGINT
+interrupts it, although its agy, in a session of its own, then runs on.
 
 Off Linux there is no limit: the programs that start agy treat Linux as ned-box.
 """
@@ -21,7 +22,7 @@ import time
 
 AGY_RUNS_AT_ONCE_ON_NED_BOX_CEILING = 12
 AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS = 1.0
-AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE = "agy runs, the most allowed at once, are going on this machine; waiting for one to end"
+AGY_RUN_WAITING_FOR_SLOT_PRINTED_STDERR_LINE_PHRASE = "agy runs, the most allowed at once, are going on this machine; waiting, with no time limit, for one to end"
 
 
 def agy_run_slot_files_directory():
