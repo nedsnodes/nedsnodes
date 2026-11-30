@@ -236,7 +236,7 @@ Proposed transitions for `background-task-check`:
 | Output state | Next |
 |---|---|
 | `finished` | End: the successor reads the output |
-| `failed` | Rerun the task once under a loop limit, then bring it to the agent |
+| `failed` | Rerun the task once under a loop limit if it is declared idempotent, and bring it to the agent if the rerun fails too; bring a task that is not declared idempotent to the agent at once |
 | `running` | The state-runner holds the state; the detached task runs as a state-node with its own `timeout_seconds`, inside the wrapper that stops it at that limit and calls `next` when it ends (section 5) |
 | `timed-out` | `background-task-check` itself was stopped at its own `timeout_seconds`: report to the agent, without a rerun |
 | `could-not-run` | Report to the agent |
