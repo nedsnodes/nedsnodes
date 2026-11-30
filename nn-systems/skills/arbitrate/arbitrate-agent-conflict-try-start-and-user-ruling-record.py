@@ -5,7 +5,7 @@ Usage, on ned-box, from the top of a checkout of this repository:
   python3 nn-systems/skills/arbitrate/arbitrate-agent-conflict-try-start-and-user-ruling-record.py \\
       arbitrate --conflict <conflict id> --package <package file>
   python3 nn-systems/skills/arbitrate/arbitrate-agent-conflict-try-start-and-user-ruling-record.py \\
-      user-ruling --conflict <conflict id> --point <point id> --words <the user's words>
+      user-ruling --conflict <conflict id> --point <point id> --chosen-answer <chosen answer> --words <the user's words>
 
 arbitrate reads the package file, whose form is
 arbitrate-agent-conflict-points-and-both-sides-answers-package-schema.json beside this
@@ -13,16 +13,19 @@ program, and gives every point that has no verdict yet, in one batch, to one fre
 agent-arbitrator. One run of it is a try. The try runs on the first model family of
 AGENT_ARBITRATOR_MODEL_FAMILIES_IN_PREFERENCE_ORDER that neither side ran on, with the family's current model id from
 arbitrate-model-family-to-current-model-id.json. The agent-arbitrator can only read, and
-answers as arbitrate-agent-arbitrator-verdict-schema.json says, one verdict for each point.
+answers as arbitrate-agent-arbitrator-verdict-schema.json says, one verdict for each point:
+side-a or side-b settles it; side-c, the agent-arbitrator's own answer, and needs-the-user
+send it to the user, with the fields the schema requires for that verdict.
 
 A conflict gets TRIES_PER_CONFLICT tries; the next one is refused. A point that has a
 verdict goes to the user instead of into a later try, until user-ruling records his ruling
-on it. An attempt that fails is recorded and spends no try. Each try, verdict, failed
-attempt and ruling is one line of <records directory>/<conflict id>.jsonl, by default in the
-log-store's arbitrate-agent-conflict-records directory.
+on it: side a, side b, side c or an answer of his own. An attempt that fails is recorded
+and spends no try. Each try, verdict, failed attempt and ruling is one line of
+<records directory>/<conflict id>.jsonl, by default in the log-store's
+arbitrate-agent-conflict-records directory.
 
 Prints one JSON object on stdout, whose `state` is one of:
-  settled                exit 0: every point has a side.
+  settled                exit 0: every point's verdict is side-a or side-b.
   to-the-user            exit 1: at least one point goes to the user.
   arbitrator-failed      exit 2: no verdict, because the call or the package was wrong, or
                          the agent-arbitrator could not be started, failed or timed out, or
@@ -92,11 +95,15 @@ ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 QUOTED_OUTPUT_CHARACTERS = 4000
 
 SIDE_VERDICTS = ("side-a", "side-b")
+VERDICT_SIDE_C = "side-c"
+ARBITRATE_USER_RULING_CHOSEN_ANSWER_VALUES = (*SIDE_VERDICTS, VERDICT_SIDE_C, "own-answer")
 STATE_SETTLED, STATE_TO_THE_USER, STATE_FAILED = "settled", "to-the-user", "arbitrator-failed"
 STATE_RULING_RECORDED, STATE_RULING_FAILED = "user-ruling-on-conflict-point-record-succeeded", "user-ruling-on-conflict-point-record-failed"
 EXIT_CODE_BY_STATE = {STATE_SETTLED: 0, STATE_TO_THE_USER: 1, STATE_FAILED: 2,
                       STATE_RULING_RECORDED: 0, STATE_RULING_FAILED: 2}
 ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER = "the agent-arbitrator answered needs-the-user"
+ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_SIDE_C = (
+    "the agent-arbitrator proposed an answer of its own, side-c, which only the user may choose")
 ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT = "the point already has a verdict, and was disputed again"
 ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_CONFLICT_TRIES_SPENT = f"the conflict has had its {TRIES_PER_CONFLICT} tries"
 ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_NO_MODEL_FAMILY_LEFT_FOR_AGENT_ARBITRATOR = "the sides ran on every model family an agent-arbitrator may run on"
@@ -107,8 +114,9 @@ NEXT_TO_THE_USER = (
     "For each point whose outcome is settled, act on its verdict: side-a means side a's answer holds, side-b means "
     "side b's.\n"
     "Put each point whose outcome is to-the-user in your approval-walk, with /walk-me-through: its question, both "
-    "answers, its verdict and evidence when it has them, its reason, and your recommendation.\n"
-    "When the user rules on a point, record his ruling, then act on it: {command}\n"
+    "answers, its verdict, evidence and every other field its verdict has when it has them, its reason, and your "
+    "recommendation. The user picks side a, side b, side c when the verdict is side-c, or an answer of his own.\n"
+    "When the user rules on a point, record his ruling, with --chosen-answer one of {choices}, then act on it: {command}\n"
     "If you are a subagent, give the points whose outcome is to-the-user to the agent that dispatched you instead of the "
     "user.")
 ARBITRATE_INSTRUCTION_TEXT_TO_AGENT_CORRECT_WRONG_PROGRAM_CALL_AND_RUN_AGAIN = "Nothing was started or recorded. Correct what `cause` names and run the same command again."
@@ -311,8 +319,29 @@ def run_claude_arbitrator(model_id, effort, prompt, scratch):
     return json.dumps(result["structured_output"])
 
 
+def verdict_point_schema():
+    return read_json_file(VERDICT_SCHEMA_FILE, "the verdict schema")["properties"]["points"]["items"]
+
+
+def verdict_to_fields_only_it_holds(point_schema):
+    """Return {verdict: [field, ...]} from the if/then rules of the schema's point, which answer_problems does not read."""
+    return {verdict: rule["then"]["required"]
+            for rule in point_schema.get("allOf", []) for verdict in rule["if"]["properties"]["verdict"]["enum"]}
+
+
+def verdict_field_problems(points, fields_by_verdict):
+    problems = []
+    for point in points:
+        given = f"it gives the point {point['id']}, whose verdict is {point['verdict']},"
+        problems += [f"{given} no {field}" for field in fields_by_verdict.get(point["verdict"], []) if field not in point]
+        problems += [f"{given} {field}, which only a {verdict} verdict holds"
+                     for verdict, fields in fields_by_verdict.items() if verdict != point["verdict"]
+                     for field in fields if field in point]
+    return problems
+
+
 def verdicts_from_answer(answer_text, point_ids):
-    """Return {point id: {"verdict", "evidence"}} for exactly point_ids, or raise ArbitratorFailure."""
+    """Return {point id: the point's verdict fields} for exactly point_ids, or raise ArbitratorFailure."""
     quoted = f"The answer: {answer_text.strip()[:QUOTED_OUTPUT_CHARACTERS]}"
     try:
         answer = json.loads(answer_text)
@@ -320,6 +349,7 @@ def verdicts_from_answer(answer_text, point_ids):
         raise ArbitratorFailure(f"the agent-arbitrator's answer is not JSON: {error}. {quoted}") from error
     problems = claude_reviewer.answer_problems(answer, read_json_file(VERDICT_SCHEMA_FILE, "the verdict schema"))
     if not problems:
+        problems += verdict_field_problems(answer["points"], verdict_to_fields_only_it_holds(verdict_point_schema()))
         answered = [point["id"] for point in answer["points"]]
         problems += [f"it leaves out the point {point_id}" for point_id in point_ids if point_id not in answered]
         problems += [f"it names {point_id}, a point it was not given" for point_id in answered if point_id not in point_ids]
@@ -327,7 +357,7 @@ def verdicts_from_answer(answer_text, point_ids):
                      for point_id in sorted({point_id for point_id in answered if answered.count(point_id) > 1})]
     if problems:
         raise ArbitratorFailure(f"the agent-arbitrator's answer does not fit: {'; '.join(problems)}. {quoted}")
-    return {point["id"]: {"verdict": point["verdict"], "evidence": point["evidence"]} for point in answer["points"]}
+    return {point["id"]: {key: value for key, value in point.items() if key != "id"} for point in answer["points"]}
 
 
 def verdicts_from_one_try(package, points, family, model_id):
@@ -344,20 +374,22 @@ def verdicts_from_one_try(package, points, family, model_id):
                                     [point["id"] for point in points])
 
 
-def reported_point(point, outcome, verdict=None, reason=None):
-    return {**point, "outcome": outcome, "verdict": verdict and verdict["verdict"],
-            "evidence": verdict and verdict["evidence"], "reason": reason}
+def reported_point(point, outcome, verdict_fields, verdict=None, reason=None):
+    """verdict is a verdict as verdicts_from_answer gives it, or its record line."""
+    return {**point, "outcome": outcome, "verdict": None, "evidence": None,
+            **{field: value for field, value in (verdict or {}).items() if field in verdict_fields}, "reason": reason}
 
 
 def user_ruling_command(arguments):
     records = "" if arguments.records_directory is None else f" --records-directory {arguments.records_directory}"
     return (f"python3 {PROGRAM_FILE.relative_to(REPOSITORY_ROOT)} user-ruling --conflict {arguments.conflict} "
-            f"--point <point id> --words \"<his words>\"{records}")
+            f"--point <point id> --chosen-answer <{'|'.join(ARBITRATE_USER_RULING_CHOSEN_ANSWER_VALUES)}> --words \"<his words>\"{records}")
 
 
 def arbitrate(arguments):
     path = record_path(arguments.records_directory, arguments.conflict)
     package = read_package(arguments.package)
+    verdict_fields = [field for field in verdict_point_schema()["properties"] if field != "id"]
     record = read_record(path)
     tries = sum(1 for entry in record if entry["kind"] == "try")
     earlier_verdicts = point_id_to_verdict_with_no_user_ruling_after_it(record)
@@ -390,17 +422,20 @@ def arbitrate(arguments):
     points = []
     for point in package["points"]:
         if point["id"] in disputed_again:
-            points.append(reported_point(point, STATE_TO_THE_USER, earlier_verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT))
+            points.append(reported_point(point, STATE_TO_THE_USER, verdict_fields, earlier_verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT))
         elif reason_not_tried:
-            points.append(reported_point(point, STATE_TO_THE_USER, reason=reason_not_tried))
+            points.append(reported_point(point, STATE_TO_THE_USER, verdict_fields, reason=reason_not_tried))
         elif verdicts[point["id"]]["verdict"] in SIDE_VERDICTS:
-            points.append(reported_point(point, STATE_SETTLED, verdicts[point["id"]]))
+            points.append(reported_point(point, STATE_SETTLED, verdict_fields, verdicts[point["id"]]))
+        elif verdicts[point["id"]]["verdict"] == VERDICT_SIDE_C:
+            points.append(reported_point(point, STATE_TO_THE_USER, verdict_fields, verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_SIDE_C))
         else:
-            points.append(reported_point(point, STATE_TO_THE_USER, verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER))
+            points.append(reported_point(point, STATE_TO_THE_USER, verdict_fields, verdicts[point["id"]], ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER))
     settled = all(point["outcome"] == STATE_SETTLED for point in points)
     return {"state": STATE_SETTLED if settled else STATE_TO_THE_USER, "conflict": arguments.conflict,
             "tries_spent": tries, "model_family": family, "model_id": model_id, "points": points, "record": str(path),
-            "next": NEXT_SETTLED if settled else NEXT_TO_THE_USER.format(command=user_ruling_command(arguments))}
+            "next": NEXT_SETTLED if settled else NEXT_TO_THE_USER.format(
+                choices=", ".join(ARBITRATE_USER_RULING_CHOSEN_ANSWER_VALUES), command=user_ruling_command(arguments))}
 
 
 def record_user_ruling(arguments):
@@ -408,8 +443,11 @@ def record_user_ruling(arguments):
     check_id(arguments.point, "the point id")
     if not arguments.words.strip():
         raise WrongCall("--words is empty; give the user's words")
-    had_verdict = arguments.point in point_id_to_verdict_with_no_user_ruling_after_it(read_record(path))
-    entry = {"kind": "user-ruling", "point": arguments.point, "words": arguments.words}
+    open_verdict = point_id_to_verdict_with_no_user_ruling_after_it(read_record(path)).get(arguments.point)
+    if arguments.chosen_answer == VERDICT_SIDE_C and (open_verdict or {}).get("verdict") != VERDICT_SIDE_C:
+        raise WrongCall(f"--chosen-answer {VERDICT_SIDE_C} needs a {VERDICT_SIDE_C} verdict on the point {arguments.point} with no "
+                        f"ruling after it, and its verdict is {open_verdict and open_verdict['verdict']}")
+    entry = {"kind": "user-ruling", "point": arguments.point, "chosen_answer": arguments.chosen_answer, "words": arguments.words}
     try:
         arbitrate_skill_conflict_jsonl_record_file_append_entries(path, [entry])
     except OSError:
@@ -419,7 +457,7 @@ def record_user_ruling(arguments):
         except OSError as error:
             raise ArbitrateUserRulingOnConflictPointRecordFailed(f"could not write the ruling to {path}: {error}") from error
     return {"state": STATE_RULING_RECORDED, "conflict": arguments.conflict, "point": arguments.point,
-            "point_had_a_verdict": had_verdict, "record": str(path), "next": NEXT_RULING_RECORDED}
+            "chosen_answer": arguments.chosen_answer, "point_had_a_verdict": open_verdict is not None, "record": str(path), "next": NEXT_RULING_RECORDED}
 
 
 def build_argument_parser():
@@ -436,6 +474,8 @@ def build_argument_parser():
             subcommand.add_argument("--package", required=True, help="the package file")
         else:
             subcommand.add_argument("--point", required=True, help="the point's id")
+            subcommand.add_argument("--chosen-answer", required=True, choices=ARBITRATE_USER_RULING_CHOSEN_ANSWER_VALUES,
+                                    help="the answer the user picked; own-answer is one of his own, in --words")
             subcommand.add_argument("--words", required=True, help="the user's words")
     return parser
 

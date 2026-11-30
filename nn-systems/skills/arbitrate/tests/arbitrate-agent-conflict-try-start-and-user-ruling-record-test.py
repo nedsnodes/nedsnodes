@@ -38,9 +38,16 @@ verdict_line = load(
 
 CONTROL_VARIABLE = "ARBITRATE_TEST_CONTROL_DIRECTORY"
 passed, failed = [], []
+SIDE_C_FIELDS = ("side_c_agent_arbitrator_own_answer", "side_c_better_than_side_a_answer_because",
+                 "side_c_better_than_side_b_answer_because", "side_c_answer_drawbacks")
+NEEDS_THE_USER_FIELDS = ("needs_the_user_because_neither_answer_satisfies_or_sources_do_not_settle_point",
+                         "no_side_c_answer_because")
+FIELDS_BY_VERDICT = {"side-c": SIDE_C_FIELDS, "needs-the-user": NEEDS_THE_USER_FIELDS}
 
 # The same stand-in under both names. Started as codex, it finds the prompt and the final-message path among its
 # arguments; as claude, it reads the prompt from stdin and wraps the answer as --output-format json does.
+# A verdict planned as a word gets the fields its verdict requires, each "<field> of <point id>"; one planned as an
+# object is given as it stands.
 STAND_IN = f"""#!{sys.executable}
 import json, os, pathlib, re, sys, time
 control = pathlib.Path(os.environ[{CONTROL_VARIABLE!r}])
@@ -59,7 +66,12 @@ if "exit_code" in plan:
 if "raw" in plan:
     answer = plan["raw"]
 else:
-    answer = {{"points": [{{"id": p["id"], "verdict": plan["verdicts"][p["id"]], "evidence": "file.py:1 shows it"}}
+    def given(point_id, verdict):
+        if isinstance(verdict, dict):
+            return {{"id": point_id, **verdict}}
+        return {{"id": point_id, "verdict": verdict, "evidence": "file.py:1 shows it",
+                **{{field: f"{{field}} of {{point_id}}" for field in {FIELDS_BY_VERDICT!r}.get(verdict, ())}}}}
+    answer = {{"points": [given(p["id"], plan["verdicts"][p["id"]])
                          for p in points["points"] if p["id"] in plan["verdicts"]] + plan.get("extra", [])}}
 if name == "codex":
     final = answer if isinstance(answer, str) else json.dumps(answer)
@@ -127,8 +139,8 @@ class Fixture:
         return self.run("arbitrate", "--conflict", conflict, "--package", self.package(*ids, **package),
                         "--records-directory", str(self.records))
 
-    def rule(self, conflict, point, words="take side a"):
-        return self.run("user-ruling", "--conflict", conflict, "--point", point, "--words", words,
+    def rule(self, conflict, point, words="take side a", chosen_answer="side-a"):
+        return self.run("user-ruling", "--conflict", conflict, "--point", point, "--chosen-answer", chosen_answer, "--words", words,
                         "--records-directory", str(self.records))
 
 
@@ -168,11 +180,61 @@ def settled_and_to_the_user_cases(fixture):
     check("a to-the-user point has both sides, the verdict and why",
           (point["side_a_answer"], point["side_b_answer"], point["verdict"], point["reason"])
           == ("a of p2", "b of p2", "needs-the-user", arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_NEEDS_THE_USER), point)
+    check("a needs-the-user point shows why neither answer will do and why there is no side c",
+          [point.get(field) for field in NEEDS_THE_USER_FIELDS] == [f"{field} of p2" for field in NEEDS_THE_USER_FIELDS],
+          point)
+    check("a needs-the-user point shows no side-c field", not any(field in point for field in SIDE_C_FIELDS), point)
     check("to-the-user prints the user-ruling command of this conflict",
           "user-ruling --conflict one-to-the-user" in result["next"], result["next"])
     command = next(line for line in result["next"].splitlines() if "user-ruling" in line)
     check("the printed command's program path is there",
           (REPOSITORY_ROOT / command.split("python3 ")[1].split()[0]).is_file(), command)
+
+
+def side_c_cases(fixture):
+    fixture.plan(verdicts={"p1": "side-a", "p2": "side-c"})
+    code, result = fixture.arbitrate("side-c", "p1", "p2")
+    check("a side-c point is not settled: to-the-user, exit 1",
+          (code, result["state"], outcomes(result)) == (1, "to-the-user", {"p1": "settled", "p2": "to-the-user"}), result)
+    point = result["points"][1]
+    check("a side-c point has both sides' answers, its four fields and its reason",
+          (point["side_a_answer"], point["side_b_answer"], point["verdict"], point["reason"])
+          == ("a of p2", "b of p2", "side-c", arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_AGENT_ARBITRATOR_ANSWERED_SIDE_C)
+          and [point.get(field) for field in SIDE_C_FIELDS] == [f"{field} of p2" for field in SIDE_C_FIELDS], point)
+    check("a settled point shows no side-c or needs-the-user field",
+          not any(field in result["points"][0] for field in SIDE_C_FIELDS + NEEDS_THE_USER_FIELDS), result["points"][0])
+    check("to-the-user names every answer the user may choose",
+          all(value in result["next"] for value in ("side-a", "side-b", "side-c", "own-answer"))
+          and "--chosen-answer" in result["next"], result["next"])
+    line = fixture.record("side-c")[-1]
+    check("a side-c verdict line holds its four fields",
+          [line.get(field) for field in SIDE_C_FIELDS] == [f"{field} of p2" for field in SIDE_C_FIELDS], line)
+    fixture.plan(verdicts={"p1": "side-c"})
+    code, result = fixture.arbitrate("all-side-c", "p1")
+    check("a batch of only side-c points is to-the-user, exit 1", (code, result["state"]) == (1, "to-the-user"), result)
+    code, result = fixture.arbitrate("all-side-c", "p1")
+    check("a side-c point disputed again keeps its four fields",
+          result["points"][0]["reason"] == arbitrate.ARBITRATE_CONFLICT_POINT_ESCALATED_TO_USER_REASON_DISPUTED_AGAIN_AFTER_VERDICT
+          and [result["points"][0].get(field) for field in SIDE_C_FIELDS] == [f"{field} of p1" for field in SIDE_C_FIELDS],
+          result)
+
+    code, result = fixture.rule("all-side-c", "p1", words="take the arbitrator's answer", chosen_answer="side-c")
+    check("the user's choice of side c on a side-c point is recorded",
+          (code, result["chosen_answer"], fixture.record("all-side-c")[-1]["chosen_answer"]) == (0, "side-c", "side-c"),
+          result)
+    code, result = fixture.rule("side-c", "p2", words="neither; use a lock file", chosen_answer="own-answer")
+    check("the user's own answer is recorded with his words",
+          (code, fixture.record("side-c")[-1]["chosen_answer"], fixture.record("side-c")[-1]["words"])
+          == (0, "own-answer", "neither; use a lock file"), result)
+    for conflict, point_id, name in (("side-c", "p1", "a side-a verdict"), ("side-c", "never-seen", "no verdict"),
+                                     ("all-side-c", "p1", "a side-c verdict already ruled on")):
+        before = fixture.record(conflict)
+        code, result = fixture.rule(conflict, point_id, chosen_answer="side-c")
+        check(f"choosing side c on a point with {name} is refused and records nothing",
+              (code, result["state"], fixture.record(conflict)) == (2, "user-ruling-on-conflict-point-record-failed", before)
+              and "side-c" in result["cause"], result)
+    code, result = fixture.rule("side-c", "p1", chosen_answer="side-d")
+    check("an unlisted chosen answer is refused", code == 2 and "side-d" in result["cause"], result)
 
 
 def tries_cases(fixture):
@@ -270,6 +332,18 @@ def failing_arbitrator_cases(fixture):
         "gives no evidence": ({"verdicts": {"p1": "side-a"}, "extra": [
             {"id": "p2", "verdict": "side-a", "evidence": ""}]}, "shorter than 1"),
         "is not JSON": ({"raw": "side-a, I think"}, "not JSON"),
+        "gives side-c with no drawbacks": ({"verdicts": {"p1": "side-a", "p2": {
+            "verdict": "side-c", "evidence": "e", **{field: "f" for field in SIDE_C_FIELDS[:3]}}}},
+            "the point p2, whose verdict is side-c, no side_c_answer_drawbacks"),
+        "gives side-c with an empty own answer": ({"verdicts": {"p1": "side-a", "p2": {
+            "verdict": "side-c", "evidence": "e", **{field: "f" for field in SIDE_C_FIELDS}, SIDE_C_FIELDS[0]: ""}}},
+            "side_c_agent_arbitrator_own_answer is shorter than 1"),
+        "gives needs-the-user with no reason for no side c": ({"verdicts": {"p1": "side-a", "p2": {
+            "verdict": "needs-the-user", "evidence": "e", NEEDS_THE_USER_FIELDS[0]: "f"}}},
+            "whose verdict is needs-the-user, no no_side_c_answer_because"),
+        "gives side-a with a side-c field": ({"verdicts": {"p1": "side-a", "p2": {
+            "verdict": "side-a", "evidence": "e", SIDE_C_FIELDS[0]: "f"}}},
+            "whose verdict is side-a, side_c_agent_arbitrator_own_answer, which only a side-c verdict holds"),
         "exits nonzero": ({"exit_code": 3, "output": "usage limit reached"}, "usage limit reached"),
     }
     for runner, sides in sides_by_runner.items():
@@ -433,7 +507,7 @@ def wrong_call_cases(fixture):
     (fixture.root / "a-file").write_text("", encoding="utf-8")
     for name, argv, state in (
             ("arbitrate", ["arbitrate", "--conflict", "c", "--package", fixture.package("p1")], "arbitrator-failed"),
-            ("user-ruling", ["user-ruling", "--conflict", "c", "--point", "p1", "--words", "w"], "user-ruling-on-conflict-point-record-failed")):
+            ("user-ruling", ["user-ruling", "--conflict", "c", "--point", "p1", "--chosen-answer", "side-a", "--words", "w"], "user-ruling-on-conflict-point-record-failed")):
         code, result = fixture.run(*argv, "--records-directory", str(fixture.root / "a-file"))
         check(f"{name}: a record that cannot be written still prints the JSON object, exit 2",
               (code, result["state"]) == (2, state) and "a-file" in result["cause"], result)
@@ -442,7 +516,7 @@ def wrong_call_cases(fixture):
 def main():
     with tempfile.TemporaryDirectory(prefix="arbitrate-test-") as directory:
         fixture = Fixture(Path(directory))
-        for cases in (settled_and_to_the_user_cases, tries_cases, model_cases, failing_arbitrator_cases, repeated_failure_cases, wrong_call_cases):
+        for cases in (settled_and_to_the_user_cases, side_c_cases, tries_cases, model_cases, failing_arbitrator_cases, repeated_failure_cases, wrong_call_cases):
             cases(fixture)
     verdict_line.test_suite_verdict_line_print_and_exit(len(passed), len(failed))
 
