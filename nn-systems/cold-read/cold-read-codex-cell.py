@@ -196,7 +196,7 @@ def credential_denying_permission_profile_arguments(platform: str = sys.platform
 
 def invocation_builder(effort: str, report_staging_directory: pathlib.Path = None):
     """Return a callback producing (argv, stdin text) for each model and prompt."""
-    # Codex takes a positional prompt; None tells the runner to close stdin explicitly.
+    # `-` reads the prompt from stdin: Linux refuses one argument of 131,072 bytes or more.
     def build_invocation(model: str, prompt: str):
         command = [
             "codex", "exec",
@@ -210,8 +210,8 @@ def invocation_builder(effort: str, report_staging_directory: pathlib.Path = Non
             command += ["-m", model]
         command += ["-c", f"model_reasoning_effort={effort}"]
         command += ["-c", 'web_search="live"']
-        command.append(prompt)
-        return command, None
+        command.append("-")
+        return command, prompt
     return build_invocation
 
 
