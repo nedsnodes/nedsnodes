@@ -102,7 +102,7 @@ ANSWER_METADATA_KEY = "handoff_task_list_answer"
 RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
 # The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
 RULING_QUESTION_BLOCK_FIRST_LINE = re.compile(
-    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks |could not read ghi-guide-agent's questions)")
+    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide thinks |could not read ghi-guide's questions)")
 # walk-me-through SKILL.md files an unanswered question as a task under this subject.
 UNANSWERED_WALK_QUESTION_SUBJECT = re.compile(r"^Open Walk .*\bQuestion:")
 
@@ -364,7 +364,7 @@ def filed_ghi_md_path(worktree: Path, number: int) -> "Path | str":
 
 
 def ruling_question_lines(stdout: str) -> str:
-    """ghi-issue-write.py's closing blocks about ghi-guide-agent's open ruling questions, or ""."""
+    """ghi-issue-write.py's closing blocks about ghi-guide's open ruling questions, or ""."""
     lines = (stdout or "").splitlines()
     start = next((index for index, line in enumerate(lines) if RULING_QUESTION_BLOCK_FIRST_LINE.match(line)), None)
     return "" if start is None else "\n".join(lines[start:]).strip()
