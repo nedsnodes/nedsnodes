@@ -44,9 +44,11 @@ commit, the launcher runs the worktree's own `scripts/run-all-test-suites.py
 --only-suites-whose-recorded-inputs-changed-since <the commit HEAD was at when
 the run started> --leave-recorded-inputs-and-failure-history-unchanged` in the
 worktree, outside the deadline, copying its output to stderr. A worktree whose
-HEAD names no commit is refused before agy starts. Give REPORT
-outside the worktree, or the report and run log are committed with the
-change. The agent-seat reviews the commit and pushes it.
+HEAD names no commit is refused before agy starts. So is a run in which the
+brief, REPORT or the run log would lie inside the worktree and not be ignored
+by git, because the commit would take that file with the change; a brief that
+git tracks and that has no uncommitted changes is not refused. Symlinks are
+followed before the check. The agent-seat reviews the commit and pushes it.
 
 agy always reaches the network, its own web tool included: its model
 connection needs it, and no proxy separates model traffic from tool
@@ -86,8 +88,9 @@ deciding, or at the deadline, when agy's process group is stopped and the
 run fails.
 
 Exits 0 with `report: PATH` for a nonblank report, 2 for invalid arguments,
-and 1 with a diagnostic for file errors, unavailable sandbox, agy startup
-or model-list failures, unknown models, timeout, a result whose status is
+and 1 with a diagnostic for a run refused because its commit would take the
+brief, REPORT or the run log, or for which git cannot tell, for file errors,
+unavailable sandbox, agy startup or model-list failures, unknown models, timeout, a result whose status is
 not SUCCESS, nonzero exit without a result line, no report,
 changes that could not be committed, or, after a commit, a test-suite runner
 that cannot be started, names failing nn-test-suites, which the message
@@ -217,6 +220,16 @@ def main(argv=None):
                 else report.with_name(report.name + ".run.log"))
     if len({brief, report, log_path}) != 3:
         parser.error("--brief, -o and --run-log must name different files")
+    worktree_to_commit = codex_task.codex_or_gemini_workspace_write_run_worktree_path_to_commit_later_or_none(
+        checkout, args.sandbox)
+    if worktree_to_commit:
+        # Before anything is written, so a refused run leaves the worktree as it was.
+        refusal = codex_task.codex_or_gemini_workspace_write_run_files_the_commit_would_take_refusal(
+            worktree_to_commit, brief,
+            [("the report", report, False), ("the run log", log_path, False)])
+        if refusal:
+            print(f"{PROGRAM}: {refusal}", file=sys.stderr)
+            return 1
     sandbox = agy_cell.credential_sandbox_program()
     stage = "preparing the sandbox"
     log_written_this_run = False
@@ -235,10 +248,8 @@ def main(argv=None):
         if shared_subfolder:
             print(f"{PROGRAM}: this run's folder is {shared_subfolder}", file=sys.stderr)
             prompt = codex_task.brief_with_shared_writable_subfolder(prompt, shared_subfolder)
-        stage = "checking whether -C is a git worktree to commit in"
-        worktree_to_commit = codex_task.codex_or_gemini_workspace_write_run_worktree_path_to_commit_later_or_none(
-            checkout, args.sandbox)
         if worktree_to_commit:
+            stage = "reading the commit HEAD is at in the worktree"
             start_commit, error = codex_task.codex_or_gemini_workspace_write_run_start_commit(
                 worktree_to_commit)
             if error:

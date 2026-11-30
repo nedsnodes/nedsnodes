@@ -487,6 +487,56 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn("could not read the commit HEAD is at", result.stderr)
         self.assertFalse(self.calls.exists())
 
+    def test_write_run_whose_brief_report_or_run_log_the_commit_would_take_is_refused_before_agy(self):
+        start = self.make_checkout_a_worktree()
+        brief, report, log = (self.checkout / name for name in ("fix-brief.md", "report.md", "run.log"))
+        brief.write_text("Do the task.\n")
+        result = self.run_in_worktree("change,message", extra=(
+            "--brief", str(brief), "-o", str(report), "--run-log", str(log)))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("refused the run before the model started", result.stderr)
+        for what, path in (("the brief", brief), ("the report", report), ("the run log", log)):
+            self.assertIn(f"{what} {path}\n", result.stderr)
+        self.assertNotIn("lie beside the report", result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.git("rev-parse", "HEAD").strip(), start)
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "?? fix-brief.md\n")
+
+    def test_write_run_whose_brief_git_tracks_unchanged_and_whose_report_git_ignores_runs(self):
+        self.make_checkout_a_worktree()
+        brief, report = self.checkout / "fix-brief.md", self.checkout / "report.md"
+        brief.write_text("Do the task.\n")
+        (self.checkout / ".gitignore").write_text("report.md\nreport.md.run.log\n")
+        self.git("add", "fix-brief.md", ".gitignore")
+        self.git("commit", "--quiet", "-m", "a tracked brief; the report ignored")
+        start = self.git("rev-parse", "HEAD").strip()
+        self.args[self.args.index("--run-log"):self.args.index("--run-log") + 2] = []
+        self.env["FAKE_REPORT"] = str(report)
+        result = self.run_in_worktree("change,message", extra=("--brief", str(brief), "-o", str(report)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD~1").strip(), start)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").split(), ["changed.txt"])
+
+    def test_report_through_a_symlink_into_the_worktree_is_refused_by_where_it_leads(self):
+        self.make_checkout_a_worktree()
+        (self.checkout / "reports").mkdir()
+        link = self.base / "link-into-worktree"
+        link.symlink_to(self.checkout / "reports")
+        result = self.run_in_worktree("change,message", extra=("-o", str(link / "report.md")))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"the report {self.checkout / 'reports' / 'report.md'}\n", result.stderr)
+        self.assertFalse(self.calls.exists())
+
+    def test_git_that_cannot_tell_whether_the_commit_would_take_a_file_stops_before_agy(self):
+        self.make_checkout_a_worktree()
+        (self.checkout / ".git" / "index").write_text("not an index\n")
+        result = self.run_in_worktree("change,message", extra=("-o", str(self.checkout / "report.md")))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"could not tell whether the run's commit would take the report "
+                      f"{self.checkout / 'report.md'}", result.stderr)
+        self.assertIn("index file", result.stderr)
+        self.assertFalse(self.calls.exists())
+
     def test_changes_without_a_commit_message_are_listed_not_committed(self):
         start = self.make_checkout_a_worktree()
         result = self.run_in_worktree("change")

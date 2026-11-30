@@ -102,12 +102,16 @@ worktree's own `scripts/run-all-test-suites.py
 --only-suites-whose-recorded-inputs-changed-since <the commit HEAD was at when
 the run started> --leave-recorded-inputs-and-failure-history-unchanged` in the
 worktree, copying its output to stderr. A worktree whose HEAD names no commit
-is refused before Codex starts. Give -o outside the worktree, or the report and
-run log are committed with the change. The agent-seat reviews the commit and
-pushes it.
+is refused before Codex starts. So is a run in which the brief, the report,
+the run log, <report>.last-message or, with --prefetch-github,
+<report>.github-data/ would lie inside the worktree and not be ignored by git,
+because the commit would take that file with the change; a brief that git
+tracks and that has no uncommitted changes is not refused. Symlinks are
+followed before the check. The agent-seat reviews the commit and pushes it.
 
 On success it prints `report: <path>` and exits 0. It exits 1, saying what
-failed, when a --prefetch-github command fails, or when Codex cannot be
+failed, when such a run is refused or git cannot tell whether its commit
+would take one of those files, when a --prefetch-github command fails, or when Codex cannot be
 started, exits nonzero, writes no report, or when the run passes its
 deadline, or when the run's changes cannot be committed: no commit message,
 or git refused the commit; and, after a commit, when the test-suite runner
@@ -405,6 +409,54 @@ def codex_or_gemini_workspace_write_run_worktree_path_to_commit_later_or_none(
     return checkout
 
 
+def codex_or_gemini_workspace_write_run_files_the_commit_would_take_refusal(
+        worktree: pathlib.Path, brief: pathlib.Path, files_the_run_writes):
+    """Return why the run is refused because its commit in the worktree would take the brief
+    or a file the run writes, or None when it would take neither.
+
+    files_the_run_writes holds (what the file is, path, whether it is a folder) for each.
+    Paths are resolved first, so a symlink counts where it points. A file the run writes is
+    taken unless git ignores it, even when git tracks it, since the run rewrites it; the
+    brief, never written, is taken only when git shows it untracked or changed."""
+    taken = []
+    for what, path, is_folder in [("the brief", brief, False), *files_the_run_writes]:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(worktree):
+            continue
+        relative = resolved.relative_to(worktree).as_posix() + ("/" if is_folder else "")
+        if what == "the brief":
+            command = ["git", "status", "--porcelain", "--untracked-files=all", "--", relative]
+        else:
+            # A folder-only ignore pattern, such as `logs/`, matches only a path ending in /.
+            command = ["git", "check-ignore", "--quiet", "--", relative]
+        result = subprocess.run(command, cwd=worktree, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True)
+        # check-ignore exits 1 for a path git does not ignore.
+        failed = result.returncode not in ((0,) if what == "the brief" else (0, 1))
+        if failed:
+            said = result.stderr.strip() or result.stdout.strip() or "(nothing)"
+            return (f"could not tell whether the run's commit would take {what} {resolved}: "
+                    f"`{shlex.join(command)}`, run in {worktree}, exited {result.returncode} "
+                    f"and said: {said}\n"
+                    f"The model was not started.\n"
+                    f"Fix what git reported, then start the run again.")
+        if result.stdout.strip() if what == "the brief" else result.returncode == 1:
+            taken.append((what, f"  {what} {resolved}{'/' if is_folder else ''}"))
+    if not taken:
+        return None
+    listing = "\n".join(line for _, line in taken)
+    beside_the_report = ("; <report>.last-message and <report>.github-data/ lie beside the "
+                         "report, so they move with -o"
+                         if any(what.startswith("<report>") for what, _ in taken) else "")
+    return (f"refused the run before the model started: when it succeeds, the program "
+            f"commits every change in {worktree} that git does not ignore, so it would commit "
+            f"these files with the run's change:\n{listing}\n"
+            f"Give --brief, -o and --run-log paths outside {worktree}, or paths git ignores "
+            f"there{beside_the_report}.\n"
+            f"If the brief is a file git tracks there, you may instead commit its changes "
+            f"first.")
+
+
 def brief_with_commit_message_file_instruction(prompt: str, worktree: pathlib.Path) -> str:
     message_file = worktree / CODEX_OR_GEMINI_COMMIT_MESSAGE_FILE_NAME
     return (f"{prompt.rstrip()}\n\n"
@@ -657,16 +709,28 @@ def main(argv=None) -> int:
         report.name + ".run.log")
     if len({brief, report, run_log}) != 3:
         parser.error("--brief, -o and --run-log must name different files")
+    last_message = report.with_name(report.name + ".last-message")
+    github_data = report.with_name(report.name + ".github-data")
+    worktree_to_commit = codex_or_gemini_workspace_write_run_worktree_path_to_commit_later_or_none(
+        checkout, args.sandbox)
+    if worktree_to_commit:
+        # Before anything is written, so a refused run leaves the worktree as it was.
+        refusal = codex_or_gemini_workspace_write_run_files_the_commit_would_take_refusal(
+            worktree_to_commit, brief,
+            [("the report", report, False), ("the run log", run_log, False),
+             ("<report>.last-message", last_message, False),
+             *([("<report>.github-data/", github_data, True)] if args.prefetch_github else [])])
+        if refusal:
+            return fail(refusal)
     # A report left by an earlier run must not pass for this run's.
     report.unlink(missing_ok=True)
-    last_message = report.with_name(report.name + ".last-message")
     last_message.unlink(missing_ok=True)
     seconds_left = args.deadline_minutes * 60
     if args.prefetch_github:
         prefetch_started = time.monotonic()
         deadline = prefetch_started + seconds_left
         files, error = prefetch_github_data(
-            args.prefetch_github, report.with_name(report.name + ".github-data"),
+            args.prefetch_github, github_data,
             checkout, deadline, args.deadline_minutes)
         if error:
             return fail(error)
@@ -681,8 +745,6 @@ def main(argv=None) -> int:
     if shared_subfolder:
         print(f"{PROGRAM}: this run's folder is {shared_subfolder}", file=sys.stderr)
         prompt = brief_with_shared_writable_subfolder(prompt, shared_subfolder)
-    worktree_to_commit = codex_or_gemini_workspace_write_run_worktree_path_to_commit_later_or_none(
-        checkout, args.sandbox)
     if worktree_to_commit:
         start_commit, error = codex_or_gemini_workspace_write_run_start_commit(worktree_to_commit)
         if error:

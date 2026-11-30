@@ -1205,6 +1205,9 @@ try:
     try:
         start = fresh_worktree()
         completed, report = run_in_worktree("change,message", "--sandbox", "workspace-write")
+        # Read before the next fresh_worktree() replaces this worktree.
+        report_copy_failure_commit_follows_start = git("rev-parse", "HEAD~1").strip() == start
+        report_copy_failure_status = git("status", "--porcelain")
         start_for_failing_suites = fresh_worktree()
         failing_suites_completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
                                                       test_suite_runner_mode="fail")
@@ -1218,8 +1221,8 @@ try:
           f"stderr {failing_suites_completed.stderr!r}")
     check("a write run whose report copy cannot be saved still commits its changes, then exits 1 "
           "saying so",
-          completed.returncode == 1 and git("rev-parse", "HEAD~1").strip() == start
-          and git("status", "--porcelain") == ""
+          completed.returncode == 1 and report_copy_failure_commit_follows_start
+          and report_copy_failure_status == ""
           and "could not save the copy of the report that goes to the log-store" in completed.stderr,
           f"exit {completed.returncode}, stderr {completed.stderr!r}")
 
@@ -1323,6 +1326,107 @@ try:
           and "could not commit the run's changes" in completed.stderr
           and "pre-commit: refused for the test" in completed.stderr
           and message_file.exists() and (worktree / "changed.txt").exists(),
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+
+    # A later --brief or -o on the command line replaces the one run() gives.
+    start = fresh_worktree()
+    brief_inside = worktree / "fix-brief.md"
+    brief_inside.write_text("Do the task.\n")
+    report_inside = worktree / "report.md"
+    report_inside.write_text("a tracked report from before\n")
+    git("add", "report.md")
+    git("commit", "--quiet", "-m", "a tracked report")
+    start = git("rev-parse", "HEAD").strip()
+    arguments_file.unlink(missing_ok=True)
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "--brief", str(brief_inside), "-o", str(report_inside))
+    check("a write run whose untracked brief, tracked report, run log and last-message file "
+          "lie in the worktree is refused before Codex starts, naming each, and leaves the "
+          "worktree as it was",
+          completed.returncode == 1 and not arguments_file.exists()
+          and "refused the run before the model started" in completed.stderr
+          and all(f"{what} {path}\n" in completed.stderr for what, path in (
+              ("the brief", brief_inside), ("the report", report_inside),
+              ("the run log", worktree / "report.md.run.log"),
+              ("<report>.last-message", worktree / "report.md.last-message")))
+          and "lie beside the report" in completed.stderr
+          and report_inside.read_text() == "a tracked report from before\n"
+          and git("rev-parse", "HEAD").strip() == start
+          and git("status", "--porcelain", "--untracked-files=all") == "?? fix-brief.md\n",
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+
+    fresh_worktree()
+    (worktree / ".gitignore").write_text("report.md\nreport.md.run.log\nreport.md.last-message\n")
+    git("add", ".gitignore")
+    git("commit", "--quiet", "-m", "ignore the report")
+    start = git("rev-parse", "HEAD").strip()
+    gh_log.unlink(missing_ok=True)
+    arguments_file.unlink(missing_ok=True)
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "-o", str(report_inside), "--prefetch-github", "pr view 12")
+    check("with --prefetch-github, a write run whose <report>.github-data/ alone git does not "
+          "ignore is refused before gh or Codex runs, naming only that folder",
+          completed.returncode == 1 and not arguments_file.exists() and not gh_log.exists()
+          and f"<report>.github-data/ {worktree / 'report.md.github-data'}/\n" in completed.stderr
+          and "the report " not in completed.stderr and "the run log " not in completed.stderr,
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "-o", str(report_inside))
+    check("without --prefetch-github, the same run, its report, run log and last-message file "
+          "ignored by git, is not refused and commits only the change",
+          completed.returncode == 0 and git("rev-parse", "HEAD~1").strip() == start
+          and git("show", "--name-only", "--format=", "HEAD").split() == ["changed.txt"],
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+
+    fresh_worktree()
+    brief_inside.write_text("Do the task.\n")
+    git("add", "fix-brief.md")
+    git("commit", "--quiet", "-m", "a tracked brief")
+    start = git("rev-parse", "HEAD").strip()
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "--brief", str(brief_inside))
+    check("a write run whose brief git tracks unchanged in the worktree is not refused, and "
+          "its commit leaves the brief out",
+          completed.returncode == 0 and git("rev-parse", "HEAD~1").strip() == start
+          and git("show", "--name-only", "--format=", "HEAD").split() == ["changed.txt"],
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+    brief_inside.write_text("Do the task, changed.\n")
+    arguments_file.unlink(missing_ok=True)
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "--brief", str(brief_inside))
+    check("a write run whose tracked brief has uncommitted changes is refused before Codex "
+          "starts",
+          completed.returncode == 1 and not arguments_file.exists()
+          and f"the brief {brief_inside}\n" in completed.stderr
+          and "lie beside the report" not in completed.stderr,
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+
+    fresh_worktree()
+    (worktree / "reports").mkdir()
+    report_through_symlink_folder = scratch / "link-into-worktree"
+    report_through_symlink_folder.unlink(missing_ok=True)
+    report_through_symlink_folder.symlink_to(worktree / "reports")
+    arguments_file.unlink(missing_ok=True)
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "-o", str(report_through_symlink_folder / "report.md"))
+    report_through_symlink_folder.unlink()
+    check("a report given through a symlink that leads into the worktree is refused, named by "
+          "the path the symlink leads to",
+          completed.returncode == 1 and not arguments_file.exists()
+          and f"the report {worktree / 'reports' / 'report.md'}\n" in completed.stderr,
+          f"exit {completed.returncode}, stderr {completed.stderr!r}")
+
+    fresh_worktree()
+    brief_inside.write_text("Do the task.\n")
+    (worktree / ".git" / "index").write_text("not an index\n")
+    arguments_file.unlink(missing_ok=True)
+    completed, _ = run_in_worktree("change,message", "--sandbox", "workspace-write",
+                                   "--brief", str(brief_inside))
+    check("when git cannot tell whether the commit would take the brief, the run exits 1 "
+          "with git's words before Codex starts",
+          completed.returncode == 1 and not arguments_file.exists()
+          and f"could not tell whether the run's commit would take the brief {brief_inside}"
+          in completed.stderr and "index file" in completed.stderr,
           f"exit {completed.returncode}, stderr {completed.stderr!r}")
 
     subfolder = worktree / "subfolder"
