@@ -5606,6 +5606,10 @@ def main(argv=None):
     except Failure as failure:
         print(f"{PROGRAM} {arguments.step}: {failure.args[0]}", file=sys.stderr)
         exit_code = 1
+    except load_walk_finder().CopiedUserMessageLinesShareAnId as shared:
+        print(f"{PROGRAM} {arguments.step}: nothing written: {shared}\nThen run this same command again.",
+              file=sys.stderr)
+        exit_code = 1
     if copy_problem:
         print(f"{PROGRAM} {arguments.step}: {copy_problem}", file=sys.stderr)
         return exit_code or 2

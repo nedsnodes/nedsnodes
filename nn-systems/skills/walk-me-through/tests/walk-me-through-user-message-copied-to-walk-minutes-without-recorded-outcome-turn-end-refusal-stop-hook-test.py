@@ -300,6 +300,45 @@ def test_the_newest_outcome_counts_and_an_unlisted_one_is_none():
         check(f"{line!r} is no outcome for id 1", reason(case.run()) is not None)
 
 
+def test_two_copied_lines_sharing_an_id_refuse_until_one_is_renumbered():
+    case = Case()
+    second = case.minutes.read_text().splitlines()[-1].replace("please reword the page", "and the hook too")
+    case.add(second)
+    case.add("#user_message_outcome 1 no change")
+    refusal = reason(case.run())
+    check("two copied lines with one id refuse the turn's end, naming both lines and the free id",
+          refusal is not None and refusal.startswith("[rule walk-me-through-user-message-copied-lines-share-an-id]")
+          and "please reword the page" in refusal and "and the hook too" in refusal
+          and "counting up from 2" in refusal and str(case.minutes) in refusal, refusal)
+    lines = case.minutes.read_text().split("\n")
+    renumbered = len(lines) - 1 - lines[::-1].index(second)
+    lines[renumbered] = second.replace("#user_message_copied 1 ", "#user_message_copied 2 ")
+    case.minutes.write_text("\n".join(lines))
+    check("after the renumbering the renumbered line needs its own outcome",
+          "id 2, item 3 of 9" in (reason(case.run()) or ""))
+    case.add("#user_message_outcome 2 no change")
+    check_silent("after the renumbered line's outcome the hook is silent", case.run())
+
+
+def test_many_changed_outcomes_parse_the_walk_document_once():
+    lines = ["#next_to_present item 3 of 9"]
+    for number in range(1, 41):
+        lines += [f"#user_message_copied {number} 2026-11-23T17:38:04Z item 3 of {100 + number} baseline "
+                  f"0123456789abcdef, in his words: `a`", f"#user_message_outcome {number} changed"]
+    document = SUITE_ROOT / "parse-once.md"
+    document.write_text(WALK_DOCUMENT)
+    parses = []
+    original = walk_finder.item_unit_spans
+    walk_finder.item_unit_spans = lambda *arguments: parses.append(1) or original(*arguments)
+    try:
+        missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+            "\n".join(lines) + "\n", document, walk_finder.markdown_parser())
+    finally:
+        walk_finder.item_unit_spans = original
+    check("40 `changed` outcomes on 40 running counts parse the walk-document once",
+          len(parses) == 1 and missing == [], f"{len(parses)} parses, {missing!r}")
+
+
 def test_a_long_message_is_cut_and_a_message_that_is_no_answer_gets_no_answer_instructions():
     case = Case()
     case.minutes.write_text(case.minutes.read_text().replace("please reword the page", "please reword " + "x" * 300 + "END"))

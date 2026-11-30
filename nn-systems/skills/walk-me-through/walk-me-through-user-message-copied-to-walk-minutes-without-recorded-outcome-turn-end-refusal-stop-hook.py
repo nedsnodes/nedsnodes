@@ -34,6 +34,9 @@ NO_OUTCOME_REFUSAL_OPENING_LINE = (
     "walk-minutes {minutes} hold {count} copied user message(s) with no valid outcome. Without one, a change agreed "
     "with the user can be lost at a session-handoff, and his approval could then approve the opposite of what he "
     "agreed:")
+SHARED_ID_REFUSAL = (
+    "[rule walk-me-through-user-message-copied-lines-share-an-id] This hook refused to end the turn on purpose: in "
+    "{minutes}, {shared}\nThen end the turn again.")
 ANSWER_RECORDED_NOTE = " (this message answers the item, and the walk-minutes already record a decision on the item)"
 ANSWER_NOT_RECORDED_NOTE = " (this message answers the item, and the walk-minutes record no decision on the item)"
 UNCHANGED_NOTE = (" (its newest outcome says `changed`, which is not valid yet: the item's text in the walk-document "
@@ -140,8 +143,12 @@ def run(stdin_text, environment):
     minutes = walk[0]
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     minutes_text = minutes.read_text(encoding="utf-8")
-    missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
-        minutes_text, document, parser)
+    try:
+        missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+            minutes_text, document, parser)
+    except walk_finder.CopiedUserMessageLinesShareAnId as shared:
+        return json.dumps({"decision": "block", "reason": SHARED_ID_REFUSAL.format(minutes=minutes, shared=shared)},
+                          ensure_ascii=False)
     if not missing:
         return None
     notes = answer_notes(missing, minutes_text, walk_finder, parser)
