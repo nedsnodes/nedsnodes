@@ -190,12 +190,29 @@ class BenchmarkTest(unittest.TestCase):
             return [sys.executable, "-c", f"open({str(report_file)!r}, 'w').write('m1: NO\\nm2: NO\\nm3: NO\\n')"], \
                 None, None, report_file
         self.run_agy(cell_stub, self.root / "case-set")
-        self.assertTrue(prompts["agy"].endswith(
-            "write those 3 lines, and nothing else, to the file {REPORT_PATH} with a single file write."))
+        self.assertIn("writing those 3 lines, and nothing else, to the file {REPORT_PATH} with a single file write.",
+                      prompts["agy"])
         stub = StubModel("m1: NO\nm2: NO\nm3: NO\n")
         self.rows.unlink()
         self.run_benchmark(stub)
         self.assertNotIn("{REPORT_PATH}", stub.prompts[0])
+
+    def test_a_codex_cell_model_that_obeys_every_rule_in_its_prompt_writes_the_report(self):
+        # gpt-6-luna, 2026-11-30: told both "run no tool" and "write the report file", it wrote nothing, and the
+        # cell launcher failed as no-report. This stub does the same: it writes only when no rule bans every tool.
+        def codex_cell_stub(runtime, model, effort, prompt_file, report_file):
+            code = (f"import sys; prompt = open({str(prompt_file)!r}).read()\n"
+                    f"if 'run no tool' in prompt:\n"
+                    f"    print('m1: NO'); sys.stderr.write('cold-read-codex-cell: cause: no-report'); sys.exit(1)\n"
+                    f"open({str(report_file)!r}, 'w').write('m1: DECIDES\\nm2: NO\\nm3: NO\\n')")
+            return [sys.executable, "-c", code], None, None, report_file
+        BENCHMARK.agent_binary_model_run_argv_stdin_working_directory_and_answer_stdout_or_report_file = codex_cell_stub
+        code, _, err = self.main("run", "--case-set", str(self.root / "case-set"), "--runtime", "codex", "--model", "gpt-6-luna",
+                                 "--effort", "low", "--hits-from", "grep:hits_newest_first", "--first-n", "3",
+                                 "--rows", str(self.rows), "--repeats", "1", "--instructions-checkout", str(self.root / "checkout"))
+        self.assertEqual(code, BENCHMARK.EXIT_OK, err)
+        [row] = self.rows_written()
+        self.assertEqual((row["state"], row["found"]), (BENCHMARK.BENCHMARK_ROW_STATE_MODEL_ANSWERED, True))
 
     def agy_cell_stub_refusing(self, refused_case_ids, exit_code=64, stderr=None):
         """A stand-in for the agy cell launcher that refuses the prompts of refused_case_ids as it refuses one longer

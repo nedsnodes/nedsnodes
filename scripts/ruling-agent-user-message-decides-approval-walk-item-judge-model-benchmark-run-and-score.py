@@ -93,7 +93,7 @@ AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER = "agy-prompt-too-long-
 # mode; --model and --effort override the tier's own model and effort.
 CELL_LAUNCHERS = {"agy": ("cold-read-agy-cell.py", "fast"), "codex": ("cold-read-codex-cell.py", "deep")}
 
-PROMPT_TEMPLATE = """You judge whether messages the user once typed decide an approval-walk item that an agent is about to show him. A message decides the item when it already settles the question the item asks, so that showing the item again would ask him to decide what he has decided. Every file you need is given in full below; open no file and run no tool.
+PROMPT_TEMPLATE = """You judge whether messages the user once typed decide an approval-walk item that an agent is about to show him. A message decides the item when it already settles the question the item asks, so that showing the item again would ask him to decide what he has decided. Every file you need is given in full below; {tool_rule}
 
 First come CLAUDE.md and the glossaries, which every agent of this project reads. Then the item. Then {count} messages of the user's, each with the agent message it answered, ids m1 to m{count}.
 
@@ -108,13 +108,18 @@ m2: DECIDES
 {item}
 # The user's messages
 {messages}
-Answer now with the {count} lines only."""
+{answer_now}"""
 
-# A cold-read cell launcher accepts only a report file as the model's answer, and fills in {REPORT_PATH} in the prompt
-# file with that file's path; without this paragraph the model answers in chat and the cell fails as "no-report".
-CELL_LAUNCHER_ANSWER_REPORT_FILE_INSTRUCTION = """
-
-The one exception to opening no file and running no tool: write those {count} lines, and nothing else, to the file {{REPORT_PATH}} with a single file write."""
+# claude runs with no tools and answers on stdout. A cold-read cell launcher takes only a report file as the model's
+# answer, and fills in {REPORT_PATH} in the prompt file with that file's path; its prompt must not forbid every tool,
+# or a model that obeys the ban prints the lines in chat and the cell fails as "no-report".
+TOOL_RULE_AND_ANSWER_NOW = {
+    "stdout": ("open no file and run no tool.", "Answer now with the {count} lines only."),
+    "report file": (
+        "open no file and run no command. Your one tool use is the single file write the last paragraph asks for.",
+        "Answer now by writing those {count} lines, and nothing else, to the file {{REPORT_PATH}} with a single file "
+        "write. That file is your whole answer: lines you print instead are lost, and the run counts as failed."),
+}
 
 MESSAGE_TEMPLATE = """
 ## {message_id}, said {said_at_utc}
@@ -181,15 +186,17 @@ def case_hits(case, hits_from):
                       f"{', '.join(held) or 'none'}.\nRun again with --hits-from naming one of them.")
 
 
-def build_prompt(case, entries, hits, files):
-    """(prompt, [entry id of m1, m2, ...])."""
+def build_prompt(case, entries, hits, files, answer_place):
+    """(prompt, [entry id of m1, m2, ...]); answer_place is "stdout" or "report file"."""
     message_ids = list(hits)
     messages = "".join(MESSAGE_TEMPLATE.format(
         message_id=f"m{number}", said_at_utc=entries[entry_id]["said_at_utc"],
         answered=(entries[entry_id].get("agent_message_answered") or "(none stored)").strip(),
         text=entries[entry_id]["text"].strip()) for number, entry_id in enumerate(message_ids, 1))
     given = "".join(f"\n===== BEGIN {path} =====\n{text}\n===== END {path} =====\n" for path, text in files)
-    prompt = PROMPT_TEMPLATE.format(count=len(message_ids), files=given, item=case["walk_item_text"], messages=messages)
+    tool_rule, answer_now = TOOL_RULE_AND_ANSWER_NOW[answer_place]
+    prompt = PROMPT_TEMPLATE.format(count=len(message_ids), files=given, item=case["walk_item_text"], messages=messages,
+                                    tool_rule=tool_rule, answer_now=answer_now.format(count=len(message_ids)))
     return prompt, message_ids
 
 
@@ -263,9 +270,8 @@ def known_ruling_ids(case):
 
 def run_one_case(case, entries, arguments, files, repeat, work):
     hits = case_hits(case, arguments.hits_from)[:arguments.first_n]
-    prompt, message_ids = build_prompt(case, entries, hits, files)
-    if arguments.runtime in CELL_LAUNCHERS:
-        prompt += CELL_LAUNCHER_ANSWER_REPORT_FILE_INSTRUCTION.format(count=len(message_ids))
+    prompt, message_ids = build_prompt(case, entries, hits, files,
+                                       "report file" if arguments.runtime in CELL_LAUNCHERS else "stdout")
     prompt_file = work / f"{case['case_id']}-prompt.md"
     prompt_file.write_text(prompt, encoding="utf-8")
     report_file = work / f"{case['case_id']}-repeat-{repeat}-answer.md"
