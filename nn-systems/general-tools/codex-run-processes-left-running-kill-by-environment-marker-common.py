@@ -143,11 +143,15 @@ def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors
         program, marker, printed=None):
     printed = set() if printed is None else printed
     deadline = time.monotonic() + KILLED_PROCESS_END_WAIT_SECONDS
-    while found := command_lines_of_processes_whose_environment_holds_codex_run_marker(marker):
-        if time.monotonic() >= deadline:
-            break
+    found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+    # Each found process is signalled at least once, however slow the listing; a survivor is one
+    # still found after a kill once the deadline has passed.
+    while found:
         kill_and_print_processes_found(program, marker, found, printed)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
+        found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+        if time.monotonic() >= deadline:
+            break
     for pid, command_line in found.items():
         killed_processes_still_running.append((program, pid))
         # Whether Codex's result is usable is said only once the exit is known, by the exit code function.

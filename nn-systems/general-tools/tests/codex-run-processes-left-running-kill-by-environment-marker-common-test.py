@@ -46,6 +46,9 @@ import os, subprocess, sys, time
 arguments = sys.argv[1:]
 child = subprocess.Popen(["sleep", "600"], start_new_session=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+while not (open(f"/proc/{child.pid}/comm").read().strip() == "sleep"
+           and open(f"/proc/{child.pid}/environ", "rb").read()):
+    time.sleep(0.01)
 with open(os.environ["FAKE_CODEX_LEFT_PID_FILE"], "w") as record:
     record.write(str(child.pid))
 for option in ("-o", "--output-last-message"):
@@ -100,12 +103,18 @@ def kill_if_running(pid):
         os.kill(pid, signal.SIGKILL)
 
 
+def wait_until_environment_readable(pid):
+    """Until exec, /proc shows the environment of this test; during exec, comm already names the
+    new program while /proc/<pid>/environ still reads empty, so a sweep then finds nothing."""
+    while not (pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "sleep"
+               and pathlib.Path(f"/proc/{pid}/environ").read_bytes()):
+        time.sleep(0.01)
+
+
 @contextlib.contextmanager
 def sleeping_process(environment):
     process = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
-    # Until exec, /proc shows the environment of this test.
-    while pathlib.Path(f"/proc/{process.pid}/comm").read_text().strip() != "sleep":
-        time.sleep(0.01)
+    wait_until_environment_readable(process.pid)
     try:
         yield process
     finally:
@@ -162,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
     with contextlib.redirect_stderr(io.StringIO()):
         try:
             with run_environment("a-program", environment_with_fake_codex) as environment:
-                subprocess.run([str(bin_directory / "codex")], timeout=5,
+                subprocess.run([str(bin_directory / "codex")], timeout=15,
                                env={**environment, "FAKE_CODEX_RUNS_ON": "1"})
         except subprocess.TimeoutExpired:
             raised = True
@@ -376,7 +385,8 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
          "    left = subprocess.Popen(['sleep', '600'], env=environment, start_new_session=True,\n"
          "                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
          "    print(left.pid, flush=True)\n"
-         "    while open(f'/proc/{left.pid}/comm').read().strip() != 'sleep':\n"
+         "    while not (open(f'/proc/{left.pid}/comm').read().strip() == 'sleep'\n"
+        "               and open(f'/proc/{left.pid}/environ', 'rb').read()):\n"
          "        time.sleep(0.01)\n",
          str(MODULE_PATH)],
         capture_output=True, text=True, timeout=60)
