@@ -86,7 +86,7 @@ RUNNER_PATH = "scripts/run-all-test-suites.py"
 FIXTURE_PATH = "scripts/git-redirecting-environment-removal-test-fixture.py"
 # The fixture reads the list from this module, as the runner does.
 REMOVAL_MODULE_PATH = "nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py"
-FILES_READ_AT_LOAD_LISTER_PATH = "scripts/python-program-repository-files-loaded-at-import-list-test-fixture.py"
+FILES_READ_AT_LOAD_LISTER_PATH = "scripts/python-program-repository-files-loaded-at-import-lister-test-fixture.py"
 REMOVAL_CALL = "remove_git_redirecting_environment_variables_from_this_process()"
 
 # A git `init` argument as the suites write it, in a list or as a helper's
@@ -175,7 +175,7 @@ def load_module(module_name, path):
 
 runner = load_module("run_all_test_suites", REPO_ROOT / RUNNER_PATH)
 files_read_at_load_lister = load_module(
-    "python_program_repository_files_loaded_at_import_list_test_fixture",
+    "python_program_repository_files_loaded_at_import_lister_test_fixture",
     REPO_ROOT / FILES_READ_AT_LOAD_LISTER_PATH)
 
 # Before anything runs git: a variable this suite was started with must
@@ -268,7 +268,7 @@ runs = [(suite, "GIT_DIR") for suite in SUITES_RUN_WITH_GIT_DIR]
 runs += [(SUITE_RUN_WITH_EVERY_VARIABLE, variable)
          for variable in NAMED_REPOSITORY_PATH_FOR_VARIABLE]
 
-files_to_copy = [*files_read_at_load_lister.repository_python_files_a_program_reads_at_load(
+files_to_copy = [*files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
                      REPO_ROOT, RUNNER_PATH),
                  str(runner.ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH.relative_to(REPO_ROOT)),
                  FIXTURE_PATH, REMOVAL_MODULE_PATH,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests scripts/python-program-repository-files-loaded-at-import-list-test-fixture.py, which lists
+"""Tests scripts/python-program-repository-files-loaded-at-import-lister-test-fixture.py, which lists
 the repository's Python files a program reads when it is loaded, so a suite that copies the
 test runner copies every module the runner comes to load."""
 
@@ -10,8 +10,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _specification = importlib.util.spec_from_file_location(
-    "python_program_repository_files_loaded_at_import_list_test_fixture",
-    REPO_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-list-test-fixture.py")
+    "python_program_repository_files_loaded_at_import_lister_test_fixture",
+    REPO_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-lister-test-fixture.py")
 lister = importlib.util.module_from_spec(_specification)
 _specification.loader.exec_module(lister)
 _verdict_specification = importlib.util.spec_from_file_location(
@@ -62,7 +62,7 @@ def scratch_repository(root):
 with tempfile.TemporaryDirectory(prefix="files-read-at-load-test-") as temporary:
     root = Path(temporary).resolve()
     scratch_repository(root)
-    listed = lister.repository_python_files_a_program_reads_at_load(root, "program.py")
+    listed = lister.list_python_program_repository_files_loaded_at_import(root, "program.py")
     check("the program comes first, then each module it loads, a module's own loads included",
           listed == ["program.py", "lib/first-common.py", "lib/second-common.py"], listed)
 
@@ -71,20 +71,20 @@ with tempfile.TemporaryDirectory(prefix="files-read-at-load-test-") as temporary
         source = root / relative
         py_compile.compile(str(source), cfile=str(
             importlib.util.cache_from_source(str(source))), doraise=True)
-    listed = lister.repository_python_files_a_program_reads_at_load(root, "program.py")
+    listed = lister.list_python_program_repository_files_loaded_at_import(root, "program.py")
     check("a module whose compiled copy is in __pycache__ is still listed",
           listed == ["program.py", "lib/first-common.py", "lib/second-common.py"], listed)
 
     (root / "lib" / "second-common.py").write_text("raise ValueError('broken on purpose')\n")
     try:
-        lister.repository_python_files_a_program_reads_at_load(root, "program.py")
+        lister.list_python_program_repository_files_loaded_at_import(root, "program.py")
         check("a program that fails to load is reported", False, "no error was raised")
     except RuntimeError as error:
         check("a program that fails to load is reported, with the error to fix",
               str(error).startswith("FAILED: importing program.py in a new Python process exited 1")
               and "broken on purpose" in str(error), str(error))
 
-listed = lister.repository_python_files_a_program_reads_at_load(REPO_ROOT, "scripts/run-all-test-suites.py")
+listed = lister.list_python_program_repository_files_loaded_at_import(REPO_ROOT, "scripts/run-all-test-suites.py")
 check("the test runner loads and is listed first, with the modules it loads",
       listed[0] == "scripts/run-all-test-suites.py" and len(listed) > 1
       and all((REPO_ROOT / relative).is_file() for relative in listed), listed)

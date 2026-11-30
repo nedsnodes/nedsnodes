@@ -41,7 +41,7 @@ sys.stdout.write("\nPYTHON-FILES-READ " + json.dumps(read) + "\n")
 _RESULT_MARKER = "PYTHON-FILES-READ "
 
 
-def repository_python_files_a_program_reads_at_load(repository_root, program_relative_path):
+def list_python_program_repository_files_loaded_at_import(repository_root, program_relative_path):
     """The repository-relative paths of the Python files loading the program reads, itself first."""
     repository_root = Path(repository_root).resolve()
     with tempfile.TemporaryDirectory(prefix="python-files-read-at-load-") as empty_cache:

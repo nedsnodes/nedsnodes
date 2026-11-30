@@ -92,11 +92,11 @@ def load(path, name):
 
 
 _files_read_at_load_lister = load(
-    REPOSITORY_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-list-test-fixture.py",
-    "python_program_repository_files_loaded_at_import_list_test_fixture")
+    REPOSITORY_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-lister-test-fixture.py",
+    "python_program_repository_files_loaded_at_import_lister_test_fixture")
 TEST_RUNNER_FILES_READ_AT_LOAD = [
     Path(relative) for relative in
-    _files_read_at_load_lister.repository_python_files_a_program_reads_at_load(
+    _files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
         REPOSITORY_ROOT, TEST_RUNNER_RELATIVE)]
 
 
