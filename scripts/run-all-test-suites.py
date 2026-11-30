@@ -694,9 +694,9 @@ GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_
 
 # The daily sweep reads these names too, from the same small module.
 _test_run_log_places_spec = importlib.util.spec_from_file_location(
-    "test_run_log_directories_parent_and_head_test_run_directory_name_common",
+    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "test-run-log-directories-parent-and-head-test-run-directory-name-common.py")
+    / "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py")
 test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_spec)
 _test_run_log_places_spec.loader.exec_module(test_run_log_places)
 

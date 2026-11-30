@@ -108,8 +108,8 @@ test_scratch = importlib.util.module_from_spec(_test_scratch_specification)
 _test_scratch_specification.loader.exec_module(test_scratch)
 
 _test_run_log_places_specification = importlib.util.spec_from_file_location(
-    "test_run_log_directories_parent_and_head_test_run_directory_name_common",
-    GENERAL_TOOLS / "test-run-log-directories-parent-and-head-test-run-directory-name-common.py")
+    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants_common",
+    GENERAL_TOOLS / "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py")
 test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_specification)
 _test_run_log_places_specification.loader.exec_module(test_run_log_places)
 # The writer's own names, so that moving where a hand run writes moves the sweep too.
