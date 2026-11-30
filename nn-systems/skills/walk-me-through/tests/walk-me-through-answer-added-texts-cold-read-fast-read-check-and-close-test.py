@@ -6156,10 +6156,12 @@ def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_ove
                                                 "sentence.\n", 1)
                 .replace("- #new “Each row", '#new_if_d "Nothing changes."\n\n- #new “Each row', 1))
     rated_document = rated(document)
+    stay_note_line = walk_document_line(WALK_DOCUMENT, '#new_if_d "A note says why the sentence stays."')
+    no_change_line = walk_document_line(rated_document, '#new_if_d "Nothing changes."')
     for name, text, expected in (
             ("its `#new_if_d` text", WALK_DOCUMENT,
              [f"- a `#new_if_d` text, what his disapproval would do instead, on line "
-              f"{walk_document_line(WALK_DOCUMENT, '#new_if_d \"A note says why the sentence stays.\"')}"]),
+              f"{stay_note_line}"]),
             ("its parts, its option and its `#new_if_d` text", document,
              [f"- a `Part N.` paragraph, each part answered on its own, on line "
               f"{walk_document_line(rated_document, 'Part 1. Change it now.')}, "
@@ -6167,7 +6169,7 @@ def test_an_item_with_parts_options_or_a_new_if_d_text_is_not_settled_as_now_ove
               f"- a line opening `Option N`, another option he can pick, on line "
               f"{walk_document_line(rated_document, '- **Option 3:** change neither.')}",
               f"- a `#new_if_d` text, what his disapproval would do instead, on line "
-              f"{walk_document_line(rated_document, '#new_if_d \"Nothing changes.\"')}"])):
+              f"{no_change_line}"])):
         case = Case(document=text)
         before = case.minutes.read_text()
         refused = case.run("check", NOW_OVER_LATER)
