@@ -383,7 +383,7 @@ def scratch_home_for(stub_directory):
 
 def run_agy_cell(repository, stub_directory, plan, report_path, *arguments,
                  tier="fast", path_override=None, gemini_api_key=None, pass_fds=(),
-                 github_token=None):
+                 github_token=None, extra_environment=None):
     install_stub_agy(stub_directory)
     environment = dict(os.environ)
     environment.pop("GEMINI_API_KEY", None)
@@ -398,6 +398,7 @@ def run_agy_cell(repository, stub_directory, plan, report_path, *arguments,
                            path_with_stub_agy_first(stub_directory, environment))
     environment["COLD_READ_AGY_CELL_TEST_STUB_PLAN"] = json.dumps(plan)
     environment["COLD_READ_AGY_CELL_TEST_STUB_REPORT_PATH"] = str(report_path)
+    environment.update(extra_environment or {})
     return subprocess.run(
         [sys.executable, str(repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"),
          "--cell", "fast-clarify", "--tier", tier,
@@ -883,6 +884,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   and f"the installed agy is version {agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}." in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
+                  and "no --model, --effort or --per-model-run-timeout-seconds" in result.stderr
                   and "also tell the user" not in result.stderr
                   and "cut prompt" in result.stderr
                   and all(line.startswith(f"{agy_cell.PROGRAM}: ") for line in result.stderr.splitlines()),
@@ -912,6 +914,57 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version unable to start, the refusal says so in place of the version",
           "the installed agy is version unknown: agy --version could not be run: "
           "[Errno 2] No such file or directory: 'bwrap'." in message, repr(message))
+
+    undecodable_agy_directory = scratch / "undecodable-version-agy"
+    undecodable_agy_directory.mkdir()
+    undecodable_agy = undecodable_agy_directory / "agy"
+    undecodable_agy.write_text("#!/bin/sh\nprintf '\\377\\n'\n", encoding="utf-8")
+    undecodable_agy.chmod(0o755)
+    saved_prefix, saved_path = agy_cell.credential_sandbox_prefix, os.environ["PATH"]
+    agy_cell.credential_sandbox_prefix = lambda: []
+    os.environ["PATH"] = f"{undecodable_agy_directory}{os.pathsep}{saved_path}"
+    try:
+        message = agy_cell.agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
+            limit + 1, "the prompt file", "run something else.")
+    except UnicodeDecodeError as error:
+        message = f"raised {error!r}"
+    finally:
+        agy_cell.credential_sandbox_prefix, os.environ["PATH"] = saved_prefix, saved_path
+    check("with agy --version printing bytes that are not text, the refusal names the version unknown",
+          "the installed agy is version unknown: agy --version printed bytes that are not text: " in message,
+          repr(message))
+
+    # The refusal comes before the run slot is taken and before the previous report is removed: a home whose
+    # slot directory is a file makes taking a slot fail.
+    slot_blocked_home = scratch / "slot-blocked-home"
+    (slot_blocked_home / ".local" / "state" / "nedsnodes").mkdir(parents=True)
+    (slot_blocked_home / ".local" / "state" / "nedsnodes" / "agy-run-slots").write_text("not a directory\n")
+    report = report_path_for(repository, "prompt-over-limit-slot-blocked")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("EARLIER REPORT\n", encoding="utf-8")
+    result = run_agy_cell(
+        repository, stubs, {"*": {"report": "STUB REVIEW\n"}}, report,
+        "--prompt-file", "docs/drafts/agy-cell-test-prompt-one-byte-over.md",
+        extra_environment={"HOME": str(slot_blocked_home)})
+    check("with no run slot to be had, an oversize prompt is still refused with exit 64 and the marker first, "
+          "and the earlier report is left in place",
+          result.returncode == 64 and result.stderr
+          and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER in result.stderr.splitlines()[0]
+          and "slot" not in result.stderr
+          and report.read_text(encoding="utf-8") == "EARLIER REPORT\n",
+          f"exit {result.returncode}; stderr={result.stderr[-600:]!r}")
+
+    report = report_path_for(repository, "prompt-over-limit-snapshot-fails")
+    result = run_agy_cell(
+        repository, stubs, {"*": {"report": "STUB REVIEW\n"}}, report,
+        "--prompt-file", "docs/drafts/agy-cell-test-prompt-one-byte-over.md",
+        extra_environment={"GIT_DIR": str(scratch / "no-such-git-directory")})
+    check("with git status failing, an oversize prompt's refusal marker is still on the first stderr line",
+          result.returncode == 64 and result.stderr
+          and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER in result.stderr.splitlines()[0]
+          and "could not snapshot the working tree" not in result.stderr
+          and "no pre-run snapshot of the working tree was taken" in result.stderr,
+          f"exit {result.returncode}; stderr={result.stderr[-600:]!r}")
 
     installed_agy_prompt_limit_check_cases(scratch)
 
