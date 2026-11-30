@@ -1719,6 +1719,53 @@ def test_state_failures():
         case.close()
 
 
+def test_a_write_that_fails_partway_leaves_each_state_file_as_it_was():
+    directory = Path(tempfile.mkdtemp(prefix="follow-up-program-partial-write-test-"))
+    files = {name_format: program.state_file(directory, name_format, NUMBER)
+             for name_format in (program.FINDING_ANSWERS_FILE_NAME_FORMAT,
+                                 program.TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT,
+                                 program.SAVED_FINDINGS_FILE_NAME_FORMAT)}
+    old_text = '{\n  "answers": {\n    "1": {"link": "https://example/pull/1", "branch": "b1"}\n  }\n}\n'
+    new_text = '{\n  "answers": {\n    "1": {"link": "https://example/pull/1"},\n    "2": {"reason": "x"}\n  }\n}\n'
+
+    def write_20_characters_then_fail(written, destination):
+        destination.write(written[:20] if isinstance(written, (str, bytes)) else written.read(20))
+        destination.flush()
+        raise OSError(28, "No space left on device")
+
+    def partial_path_write_text(path, text, *arguments, **options):
+        with open(path, "w") as destination:
+            write_20_characters_then_fail(text, destination)
+
+    # Both ways a writer can put text in a file: Path.write_text in place, or a copy into a staged file.
+    saved_write_text, saved_copyfileobj = Path.write_text, shutil.copyfileobj
+    try:
+        for name_format, path in files.items():
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(old_text)
+            Path.write_text, shutil.copyfileobj = partial_path_write_text, write_20_characters_then_fail
+            try:
+                program.write_text(path, new_text)
+            except program.StepFailed as error:
+                reported = f"could not write {path}" in str(error) and "No space left on device" in str(error)
+            else:
+                reported = False
+            finally:
+                Path.write_text, shutil.copyfileobj = saved_write_text, saved_copyfileobj
+            check(f"a write of {name_format} that fails partway is reported as a StepFailed", reported)
+            check(f"a write of {name_format} that fails partway leaves the old file whole",
+                  path.read_text() == old_text, repr(path.read_text()))
+        states = files[program.FINDING_ANSWERS_FILE_NAME_FORMAT].parent
+        check("a write that fails partway leaves no staged file behind",
+              sorted(p.name for p in states.iterdir()) == sorted(p.name for p in files.values()),
+              str(sorted(p.name for p in states.iterdir())))
+        program.write_text(files[program.FINDING_ANSWERS_FILE_NAME_FORMAT], new_text)
+        check("a write that does not fail replaces the file with the new text",
+              files[program.FINDING_ANSWERS_FILE_NAME_FORMAT].read_text() == new_text)
+    finally:
+        shutil.rmtree(directory)
+
+
 def test_clean_up():
     case = Case()
     try:
@@ -2911,7 +2958,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds,
              test_open_title_and_description_file_removal_failure,
              test_leave_out_and_finish, test_three_findings, test_waiting_for_user_ruling,
-             test_state_failures, test_clean_up, test_clean_up_goes_on_past_each_worktree_and_branch,
+             test_state_failures, test_a_write_that_fails_partway_leaves_each_state_file_as_it_was, test_clean_up, test_clean_up_goes_on_past_each_worktree_and_branch,
              test_clean_up_failure, test_clean_up_run_from_inside_a_worktree_it_removes, test_next_step, test_next_step_branch_choice,
              test_answers_write_the_fix_later_findings_issue, test_tick_and_file):
     test()
