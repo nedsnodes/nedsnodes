@@ -712,7 +712,7 @@ def codex_findings_on_commit(outputs_directory, number, head):
         if record_head != head:
             continue
         recorded = True
-        if exit_code != 0:
+        if exit_code not in (0, codex_cell.left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS):
             continue
         try:
             report = Path(report_file).read_text(encoding="utf-8")

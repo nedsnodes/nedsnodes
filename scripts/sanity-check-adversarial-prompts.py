@@ -344,6 +344,12 @@ _command_line_prefix_spec = importlib.util.spec_from_file_location(
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 command_line_prefix = importlib.util.module_from_spec(_command_line_prefix_spec)
 _command_line_prefix_spec.loader.exec_module(command_line_prefix)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 # The Codex cells' permission profile, as it appears in their sessions.
 CODEX_CREDENTIAL_DENYING_PERMISSION_PROFILE = "sanity-check-no-credentials"
 
@@ -830,11 +836,13 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         # record). A replaced byte costs one character of a log line; and the
         # encoding is named, so a run started where the locale is not UTF-8
         # reads the review as the CLI wrote it.
-        completed = run_agent_binary_unless_run_stopped(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", timeout=CELL_TIMEOUT_SECONDS,
-        )
+        with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+                "sanity-check-adversarial-prompts") as environment:
+            completed = run_agent_binary_unless_run_stopped(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace", timeout=CELL_TIMEOUT_SECONDS, env=environment,
+            )
         if completed is None:
             # The run was stopped before codex could start: see run_claude.
             return 1, "", CODEX_MODEL, "", None
@@ -2206,4 +2214,4 @@ def print_run_completion(out_dir: pathlib.Path, ship=None) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

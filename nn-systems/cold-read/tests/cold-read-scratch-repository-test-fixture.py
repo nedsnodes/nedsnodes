@@ -79,6 +79,10 @@ NEW_SHARED_NAMES_LIST_PROGRAM = (
 CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+# cold-read-codex-cell.py kills what Codex leaves running through this module.
+CODEX_LEFT_RUNNING_KILL_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
 
 # cold-read-fast-read.py runs several --target reads through this module, which loads the second.
 REPEATABLE_COMMAND_LINE_OPTION_MODULES = (
@@ -123,11 +127,13 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE, repository / "nn-systems" / "general-tools")
     for module in REPEATABLE_COMMAND_LINE_OPTION_MODULES:
         shutil.copy2(module, repository / "nn-systems" / "general-tools")
+    shutil.copy2(CODEX_LEFT_RUNNING_KILL_MODULE, repository / "nn-systems" / "general-tools")
     (repository / "scripts").mkdir(exist_ok=True)
     shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")
     # The records tree is gitignored in the real repository, which is what
-    # keeps a reviewer's own report out of the detector's sight.
-    (repository / ".gitignore").write_text("cold-read-records/\n", encoding="utf-8")
+    # keeps a reviewer's own report out of the detector's sight; so is the bytecode of a module
+    # that a cell loads first.
+    (repository / ".gitignore").write_text("cold-read-records/\n__pycache__/\n", encoding="utf-8")
     git(repository, "init", "-b", "main")
     # Auto maintenance off: with the whole scripts/ directory committed (as it
     # was until the cold read moved into nn-systems/cold-read/ on 2026-09-23), git
