@@ -5,8 +5,8 @@
 
 On Linux the sandboxes of the cold-read-cells and of the Codex and Gemini task programs deny a reviewer program
 only the files CREDENTIAL_FILES_ON_NED_BOX and REVIEWER_PROGRAM_LOGIN_FILES list, by exact path, both in
-nn-systems/cold-read/cold-read-cell-common.py. A credential file added later is readable until it is added to that
-list. This program walks the home directory, read from HOME, skipping the log-store (~/nedsnodes-logs, whose test
+nn-systems/cold-read/cold-read-cell-common.py. A credential file added later is readable until its path is added to
+CREDENTIAL_FILES_ON_NED_BOX. This program walks the home directory, read from HOME, skipping the log-store (~/nedsnodes-logs, whose test
 leftovers match the patterns but hold no credential), and when it finds a file named by a pattern of
 CREDENTIAL_FILE_NAME_PATTERNS, `*.token` or `.env`, that neither list names and IGNORED_FILES does not name, writes
 one user-alert naming every one found, through
@@ -17,8 +17,9 @@ IGNORED_FILES, or deleted.
 When the walk fails, it writes a pending task on the task list of the agent-seat the table below names as this
 job's owner, ~/.claude/tasks/nedsnodes-<owner>-tasks/, through
 nn-systems/general-tools/agent-seat-task-list-new-pending-task-write-common.py, unless a task with the same
-subject is still open there. When reading the table or writing the task raises OSError, it writes a user-alert
-saying the walk failed instead.
+subject is still open there. When the table cannot be read or names no owner for this job, or writing the task
+raises OSError, it writes a user-alert saying the walk failed instead. When the task writer put the task on the
+list and then failed, it prints the task's number and writes no user-alert, since the task stands.
 
 It runs once a day on ned-box, from the table nn-systems/general-tools/scheduled-jobs-on-each-machine.json,
 which nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py installs as this cron line:
@@ -103,16 +104,29 @@ def credential_named_files_missing_from_the_list(home):
     return sorted(found)
 
 
-def walk_failed_task_write(home, text):
-    """Write the failed walk as a task on the job owner's list, unless one is open; return (owner, id, written now).
+class JobOwnerUnreadable(Exception):
+    """The scheduled-jobs table cannot be read, or names no owner for this job."""
+
+
+def job_owner():
+    """Return the agent-seat the scheduled-jobs table names as this job's owner; raises JobOwnerUnreadable."""
+    try:
+        table = json.loads(SCHEDULED_JOBS_TABLE.read_text(encoding="utf-8"))
+        return next(job["owner"] for job in table["jobs"] if job["name"] == JOB_NAME)
+    except (OSError, ValueError, KeyError, StopIteration, TypeError) as error:
+        raise JobOwnerUnreadable(
+            f"the scheduled-jobs table {SCHEDULED_JOBS_TABLE} could not be read as JSON, or gives job {JOB_NAME} no "
+            f"\"owner\" agent-seat ({error!r}); fix the table so this job has one") from error
+
+
+def walk_failed_task_write(home, owner, text):
+    """Write the failed walk as a task on owner's list, unless one is open; return (id, written now).
     Raises OSError."""
-    table = json.loads(SCHEDULED_JOBS_TABLE.read_text(encoding="utf-8"))
-    owner = next(job["owner"] for job in table["jobs"] if job["name"] == JOB_NAME)
     list_directory = home / ".claude" / "tasks" / f"nedsnodes-{owner}-tasks"
     list_directory.mkdir(parents=True, exist_ok=True)
     task_id, written = agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
         list_directory, FAILED_TITLE, f"{text}\n\n{FAILED_ACTION}")
-    return owner, task_id, written
+    return task_id, written
 
 
 def main(argv=None):
@@ -125,13 +139,19 @@ def main(argv=None):
                 f"before it had looked everywhere: {error!r}")
         print(text, file=sys.stderr)
         try:
-            owner, task_id, written = walk_failed_task_write(home, text)
+            owner = job_owner()
+            task_id, written = walk_failed_task_write(home, owner, text)
             print(f"This program {'wrote' if written else 'left open the earlier'} task #{task_id} on {owner}'s "
                   f"task list saying so.", file=sys.stderr)
             return 1
-        except OSError as task_error:
-            print(f"The task saying so could not be written to the job owner's task list, so a user-alert says so "
-                  f"instead: {task_error!r}", file=sys.stderr)
+        except agent_seat_task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as task_error:
+            print(f"Task #{task_error.task_id}, reporting the failed search, stands on {owner}'s task list, so no "
+                  f"user-alert is written; the task writer failed only after writing the task: {task_error!r}",
+                  file=sys.stderr)
+            return 1
+        except (JobOwnerUnreadable, OSError) as task_error:
+            print(f"The task reporting the failed search could not be written to the job owner's task list, because "
+                  f"of {task_error!r}; a user-alert reports the failed search instead.", file=sys.stderr)
         try:
             user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
         except OSError as alert_error:
