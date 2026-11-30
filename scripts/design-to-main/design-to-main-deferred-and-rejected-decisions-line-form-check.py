@@ -22,7 +22,7 @@ from pathlib import Path
 CHECKOUT = Path(__file__).resolve().parents[2]
 MARKDOWN_PARSER_MODULE = (CHECKOUT / "nn-systems" / "general-tools"
                           / "markdown-commonmark-parser-with-tables-common.py")
-DESIGN_WRITING_INSTRUCTIONS = "docs/agents/queue/design-to-main-design-writing-agent-instructions.md"
+DESIGN_WRITING_AGENT_INSTRUCTIONS_PATH = "docs/agents/queue/design-to-main-design-writing-agent-instructions.md"
 
 DECISIONS_SECTION_HEADING_TO_HASHTAGS_A_LINE_UNDER_IT_MAY_BEGIN_WITH = {
     "Deferred-decisions": ("#not_in_this_run", "#rejected"),
@@ -70,8 +70,10 @@ def line_problem(heading, item_text):
     return None
 
 
-def malformed_lines(parser, text):
-    """Return (line number, heading, line's first source line, problem) for each malformed line."""
+def decisions_section_lines(parser, text):
+    """Return (line number, heading, line's first source line, line's text) for each line under
+    either heading. A line's text is its source lines stripped and joined by one space, without
+    its list marker."""
     lines = text.split("\n")
     found = []
     heading = None
@@ -88,10 +90,24 @@ def malformed_lines(parser, text):
         elif heading is not None and token.type == "list_item_open" and token.level == 1:
             first = token.map[0]
             item_text = LIST_ITEM_MARKER.sub("", " ".join(
-                line.strip() for line in lines[token.map[0]:token.map[1]]), count=1)
-            problem = line_problem(heading, item_text)
-            if problem:
-                found.append((first + 1, heading, lines[first], problem))
+                line.strip() for line in lines[token.map[0]:token.map[1]]).strip(), count=1)
+            found.append((first + 1, heading, lines[first], item_text))
+    return found
+
+
+def malformed_deferred_and_rejected_decisions_lines(parser, text, earlier_text=None):
+    """Return (line number, heading, line's first source line, problem) for each malformed line.
+    When earlier_text is given, leave out each line whose text it holds under the same heading."""
+    earlier = (set() if earlier_text is None else
+               {(heading, item_text) for _number, heading, _source, item_text
+                in decisions_section_lines(parser, earlier_text)})
+    found = []
+    for number, heading, source, item_text in decisions_section_lines(parser, text):
+        if (heading, item_text) in earlier:
+            continue
+        problem = line_problem(heading, item_text)
+        if problem:
+            found.append((number, heading, source, problem))
     return found
 
 
@@ -104,12 +120,15 @@ def report(path, found):
 
 def instructions():
     """Return the lines that say what to do about the malformed lines reported above them."""
-    forms = "; ".join(f"under `{heading}`, `{tags[0]} <the case>. {REASON_TAG} <why>.`"
-                      for heading, tags in DECISIONS_SECTION_HEADING_TO_HASHTAGS_A_LINE_UNDER_IT_MAY_BEGIN_WITH.items())
+    forms = "; ".join(
+        f"under `{heading}`, " + " or ".join(f"`{tag} <the case>. {REASON_TAG} <why>.`" for tag in tags)
+        for heading, tags in DECISIONS_SECTION_HEADING_TO_HASHTAGS_A_LINE_UNDER_IT_MAY_BEGIN_WITH.items())
     return "\n".join([
-        "These lines are not in the form each line of the section must have: " + forms + ".",
-        "If the user has sorted the line, rewrite it in that form, keeping its case and its reason.",
-        f"If he has not, sort it with him as step 2 of {DESIGN_WRITING_INSTRUCTIONS} says.",
+        "Each list item under these headings must take one of these forms after its list marker: "
+        + forms + ".",
+        "If the user has already ruled how the line's case is settled, rewrite the line in that form, "
+        "keeping its case, its reason and any other tags it has.",
+        f"If he has not, settle it with him as step 2 of {DESIGN_WRITING_AGENT_INSTRUCTIONS_PATH} says.",
     ])
 
 
@@ -125,7 +144,7 @@ def main(arguments):
                 text = Path(argument).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as error:
                 raise CouldNotRun(f"{argument} could not be read: {error}") from error
-            found = malformed_lines(parser, text)
+            found = malformed_deferred_and_rejected_decisions_lines(parser, text)
             if found:
                 reports.append(report(argument, found))
     except CouldNotRun as error:

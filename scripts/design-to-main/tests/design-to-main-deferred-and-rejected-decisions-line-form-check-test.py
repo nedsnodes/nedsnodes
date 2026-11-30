@@ -72,7 +72,7 @@ class LineFormCheckTest(unittest.TestCase):
 
     def malformed(self, text):
         return [(number, heading, problem) for number, heading, _source, problem
-                in CHECK.malformed_lines(CHECK.markdown_parser(), text)]
+                in CHECK.malformed_deferred_and_rejected_decisions_lines(CHECK.markdown_parser(), text)]
 
     def test_well_formed_design_exits_0_and_prints_nothing(self):
         self.assertEqual(run_check(self.design(WELL_FORMED_DESIGN)), (0, "", ""))
@@ -119,14 +119,23 @@ class LineFormCheckTest(unittest.TestCase):
                 "## About Deferred-decisions\n\n- Untagged, outside the section.\n")
         self.assertEqual(self.malformed(text), [])
 
+    def test_line_the_earlier_text_holds_under_the_same_heading_is_left_out(self):
+        earlier = ("## Deferred-decisions\n\n- Held already,\n  over two lines.\n\n"
+                   "## Rejected-decisions\n\n- Held under the other heading.\n")
+        text = ("## Deferred-decisions\n\n- Held already, over two lines.\n"
+                "- Held under the other heading.\n"
+                "- Held already,\n  with a changed second line.\n")
+        found = CHECK.malformed_deferred_and_rejected_decisions_lines(CHECK.markdown_parser(), text, earlier)
+        self.assertEqual([number for number, _heading, _source, _problem in found], [4, 5])
+
     def test_malformed_design_exits_1_and_prints_each_line_and_what_to_do(self):
         path = self.design("## Deferred-decisions\n\n- An unsorted case.\n")
         status, out, err = run_check(path)
         self.assertEqual((status, err), (1, ""))
         self.assertIn(f"{path}:3: under `Deferred-decisions`, it does not begin with", out)
         self.assertIn("- An unsorted case.", out)
-        self.assertIn("If the user has sorted the line, rewrite it in that form", out)
-        self.assertIn(CHECK.DESIGN_WRITING_INSTRUCTIONS, out)
+        self.assertIn("If the user has already ruled how the line's case is settled, rewrite the line in that form", out)
+        self.assertIn(CHECK.DESIGN_WRITING_AGENT_INSTRUCTIONS_PATH, out)
 
     def test_every_file_is_checked_and_only_malformed_ones_reported(self):
         good = self.design(WELL_FORMED_DESIGN, "good.md")

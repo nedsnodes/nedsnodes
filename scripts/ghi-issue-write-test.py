@@ -6123,6 +6123,148 @@ def run_whole_file_set_cases(scratch: Path):
         tool.proposed_improvements_or_changes_file_date = original_date
 
 
+DESIGN_HELD_LINE = "- An unsorted case main already holds."
+DESIGN_NEW_LINE = "- A new unsorted case."
+DESIGN_ON_MAIN_TEXT = (
+    "---\nkind: design\n---\n\n# A statusline that drops its branch name\n\n"
+    "Body.\n\n## Deferred-decisions\n\n" + DESIGN_HELD_LINE + "\n")
+
+
+def run_design_decisions_line_form_cases(scratch: Path):
+    ask = scratch / "scripts" / "ghi-guide-agent-ask.py"
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    ask.write_text("# stands in for the real one; never executed\n")
+    one_link = tool.links_body(REPO, [EDIT_RELATIVE])
+    malformed = DESIGN_ON_MAIN_TEXT + DESIGN_NEW_LINE + "\n"
+
+    # --- create ----------------------------------------------------------
+
+    for case_name, name, text in [
+            ("create refuses a design by its `kind: design` line for a "
+             "malformed Deferred-decisions line, and prints the check's report",
+             "kind-line.md", malformed),
+            ("create refuses a design by its name ending .design.md",
+             "named.design.md", malformed.replace("kind: design", "status: draft"))]:
+        source = written(scratch, name, text)
+        refusing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+        try:
+            tool.create(source, REPO, scratch, refusing, quiet)
+            check(case_name, False, "it filed")
+        except tool.Refused as refusal:
+            message = str(refusal)
+            check(case_name,
+                  refusal.code == 64
+                  and message.startswith(f"{source} was not filed: it is a design")
+                  and f"{source}:12: under `Deferred-decisions`" in message
+                  and DESIGN_NEW_LINE in message
+                  and "If the user has already ruled how the line's case is settled" in message
+                  and not refusing.ran("gh issue create")
+                  and not refusing.ran(ASK),
+                  f"code {refusal.code}: {message}; {refusing.commands()}")
+
+    plain = written(scratch, "plain.md",
+                    malformed.replace("kind: design", "status: draft"))
+    filing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+    try:
+        tool.create(plain, REPO, scratch, filing, quiet)
+    except tool.Refused:
+        pass
+    except Exception:
+        pass
+    check("create does not judge those lines in a file that is not a design",
+          filing.ran("gh issue create"), str(filing.commands()))
+
+    dry = written(scratch, "dry-design.md", malformed)
+    printed, complaint = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(complaint):
+        code = tool.main(["create", str(dry), "--dry-run", "--repo", REPO])
+    check("create --dry-run refuses the design as create does",
+          code == 64 and "would file" not in printed.getvalue()
+          and DESIGN_NEW_LINE in complaint.getvalue(),
+          f"code {code}, {printed.getvalue()!r}, {complaint.getvalue()!r}")
+
+    broken = scratch / "broken-parser.py"
+    broken.write_text("raise ImportError('markdown-it-py is missing')\n",
+                      encoding="utf-8")
+    check_module = tool.design_to_main_deferred_and_rejected_decisions_line_form_check_module
+    original_parser = check_module.MARKDOWN_PARSER_MODULE
+    check_module.MARKDOWN_PARSER_MODULE = broken
+    unparsed = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+    try:
+        tool.create(written(scratch, "unparsed.md", malformed), REPO, scratch,
+                    unparsed, quiet)
+        check("a design whose line check cannot run is not filed, and the "
+              "caller is told to tell the user", False, "it filed")
+    except tool.Refused as refusal:
+        check("a design whose line check cannot run is not filed, and the "
+              "caller is told to tell the user",
+              refusal.code == 1
+              and "markdown-it-py is missing" in str(refusal)
+              and str(refusal).endswith("Tell the user this whole message.")
+              and not unparsed.ran("gh issue create"),
+              f"code {refusal.code}: {refusal}")
+    finally:
+        check_module.MARKDOWN_PARSER_MODULE = original_parser
+
+    # --- edit ------------------------------------------------------------
+
+    def edit_answers(on_main_path, on_main_text):
+        answers = {
+            "git merge-base": Completed(BASE_REVISION + "\n"),
+            "git ls-remote": Completed(""),
+            "gh pr create": Completed("https://github.com/x/y/pull/11\n"),
+            ASK: verdict_answer("unrelated"),
+            "gh issue view": issue_json(EDIT_TITLE, one_link),
+        }
+        for revision in (MAIN_COMMIT, BASE_REVISION):
+            answers[f"git show {revision}:{on_main_path}"] = Completed(on_main_text)
+        if on_main_path != MOVED_RELATIVE:
+            for revision in (MAIN_COMMIT, BASE_REVISION):
+                answers[f"git show {revision}:{MOVED_RELATIVE}"] = Completed(
+                    "", returncode=128)
+            answers[f"git ls-tree --name-only -z {MAIN_COMMIT} nn-systems/statusline/"] = Completed("")
+        answers["git ls-tree"] = Completed(f"{on_main_path}\0")
+        return answers
+
+    new_line_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    try:
+        tool.edit(filed_ghi_md(scratch, text=malformed), REPO, scratch,
+                  new_line_edit, quiet)
+        check("edit refuses a design for a malformed line main's copy does "
+              "not hold", False, "it landed")
+    except tool.Refused as refusal:
+        message = str(refusal)
+        check("edit refuses a design for a malformed line main's copy does "
+              "not hold, before asking ghi-guide-agent or pushing",
+              refusal.code == 64
+              and message.startswith(f"{EDIT_RELATIVE} was not landed: it is a design")
+              and DESIGN_NEW_LINE in message
+              and not new_line_edit.ran(ASK)
+              and not new_line_edit.ran("git push")
+              and not new_line_edit.ran("gh pr create"),
+              f"code {refusal.code}: {message}; {new_line_edit.commands()}")
+        check("and lists only that line, not the one main already holds",
+              DESIGN_HELD_LINE not in message
+              and "already holds word for word are not listed" in message,
+              message)
+
+    held_line_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT.replace(
+                  "Body.", "Body, edited for another reason.")),
+              REPO, scratch, held_line_edit, quiet)
+    check("edit lands a design edited for another reason whose malformed "
+          "line main's copy already holds",
+          held_line_edit.ran("gh pr create"), str(held_line_edit.commands()))
+
+    moved_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT,
+                           directory="nn-systems/statusline"),
+              REPO, scratch, moved_edit, quiet)
+    check("edit compares a moved design with main's copy at the path it moved "
+          "from, so the move alone is not refused",
+          moved_edit.ran("gh pr create"), str(moved_edit.commands()))
+
+
 def run_adjudication_question_file_cases(scratch: Path):
     """ghi-guide-agent's question travels in a file, not as one command-line
     argument, so a question over Linux's 128 KiB limit for one argument
@@ -6270,6 +6412,8 @@ def main():
                     run_group(run_close_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-adjudication-test-") as name:
                     run_group(run_adjudication_question_file_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-design-lines-test-") as name:
+                    run_group(run_design_decisions_line_form_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-git-failure-test-") as name:
                     run_group(run_git_failure_cases, Path(name))
             print()
