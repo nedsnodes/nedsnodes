@@ -551,7 +551,7 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         return real_listdir(path)
     stderr = io.StringIO()
     with contextlib.redirect_stderr(stderr), patch.object(module.os, "listdir", proc_listing_refused_in_watcher), \
-            patch.object(module, "WATCHER_CONSECUTIVE_FAILED_PROC_LOOKS_LIMIT", 3):
+            patch.object(module, "CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS", 3):
         with run_environment("a-program", environment_with_fake_codex) as environment:
             left_in_block = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
             wait_until_environment_readable(left_in_block.pid)

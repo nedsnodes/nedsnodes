@@ -18,7 +18,7 @@ stderr, at two times:
   kill closes them. A child of this process is left alone, since it may be the next Codex run of the
   same block. An ended Codex that subprocess.run has not yet reaped holds nothing, so however soon
   Codex exits, what it left is killed at the next look. A look that cannot read /proc is printed on
-  stderr and made again at the next, up to WATCHER_CONSECUTIVE_FAILED_PROC_LOOKS_LIMIT failed looks
+  stderr and made again at the next, up to CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS failed looks
   in a row, after which the watcher stops and says so. A child of this process whose stat cannot be
   read for any reason but its end makes the look fail.
 - when the block ends, however it ends; in the main thread, SIGTERM and SIGHUP are turned into
@@ -82,7 +82,7 @@ KILLED_PROCESS_END_WAIT_SECONDS = 5.0
 KILLED_PROCESS_END_POLL_SECONDS = 0.05
 CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS = 0.2
 # 10 s of failed looks in a row is no passing fault.
-WATCHER_CONSECUTIVE_FAILED_PROC_LOOKS_LIMIT = 50
+CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS = 50
 # Codex starts its sandbox with a command line of tens of kilobytes; the command is at its end.
 PRINTED_COMMAND_LINE_END_CHARACTERS = 200
 
@@ -228,7 +228,7 @@ def kill_what_codex_leaves_while_no_child_of_this_process_holds_marker(program, 
             failed_looks = 0
         except OSError as error:
             failed_looks += 1
-            if failed_looks >= WATCHER_CONSECUTIVE_FAILED_PROC_LOOKS_LIMIT:
+            if failed_looks >= CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS:
                 print(f"{program}: looking in /proc for processes Codex left running failed "
                       f"{failed_looks} times in a row ({error}), so no more looks are made while this "
                       f"run lasts; what Codex left is still killed when the run ends, at the latest at "
