@@ -163,7 +163,8 @@ a rule, said on stderr; 2 gh, git or the answers file could not be read, the ans
 kept copies of the answers file could not be listed, the conflict check could not answer, the hand-merge could not start,
 the given-up hand-merge could not be recorded or aborted,
 the new shared names could not be listed, the worktree creator failed, or the suite runner stopped before
-judging every suite, said on stderr.
+judging every suite, said on stderr; 143 or 129 a --check stopped by SIGTERM or SIGHUP, its scratch worktree removed, unless the signal arrived
+while git worktree remove ran: git is then stopped with no message, and git worktree prune removes the entry it leaves.
 """
 
 import argparse
@@ -186,6 +187,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_frozen_heads_record_spec = importlib.util.spec_from_file_location(
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
+_frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 _ready_command_spec = importlib.util.spec_from_file_location(
     "pull_request_ready_for_review_mark_after_description_defect_line_and_test_suites_check",
     Path(__file__).resolve().parent
@@ -1213,6 +1220,10 @@ def print_brief(number, reviewer_login):
     conflict_report = conflict_check_report(number)
     worktree = topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, len(findings) + len(nits),
                                              review_submitted_at, round_review_id, merge_lane)
+    # Step 1 may merge origin/main into the frozen-head; the record tells scripts/checkout-freshness-catch-up.py
+    # that merge is this round's, not the catch-up merge it reports.
+    frozen_heads_record.pull_request_fix_round_frozen_head_record_add(
+        Path(git(["-C", str(worktree), "rev-parse", "--absolute-git-dir"]).strip()), frozen_head)
     # topic_worktree_at_frozen_head returns a worktree at the frozen-head or at the round's merge.
     merged = git(["-C", str(worktree), "rev-parse", "HEAD"]).strip() != frozen_head
     conflicted = []
@@ -1599,6 +1610,18 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
     its output through as it arrives; return each suite it reports failing, once, in its order."""
     failing = []
     unfinished = []
+
+    def line_received(line):
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
+            suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
+            if suite not in failing:
+                failing.append(suite)
+        elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
+                              *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
+            unfinished.append(line.strip())
+
     with tempfile.TemporaryDirectory(prefix="fix-round-check-suites-") as scratch:
         checkout = Path(scratch) / "checkout"
         git(["worktree", "add", "--quiet", "--detach", str(checkout), commit])
@@ -1606,19 +1629,7 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
             command = command_for_checkout(checkout)
             print(f"Running the nn-test-suites in a scratch worktree of {commit[:12]}: {shlex.join(command)}",
                   flush=True)
-            with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  text=True) as runner:
-                for line in runner.stdout:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
-                    if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
-                        suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
-                        if suite not in failing:
-                            failing.append(suite)
-                    elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
-                                          *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
-                        unfinished.append(line.strip())
-            status = runner.returncode
+            status = ready_command.run_passing_on_each_output_line(command, checkout, line_received)
         finally:
             git(["worktree", "remove", "--force", str(checkout)])
     # The runner exits 1 when a suite failed even if others never ran, so a failure the
@@ -2118,10 +2129,12 @@ def main(argv=None):
         elif arguments.abort_merge:
             abort_merge(arguments.number, arguments.reviewer_login)
         elif arguments.check:
-            check_round(arguments.number, arguments.reviewer_login, arguments.answers,
-                        arguments.commit,
-                        arguments.confirm_dispatching_agent_checked_new_shared_names,
-                        arguments.overview_write_architecture_overview_claim_check_report_directory)
+            # A stop by SIGTERM or SIGHUP still removes the scratch worktree.
+            with ready_command.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                check_round(arguments.number, arguments.reviewer_login, arguments.answers,
+                            arguments.commit,
+                            arguments.confirm_dispatching_agent_checked_new_shared_names,
+                            arguments.overview_write_architecture_overview_claim_check_report_directory)
         else:
             print_brief(arguments.number, arguments.reviewer_login)
     except Refused as refusal:

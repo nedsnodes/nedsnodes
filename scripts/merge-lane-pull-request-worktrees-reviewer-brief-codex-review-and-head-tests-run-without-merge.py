@@ -193,10 +193,16 @@ def fetched_commit(checkout, reference):
 
 
 def resolved_commit(checkout, commit):
-    """Return commit's full name, or None when the checkout has no such commit."""
-    # With --quiet, git exits 1 and prints nothing when there is no such commit.
-    return git(checkout, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}",
-               accepted_exit_codes=(0, 1)) or None
+    """Return commit's full name, or None when it names no object in the checkout."""
+    try:
+        return common.commit_full_sha_or_none(checkout, commit)
+    except common.git_output.GitCommandFailed as failure:
+        raise RefusedBeforeAnyStep(
+            f"git could not check whether {commit} is a commit: {failure}",
+            instruction="If git's error says the value is not a commit, correct whichever of the brief "
+                        "specifications file's entry or --head-commit-reviewed-before gave that value, and "
+                        "run this again.\n"
+                        "If it says anything else, tell the user this message.") from None
 
 
 def review_tools_worktree_at_main_step_script_missing_refusal_message(step, checkout,

@@ -35,11 +35,12 @@ agent leaves unfixed is reported again at its next turn end. A failure that stop
 A draft that fails to open after its push succeeded is not tried again at the next turn end,
 because the branch then has no commit origin lacks; its failure line gives the command to run.
 
-A push that succeeds gets a line too when the pre-push hook printed something before git's own
-output, which it does only when it could not check the branch, and when it was made while an
-emergency stop, as nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py
-reads it, is in force and names another agent-seat as its coordinating one, or while the stop
-state could not be read within the reader's READ_DEADLINE_SECONDS.
+A push that succeeds gets a line too when it printed a line opening "pre-push: ", as a push that
+succeeds does only when the pre-push hook could not check the branch, when git printed that it ignored
+the pre-push hook because its file is not executable, and when an emergency stop, as
+nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py reads it just before
+that push, was in force and named another agent-seat as its coordinating one, or its state could
+not be read within the reader's READ_DEADLINE_SECONDS.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -72,6 +73,9 @@ HOOK_NAME = "agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook
 MAIN_BRANCH = "main"
 # Ten seconds under the 180-second timeout .claude/settings.json gives this hook, to print.
 PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS = 170
+# Not loaded from a program of the pre-push hook, so that a missing or broken one, which lets a push
+# go on, does not stop this hook.
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 DRAFT_PULL_REQUEST_DESCRIPTION = (
     "Draft opened by the turn-end hook, "
     "nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py, "
@@ -80,14 +84,18 @@ DRAFT_PULL_REQUEST_DESCRIPTION = (
     "owner replaces it with what the pull request changes, ending with the defect line CLAUDE.md "
     "asks for.\n")
 BRANCHES_NOT_FULLY_ON_GITHUB_OPENING_MESSAGE = (
-    "[rule turn-end-push-branches-not-fully-on-github] At this turn end, these branches may not "
-    "have fully reached GitHub; a line saying a worktree's owner file could not be read may "
-    "name another agent-seat's branch:")
+    "[rule turn-end-push-branches-not-fully-on-github] At each turn end, a hook pushes your "
+    "agent-seat's branches and opens their draft pull requests. Each line below says what is "
+    "missing, such as a push, a draft pull request or the pre-push hook's check of a push, or that "
+    "a push was made while an emergency stop was, or may have been, in force:")
 BRANCHES_NOT_FULLY_ON_GITHUB_NEXT_STEP_MESSAGE = (
-    "When a line quotes the pre-push hook's refusal, follow that refusal's steps, including "
-    "any push. Otherwise, for a branch whose line says it was not pushed, fix what the line "
-    "names, and the next turn end pushes it; do not push it by hand, because its pull request "
-    "may be ready.")
+    "When a line quotes the pre-push hook's refusal, the branch's pull request is not ready, since "
+    "the turn-end hook pushes no branch whose pull request is, so follow that refusal's steps, "
+    "including any push.\n"
+    "When any other line says a branch was not pushed, fix what the line names, and leave the push "
+    "to the next turn end, which asks GitHub first and skips a ready pull request; do not push it "
+    "by hand, because its pull request may be ready.\n"
+    "When only the user can fix what a line names, ask him in an approval-walk.")
 
 
 def load_module(name, path):
@@ -131,12 +139,13 @@ def seconds_left(deadline):
     return deadline - time.monotonic()
 
 
-def run_command(arguments, directory, deadline):
+def run_command(arguments, directory, deadline, environment=None):
     left = seconds_left(deadline)
     if left <= 0:
         raise OutOfTime(shlex.join(arguments))
     try:
-        return subprocess.run(arguments, cwd=directory, capture_output=True, text=True, timeout=left)
+        return subprocess.run(arguments, cwd=directory, capture_output=True, text=True, timeout=left,
+                              env=environment)
     except subprocess.TimeoutExpired:
         raise OutOfTime(shlex.join(arguments)) from None
 
@@ -150,28 +159,33 @@ def command_error(result):
 
 
 def pre_push_hook_words(push_stderr):
-    """What the pre-push hook printed: git's own output of a push starts with "remote:" or "To "."""
+    """What a push printed before git's report of it, when the pre-push hook said there that it could
+    not check the branch, or git that it ignored the hook; else "". Git's report starts with "remote:" or
+    "To "; git can print other lines before it, and an error can come before the pre-push hook's message."""
     words = []
     for line in push_stderr.splitlines():
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
+    if not any(line.startswith(PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX)
+               or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
+        return ""
     return single_line("\n".join(words))
 
 
 def emergency_stop_state_read_and_push_line_note_build(agent_seat):
-    """What each push's line says about the emergency stop, or None when no stop needs saying:
+    """What the line of a push about to be made says about the emergency stop, or None when no stop needs saying:
     a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
     stop file, which counts as in force, or a stop state that could not be read.
     The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
     up the hook's budget and stop every push."""
     state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
-        return f"while the emergency-stop state is unknown, because {state.error}"
+        return f"the emergency-stop state was unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (
             isinstance(state, emergency_stop.InForce)
             and emergency_stop.coordinating_agent_seat(state.text) != agent_seat):
-        return (f"while the emergency stop in {state.path} is in force, and this agent-seat is not "
+        return (f"the emergency stop in {state.path} was in force, and this agent-seat is not "
                 f"its coordinating agent-seat")
     return None
 
@@ -203,8 +217,10 @@ def agent_seat_owned_nn_topic_branches_with_commits_origin_lacks(clone_directory
         try:
             owner = worktree_owner_file.worktree_owner_file_read(worktree)
         except worktree_owner_file.WorktreeOwnerFileError as error:
-            failures.append(f"branch {branch}: the owner file of worktree {worktree} could not be read, "
-                            f"so the branch was not pushed even if it is yours: {single_line(str(error))}")
+            failures.append(f"branch {branch}: the file that says which agent-seat owns worktree {worktree} "
+                            f"could not be read, so the branch, which may be yours or another agent-seat's, "
+                            f"was not pushed; fix the file only if you know the worktree is yours: "
+                            f"{single_line(str(error))}")
             continue
         if owner is None or owner["agent_seat"] != agent_seat:
             continue
@@ -218,7 +234,7 @@ def agent_seat_owned_nn_topic_branches_with_commits_origin_lacks(clone_directory
     return owned
 
 
-def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
+def branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat):
     asked = run_command(["gh", "pr", "list", "--head", branch, "--state", "open",
                          "--json", "number,isDraft"], worktree, deadline)
     try:
@@ -236,18 +252,30 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
         failures.append(f"branch {branch}: `git rev-parse --absolute-git-dir` failed in {worktree}, so "
                         f"the branch was not pushed: {command_error(git_directory)}")
         return
-    # Asked before the push, so that running out of time here leaves the branch unpushed and
-    # tried again, rather than pushed with no draft and a line saying it will be tried again.
-    title = None
-    if not open_pull_requests:
-        title = run_command(["git", "log", "-1", "--format=%s", f"refs/heads/{branch}"], worktree,
-                            deadline).stdout.strip() or branch
     with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(
             git_directory.stdout.strip(), seconds_left(deadline)) as held:
         if not held:
             raise OutOfTime(f"waiting for scripts/checkout-freshness-catch-up.py to finish with {worktree}")
-        pushed = run_command(["git", "push", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
-                             worktree, deadline)
+        # Under the lock, so that catch-up cannot rebase the commit the title comes from; before the
+        # push, so that running out of time here leaves the branch unpushed and tried again, rather
+        # than pushed with no draft and a line saying it will be tried again.
+        title = None
+        if not open_pull_requests:
+            title = run_command(["git", "log", "-1", "--format=%s", f"refs/heads/{branch}"], worktree,
+                                deadline).stdout.strip() or branch
+        stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat)
+        if seconds_left(deadline) <= 0:
+            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state in "
+                            f"{emergency_stop.emergency_stop_folder()} used up the last of this turn-end push "
+                            f"hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; the hook tries "
+                            f"again at this agent-seat's next turn end.")
+            error = OutOfTime("reading the emergency-stop state")
+            error.reported = True
+            raise error
+        # pre_push_hook_words matches git's own words, which the user's locale and colors change.
+        pushed = run_command(["git", "-c", "color.advice=false", "push", "origin",
+                              f"refs/heads/{branch}:refs/heads/{branch}"],
+                             worktree, deadline, {**os.environ, "LC_ALL": "C"})
     if pushed.returncode != 0:
         failures.append(f"branch {branch}: `git push origin {branch}` from {worktree} failed, so it was "
                         f"not pushed: {command_error(pushed)}")
@@ -255,9 +283,9 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note):
     unchecked = pre_push_hook_words(pushed.stderr)
     if unchecked:
         failures.append(f"branch {branch}: pushed from {worktree}, but the pre-push hook did not "
-                        f"fully check it, as it said: {unchecked}")
+                        f"fully check it; the push printed: {unchecked}")
     if stop_note is not None:
-        failures.append(f"branch {branch}: pushed from {worktree} {stop_note}")
+        failures.append(f"branch {branch}: pushed from {worktree}; just before that push, {stop_note}")
     if open_pull_requests:
         return
     create = ["gh", "pr", "create", "--draft", "--base", MAIN_BRANCH, "--head", branch,
@@ -301,22 +329,21 @@ def run(stdin_text, environment, default_directory, started=None):
             clone_directory, agent_seat, failures, deadline)
     except OutOfTime as error:
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                        f"seconds, so no branch was pushed; the next turn end tries again.")
+                        f"seconds, so no branch was pushed; the hook tries again at this agent-seat's next turn end.")
         to_push = []
-    stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat) if to_push else None
     for index, (worktree, branch) in enumerate(to_push):
         try:
-            branch_push_and_draft_open(worktree, branch, failures, deadline, stop_note)
+            branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat)
         except OutOfTime as error:
             not_tried = [later_branch for _, later_branch in to_push[index + 1:]]
             if not error.reported:
                 failures.append(
                     f"branch {branch}: `{error}` did not finish before the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                    f"seconds ran out, so the hook stopped there. The next turn end tries again each "
-                    f"branch that still has commits origin lacks.")
+                    f"seconds ran out, so the hook stopped there. At this agent-seat's next turn end the hook "
+                    f"tries again each branch that still has commits origin lacks.")
             if not_tried:
                 failures.append(f"not tried this turn end, because the hook's time ran out: "
-                                f"{', '.join(not_tried)}; the next turn end tries them.")
+                                f"{', '.join(not_tried)}; the hook tries them at this agent-seat's next turn end.")
             break
     if not failures:
         return ""

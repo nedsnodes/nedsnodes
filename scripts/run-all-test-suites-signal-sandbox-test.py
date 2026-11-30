@@ -1521,7 +1521,7 @@ if linux_only_cases_run_here("the run of the runner's test files as if on a Mac"
               (output, lines))
         for name in RUNNER_TEST_FILES_RUN_AS_IF_ON_A_MAC:
             code, output, lines = run_as_if_on_a_mac(SCRIPTS_DIR / name, stub_directory)
-            if name in ("run-suite-in-signal-sandbox-test.py", "run-all-test-suites-test.py"):
+            if name == "run-suite-in-signal-sandbox-test.py":
                 platform_skips = [line for line in output.splitlines()
                                   if line.startswith("SKIP") and line.endswith("bwrap and /proc exist only on Linux")]
                 check(f"{name} marks its Linux-only cases on the simulated Mac",

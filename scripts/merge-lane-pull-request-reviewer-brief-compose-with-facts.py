@@ -23,7 +23,12 @@ worktrees directory's pr<n>-merged, and gh reads from GitHub as the merge
 account. Among the facts are the merged pull requests whose not-fixed line, in
 either form, links to an issue the pull request closes, as GitHub lists them,
 or to the pull request itself: the reviewer judges whether this pull request
-makes useless a point fix or workaround they kept. For each pull request a
+makes useless a point fix or workaround they kept. gh reads them from the
+cross-references on the timeline of each of those issues and of the pull
+request, which GitHub records whenever a description or comment links to one,
+not from a list of every merged pull request. GitHub makes no link of a URL
+inside a code span or fence, so a pull request that writes the URL only there is
+not found. A gh read that fails with HTTP 502 or 504 is run once more. For each pull request a
 "#follow_up_request pull request <number>" in the description names, anywhere
 in it, the facts give merge-lane-2's follow-up request block for that pull
 request as --review-tools-worktree-at-main's FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME
@@ -72,6 +77,12 @@ _repository_names_spec = importlib.util.spec_from_file_location(
     / "github-repository-name-and-name-before-project-rename-common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 run_all_test_suites = common.run_all_test_suites
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
@@ -87,13 +98,15 @@ _defect_line_reader_spec.loader.exec_module(defect_line_reader)
 
 
 class StepFailed(Exception):
-    pass
+    """A failed step; instruction, when not None, is printed in place of main()'s generic one."""
+
+    def __init__(self, message, instruction=None):
+        super().__init__(message)
+        self.instruction = instruction
 
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)")
-# Far above the merged count, so gh lists them all.
-MERGED_PULL_REQUESTS_LIMIT = "100000"
 FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME = "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
 FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER = re.compile(r"#follow_up_request#? pull request ([0-9]+)\b")
 _follow_up_request_program_spec = importlib.util.spec_from_file_location(
@@ -136,8 +149,13 @@ def run(command, gh_token=None, refusal_allowed=False):
     environment = run_all_test_suites.environment_without_git_redirecting_variables()
     if gh_token is not None:
         environment["GH_TOKEN"] = gh_token
-    completed = subprocess.run(
-        command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
+    # Every gh command this program runs is a read.
+    if command[0] == "gh":
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            command, text=True, env=environment)
+    else:
+        completed = subprocess.run(
+            command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
     if refusal_allowed and completed.returncode == 1 and completed.stderr.startswith("REFUSED: "):
         raise Refused(completed.stderr.strip())
     if completed.returncode != 0:
@@ -185,19 +203,31 @@ def linked_items(text):
 
 
 class MergedPullRequests:
-    """The repository's merged pull requests, read from GitHub once per run."""
+    """The repository's merged pull requests that link to an issue or pull request, read from GitHub once per
+    issue or pull request per run."""
 
     def __init__(self, gh_token):
         self.gh_token = gh_token
-        self.listed = None
+        self.read = {}
 
-    def all(self):
-        if self.listed is None:
-            self.listed = json.loads(run(
-                ["gh", "pr", "list", "--repo", common.REPOSITORY, "--state", "merged",
-                 "--limit", MERGED_PULL_REQUESTS_LIMIT, "--json", "number,title,url,body"],
+    def linking_to(self, item):
+        """The repository's merged pull requests whose description or comments link to `item`, an
+        (owner/repository, number), as the cross-references on its timeline show them, each as {number, title, url, body}."""
+        if item not in self.read:
+            repository, number = item
+            pages = json.loads(run(
+                ["gh", "api", "--paginate", "--slurp", f"repos/{repository}/issues/{number}/timeline"],
                 self.gh_token))
-        return self.listed
+            self.read[item] = [
+                {"number": source["number"], "title": source["title"], "url": source["html_url"],
+                 "body": source.get("body")}
+                for page in pages for event in page
+                if event.get("event") == "cross-referenced"
+                for source in [(event.get("source") or {}).get("issue") or {}]
+                if (source.get("pull_request") or {}).get("merged_at")
+                and repository_names.normalize_repository_name_reading_name_before_project_rename_as_current(
+                    (source.get("repository") or {}).get("full_name", "")) == common.REPOSITORY.lower()]
+        return self.read[item]
 
 
 def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
@@ -205,8 +235,12 @@ def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
     an issue pull request `number` closes, or to `number` itself."""
     targets = linked_items(" ".join(issue["url"] for issue in closing_issues))
     targets.add((common.REPOSITORY.lower(), int(number)))
+    linking = {}
+    for target in sorted(targets):
+        for merged in merged_pull_requests.linking_to(target):
+            linking[merged["number"]] = merged
     found = []
-    for merged in merged_pull_requests.all():
+    for merged in (linking[number] for number in sorted(linking)):
         for defect_line in defect_line_reader.pull_request_description_defect_lines(merged["body"] or ""):
             line = defect_line["line"]
             if (defect_line["kind"] == defect_line_reader.ROOT_CAUSE_NOT_FIXED
@@ -261,15 +295,25 @@ def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
     return texts
 
 
-def reviewed_before_commit(review_tools_worktree, reviewed_before):
+def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_before):
     """Refuse a reviewed_before that names no commit: as a range end, an empty one means HEAD."""
-    if not reviewed_before.strip():
-        raise StepFailed("the entry's reviewed_before is empty; give the nn-head-commit reviewed before")
+    field = (f"field `reviewed_before` (the nn-head-commit reviewed in the earlier round) of entry `{tag}` in the "
+             "brief specifications file")
+    if not isinstance(reviewed_before, str):
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
     try:
-        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
-    except StepFailed:
-        raise StepFailed(f"the entry's reviewed_before, `{reviewed_before}`, names no commit "
-                         f"in {review_tools_worktree}") from None
+        found = common.commit_full_sha_or_none(review_tools_worktree, reviewed_before)
+    except common.git_output.GitCommandFailed as failure:
+        raise StepFailed(
+            f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}",
+            instruction="If git's error says the value is not a commit, set the field to that commit's name and run "
+                        "this again.\n"
+                        f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
+                        f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
+                        "subagent tells the agent that dispatched it.") from None
+    if found is None:
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
+                         f"{review_tools_worktree}; set it to that commit's name")
 
 
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
@@ -293,7 +337,7 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
              f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
-        reviewed_before_commit(review_tools_worktree, spec["reviewed_before"])
+        check_reviewed_before_names_a_commit(review_tools_worktree, tag, spec["reviewed_before"])
         facts.append(f"- This nn-head-commit is a fix-round. nn-head-commit reviewed before: "
                      f"`{spec['reviewed_before']}` ({spec['previous_reviews']}). "
                      f"{spec['new_commits']}")
@@ -350,13 +394,15 @@ def main(argv=None):
             compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests)
     except (StepFailed, OSError, ValueError, KeyError,
             common.MergeAccountTokenUnusable) as failure:
+        instruction = getattr(failure, "instruction", None) or (
+            "If the error names an entry of the specifications file or a missing file, fix "
+            "that and run this again.\n"
+            "If a gh command failed, run this again once; if it fails the same way, tell "
+            "the user this message.\n"
+            "Otherwise, tell the user this message.")
         print(f"brief not composed: {type(failure).__name__}: {failure}\n"
               f"Briefs for entries before the failing one were written; none after it.\n"
-              f"If the error names an entry of the specifications file or a missing file, fix "
-              f"that and run this again.\n"
-              f"If a gh command failed, run this again once; if it fails the same way, tell "
-              f"the user this message.\n"
-              f"Otherwise, tell the user this message.", file=sys.stderr)
+              f"{instruction}", file=sys.stderr)
         return 1
     return 0
 

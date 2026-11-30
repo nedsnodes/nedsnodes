@@ -20,7 +20,7 @@ On 2026-11-28 at 21:01Z, approving item 15, the user wrote: "I guess a approve. 
 - One pull request changes the naming page, every program that writes or reads files with these suffixes, and every citation of a renamed file, and carries the rename script.
 - merge-lane-2 runs the script on ned-box right after the merge, before any agent-seat runs the changed programs.
 - The script first checks every new path, and renames nothing when a file already exists at any of them. It then prints each file it renames, and exits nonzero on any failure.
-- agent-instructions-editor owns the GHI, to build after PR 5222, or the pull request that replaces it, merges.
+- agent-instructions-editor owns the GHI, to build after PR 5222 merges.
 
 Both items are under their headings, "## Item 15 of 96" and "## Item 17 of 94", in `nedlern@ned-box:/home/nedlern/agents/agent-instructions-editor/docs/walk/agent-instructions-editor-backlog-decisions-approval-walk-2026-11-26.md`, and his two answers are lines 136 and 145 of its walk-minutes, `nedlern@ned-box:/home/nedlern/agents/agent-instructions-editor/docs/walk/agent-instructions-editor-backlog-decisions-approval-walk-2026-11-26-minutes.md`. Everything under "What to build" beyond these decisions is this GHI-MD's author's proposal, which the user has not seen.
 
@@ -32,7 +32,7 @@ These counts size the work; neither is the list the work changes. On 2026-11-28,
 
 One pull request carries all of these:
 
-- The naming page's change: the six suffixes take the dot form, in the log-store and in the forms the page prints, and the words "a file kept in the log-store keeps its hyphen" go.
+- The naming page's change: the six suffixes take the dot form, in the log-store and in the filename forms the page gives, such as `<subject>-draft.md`, and the words "a file kept in the log-store keeps its hyphen" go.
 - The project glossary's entries that write these suffixes in the hyphen form, such as **-draft**, changed to the dot form.
 - Every program that writes, reads or matches a log-store file by one of these suffixes, changed to the dot form, with its nn-test-suite changed to match.
 - Every citation of a renamed file in the repository's tracked files, rewritten to its new path, except where a GHI-MD such as this one names an old path on purpose.
@@ -42,7 +42,7 @@ The pull request's description gives the command that runs the rename script. me
 
 ## What to do next
 
-The agent-seat agent-instructions-editor owns this GHI. Build it after PR 5523 merges, or, if PR 5523 is closed unmerged, after the pull request its closing comment names merges. Until then, build nothing for this GHI: the log-store's files and the programs that name them keep the hyphen form. The GHI is done when merge-lane-2's run of the rename script exits zero.
+The agent-seat agent-instructions-editor owns this GHI. Item 17 names PR 5222, which was closed unmerged and which PR 5523 replaced, so PR 5523 is the one to wait for: build this GHI after PR 5523 merges, or, if PR 5523 is closed unmerged, after the pull request its closing comment names merges. Until then, build nothing for this GHI: the log-store's files and the programs that name them keep the hyphen form. The GHI is done when merge-lane-2's run of the rename script exits zero.
 
 ## Deferred-decisions
 
@@ -52,6 +52,7 @@ The agent-seat agent-instructions-editor owns this GHI. Build it after PR 5523 m
 - What merge-lane-2 and agent-instructions-editor do when the rename script finds a file already at a new path, or exits nonzero again after a rerun.
 - What happens to citations of renamed files outside the repository's tracked files: in GitHub issues and pull requests, in the log-store's own files, and in copies such as a cold-read-record's frozen-copy under `target/`.
 - Whether names with no extension or more than one, such as `x-log` or `x-log.tar.gz`, or a stem that is only the suffix, such as `-log.md`, are renamed, and how.
+- Whether files in the log-store that the naming page says are not logs, because their extension is one of code, settings or a picture, such as `.py` or `.png`, or is one neither of its lists names, such as `.csv`, are renamed too.
 - How symbolic links in the log-store that are, or point at, a renamed file are handled.
 - Whether the repository's tracked files whose stems end in one of the six suffixes, such as `docs/drafts/merge-gate-test-plan-draft.md` and `docs/issues/142-draft-md-prompt-research-report.md`, are renamed in the same pull request.
 - Whether the rename script and its nn-test-suite stay on main after merge-lane-2 runs it, and the script's path and name.

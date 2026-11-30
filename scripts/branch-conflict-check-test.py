@@ -18,7 +18,9 @@ Run: scripts/branch-conflict-check-test.py
 Exit codes: 0 all passed, 1 any failed.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -2675,6 +2677,74 @@ status, lines = run_branch(fake_runner(merge_tree_status=1, log=log), branch="to
 case("HEAD is the checked commit: no switch line, and no local-branch lookup",
      lines[1:] == rebase_lines()
      and not any("--points-at" in c for c in log))
+
+
+# --- --pull-request given more than once ------------------------------------
+# check() is replaced, so these cases pin main's handling of the inputs alone.
+
+def main_run(argv, results):
+    """(exit status, stdout, stderr, the pull requests check() was asked about) of main(argv), with
+    check() giving results[pull request]: (status, lines), or raising it when it is an exception."""
+    asked = []
+
+    def fake_check(head, base, pull_request=None, **keywords):
+        asked.append(pull_request)
+        result = results[pull_request]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    real_check, CHECK.check = CHECK.check, fake_check
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                status = CHECK.main(argv)
+            except SystemExit as stop:
+                status = stop.code
+    finally:
+        CHECK.check = real_check
+    return status, stdout.getvalue(), stderr.getvalue(), asked
+
+
+CONFLICT_REPORT = (CHECK.EXIT_CONFLICT, ["VERDICT: CONFLICT -- one", "ANSWER: replace"])
+CLEAN_REPORT = (CHECK.EXIT_NO_CONFLICT, ["VERDICT: CLEAN -- two"])
+NO_ANSWER_REPORT = (CHECK.EXIT_BAD_INVOCATION, ["UNFETCHED: three"])
+
+status, out, err, asked = main_run(["--pull-request", "5238"], {5238: CONFLICT_REPORT})
+case("one --pull-request: the report alone, with no header line, and the check's own exit code",
+     status == CHECK.EXIT_CONFLICT and out == "VERDICT: CONFLICT -- one\nANSWER: replace\n"
+     and err == "" and asked == [5238])
+
+status, out, err, asked = main_run([], {None: CLEAN_REPORT})
+case("no --pull-request: one check of no pull request, with no header line",
+     status == CHECK.EXIT_NO_CONFLICT and out == "VERDICT: CLEAN -- two\n" and asked == [None])
+
+status, out, err, asked = main_run(
+    ["--pull-request", "5238", "--pull-request", "5309", "--pull-request", "5400"],
+    {5238: CONFLICT_REPORT, 5309: NO_ANSWER_REPORT, 5400: CLEAN_REPORT})
+case("three --pull-request: each checked in turn, its report under its header, exit the highest",
+     asked == [5238, 5309, 5400] and status == CHECK.EXIT_BAD_INVOCATION
+     and out == ("==> --pull-request 5238 <==\nVERDICT: CONFLICT -- one\nANSWER: replace\n"
+                 "==> --pull-request 5309 <==\nUNFETCHED: three\n"
+                 "==> --pull-request 5400 <==\nVERDICT: CLEAN -- two\n"))
+
+status, out, err, asked = main_run(["--pull-request", "5238", "--pull-request", "5309"],
+                                   {5238: RuntimeError("gh broke"), 5309: CONFLICT_REPORT})
+case("two --pull-request, the first stopping on an unhandled error: the second is still checked, "
+     "and the stopped one counts as exit 2, no answer, not as a conflict",
+     asked == [5238, 5309] and status == CHECK.EXIT_BAD_INVOCATION
+     and "RuntimeError: gh broke" in err
+     and "==> --pull-request 5309 <==\nVERDICT: CONFLICT -- one" in out)
+
+for extra in (["--head", "abc"], ["--branch", "topic"]):
+    status, out, err, asked = main_run(["--pull-request", "1", "--pull-request", "2"] + extra, {})
+    case("two --pull-request with %s is refused, exit 2, checking nothing" % extra[0],
+         status == 2 and asked == [] and "they take one --pull-request at most" in err
+         and "run again without --head and --branch" in err)
+
+status, out, err, asked = main_run(["--pull-request", "1", "--head", "abc"], {1: CLEAN_REPORT})
+case("one --pull-request with --head is still allowed", status == 0 and asked == [1])
 
 
 # --- the original defect, pinned so it cannot come back ----------------------

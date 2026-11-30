@@ -381,8 +381,9 @@ in the nedschorus repository, which this machine also clones:
   place, written by `scripts/ghi-issue-write.py`
 - `guarded-file-versions-and-approvals/` -- each machine's log of every
   version of a guarded file, with its git blob id and the time it was seen, a
-  copy of each version its checkout's branch HEAD did not hold, and the record
-  of which versions the user approved, written by
+  copy of each version that neither its checkout's branch HEAD nor, at the
+  same path, its checkout's local origin/main held, and the record of which
+  versions the user approved, written by
   `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`
 - `bash-guards-replay-changed-verdict-or-failed-run-log-directories/` -- the
   step logs and differences files of each invocation that exited 1 or 2, one
@@ -645,14 +646,16 @@ def cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(h
     checkout's copy opens `<`, and the refusal's "no line opens `>`" then says
     to replace the log-store's rulings with it. A failed `mktemp` or fetch
     exits 2, the code `diff` gives for trouble, never its own code, which can
-    be 1 and would read as "they differ". The subshell keeps `exit` from
-    closing the user's shell.
+    be 1 and would read as "they differ". The temporary file is removed
+    however the fetch or `diff` ends, keeping `diff`'s exit. The subshell keeps
+    `exit` from closing the user's shell.
     """
     if not host:
         return shlex.join(["diff", str(local_triage_path), str(stored_triage_path)])
-    return (f"(stored=$(mktemp) || exit 2; ssh {shlex.quote(host)} cat "
-            f"{shlex.quote(str(stored_triage_path))} > \"$stored\" || exit 2; "
-            f"diff {shlex.quote(str(local_triage_path))} \"$stored\")")
+    return (f"(stored=$(mktemp) || exit 2; if ssh {shlex.quote(host)} cat "
+            f"{shlex.quote(str(stored_triage_path))} > \"$stored\"; then "
+            f"diff {shlex.quote(str(local_triage_path))} \"$stored\"; code=$?; "
+            f"else code=2; fi; rm -f \"$stored\"; exit $code)")
 
 
 def local_first_line(path: pathlib.Path) -> str:
@@ -1525,7 +1528,12 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
         return refuse(outcome["differing"])
     added, stored = outcome["added"], outcome["stored"]
     displaced_triage_digest = outcome["displaced"]
-    if displaced_triage_digest is not None and triage_name in added:
+    # A triage file this shipment found absent and another placed before this
+    # one's link is the store's, kept by rule 4 when it is the newer: it is
+    # judged by the triage refusal below, not as an added file another
+    # shipment took.
+    if ((displaced_triage_digest is not None or outcome.get("triage_newer_in_store"))
+            and triage_name in added):
         added.remove(triage_name)
     if displaced_triage_digest is not None:
         triage_relative = triage_name

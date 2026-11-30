@@ -91,6 +91,21 @@ def _load_architecture_overview_path_reader():
     return module
 
 
+BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+_bash_guard_hooks_dispatcher = None
+
+
+def bash_guard_hooks_dispatcher():
+    """The dispatcher module, loaded on first use: a copy of scripts/ that tests build may have no dispatcher."""
+    global _bash_guard_hooks_dispatcher
+    if _bash_guard_hooks_dispatcher is None:
+        specification = importlib.util.spec_from_file_location(
+            "bash_guard_hooks_dispatcher", REPO_ROOT / BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        _bash_guard_hooks_dispatcher = module
+    return _bash_guard_hooks_dispatcher
+
 ARCHITECTURE_OVERVIEW_PATH = re.compile(
     re.escape(_load_architecture_overview_path_reader().PATH_TEMPLATE).replace(
         re.escape("{system}"), r"(?P<system>[^/]+)"))
@@ -259,7 +274,7 @@ def check_dates(line: str):
             yield f"impossible date {match.group(0)}"
 
 
-def read_text_for_check(path: Path, unchecked, *, skip_binary=False):
+def read_text_or_record_file_as_could_not_be_checked(path: Path, unchecked, *, skip_binary=False):
     """Read a UTF-8 source, recording a failed read once per path when a collector is given."""
     try:
         if skip_binary:
@@ -275,7 +290,7 @@ def read_text_for_check(path: Path, unchecked, *, skip_binary=False):
         return None
 
 
-def report_unchecked_files(unchecked):
+def files_that_could_not_be_checked_and_reasons_print(unchecked):
     for path, reason in unchecked.items():
         print(f"Could not check {path}: {reason}", file=sys.stderr)
 
@@ -300,7 +315,7 @@ def check_backtick_paths(line: str, md_path: Path, repo_root: Path, unchecked):
             first = words[1]
         script = resolve(first, md_path, repo_root) if first.endswith(".py") else None
         if script is not None:
-            source = read_text_for_check(script, unchecked)
+            source = read_text_or_record_file_as_could_not_be_checked(script, unchecked)
             if source is None:
                 continue
             for flag in FLAG_TOKEN.findall(token):
@@ -373,7 +388,7 @@ def check_code_numbers_in_sentence(sentence: str, md_path: Path, repo_root: Path
     ]
     if len(sources) != 1:
         return
-    source = read_text_for_check(sources[0], unchecked)
+    source = read_text_or_record_file_as_could_not_be_checked(sources[0], unchecked)
     if source is None:
         return
     source_numbers = {canonical_number(token) for token in NUMBER_ONLY.findall(source)}
@@ -416,18 +431,31 @@ HOOK_COMPONENT = re.compile(
 
 
 def registered_hook_commands(repo_root: Path, unchecked):
-    """Map each hook event in .claude/settings.json to its hooks' commands."""
+    """Map each hook event in .claude/settings.json to its hooks' commands; the Bash guard hooks dispatcher's
+    command stands beside the path of each guard its guard list names."""
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
         return {}
-    text = read_text_for_check(settings, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(settings, unchecked)
     if text is None:
         return None
-    events = json.loads(text).get("hooks", {})
-    return {
+    commands = {
         event: [hook.get("command", "") for group in groups for hook in group.get("hooks", [])]
-        for event, groups in events.items()
+        for event, groups in json.loads(text).get("hooks", {}).items()
     }
+    for event_commands in commands.values():
+        if any(BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in command for command in event_commands):
+            dispatcher = bash_guard_hooks_dispatcher()
+            list_path = repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+            try:
+                guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)
+            except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+                if unchecked is None:
+                    raise
+                unchecked[list_path] = str(error)
+                return None
+            event_commands += [path for path, _ in guards]
+    return commands
 
 
 def check_overview_hooks(line: str, repo_root: Path, unchecked):
@@ -469,7 +497,7 @@ def check_overview_lock_and_environment_variable_sources(line: str, md_path: Pat
     components = files_named_in_backticks(line, md_path, repo_root)
     if not components:
         return
-    sources = [read_text_for_check(component, unchecked) for component in components]
+    sources = [read_text_or_record_file_as_could_not_be_checked(component, unchecked) for component in components]
     if None in sources:
         return
     for claim in claims:
@@ -598,7 +626,7 @@ def architecture_overview_unnamed_programs(path: Path, repo_root: Path, unchecke
     if system is None:
         return []
     system_directory = repo_root / "nn-systems" / system
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return []
     unnamed = []
@@ -649,7 +677,7 @@ def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=Fals
     which queries GitHub, run only when architecture_overview_checks is true."""
     if in_frozen_measured_data(path, repo_root):
         return
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return
     lines = text.splitlines()
@@ -678,7 +706,7 @@ def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=Fals
 
 
 def lint_json(path: Path, unchecked=None):
-    text = read_text_for_check(path, unchecked)
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
     if text is None:
         return
     collisions = []
@@ -732,7 +760,7 @@ def main(argv=None) -> int:
     for note in notes:
         print(note)
     if unchecked:
-        report_unchecked_files(unchecked)
+        files_that_could_not_be_checked_and_reasons_print(unchecked)
         return 2
     return 1 if findings else 0
 

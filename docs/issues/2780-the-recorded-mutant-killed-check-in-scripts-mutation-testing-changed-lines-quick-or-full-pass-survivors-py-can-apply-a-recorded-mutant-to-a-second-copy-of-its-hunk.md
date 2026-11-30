@@ -132,3 +132,7 @@ It is hypothetical today. Of the 122 diff files in `nedlern@ned-box:/home/nedler
 The owner is the agent-seat fleet-restart-at-login: its commits wrote this code, including a9241f1f0, which made the pragma be read at the mutant's place, and its open [pull request 2772](https://github.com/nedsnodes/nedsnodes/pull/2772) is working on the same check.
 
 Suggested fix, from the Codex report: find each hunk's place once, with the pragma-aware comparison, and use that one place both for the pragma check and for applying the mutant, replacing only the lines the mutant changes, so that a context line carrying a pragma keeps it. At the least, detect when the two lookups pick different places and give the verdict MUTANT COULD NOT BE JUDGED, saying that the hunk's lines were found at two places and naming both lines. Add the reproduction as a test in `scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors-test.py`; calling the program's functions on the twin-hunk file, as step 6's script does, takes seconds, where the whole check takes minutes.
+
+## Outcome
+
+Completed. [PR 2789, "Recorded mutant killed check: a mutant is applied only at the place it was judged, not at a second copy of its hunk"](https://github.com/nedsnodes/nedsnodes/pull/2789), merged on 2026-11-11 as b0bd38f5b, applies each recorded mutant only at the place it was judged. The user ruled on 2026-11-30 to remove nn-mutation-testing for now, so the program this issue concerns is being removed in [PR 5915](https://github.com/nedsnodes/nedsnodes/pull/5915).

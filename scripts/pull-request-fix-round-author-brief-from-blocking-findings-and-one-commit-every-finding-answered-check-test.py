@@ -21,10 +21,12 @@ import os
 import resource
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 _git_environment_fixture_spec = importlib.util.spec_from_file_location(
@@ -112,6 +114,7 @@ exec REAL_GIT "$@"
 # with FAKE_RUNNER_OPENER when set, as a runner from before the file-path opener does; the exit code stays the real
 # runner's, 1 when a suite failed. FAKE_RUNNER_LOCK_FILE names a file the fake flocks as the real runner flocks its
 # machine lock: held by another process, it exits 3 at once, or waits up to --wait-for-lock-seconds.
+# FAKE_RUNNER_SIGNALS_ITS_PARENT sends the program under test that signal number, then waits to be stopped.
 FAKE_SUITE_RUNNER = r'''import fcntl, json, os, sys, time
 from pathlib import Path
 checkout = Path(__file__).resolve().parents[1]
@@ -133,6 +136,10 @@ if os.environ.get("FAKE_RUNNER_LOCK_FILE"):
                 print("run-all-test-suites: not run \u2014 another run holds the lock", file=sys.stderr)
                 sys.exit(3)
             time.sleep(0.05)
+if os.environ.get("FAKE_RUNNER_SIGNALS_ITS_PARENT"):
+    os.kill(os.getppid(), int(os.environ["FAKE_RUNNER_SIGNALS_ITS_PARENT"]))
+    time.sleep(20)
+    sys.exit(0)
 if os.environ.get("FAKE_RUNNER_EXIT"):
     print("scripts/run-all-test-suites.py: could not run")
     sys.exit(int(os.environ["FAKE_RUNNER_EXIT"]))
@@ -408,6 +415,11 @@ def brief_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]))
     check("brief: exit 0 for a changes-requested review of the current head", code == 0, err)
     check("brief: names the frozen-head", f"Frozen-head: {frozen_head}" in out, out)
+    topic_git_directory = Path(git(repository, "rev-parse", "--absolute-git-dir"))
+    check("brief: records the frozen-head in the topic-worktree's git directory, so the checkout-freshness check "
+          "leaves the round's merge of origin/main out",
+          frozen_head in load_program().frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(
+              topic_git_directory), str(topic_git_directory))
     check("brief: the first changes-requested review's brief does not ask for the advisor",
           ADVISOR_SENTENCE not in out and "advisor" not in out, out)
     check("brief: carries both blocking findings word for word, in order, and not the note",
@@ -2729,6 +2741,26 @@ def runner_calls(root):
     return calls
 
 
+def stop_signal_cases(root, repository, _base, frozen_head):
+    (repository / "hook.py").write_text("hook\n")
+    fix = commit_file(repository, "hook.py", "hook, fixed\n", "round")
+    temporary_directory = root / "program-temporary-directory"
+    temporary_directory.mkdir()
+    for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+        started = time.monotonic()
+        code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]), "--check",
+                             "--answers", answers_file(root, GOOD_ANSWERS),
+                             environment_extra={"FAKE_RUNNER_SIGNALS_ITS_PARENT": str(int(stop_signal)),
+                                                "TMPDIR": str(temporary_directory)})
+        seconds = time.monotonic() - started
+        worktrees = git(repository, "worktree", "list").splitlines()
+        check(f"stop signal: {stop_signal.name} during the suites stops the suite runner, removes the scratch "
+              f"worktree and its directory, and exits {128 + stop_signal}",
+              code == 128 + stop_signal and fix[:12] in out and len(worktrees) == 1
+              and list(temporary_directory.iterdir()) == [] and seconds < 15,
+              f"exit {code} after {seconds:.1f}s, {worktrees}, {list(temporary_directory.iterdir())}\n{out}{err}")
+
+
 def suite_cases(root, repository, base, _frozen_head):
     """At the frozen-head a-test.py fails and b-test.py passes; c-test.py does not exist there. origin/main has
     moved past base, the branch's merge base with it."""
@@ -3710,6 +3742,7 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
 gh_timeout_case()
 case("merge-lane name line", merge_lane_name_line_cases)
 case("suites", suite_cases)
+case("stop signal", stop_signal_cases)
 case("architecture overview", architecture_overview_cases)
 case("architecture overview check cannot read", architecture_overview_check_cannot_read_case)
 case("fix commit range two-commit round", fix_commit_range_two_commit_round_cases)

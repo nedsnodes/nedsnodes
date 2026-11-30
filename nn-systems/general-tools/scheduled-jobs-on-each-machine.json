@@ -38,7 +38,7 @@
     },
     {
       "name": "log-store-session-dialogs-refresh",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "scripts/log-store-session-dialogs-refresh-hack.py",
       "arguments": ["--failures-only"],
       "output": ".claude/log-store-session-dialogs-refresh.log",
@@ -158,6 +158,16 @@
       }
     },
     {
+      "name": "timeshift-newest-snapshot-file-name-list-write",
+      "owner": "pr-review-maintenance-findings-batch-fix-agent",
+      "program": "scripts/timeshift-newest-snapshot-file-name-list-write.py",
+      "arguments": [],
+      "output": ".claude/timeshift-newest-snapshot-file-name-list-write.log",
+      "on": {
+        "ned-box": {"scheduler": "cron", "schedule": "20 * * * *"}
+      }
+    },
+    {
       "name": "nn-shared-database-newest-backup-copy-to-mac",
       "owner": "fleet-restart-at-login",
       "program": "nn-systems/nn-shared-database/nn-shared-database-newest-backup-copy-to-mac.py",
@@ -193,7 +203,7 @@
     },
     {
       "name": "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "nn-systems/cold-read/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py",
       "arguments": [],
       "output": ".claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.log",

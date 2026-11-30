@@ -1130,30 +1130,13 @@ def event_file_count_of_appended_lines_found_whole_from_append_offset(path, offs
     return held
 
 
-def open_task_with_subject_exists(task_list_directory, subject):
-    """Say whether a task with the subject is not marked completed. Raises OSError."""
-    if not task_list_directory.is_dir():
-        return False
-    for path in task_list_directory.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            # Claude Code may be replacing the file or have deleted it since the listing.
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("status") != "completed"):
-            return True
-    return False
-
-
 def failure_reported(task_list_directory, kind, detail):
     """Print the failure, open one task for its kind, and return the exit status 1."""
     warn(f"merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
     subject = FAILURE_TASK_SUBJECT_PREFIX + kind
     try:
-        if not open_task_with_subject_exists(task_list_directory, subject):
-            agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
-                task_list_directory, subject, redact_secrets(detail))
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+            task_list_directory, subject, redact_secrets(detail))
     except OSError as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: could not open a task in {task_list_directory}: {error}")
     return 1
@@ -1168,7 +1151,9 @@ def events_task_opened_when_due(state, state_path, events_path, task_list_direct
             f"the event file {events_path} holds {total} lines, but {delivered} were already "
             f"delivered, so it was truncated. Restore it, or set event_lines_delivered in "
             f"{state_path} to {total} once you have read what it holds.")
-    if total == delivered or open_task_with_subject_exists(task_list_directory, agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE):
+    if total == delivered or agent_seat_task_list.agent_seat_task_list_open_task_with_subject_find(
+            task_list_directory,
+            agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE) is not None:
         return None
     last_opened = state["last_events_task_opened_at"]
     if last_opened is not None and now - last_opened < WATCH_OPEN_PULL_REQUESTS_MINIMUM_SECONDS_BETWEEN_EVENTS_TASKS:
@@ -1232,20 +1217,19 @@ def merge_batch_start_inputs(queue_file, waiting, pull_requests):
     return [str(queue_file), inputs]
 
 
-def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
-                                        pull_requests, token):
-    """Run the merge queue program's merge-batch-start --quiet when the merge queue file holds
-    a waiting line and what the batch decides that line by has changed since the last batch
-    started, or a merge batch left its in-progress file, and return the exit status. Nothing
-    waiting, nothing changed, a merge batch already running and a stop file all print nothing
-    and write no task, so merge-lane-2 hears only of a failure."""
+def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
+    """Return (failure, queue, waiting, inputs): failure is the subject and detail to report,
+    or None. Inputs other than those the last merge batch started for take that start out of
+    state, so the poll's own state write forgets it, and inputs that come back after a poll
+    saw others, as when a hold clears, start a batch again. Not handled: a line held and
+    released between two polls, which no poll sees held."""
     try:
         queue = merge_queue_program_module()
     except Exception as error:
-        return failure_reported(task_list_directory, "the merge queue program cannot be loaded",
-                                f"{MERGE_QUEUE_PROGRAM}: {type(error).__name__}: {error}. No merge "
-                                f"batch starts until it loads; the poll and the review assignment "
-                                f"still ran.")
+        return (("the merge queue program cannot be loaded",
+                 f"{MERGE_QUEUE_PROGRAM}: {type(error).__name__}: {error}. No merge "
+                 f"batch starts until it loads; the poll and the review assignment "
+                 f"still ran."), None, None, None)
     if arguments.merge_queue_file is None:
         arguments.merge_queue_file = queue.DEFAULT_MERGE_QUEUE_FILE
     try:
@@ -1253,17 +1237,29 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
         waiting = runner.waiting(runner.queue_lines())
     except (queue.Stop, OSError, ValueError) as error:
-        return failure_reported(task_list_directory, "the merge queue file cannot be read",
-                                f"{arguments.merge_queue_file}: {error}. No merge batch starts "
-                                f"until it can be read; repair it, and the next run starts one.")
+        return (("the merge queue file cannot be read",
+                 f"{arguments.merge_queue_file}: {error}. No merge batch starts "
+                 f"until it can be read; repair it, and the next run starts one."), None, None, None)
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
+    if state.get("merge_batch_started_for") != inputs:
+        state.pop("merge_batch_started_for", None)
+    return None, queue, waiting, inputs
+
+
+def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
+                                        queue, waiting, inputs, token):
+    """Run the merge queue program's merge-batch-start --quiet when a line waits and no merge
+    batch has started for inputs, or a merge batch left its in-progress file, and return the
+    exit status. Nothing waiting, nothing changed, a merge batch already running and a stop
+    file all print nothing and write no task, so merge-lane-2 hears only of a failure. Not
+    handled: a merge batches directory whose permissions deny the lookup of its in-progress
+    file, which Python 3.14 then takes as absent, while Python 3.13 raises PermissionError."""
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
                    / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
+    started_for_these_inputs = state.get("merge_batch_started_for") == inputs
     # A batch that died after its last waiting line merged leaves only its in-progress file;
     # merge-batch-start is what reports DIED MID-MERGE for it.
-    if not waiting and not in_progress:
-        return 0
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
-    if state.get("merge_batch_started_for") == inputs and not in_progress:
+    if not in_progress and (not waiting or started_for_these_inputs):
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),
@@ -1361,6 +1357,9 @@ def poll_once(arguments, assignments_file, options_in_use):
                 state["pull_requests"] = {
                     number: {"head_sha": seen["head_sha"], "is_draft": seen["is_draft"]}
                     for number, seen in pull_requests_by_number(pull_requests).items()}
+                if merge_queue_in_use:
+                    merge_queue_failure, *merge_queue_read = merge_queue_read_and_last_start_forgotten(
+                        arguments, state, pull_requests)
             else:
                 state["failed_polls"] += 1
             # The event is on disk before the state forgets it, so a crash repeats an event at worst.
@@ -1382,11 +1381,13 @@ def poll_once(arguments, assignments_file, options_in_use):
                                     f"{events_path} reach a later events task."
                                     f"{no_merge_batch_starts}")
         # A batch reads GitHub too, so a run whose poll failed leaves the start to the next.
-        merge_batch_status = (merge_batch_started_when_lines_wait(
-            arguments, task_list_directory, state, state_path, pull_requests, token)
-            if merge_queue_in_use and reason is None else 0)
         if reason is None:
-            return merge_batch_status
+            if not merge_queue_in_use:
+                return 0
+            if merge_queue_failure is not None:
+                return failure_reported(task_list_directory, *merge_queue_failure)
+            return merge_batch_started_when_lines_wait(
+                arguments, task_list_directory, state, state_path, *merge_queue_read, token)
         snippet = one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)
         if state["failed_polls"] == WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK:
             return failure_reported(
@@ -1467,9 +1468,11 @@ def parse_arguments(argv):
                         help="the merge queue program --poll-once runs merge-batch-start --quiet of "
                              "(default: %(default)s)")
     parser.add_argument("--merge-batches-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-program-outputs-directory too")
     parser.add_argument("--merge-program-outputs-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-batches-directory too")
     # Each of these exits instead of watching, so it shares the group of the ways to watch.
     when_to_exit.add_argument(
         "--merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit",
@@ -1502,6 +1505,14 @@ def main(argv=None):
     if not (owner and slash and name) or "/" in name:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: --repo must be OWNER/NAME, "
              f"not {arguments.repo!r}")
+        return 2
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        warn("merge-lane-open-prs-watch-and-reviewer-assign: --merge-batches-directory and "
+             "--merge-program-outputs-directory must be given together, because merge-batch-start "
+             "removes the first one's in-progress file once it has written the stop file in the "
+             "second, so the two must belong to the same merge batches.\n"
+             "  To use the default directories, give neither.\n"
+             "  To use other directories, give both.")
         return 2
     assignments_file = arguments.merge_lane_pr_review_assignments_file
     # GitHub reads an owner and name in any case.

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -349,6 +350,9 @@ CAUSE_SEPARATOR = " — "
 # A cause the user can clear also fails every cold-read-cell of its agent-binary.
 USER_CLEARABLE_CAUSE_CLASSES = frozenset({"logged-out", "agent-binary-missing"})
 CAUSE_DETAIL_MAX_CHARACTERS = 120
+# The operating system refused the command line the cell built as too long (E2BIG);
+# installing or repairing the agent-binary does not clear it.
+AGENT_BINARY_ARGUMENT_LIST_TOO_LONG_CAUSE_CLASS = "agent-binary-argument-list-too-long"
 # Drop per-attempt timestamps from details that the grid reports for an entire agent-binary.
 DETAIL_IS_WHOLE_LINE = "whole-line"
 LEADING_TRACING_LOGGER_TIMESTAMP = re.compile(
@@ -377,7 +381,7 @@ class RecognisedFailureText(typing.NamedTuple):
 
 
 def classify_failed_attempt(
-    *, stdout: str, stderr: str, exit_code, recognised_texts, start_error: str = "",
+    *, stdout: str, stderr: str, exit_code, recognised_texts, start_error: OSError = None,
 ) -> tuple:
     """Return (cause class, detail) for an attempt that produced no report."""
     for line in f"{stdout}\n{stderr}".splitlines():
@@ -389,7 +393,9 @@ def classify_failed_attempt(
                 detail = untimestamped if text.detail == DETAIL_IS_WHOLE_LINE else text.detail
                 return text.cause_class, detail
     if start_error:
-        return "agent-binary-missing", start_error
+        if start_error.errno == errno.E2BIG:
+            return AGENT_BINARY_ARGUMENT_LIST_TOO_LONG_CAUSE_CLASS, str(start_error)
+        return "agent-binary-missing", str(start_error)
     if exit_code == 0:
         # The reviewer's closing words usually say why it wrote nothing, such as a refused write.
         closing = [line.strip() for line in stdout.splitlines() if line.strip()]
@@ -792,9 +798,19 @@ def run_reviewer_program_until_its_result_line(
                                 daemon=True)]
     for reader in readers:
         reader.start()
-    if stdin_text:
-        process.stdin.write(stdin_text)
-    process.stdin.close()
+
+    def write_stdin():
+        # A prompt larger than the pipe's buffer blocks this write until the reviewer reads it,
+        # so it runs beside the deadline wait. A reviewer that exits without reading it all
+        # breaks the pipe; its exit status and stderr then say why, not this write.
+        try:
+            if stdin_text:
+                process.stdin.write(stdin_text)
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+
+    threading.Thread(target=write_stdin, daemon=True).start()
 
     def completed(result_class, returncode, stdout, pipes_close_by=None):
         # stderr carries agy's AGY_ERROR and login lines, which callers parse,
@@ -871,9 +887,11 @@ def run_model_chain(
     recover_report_from_stdout=None, model_to_effort=None,
     recognised_failure_texts=(), child_environment=None,
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
-    report_wait_after_result_line_seconds: float = 0.0,
+    report_wait_after_result_line_seconds: float = 0.0, model_run_slot=None,
 ) -> int:
-    """Try models until one produces a report, then stamp the report."""
+    """Try models until one produces a report, then stamp the report. Each model
+    run takes and releases `model_run_slot`, when given, an object with take(),
+    release() and pass_fds."""
     # parse_agent_binary_final_result_from_stdout_line takes effect only with per_model_run_timeout_seconds.
     # build_invocation must apply the same per-model effort mapping used by the stamp.
     failed_attempts: list[str] = []
@@ -882,6 +900,16 @@ def run_model_chain(
     for model in chain:
         # Clear failed attempts' reports so the next model cannot receive credit for their text.
         report.unlink(missing_ok=True)
+        if model_run_slot is not None:
+            try:
+                model_run_slot.take()
+            except OSError as error:
+                # No cause line, so the reader names exit-1: start_error's class, agent-binary-missing,
+                # would tell the user to repair an agent-binary that is not broken.
+                failed_attempts.append(f"{model}(run-slot-not-taken)")
+                print(f"{program}: {model} was not started: its slot among the runs allowed at once could not be taken: {error}",
+                      file=sys.stderr)
+                continue
         # A per-attempt clock prevents recovery from crediting a failed model's stray report to its successor.
         attempt_started_at = time.time()
         command, stdin_text = build_invocation(model, prompt)
@@ -893,6 +921,8 @@ def run_model_chain(
         # The reviewer program holds the record's being-written lock too, so a cell killed while its
         # reviewer still writes the report leaves the record unshipped until the reviewer exits.
         pass_fds = record_names.record_directory_being_written_lock_pass_fds_for_child_writers(report.parent)
+        if model_run_slot is not None:
+            pass_fds = (*pass_fds, *model_run_slot.pass_fds)
         # Both streams carry failure diagnostics; stderr also carries the agent-binary's token total.
         try:
             if per_model_run_timeout_seconds is None:
@@ -917,8 +947,11 @@ def run_model_chain(
             print(f"{program}: {model} could not be run: {error}", file=sys.stderr)
             print(cause_line(program, *classify_failed_attempt(
                 stdout="", stderr="", exit_code=None, recognised_texts=(),
-                start_error=str(error))), file=sys.stderr)
+                start_error=error)), file=sys.stderr)
             continue
+        finally:
+            if model_run_slot is not None:
+                model_run_slot.release()
         if completed.stderr:
             print(completed.stderr, file=sys.stderr, end="")
         if isinstance(completed, ReviewerRunEndedByResultLine):
@@ -1030,16 +1063,15 @@ def run_cell(
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
     report_wait_after_result_line_seconds: float = 0.0,
     cold_read_cell_launcher_own_command_line_options_adder=None,
-    pass_cold_read_tier_to_invocation_builder: bool = False,
     per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
+    model_run_slot=None,
 ) -> int:
     """cold_read_cell_launcher_own_command_line_options_adder, when given, adds
     one launcher's own options to the parser, and invocation_builder then also
-    gets the parsed arguments as parsed_arguments=. With
-    pass_cold_read_tier_to_invocation_builder, invocation_builder also gets the
-    cold-read-tier as tier=. per_model_run_timeout_seconds_from_parsed_arguments_getter,
-    when given, takes the parsed arguments and returns the value used in place
-    of per_model_run_timeout_seconds."""
+    gets the parsed arguments as parsed_arguments=.
+    per_model_run_timeout_seconds_from_parsed_arguments_getter, when given,
+    takes the parsed arguments and returns the value used in place of
+    per_model_run_timeout_seconds. model_run_slot is run_model_chain's."""
     # Include failed attempts in the cell's total cost.
     cell_started_at = time.time()
     parser = build_argument_parser(
@@ -1096,8 +1128,6 @@ def run_cell(
     launcher_own_option_arguments = (
         {"parsed_arguments": args}
         if cold_read_cell_launcher_own_command_line_options_adder else {})
-    if pass_cold_read_tier_to_invocation_builder:
-        launcher_own_option_arguments["tier"] = args.tier
     build_invocation = (invocation_builder(effort, staging_directory, **launcher_own_option_arguments)
                         if stage_report_outside_checkout
                         else invocation_builder(effort, **launcher_own_option_arguments))
@@ -1116,10 +1146,16 @@ def run_cell(
             per_model_run_timeout_seconds=per_model_run_timeout_seconds,
             parse_agent_binary_final_result_from_stdout_line=parse_agent_binary_final_result_from_stdout_line,
             report_wait_after_result_line_seconds=report_wait_after_result_line_seconds,
+            model_run_slot=model_run_slot,
         )
         if exit_code == 0 and staging_directory is not None:
             exit_code = move_staged_report(program, reviewer_report, report)
         return exit_code
+    except CellRefusal as refusal:
+        # build_invocation refuses the prompt itself, so it refuses for the chain's first model, before any runs.
+        print("\n".join(f"{program}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
+        report_stray_writes(program, baseline, report)
+        return refusal.exit_code
     finally:
         # A report that could not be moved stays where the failure message says it is.
         if staging_root is not None and not reviewer_report.exists():

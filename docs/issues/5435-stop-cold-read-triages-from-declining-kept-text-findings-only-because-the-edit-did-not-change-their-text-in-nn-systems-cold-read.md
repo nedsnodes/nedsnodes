@@ -12,12 +12,12 @@ Step 8 of the /cold-read skill, `.claude/skills/cold-read/SKILL.md:17`, says: "W
 
 Agents break this rule routinely. They record a cold-read-fast-read finding labeled `#kept_text` as declined, with a reason that says only that the edit did not change the text. For example:
 
-- `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/236-pull-request-skill-how-a-change-reaches-main-2026-11-27/cold-read-triage.md:5`: "Q2.1: declined: out of scope: this change is only an obvious-error-fix of citations that went stale (GHI 572 md-drift-lint sweep); the finding concerns the GHI's substance, left to the GHI's owner". The report's finding is labeled `#kept_text` and ends "not recorded": it says the document's commands use the retired `seat-branch`, so an agent following them "will fail or follow a retired workflow".
+- `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/236-pull-request-skill-how-a-change-reaches-main-2026-11-27/cold-read-fast-read-finding-outcomes.json`, finding Q2.1, outcome `declined`: "out of scope: this change is only an obvious-error-fix of citations that went stale (GHI 572 md-drift-lint sweep); the finding concerns the GHI's substance, left to the GHI's owner". The report's finding is labeled `#kept_text` and ends "not recorded": it says the document's commands use the retired `seat-branch`, so an agent following them "will fail or follow a retired workflow". Agent-seat reboot-test triaged this record again on 2026-11-28, and its `cold-read-triage.md` now says of the same finding "fix holds, not applied (PR 5422 is ready)", with the old and new text for a follow-up edit.
 - `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/31-review-system-design-requirements-learned-from-the-legacy-2026-11-23/cold-read-triage.md:7`: "Q2.4: declined: out of scope: about text PR 4364 did not change; the follow-up task lists it and takes no action".
 - `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/nedsnodes-style-guide-2026-11-25-2/cold-read-triage.md:20`: "Q2.16: declined: about text this change did not touch, outside the scope the dispatching agent-instructions-editor set; reported to it".
 - `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/940-tasks-raise-themselves-when-their-due-time-passes-2026-11-25-8/cold-read-triage.md:27` copies an earlier triage's declines, and says what that loses: "Each is declined as outside this edit, as the triage of PR 4638's edit of the same GHI-MD did (…). Some are real defects that still need routing, such as claude-hunt-second-strongest-model 22 and claude-terminology-deep 31".
 
-A real problem that a cold read found and a triage declined this way is recorded nowhere else, so it is lost.
+A real problem that a cold read found and a triage declined this way is recorded nowhere else, so it is lost unless someone triages the cold-read-record again.
 
 ## How often it happens
 
@@ -33,8 +33,8 @@ The patterns match words, not meaning, so the counts are estimates. Of 10 of the
 
 ## Why it happens
 
-1. The `#kept_text` label reads as "decline". The fast-clarify prompt defines it at `.claude/skills/cold-read/prompts/fast-clarify-prompt.md:25`, and `FAST_CLARIFY_PROMPT_TEMPLATE` in `nn-systems/cold-read/cold-read-fast-read.py:419` holds the same text: "`#kept_text`: the item is about sentences the edit did not change, and the edit did not cause it; end the item by saying whether the document already records the problem, citing where, such as "open question 6", or with "not recorded"." The tag's entry in `docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md:41` says the same. None of them says what a `#kept_text` finding needs next.
-2. The program offers only two outcomes. After a read, `finding_outcomes_to_record_lines` in `nn-systems/cold-read/cold-read-fast-read.py` (about lines 1827 to 1843) tells the agent to record each finding as `applied` or `declined: <your reason>`, and says nothing of step 8. `cold_read_fast_read_finding_outcomes_from_values`, at `nn-systems/cold-read/cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py:121`, accepts any reason that matches `DECLINED_WITH_REASON` (line 47), which is any text after `declined:`. Step 8's "already recorded" and "deferred" have no outcome of their own, so an agent must write them as `declined`, in the same form as the declines step 8 forbids.
+1. The `#kept_text` label reads as "decline". The fast-clarify prompt defines it at `.claude/skills/cold-read/prompts/fast-clarify-prompt.md:25`, and `FAST_CLARIFY_PROMPT_TEMPLATE` in `nn-systems/cold-read/cold-read-fast-read.py` holds the same text: "`#kept_text`: the item is about sentences the edit did not change, and the edit did not cause it; end the item by saying whether the document already records the problem, citing where, such as "open question 6", or with "not recorded"." The tag's entry in `docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md:41` says the same. None of them says what a `#kept_text` finding needs next.
+2. The program offers only two outcomes. After a read, `finding_outcomes_to_record_lines` in `nn-systems/cold-read/cold-read-fast-read.py` tells the agent to record each finding as `applied` or `declined: <your reason>`, and says nothing of step 8. `cold_read_fast_read_finding_outcomes_from_values`, at `nn-systems/cold-read/cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py:121`, accepts any reason that matches `DECLINED_WITH_REASON` (line 47), which is any text after `declined:`. Step 8's "already recorded" and "deferred" have no outcome of their own, so an agent must write them as `declined`, in the same form as the declines step 8 forbids.
 3. Agents copy the scope they are given. The style guide's triage declines "outside the scope the dispatching agent-instructions-editor set", and the 940 triage copies the declines of an earlier triage of the same GHI-MD (both cited above). How many other dispatch briefs limit triage to the edited text was not checked (unverified).
 
 ## What to do
@@ -48,9 +48,17 @@ Two more questions for the design. First, three of the four examples above are l
 
 GHI [Rebuild the /cold-read skill so its programs do the mechanical steps and print each instruction when the agent needs it](https://github.com/nedsnodes/nedsnodes/issues/2158) and GHI [Build the cold-read-fast-read refusals and reads the user ordered for all lasting agent-facing prose](https://github.com/nedsnodes/nedsnodes/issues/3129) are where such a check would most likely already be planned; extend whichever plans it rather than building a second check. GHI [Fix the problems the cold reads found in the unchanged text of the cold-read prompts under `.claude/skills/cold-read/prompts/`](https://github.com/nedsnodes/nedsnodes/issues/4114) holds findings on the same label, its items 8 and 9, but is about the prompts' wording, not this check.
 
-## Open question
+## Open questions
 
 Whether the 849 past declines need redoing, or only the triages of pull requests still open when the check lands. The owner puts this to the user.
+
+From this file's cold read of 2026-11-28, for the design:
+
+- `#open_question` Should each "not solid" outcome carry a source and an exact quotation from it, which the program checks, in place of refusing reasons by word patterns? Word patterns can refuse an honest reason and pass an evasive one.
+- `#open_question` Should the program compare with main as well as read the label? Question 4's findings never carry a label, and step 8 covers them.
+- `#open_question` Should "already recorded" and "deferred" each carry a quotation, which the program checks is at the cited place, and the printed outcome command offer only the outcomes the program accepts?
+- `#open_question` Should the outcome check also cover a cold-read-full-run's findings, before `nn-systems/cold-read/cold-read-record-ship.py` ships the cold-read-record?
+- `#open_question` If past declines are redone, should a program list them by matching each cold-read-record's document to the open pull requests?
 
 ## Next action
 

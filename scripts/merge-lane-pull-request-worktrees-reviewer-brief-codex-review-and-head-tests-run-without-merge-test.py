@@ -348,8 +348,20 @@ def main():
         check("git failing while resolving --head-commit-reviewed-before exits 2 with git's "
               "exit code and error, not as a commit missing from the checkout",
               completed.returncode == 2 and calls == []
-              and "exited 128: fatal: injected repository failure" in completed.stdout
+              and "exit 128: fatal: injected repository failure" in completed.stdout
               and "is not a commit in" not in completed.stdout, detail)
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [fix_round],
+            "--head-commit-reviewed-before", git(checkout, "rev-parse", f"{head_reviewed_before}^{{tree}}"))
+        detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+        check("a tree given as --head-commit-reviewed-before exits 2 with git's error and its own "
+              "instructions, not as a commit missing from the checkout",
+              completed.returncode == 2 and calls == []
+              and "expected commit type" in completed.stdout
+              and "is not a commit in" not in completed.stdout
+              and "If git's error says the value is not a commit, correct whichever" in completed.stdout
+              and "If the message above names a cause you can fix" not in completed.stdout, detail)
 
         for position, step in enumerate(STEPS[:2], start=1):
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],

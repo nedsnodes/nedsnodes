@@ -185,6 +185,56 @@ with tempfile.TemporaryDirectory() as scratch:
           and not list(linked_then_failed.glob("*.partial")),
           (raised, sorted(path.name for path in linked_then_failed.iterdir())))
 
+    unlink_failed = root / "unlink-failed"
+    unlink_failed.mkdir()
+    real_unlink = Path.unlink
+
+    def unlink_refused(path, missing_ok=False):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    Path.unlink = unlink_refused
+    try:
+        write(unlink_failed, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        Path.unlink = real_unlink
+    check("a writer that links the task, then cannot remove its partial file, raises the "
+          "linked-then-failed error, carrying the id of the task on the list",
+          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          and getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
+          and json.loads((unlink_failed / "1.json").read_text())["subject"] == "subject",
+          (raised, sorted(path.name for path in unlink_failed.iterdir())))
+
+    # The writer's docstring names this case as not handled.
+    updated = root / "updated"
+    updated.mkdir()
+
+    def task_updated_then_mark_write_failed(list_directory, value):
+        task_path = Path(list_directory) / f"{value}.json"
+        task = json.loads(task_path.read_text())
+        task["status"] = "in_progress"
+        new_path = Path(list_directory) / "update.partial"
+        new_path.write_text(json.dumps(task))
+        new_path.replace(task_path)
+        raise OSError("disk full")
+
+    real_mark_write = task_list.agent_seat_task_list_high_water_mark_write
+    task_list.agent_seat_task_list_high_water_mark_write = task_updated_then_mark_write_failed
+    try:
+        write(updated, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        task_list.agent_seat_task_list_high_water_mark_write = real_mark_write
+    check("a writer whose task is updated by a replaced file after the link, then fails, raises "
+          "the plain OSError, and the updated task stays on the list",
+          type(raised) is OSError and str(raised) == "disk full"
+          and json.loads((updated / "1.json").read_text())["status"] == "in_progress",
+          (raised, sorted(path.name for path in updated.iterdir())))
+
     # The list is replaced by an empty one between the link and the high-water mark write.
     replaced = root / "replaced"
     replaced.mkdir()
@@ -234,6 +284,75 @@ with tempfile.TemporaryDirectory() as scratch:
           raised is not None and not isinstance(
               raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed),
           (raised, sorted(path.name for path in replaced_holding_id.iterdir())))
+
+    # --- A task written unless an open task has the subject ---
+    find = task_list.agent_seat_task_list_open_task_with_subject_find
+    write_unless = (
+        task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject)
+
+    absent = root / "absent"
+    check("no open task is found on a list directory that does not exist",
+          find(absent, "the subject") is None)
+    try:
+        write_unless(absent, "the subject", "description")
+        raised = None
+    except FileNotFoundError as error:
+        raised = error
+    check("writing unless an open task has the subject: a list directory that does not exist "
+          "raises FileNotFoundError, and is not made",
+          raised is not None and not absent.exists(), raised)
+
+    unless = root / "unless"
+    unless.mkdir()
+    first = write_unless(unless, "the subject", "first")
+    check("with no open task of the subject, the task is written, and its id and True are "
+          "returned", first == (1, True)
+          and json.loads((unless / "1.json").read_text())["description"] == "first", first)
+    second = write_unless(unless, "the subject", "second")
+    check("with an open task of the subject, none is written, and that task's id and False are "
+          "returned", second == (1, False) and not (unless / "2.json").exists()
+          and json.loads((unless / "1.json").read_text())["description"] == "first", second)
+    other = write_unless(unless, "the subject, longer", "other")
+    check("an open task of another subject does not stop the write", other == (2, True), other)
+
+    task = json.loads((unless / "1.json").read_text())
+    (unless / "1.json").write_text(json.dumps({**task, "status": "in_progress"}))
+    found = find(unless, "the subject")
+    check("a task marked in_progress is found, with its id",
+          found == (1, {**task, "status": "in_progress"}), found)
+    (unless / "1.json").write_text(json.dumps({**task, "status": "completed"}))
+    found = find(unless, "the subject")
+    check("a task marked completed is not found", found is None, found)
+    again = write_unless(unless, "the subject", "again")
+    check("after the subject's task is completed, a new one is written", again == (3, True), again)
+
+    passed_over = root / "passed-over"
+    passed_over.mkdir()
+    (passed_over / "1.json").write_text("{not json")
+    (passed_over / "2.json").write_text("[]")
+    (passed_over / "3.json").write_bytes(b"\xff")
+    (passed_over / "4.json").symlink_to(root / "file-deleted-since-the-listing")
+    (passed_over / "notes.json").write_text(json.dumps({"subject": "the subject"}))
+    for number in (10, 9):
+        (passed_over / f"{number}.json").write_text(json.dumps(
+            {"id": str(number), "subject": "the subject", "status": "pending"}))
+    found = find(passed_over, "the subject")
+    check("a file that holds no task, or is gone since the listing, is passed over, a file whose "
+          "name is no task id is not read, and the lowest-numbered open task is found",
+          found is not None and found[0] == 9, found)
+
+    unreadable = root / "unreadable"
+    unreadable.mkdir()
+    (unreadable / "1.json").mkdir()
+    for name, call in (("find", lambda: find(unreadable, "the subject")),
+                       ("write", lambda: write_unless(unreadable, "the subject", "description"))):
+        try:
+            call()
+            raised = None
+        except OSError as error:
+            raised = error
+        check(f"a task file that cannot be read raises OSError ({name})",
+              isinstance(raised, IsADirectoryError), raised)
 
 if failures:
     print(f"\n{failures} case(s) failed")

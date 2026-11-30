@@ -752,7 +752,7 @@ def dialog_line_turn_times(transcript_text, dialog_text, wanted, written_left_ou
     extractor = extractor_in_this_process()
     try:
         turns, report = extractor.complete_dialog_turns_and_report(Path(transcript_text))
-        built, left_out_notes = extractor.dialog_lines_with_turn_timestamps(turns, report)
+        built, left_out_notes = extractor.session_dialog_lines_render_and_pair_with_turn_timestamps(turns, report)
     except OSError as error:
         return {}, (f"could not read the transcript {transcript_text} to date the session dialog's hits "
                     f"by their turns: {error}")
