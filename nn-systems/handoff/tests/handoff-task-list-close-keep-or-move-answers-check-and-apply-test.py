@@ -229,6 +229,42 @@ def run_ghi_md_text_cases():
     check("a task goes at the end of an existing provisional additions section, before the next section",
           added.index("### Task #2") < added.index("## Later section")
           and added.index("earlier") < added.index("### Task #2"), added)
+    fenced = ("# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n"
+              "```sh\n# a comment\nls\n```\n\n## Later section\n\ntext\n")
+    task = {"subject": "z", "description": "moved"}
+    added = program.ghi_md_with_tasks_added(fenced, [program.task_section_markdown("3", task, "s")])
+    problem = provisional_check.provisional_additions_only_problem(
+        provisional_check.markdown_parser(), fenced, added)
+    check("a task goes after a fenced block holding a `#` line in the provisional section, and the check accepts it",
+          "```\n\n**Task #3" in added and added.find("**Task #3") < added.index("## Later section")
+          and problem is None, (problem, added))
+    twice = ("# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\na\n\n"
+             "## Provisional additions (not yet vetted by the user)\n\nb\n")
+    try:
+        program.ghi_md_with_tasks_added(twice, ["x\n"])
+        raised = None
+    except program.MoveFailed as error:
+        raised = str(error)
+    check("a GHI-MD with the provisional additions heading twice fails the move",
+          raised is not None and "2 times" in raised, raised)
+    real_parser = program.provisional_additions_check.markdown_parser
+
+    def unloadable_parser():
+        raise program.provisional_additions_check.Stopped("the Markdown parser could not be loaded: test")
+
+    program.provisional_additions_check.markdown_parser = unloadable_parser
+    try:
+        program.ghi_md_with_tasks_added(existing, ["x\n"])
+        raised = None
+    except program.MoveFailed as error:
+        raised = str(error)
+    finally:
+        program.provisional_additions_check.markdown_parser = real_parser
+    check("a Markdown parser that cannot be loaded fails the move",
+          raised is not None and "could not be loaded" in raised, raised)
+    section = program.task_section_markdown("4", {"subject": "w", "description": "x = (1,  \n     2)  \n\nend"}, "s")
+    check("a moved description keeps each line's trailing spaces, and its blank lines stay empty",
+          "    x = (1,  \n         2)  \n\n    end\n" in section, repr(section))
 
 
 def git(directory: Path, *arguments):

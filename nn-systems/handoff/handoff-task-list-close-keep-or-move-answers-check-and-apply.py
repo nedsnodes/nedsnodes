@@ -85,6 +85,11 @@ new_task_write = _load_module_by_path(
 task_file_rewrite = _load_module_by_path(
     "agent_seat_task_list_task_file_rewrite_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+# The section's bounds come from the merge-lane's own check, so the tasks land where it looks for them.
+provisional_additions_check = _load_module_by_path(
+    "merge_lane_ghi_md_edit_provisional_additions_only_check",
+    REPOSITORY_ROOT / "scripts"
+    / "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py")
 
 GHI_ISSUE_WRITE_RELATIVE_PATH = Path("scripts") / "ghi-issue-write.py"
 # Covers ghi-issue-write.py's gh and git calls other than its adjudication and its push, which
@@ -92,8 +97,7 @@ GHI_ISSUE_WRITE_RELATIVE_PATH = Path("scripts") / "ghi-issue-write.py"
 GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS = 900
 GIT_TIMEOUT_SECONDS = 120
 GITHUB_REPOSITORY = due_task_hook.GITHUB_REPOSITORY
-PROVISIONAL_ADDITIONS_HEADING = "## Provisional additions (not yet vetted by the user)"
-ATX_HEADING_PATTERN = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+PROVISIONAL_ADDITIONS_HEADING = provisional_additions_check.PROVISIONAL_HEADING
 ANSWER_METADATA_KEY = "handoff_task_list_answer"
 RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
 # The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
@@ -296,30 +300,35 @@ def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_lev
     and with the description indented as a code block, because the merge-lane's
     provisional-additions check refuses any added heading or link reference definition, and a
     description may hold either."""
-    description = str(task.get("description") or "").strip()
+    description = str(task.get("description") or "")
+    description = description.strip("\n") if description.strip() else ""
     name = f"Task #{task_id} of agent-seat {agent_seat}: {single_line(task.get('subject', ''))}"
     if description and not heading_level:
-        description = "\n".join(("    " + line).rstrip() for line in description.splitlines())
+        description = "\n".join("    " + line if line else line for line in description.splitlines())
     return ((f"{heading_level} {name}" if heading_level else f"**{name}**") + "\n\n"
             "Moved here from that agent-seat's task list at a session-handoff.\n\n"
             + (description + "\n" if description else ""))
 
 
 def ghi_md_with_tasks_added(text: str, sections: list) -> str:
-    """The GHI-MD with each task section added under the provisional additions heading, before the
-    next heading of any level, where the merge-lane's provisional-additions check ends the section."""
+    """The GHI-MD with each task section added at the end of its provisional additions section, as
+    the merge-lane's provisional-additions check bounds it. Raises MoveFailed when that check cannot
+    parse the GHI-MD or finds the heading more than once."""
     body = text.rstrip("\n") + "\n"
-    if PROVISIONAL_ADDITIONS_HEADING not in body.splitlines():
-        body += "\n" + PROVISIONAL_ADDITIONS_HEADING + "\n"
-        return body + "".join("\n" + section for section in sections)
-    lines = body.splitlines(keepends=True)
-    start = lines.index(PROVISIONAL_ADDITIONS_HEADING + "\n")
-    end = next((index for index in range(start + 1, len(lines)) if ATX_HEADING_PATTERN.match(lines[index])),
-               len(lines))
     insertion = "".join("\n" + section for section in sections)
-    before = "".join(lines[:end]).rstrip("\n") + "\n"
-    after = "".join(lines[end:])
-    return before + insertion + ("\n" + after if after else "")
+    try:
+        section = provisional_additions_check.provisional_section(
+            provisional_additions_check.markdown_parser(), body, "tip of main")
+    except provisional_additions_check.Stopped as error:
+        raise MoveFailed(str(error)) from error
+    if isinstance(section, str):
+        raise MoveFailed(section)
+    lines, _headings, _definitions, start, end = section
+    if start is None:
+        return body + "\n" + PROVISIONAL_ADDITIONS_HEADING + "\n" + insertion
+    before = "\n".join(lines[:end]) + "\n"
+    after = "\n".join(lines[end:]).lstrip("\n")
+    return before + insertion + ("\n" + after if after.strip() else "")
 
 
 def new_ghi_md(title: str, sections: list, agent_seat: str) -> str:
