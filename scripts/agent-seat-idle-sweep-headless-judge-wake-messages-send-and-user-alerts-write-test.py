@@ -2651,8 +2651,8 @@ def handoff_supervisor_running(machine, seat):
     program = machine.home / "handoff-supervisor.py"
     program.write_text("import time\ntime.sleep(600)\n")
     process = subprocess.Popen([sys.executable, str(program), "--agent", seat])
-    (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
     try:
+        (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
         yield
     finally:
         process.kill()
@@ -2692,6 +2692,57 @@ for case, breaks in (
           and all(text in tasks[0]["description"]
                   for text in ("alpha", "s-1", str(machine.log), "launched_session_id")),
           (code, machine.claude_calls(), machine.events(), machine.alerts(), tasks))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+(machine.handoffs / "alpha-supervisor.lock").write_text("garbled\n")
+code, _ = machine.run(0)
+check("no running agent-session, and a garbled lock, so whether the handoff-supervisor runs cannot be "
+      "told: a task for reboot-test, exit 1",
+      code == 1 and not machine.claude_calls() and not machine.alerts()
+      and ["cannot tell whether a supervisor is watching" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
+      (code, machine.events(), machine.owner_tasks(), machine.alerts()))
+
+# The supervisor state becomes unreadable after the verdicts read it.
+STATE_UNREADABLE_AFTER_VERDICT = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
+sweep = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sweep)
+read = sweep.verdicts_print.verdict_for_seat
+def read_then_make_unreadable(seat, *arguments):
+    verdict = read(seat, *arguments)
+    if seat == "alpha":
+        os.chmod(state, 0)
+    return verdict
+sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
+sys.exit(sweep.main(sys.argv[2:]))
+"""
+
+machine = Machine()
+for seat, session in (("alpha", "s-1"), ("beta", "s-beta")):
+    machine.seat(seat, DONE_TURN, session=session)
+    machine.handoff_put_off(session)
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+machine.script(sent_ok("beta"))
+state_path = machine.handoffs / "alpha-supervisor-state.json"
+with handoff_supervisor_running(machine, "alpha"):
+    code, output = machine.run(0, runner_source=(
+        f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
+state_path.chmod(0o600)
+check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
+      "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
+      code == 1 and "Traceback" not in output and not machine.alerts()
+      and ["supervisor alive" in event["handoff_supervisor"]
+           and "Permission denied" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT]
+      and [event["agent_seat"] for event in machine.events("message_sent")] == ["beta"],
+      (code, output, machine.events(), machine.owner_tasks(), machine.alerts()))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)

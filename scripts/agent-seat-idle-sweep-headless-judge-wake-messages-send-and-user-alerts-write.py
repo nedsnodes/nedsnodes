@@ -77,8 +77,8 @@ directory. A sender is allowed only SendMessage, ListAgents and ToolSearch; the 
 judges get no tool and send nothing. Code finds the ListAgents ref of the agent-session each
 agent-seat's handoff-supervisor launched last, from Claude Code's session records, and tells
 the sender to write only to the entry with that ref, whatever its name or tmux session; an
-agent-seat with no running agent-session of that id is sent nothing, and is a failure only when
-its handoff-supervisor runs: an agent-seat that is down is the agent-crash-watcher's. Each
+agent-seat with no running agent-session of that id is sent nothing, and is a failure unless its
+handoff-supervisor is known not to run: an agent-seat that is down is the agent-crash-watcher's. Each
 answers JSON through --json-schema, and code reads a sender's SendMessage calls from its
 stream-json output and checks each against that ref and the text code wrote. Each is stopped after
 5 minutes.
@@ -101,13 +101,17 @@ nobody until the agent-seat or the user looks. One that answers a rule 2 message
 with a tool call and a fresh promise is escalated, unless the re-check finds every sentence
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
-and never escalated.
+and never escalated. An agent-seat whose agent-session runs on after its handoff-supervisor ended,
+with no session record or with one that names no socket, is taken for down, so the missed send is
+only logged. A run that meets a handoff-supervisor between two launches opens a task, though the next
+agent-session is about to start.
 
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat
 tells the user only when the fix needs a change to a guarded system or it cannot find the cause.
-The user gets a user-alert when that task cannot be written. The failures are: an agent-seat whose
-handoff-supervisor runs but that has no running agent-session of the id it launched last; a sender
+The user gets a user-alert when that task cannot be written. The failures are: an agent-seat
+that has no running agent-session of the id its handoff-supervisor launched last, unless that
+handoff-supervisor is known not to run; a sender
 that sends a text other than the one code wrote, whose text is logged as a
 sent_text_differs_from_code_text event, and which step 4's delivery check then looks for; a
 headless agent-session that fails, is stopped, answers JSON code cannot use, or sends to the
@@ -1073,9 +1077,9 @@ class Sweep:
 
     def entry_not_found(self, seat, purpose, session_id):
         """No running agent-session has the id seat's handoff-supervisor launched last, so no
-        sender is started: the agent-seat's entry cannot be told from any other. With no
-        handoff-supervisor running, the agent-seat is down, which the agent-crash-watcher handles,
-        so it is only logged."""
+        sender is started: the agent-seat's entry cannot be told from any other. When the
+        handoff-supervisor is known not to run, the agent-seat is taken for down, which the
+        agent-crash-watcher handles, so it is only logged."""
         state_path = verdicts_print.supervisor.supervisor_state_path(self.paths.handoff_directory,
                                                                      seat)
         liveness, explanation = verdicts_print.supervisor.supervisor_liveness_or_cannot_tell(state_path)
@@ -1259,7 +1263,8 @@ class Sweep:
                               ACCOUNT_NOTICE, started_at, uuid.uuid4().hex)
             limit = verdicts[seat].get(fields.USAGE_LIMIT)
             # A notice with no successful send to the agent-seat is no wake: the limit wake itself
-            # follows.
+            # follows in this run when the limit's account was recorded before the change; a limit
+            # first seen in this run or later has the new account and waits for its reset time.
             if (verdicts[seat].get(fields.RULE) == 1 and limit
                     and send_to_seat_succeeded(outcome, refs, seat)):
                 self.record({"event": "limit_wake", "agent_seat": seat,

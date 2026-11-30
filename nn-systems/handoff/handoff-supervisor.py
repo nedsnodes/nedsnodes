@@ -1041,8 +1041,12 @@ def supervisor_liveness(state_path: Path):
 
 
 def heartbeat_age_sentence(state_path: Path) -> str:
-    """Return a heartbeat-age suffix, or an empty string without a readable stamp."""
-    stamped = read_supervisor_state(state_path).get("last_poll_at")
+    """Return a suffix giving the heartbeat's age, or saying why there is none."""
+    # The process answer holds whether or not the state file can be read.
+    try:
+        stamped = read_supervisor_state(state_path).get("last_poll_at")
+    except OSError as error:
+        return f", heartbeat not read: {error}"
     if not stamped:
         return ", no heartbeat recorded yet"
     try:

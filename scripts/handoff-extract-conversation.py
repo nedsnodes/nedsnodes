@@ -174,8 +174,13 @@ def find_transcript_path(session_id: str, working_directory: Path) -> Path:
     )
 
 
+def transcript_raw_lines(transcript_path: Path) -> list:
+    with transcript_path.open("rb") as handle:
+        return handle.readlines()
+
+
 def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
-                      include_subagent_tasks_and_reports=False, *, unread_reply_lines=()):
+                      include_subagent_tasks_and_reports=False, *, unread_reply_lines=(), raw_lines=None):
     """Return (turns, skip_counts), counting malformed and oversized records as skipped.
 
     Each turn holds its voice, its text and its record's timestamp ("" when the record has none); a user or
@@ -186,6 +191,7 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
     With include_subagent_tasks_and_reports True, the turns also carry each subagent's tasks and reports,
     in voice SUBAGENT_VOICE, with the keys SubagentTracker documents. A task is the session's agent's
     words but has that voice too, so a caller collecting the "assistant" voice will not see it.
+    With raw_lines, the turns come from those lines, and the transcript is not read.
     """
     tracker = None
     tracker_failure = None
@@ -206,8 +212,8 @@ def read_dialog_turns(transcript_path: Path, drop_acknowledgements=True,
     carried_queued_text = None
     interrupted_since_queued = False
 
-    with transcript_path.open("rb") as handle:
-        raw_lines = handle.readlines()
+    if raw_lines is None:
+        raw_lines = transcript_raw_lines(transcript_path)
 
     for index, raw_line in enumerate(raw_lines):
         is_final_line = index == len(raw_lines) - 1
@@ -464,30 +470,29 @@ def first_pending_position_shown(pending: list, shown_forms: list):
     return None
 
 
-def queue_events_of_transcript(transcript_path: Path) -> list:
+def queue_events_of_transcript(raw_lines: list) -> list:
     """Return queue operations as dicts with their line index, each record's shown texts as a list, and one None per run of agent records."""
     events = []
-    with transcript_path.open("rb") as handle:
-        for line_index, raw_line in enumerate(handle):
-            if len(raw_line) > MAXIMUM_RECORD_BYTES:
-                continue
-            try:
-                record = json.loads(raw_line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            if not isinstance(record, dict) or record.get("isSidechain"):
-                continue
-            if record.get("type") == "queue-operation":
-                events.append({**{key: record.get(key) for key in ("operation", "content", "reason")},
-                               "line_index": line_index})
-            elif record.get("type") == "assistant":
-                if events and events[-1] is not None:
-                    events.append(None)
-            else:
-                shown_forms = [text for text in texts_shown_to_agent(record) if text]
-                if shown_forms:
-                    events.append(QueuedCommandAttachmentShownForms(shown_forms)
-                                  if record.get("type") == "attachment" else shown_forms)
+    for line_index, raw_line in enumerate(raw_lines):
+        if len(raw_line) > MAXIMUM_RECORD_BYTES:
+            continue
+        try:
+            record = json.loads(raw_line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(record, dict) or record.get("isSidechain"):
+            continue
+        if record.get("type") == "queue-operation":
+            events.append({**{key: record.get(key) for key in ("operation", "content", "reason")},
+                           "line_index": line_index})
+        elif record.get("type") == "assistant":
+            if events and events[-1] is not None:
+                events.append(None)
+        else:
+            shown_forms = [text for text in texts_shown_to_agent(record) if text]
+            if shown_forms:
+                events.append(QueuedCommandAttachmentShownForms(shown_forms)
+                              if record.get("type") == "attachment" else shown_forms)
     return events
 
 
@@ -515,7 +520,8 @@ def queued_text_sender_kind(text: str) -> str:
 
 def oldest_position_from_sender_of_first_delivery_record(events: list, operation_index: int, claimed: set, pending: list):
     """For a dequeue whose delivery shows no queued text, claim the first unclaimed user record before the next agent record
-    that delivers a message, and return the oldest pending position from its sender; with no such record, the oldest position.
+    that delivers a message, and return the oldest pending position from its sender; with no such record, the oldest position,
+    or None when the transcript ends first, because Claude Code may not yet have written the delivering record.
 
     Claude Code delivers some messages in another form than it queued them, such as a peer message without its hop-chain
     attribute or a slash command without arguments, but never from another sender, so a stale message from another sender
@@ -538,28 +544,28 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         claimed.add(index)
         sender = queued_text_sender_kind(event[0])
         return next((position for position, queued in enumerate(pending) if queued_text_sender_kind(queued) == sender), None)
-    return 0
+    return 0 if any(event is None for event in events[operation_index + 1:]) else None
 
 
 def claude_code_session_transcript_queued_user_messages_never_read_by_agent(transcript_path: Path) -> list:
     """Return, in the order typed, the text of each message unread_queued_user_messages_with_enqueue_lines returns."""
-    return [message["text"] for message in unread_queued_user_messages_with_enqueue_lines(transcript_path)]
+    return [message["text"] for message in unread_queued_user_messages_with_enqueue_lines(transcript_raw_lines(transcript_path))]
 
 
-def unread_queued_user_messages_with_enqueue_lines(transcript_path: Path) -> list:
+def unread_queued_user_messages_with_enqueue_lines(raw_lines: list) -> list:
     """Return, in the order typed, the user's queued messages that no later record shows the agent reading.
 
     A queue-operation "enqueue" adds a message; "remove" takes the first with its content away; "popAll"
     returns every message to the input box; "dequeue", which names no content, takes the message that a
     user record before the next agent record shows, or else the oldest from that record's sender, or, when no
-    record follows before the next agent record, the oldest. A queued_command attachment delivers
-    an absorbed remove. The record that delivers either removes no second copy; any other record showing a
+    record follows before the next agent record, the oldest; when the transcript ends first, nothing. A queued_command
+    attachment delivers an absorbed remove. The record that delivers either removes no second copy; any other record showing a
     message removes one copy. Not handled: when Claude Code sends an absorbed message again after an
     interruption, that second record removes an equal message still pending, which is then not returned.
     Messages from another sender's known tag are left out. Each is a dict of its text and its enqueue's
     transcript line index, which keeps its place among the dialog turns.
     """
-    events = queue_events_of_transcript(transcript_path)
+    events = queue_events_of_transcript(raw_lines)
     pending = []
     enqueue_lines = []
     claimed = set()
@@ -945,10 +951,14 @@ def main(argv=None) -> int:
     session_id = arguments.session_id or transcript_path.stem
 
     try:
-        queued_user_messages = unread_queued_user_messages_with_enqueue_lines(transcript_path)
+        # One read: a reply delivered between two reads would be shown twice or lost.
+        raw_lines = transcript_raw_lines(transcript_path)
+        queued_user_messages = unread_queued_user_messages_with_enqueue_lines(raw_lines)
         turns, skip_counts = read_dialog_turns(
             transcript_path, include_subagent_tasks_and_reports=True,
-            unread_reply_lines=tuple(message["enqueue_line"] for message in queued_user_messages))
+            unread_reply_lines=tuple(message["enqueue_line"] for message in queued_user_messages),
+            raw_lines=raw_lines)
+        del raw_lines
         dialog = [turn for turn in turns if turn["voice"] != SUBAGENT_VOICE]
         if not dialog:
             raise TranscriptProblem(

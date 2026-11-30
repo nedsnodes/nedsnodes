@@ -550,10 +550,31 @@ def main():
             check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
                   "field, writing no brief",
                   completed.returncode == 1
-                  and "brief not composed: StepFailed: field `reviewed_before` of entry `7r6`" in completed.stderr
+                  and ("brief not composed: StepFailed: field `reviewed_before` (the nn-head-commit reviewed in the earlier "
+                       "round) of entry `7r6`") in completed.stderr
                   and said in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        unreadable_head = git(repository, "commit-tree", "-m", "a commit whose object file is emptied",
+                              f"{fix_round['head']}^{{tree}}")
+        object_file = Path(git(repository, "rev-parse", "--path-format=absolute", "--git-path",
+                               f"objects/{unreadable_head[:2]}/{unreadable_head[2:]}"))
+        object_file.chmod(0o644)
+        object_file.write_bytes(b"")
+        for described, reviewed_before, git_error in (
+                ("a commit whose object file cannot be read", unreadable_head, "is empty"),
+                ("a tree", git(repository, "rev-parse", f"{fix_round['head']}^{{tree}}"), "expected commit type")):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
+            check(f"a fix-round whose reviewed_before is {described} exits 1 with git's error and the entry's field, "
+                  "not as a reviewed_before that names no commit, writing no brief",
+                  completed.returncode == 1 and git_error in completed.stderr
+                  and "of entry `7r6`" in completed.stderr and "names no commit" not in completed.stderr
+                  and "If git's error says the value is not a commit, set the field" in completed.stderr
+                  and "If it says anything else, leave the field as it is and tell the user" in completed.stderr
+                  and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+        object_file.unlink()
 
         git_stand_in = scratch / "gh-stand-in" / "git"
         git_stand_in.write_text("#!/bin/sh\n"
