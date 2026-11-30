@@ -12,17 +12,16 @@ CONFLICTING verdict takes precedence. UNKNOWN is not evidence of a clean merge.
 A CONFLICT report names, for each conflicting file, each commit on the base
 that changed it since the branch forked, the commit's author, which the
 launchers set to the agent-seat that wrote it, and the pull request whose merge
-brought the commit in. It then says how the conflict is cleared, by the answer
-of nn-systems/general-tools/pull-request-conflict-with-main-rebase-or-replace-answer-common.py
-for the branch's open pull request: --pull-request names one; otherwise `gh pr
-list` is asked about --branch, or, with neither --head nor --branch, about the
-current branch. A branch with no open pull request is rebased onto the base
-when `git ls-remote` finds it missing from --fetch-remote, and has the base
-merged into it when the remote has it. A branch missing from the remote whose
-commits a remote branch already holds, such as one cut at a pull request's
-pushed head, is never rebased: when a --fetch-remote branch holding its newest
-pushed commit has an open pull request, it gets that pull request's answer;
-otherwise the base is merged into it. Every merge and rebase step acts on
+brought the commit in. It then says how the conflict is cleared. A branch with
+an open pull request has that pull request replaced by a new pull request:
+--pull-request names it; otherwise `gh pr list` is asked about --branch, or,
+with neither --head nor --branch, about the current branch. A branch with no
+open pull request is rebased onto the base when `git ls-remote` finds it
+missing from --fetch-remote, and has the base merged into it when the remote
+has it. A branch missing from the remote whose commits a remote branch already
+holds, such as one cut at a pull request's pushed head, is never rebased: when
+a --fetch-remote branch holding its newest pushed commit has an open pull
+request, that pull request is replaced; otherwise the base is merged into it. Every merge and rebase step acts on
 HEAD, so when the checked commit is not HEAD, as for a branch pushed while
 another is checked out, the steps first say where to stand: the worktree that
 has the commit's local branch checked out, the pushed branch preferred, else
@@ -31,7 +30,14 @@ push names HEAD:<branch>, or HEAD:refs/heads/<branch> when the remote lacks
 the branch.
 When no branch can be asked about, or
 gh, git or the remote cannot answer, the report gives no answer and says how
-to rerun for one."""
+to rerun for one.
+
+--pull-request may be given more than once, as in --pull-request 5238
+--pull-request 5309, but then without --head or --branch, which name one
+commit and one branch: each pull request is checked in turn, its report
+under a line `==> --pull-request <number> <==`, and the exit code is the
+highest any check gave. A check that stops on an unhandled error counts as
+exit 2. With one --pull-request, or none, the report has no such line."""
 
 import argparse
 import importlib.util
@@ -48,13 +54,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
-
-_rebase_or_replace_spec = importlib.util.spec_from_file_location(
-    "pull_request_conflict_with_main_rebase_or_replace_answer_common",
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "pull-request-conflict-with-main-rebase-or-replace-answer-common.py")
-rebase_or_replace = importlib.util.module_from_spec(_rebase_or_replace_spec)
-_rebase_or_replace_spec.loader.exec_module(rebase_or_replace)
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 
 DEFAULT_BASE = "origin/main"
 DEFAULT_FETCH_REMOTE = "origin"
@@ -694,8 +699,6 @@ def clearing_lines(pull_request, branch, head, base, remote, head_hash, base_has
                 "its pull request replaced." % (branch, why),
                 "If gh is logged out or cannot reach GitHub, fix that, then rerun.",
             ]
-    answer = rebase_or_replace.pull_request_conflict_with_main_rebase_or_replace_answer(
-        pull_request is not False)
     understand = [
         "Read each pull request a MAIN'S SIDE line names to learn what its change "
         "was for; %s's side is already reviewed, so leave its lines working." % base,
@@ -703,7 +706,7 @@ def clearing_lines(pull_request, branch, head, base, remote, head_hash, base_has
         "its MAIN'S SIDE line names, with SendMessage, naming the file and the "
         "pull request on that line." % base,
     ]
-    if answer == rebase_or_replace.REPLACE_WITH_NEW_PULL_REQUEST:
+    if pull_request is not False:
         return replace_lines(
             "ANSWER: replace -- pull request #%s is open, so it is replaced by a new "
             "pull request; its branch is never rebased, merged into or force-pushed."
@@ -972,7 +975,9 @@ def main(argv=None):
         help="the commit to check; default: the pull request's pushed head "
              "with --pull-request, otherwise HEAD")
     parser.add_argument("--base", default=DEFAULT_BASE)
-    parser.add_argument("--pull-request", type=int, default=None)
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--pull-request", type=int, metavar="NUMBER",
+        help="the pull request to check; give it once for each of several to check them in turn")
     parser.add_argument(
         "--branch", default=None,
         help="the branch whose open pull request says how a conflict is cleared; "
@@ -984,14 +989,23 @@ def main(argv=None):
     parser.add_argument("--unknown-sleep-seconds", type=float,
                         default=GITHUB_UNKNOWN_SLEEP_SECONDS)
     args = parser.parse_args(argv)
+    if len(args.pull_request) > 1 and (args.head is not None or args.branch is not None):
+        parser.error("--head and --branch each name one commit or one branch, so they take one "
+                     "--pull-request at most. To check several pull requests, run again without --head "
+                     "and --branch; to check one commit or branch, give one --pull-request.")
 
-    status, lines = check(
-        args.head, args.base, args.pull_request,
-        reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
-        fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
-    for line in lines:
-        print(line)
-    return status
+    def check_one_pull_request_and_print_report(pull_request):
+        status, lines = check(
+            args.head, args.base, pull_request,
+            reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
+            fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
+        for line in lines:
+            print(line)
+        return status
+
+    return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+        "--pull-request", args.pull_request or [None], check_one_pull_request_and_print_report,
+        exit_code_when_input_did_not_finish=EXIT_BAD_INVOCATION)
 
 
 if __name__ == "__main__":

@@ -11,8 +11,8 @@ unlocked, once claude has exited. A later Claude Code that locks or removes such
 fails it. It needs the real HOME, where claude is logged in, and an agent-seat of this machine
 for GIT_AUTHOR_NAME, so scripts/run-all-test-suites.py runs it outside any sandbox. It spends
 one short haiku agent-session, and removes the Claude Code project directory claude made for
-the scratch clone. When claude names a cause outside this repository, such as its usage limit
-or being logged out, the trial's cases are not judged: the suite prints the cause as its last
+the scratch clone. When claude names a cause outside this repository, such as being logged out
+or a used-up usage limit, the trial's cases are not judged: the suite prints the cause as its last
 line and exits run-all-test-suites.py's NN_TEST_SUITE_EXIT_CODE_FOR_NOT_RUN_BECAUSE_A_CAUSE_OUTSIDE_THIS_REPOSITORY_STOPPED_ITS_CASES,
 unless another case failed.
 
@@ -35,9 +35,14 @@ HOOK = REPO_ROOT / "nn-systems" / "general-tools" / "agent-seat-worktree-create-
 CLAUDE_RUN_TIMEOUT_SECONDS = 600
 LOCK_POLL_SECONDS = 0.2
 SUBAGENT_WORKTREE_DIRECTORY_NAME = re.compile(r"worktree-agent-a[0-9a-f]{16}")
-CLAUDE_MODEL = "haiku"
 # `git worktree add` itself holds this lock while it checks the files out, and drops it when the add ends.
 GIT_WORKTREE_ADD_OWN_LOCK_LINE = "locked initializing"
+# Claude Code's account and model usage-limit lines. The cold-read classifier deliberately leaves
+# them as exit-N, so this suite names them itself.
+CLAUDE_USAGE_LIMIT_LINE = re.compile(
+    r"You've hit your (?:weekly|5-hour|session|\w+ weekly usage) limit · resets "
+    r"|You've reached your \w+ limit(?:\.| · resets )")
+USAGE_LIMIT_CAUSE_CLASS = "usage-limit"
 
 
 def load_module(name, path):
@@ -102,33 +107,46 @@ def test_git_worktree_adds_own_lock_is_not_counted_as_a_lock():
 
 def claude_outside_cause_or_none(returncode, stdout, stderr):
     """"<cause class> — <claude's words>" when claude exited nonzero naming a cause outside this
-    repository, such as its usage limit or being logged out, else None."""
+    repository, such as being logged out or a used-up usage limit, else None."""
     if returncode == 0:
         return None
+    for line in f"{stdout}\n{stderr}".splitlines():
+        if CLAUDE_USAGE_LIMIT_LINE.match(line.strip()):
+            return f"{USAGE_LIMIT_CAUSE_CLASS} — {line.strip()}"
     cause_class, detail = claude_cell.common.classify_failed_attempt(
         stdout=stdout, stderr=stderr, exit_code=returncode,
-        recognised_texts=claude_cell.recognised_failure_texts_for_model(CLAUDE_MODEL))
+        recognised_texts=claude_cell.RECOGNISED_FAILURE_TEXTS)
     return (f"{cause_class} — {detail}" if cause_class in claude_cell.common.USER_CLEARABLE_CAUSE_CLASSES
             else None)
 
 
 def test_claude_outside_cause_is_told_from_a_failure():
-    weekly_limit = "You've hit your weekly limit · resets Nov 16, 8pm (America/Los_Angeles)\n"
-    check("claude's weekly limit, exit 1, is an outside cause naming the limit and its reset",
-          claude_outside_cause_or_none(1, weekly_limit, "")
-          == "account-limit — weekly limit · resets Nov 16, 8pm (America/Los_Angeles)",
-          repr(claude_outside_cause_or_none(1, weekly_limit, "")))
-    check("claude's haiku model limit, as claude capitalises it, exit 1, is an outside cause",
-          (claude_outside_cause_or_none(1, "You've reached your Haiku limit · resets 3am\n", "") or "")
-          .startswith("model-limit — "),
-          repr(claude_outside_cause_or_none(1, "You've reached your Haiku limit · resets 3am\n", "")))
+    for name, limit_line in (
+            ("weekly limit", "You've hit your weekly limit · resets Nov 16, 8pm (America/Los_Angeles)"),
+            ("5-hour limit", "You've hit your 5-hour limit · resets 7:30am (America/Los_Angeles)"),
+            ("session limit", "You've hit your session limit · resets 1am (America/Los_Angeles)"),
+            ("Opus weekly usage limit", "You've hit your Opus weekly usage limit · resets Nov 7, 3am "
+                                        "(America/Los_Angeles)"),
+            ("haiku model limit", "You've reached your Haiku limit · resets 3am"),
+            ("Fable model limit", "You've reached your Fable limit. Switch to another model, or manage usage "
+                                  "credits at claude.ai/settings/usage?from=cc_cli_limit_message, to continue.")):
+        check(f"claude's {name}, exit 1, is an outside cause",
+              claude_outside_cause_or_none(1, limit_line + "\n", "") == f"usage-limit — {limit_line}",
+              repr(claude_outside_cause_or_none(1, limit_line + "\n", "")))
+    check("a line that only quotes a limit message, exit 1, is not an outside cause",
+          claude_outside_cause_or_none(
+              1, "Error: the hook printed \"You've hit your weekly limit · resets 9pm\"\n", "") is None)
+    check("a line in the limit message's form not naming a usage limit, exit 1, is not an outside cause",
+          claude_outside_cause_or_none(1, "You've hit your stride and now the speed limit\n", "") is None)
+    check("claude's weekly limit with exit 0 is not an outside cause",
+          claude_outside_cause_or_none(0, "You've hit your weekly limit · resets 9pm\n", "") is None)
     check("claude logged out, exit 1, is an outside cause",
           claude_outside_cause_or_none(1, "", "Not logged in · Please run /login\n")
           == "logged-out — Not logged in · Please run /login")
     check("claude's exit 1 with any other output is not an outside cause",
           claude_outside_cause_or_none(1, "Error: the hook failed\n", "") is None)
     check("claude's exit 0 is not an outside cause, whatever it printed",
-          claude_outside_cause_or_none(0, weekly_limit, "") is None)
+          claude_outside_cause_or_none(0, "", "Not logged in · Please run /login\n") is None)
 
 
 def agent_seat_of_this_machine():
@@ -237,13 +255,13 @@ def suite_last_line_and_exit_code(failed_cases, outside_causes):
 
 
 def test_a_failed_case_outranks_an_outside_cause():
-    weekly_limit = "account-limit — weekly limit · resets Nov 16, 8pm (America/Los_Angeles)"
-    check("a failed case and claude's weekly limit together exit 1, not NOT RUN",
-          suite_last_line_and_exit_code(["a pure case"], [weekly_limit]) == ("FAILED: 1 failed", 1),
-          repr(suite_last_line_and_exit_code(["a pure case"], [weekly_limit])))
-    check("claude's weekly limit alone exits NOT RUN's code, naming the cause",
-          suite_last_line_and_exit_code([], [weekly_limit])
-          == (f"NOT RUN: the trial against the installed Claude Code; claude stopped: {weekly_limit}",
+    logged_out = "logged-out — Not logged in · Please run /login"
+    check("a failed case and claude logged out together exit 1, not NOT RUN",
+          suite_last_line_and_exit_code(["a pure case"], [logged_out]) == ("FAILED: 1 failed", 1),
+          repr(suite_last_line_and_exit_code(["a pure case"], [logged_out])))
+    check("claude logged out alone exits NOT RUN's code, naming the cause",
+          suite_last_line_and_exit_code([], [logged_out])
+          == (f"NOT RUN: the trial against the installed Claude Code; claude stopped: {logged_out}",
               test_suite_runner.NN_TEST_SUITE_EXIT_CODE_FOR_NOT_RUN_BECAUSE_A_CAUSE_OUTSIDE_THIS_REPOSITORY_STOPPED_ITS_CASES))
     check("neither exits 0", suite_last_line_and_exit_code([], []) == ("PASSED: 0 failed", 0))
 
