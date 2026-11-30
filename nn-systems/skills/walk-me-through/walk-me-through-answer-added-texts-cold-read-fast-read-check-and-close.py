@@ -312,8 +312,9 @@ outcome `open`, or `changed` while the item's text is unchanged. A message
 copied under an item's number is also about its sub-steps. CLOSE refuses,
 writing nothing, when it
 would write `none, closed` while a copied message has no valid outcome, and
-when it would write `<accepted>` for an item, a held item and an item settled
-without asking the user included, while such a message is about that item.
+when it would accept an item, a held item, an item settled without asking the
+user and a parent decided through its last sub-step included, while such a
+message is about that item.
 CLOSE finds both by running itself on a scratch copy of the walk's
 two files, which it does only while a copied message has no outcome or `open`. Each refusal
 names the messages and gives the commands that record their outcomes, and the
@@ -5326,8 +5327,8 @@ def copied_messages_about_items_without_settled_outcome(walk_finder, minutes, it
 
 
 def close_rehearsed_on_scratch_copy(arguments, walk_finder, top, minutes, value, parser):
-    """Return (whether this close would write `none, closed`, the running counts it would write `<accepted>` for,
-    held items included), found by running it on a scratch copy of the walk's two files, because both depend on what
+    """Return (whether this close would write `none, closed`, the running counts of the items it would accept,
+    held items and parents decided through their last sub-step included), found by running it on a scratch copy of the walk's two files, because both depend on what
     the close records. A close that fails on the copy returns None, so that the real close prints the failure with
     the real paths."""
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
@@ -5336,14 +5337,11 @@ def close_rehearsed_on_scratch_copy(arguments, walk_finder, top, minutes, value,
         shutil.copyfile(minutes, scratch_minutes)
         if document.is_file():
             shutil.copyfile(document, Path(scratch) / document.name)
-        before = scratch_minutes.read_text(encoding="utf-8")
         try:
-            ends_walk = close_answer_in_walk_files(arguments, walk_finder, top, scratch_minutes, value, parser,
-                                                   rehearsal=True)
+            ends_walk, accepted = close_answer_in_walk_files(arguments, walk_finder, top, scratch_minutes, value,
+                                                             parser, rehearsal=True)
         except Failure:
             return None
-        written = scratch_minutes.read_text(encoding="utf-8")[len(before):].split("\n")
-    accepted = [line.split(": ")[0] for line in written if OUTCOMES[APPROVED] in line and ": " in line]
     return ends_walk, list(dict.fromkeys(accepted))
 
 
@@ -5380,7 +5378,8 @@ def close(arguments):
 
 def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, parser, rehearsal=False):
     """Record the last answer and name the next item. With rehearsal, on scratch copies, stop once the
-    `#next_to_present` line is written and return whether it closes the walk."""
+    `#next_to_present` line is written and return (whether it closes the walk, the running counts of the items it
+    accepts)."""
     item, answered, statuses, settled = last_answer(walk_finder, minutes, parser, top)
     waiting, waiting_numbers, total = waiting_items(walk_finder, value, minutes)
     try:
@@ -5397,7 +5396,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         waiting, waiting_numbers, total = waiting_items(walk_finder, value, minutes)
     if not set(answered_numbers) <= set(waiting_numbers):
         if rehearsal:
-            return False
+            return False, []
         append_to_minutes(minutes, [CLOSE_HELD_MINUTES.format(item=item, new_item=waiting),
                                     NEXT_MARKER_LINE.format(value=value)])
         output = ([line.format(item=item, new_item=waiting) for line in CLOSE_HELD_LINES] + statuses
@@ -5409,6 +5408,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
     # they stay waiting, so the walk shows them to the user.
     held_outcome = None
+    some_part_approved = False
     if answered == MOVED_ON:
         recorded, word = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item), RULING_GIVEN_MOVED_ON
         output = [line.format(item=item) for line in CLOSE_MOVED_ON_LINES]
@@ -5447,6 +5447,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     else:
         parts = PART_IN_ANSWER.findall(answered)
         if parts:
+            some_part_approved = any(part_word == APPROVED for _, part_word in parts)
             recorded = CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=item, parts=", ".join(
                 f"part {number} {word} {OUTCOMES[word]}" for number, word in parts))
             word = RULING_GIVEN_PART_ANSWERS
@@ -5465,6 +5466,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     append_to_minutes(minutes, [recorded])
     word = RULING_GIVEN_WORDS[held_outcome] if held_outcome else word
     rulings = [(number, word) for number in answered_numbers]
+    accepted = [item] if held_outcome == OUTCOMES[APPROVED] or some_part_approved else []
     # A held answer is released by its new item's own answer, or by the last of its sub-steps, at this close or,
     # for one an earlier close missed, at any close after it.
     words, _ = minutes_ruling_words(walk_finder, minutes.read_text(encoding="utf-8"), parser)
@@ -5479,15 +5481,19 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         deferred_item_heading_noted(walk_finder, minutes, walk_finder.parse_items(line.split(": ")[0])[0], total,
                                     parser, noted=False)
         output.append(CLOSE_HELD_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
+        accepted += [line.split(": ")[0]] if line.endswith(OUTCOMES[APPROVED]) else []
         rulings += [(number, RULING_GIVEN_WORDS[line.rsplit(" ", 1)[-1]])
                     for number in walk_finder.parse_items(line.split(": ")[0])[0]]
     after = minutes.read_text(encoding="utf-8")
     words, _ = minutes_ruling_words(walk_finder, after, parser)
     unresolved = held_answers_unresolved(walk_finder, after, parser)
     # An item this close decides through its last sub-step gets its ruling too, so a pull request held on it moves.
-    rulings += [(number, inferred_word) for number, inferred_word
+    inferred = [(number, inferred_word) for number, inferred_word
                 in items_decided_through_sub_steps(order, words, sub_steps_of, unresolved).items()
                 if number not in inferred_before]
+    rulings += inferred
+    accepted += [items_named([number], count) for number, inferred_word in inferred
+                 if inferred_word in (APPROVED, RULING_GIVEN_PART_ANSWERS)]
     # The walk order alone can put another unshown item before the item a bump suspended, as when that item was
     # deferred once, so the bump's own record names the item that comes back.
     numbers = (item_a_bump_suspended(walk_finder, minutes, parser,
@@ -5511,7 +5517,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     named = items_named(numbers, shown_total)
     append_to_minutes(minutes, [NEXT_MARKER_LINE.format(value=named if numbers else CLOSED_MARKER_VALUE)])
     if rehearsal:
-        return not numbers
+        return not numbers, accepted
     if numbers:
         not_started = start_read_ahead_of_item_after(walk_finder, top, minutes, parser, numbers, shown_total,
                                                      arguments.fast_read_program)

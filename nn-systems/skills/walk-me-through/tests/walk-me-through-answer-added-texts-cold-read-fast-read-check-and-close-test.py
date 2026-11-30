@@ -9260,6 +9260,29 @@ def test_close_refuses_a_sub_step_whose_parents_message_became_open_after_check(
           described(refused))
 
 
+def test_close_refuses_a_parent_its_last_sub_step_accepts_over_an_open_message_about_the_parent():
+    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + approved_line("item 2.1 of 2")
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="next")
+    minutes_appended(case, copied_message_line(1, "item 2 of 2"), "#user_message_outcome 1 open")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close of a last sub-step that asks no decision refuses, writing nothing, while a message about the parent "
+          "it accepts is open",
+          checked.returncode == 0 and refused.returncode == 1 and "- id 1, item 2 of 2" in refused.stderr
+          and case.minutes.read_text() == minutes, described(checked) + described(refused))
+
+
+def test_close_accepts_nothing_for_a_move_on_whose_reason_quotes_the_accepted_marker():
+    case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    case.run("check", "--moved-on", "he said the <accepted> line was wrong")
+    closed = case.run("close")
+    check("close records a move on whose reason quotes `<accepted>` while a message about the item is open",
+          closed.returncode == 0 and "#next_to_present item 2 of 2" in case.minutes.read_text(), described(closed))
+
+
 def test_close_refuses_an_item_settled_without_asking_over_an_open_message_and_closes_after_the_outcome():
     case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
     minutes_appended(case, "#item_page item 1 of 2 https://claude.ai/artifact/example",
