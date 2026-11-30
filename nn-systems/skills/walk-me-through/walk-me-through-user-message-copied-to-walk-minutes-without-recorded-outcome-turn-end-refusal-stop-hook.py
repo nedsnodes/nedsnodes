@@ -146,7 +146,7 @@ def run(stdin_text, environment):
     try:
         missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
             minutes_text, document, parser)
-    except walk_finder.CopiedUserMessageLinesShareAnId as shared:
+    except walk_finder.WalkMinutesUserMessageCopiedLinesDuplicateIdError as shared:
         return json.dumps({"decision": "block", "reason": SHARED_ID_REFUSAL.format(minutes=minutes, shared=shared)},
                           ensure_ascii=False)
     if not missing:

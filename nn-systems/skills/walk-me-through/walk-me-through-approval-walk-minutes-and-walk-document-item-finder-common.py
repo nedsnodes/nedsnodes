@@ -291,7 +291,7 @@ class MoreThanOneUnclosedApprovalWalk(Exception):
                          + ", ".join(str(path) for path in minutes_paths))
 
 
-class CopiedUserMessageLinesShareAnId(Exception):
+class WalkMinutesUserMessageCopiedLinesDuplicateIdError(Exception):
     """Two or more `#user_message_copied` lines in the walk-minutes hold one id; str() says which, and how to fix it."""
 
     def __init__(self, shared, next_free_id):
@@ -1107,7 +1107,7 @@ def approval_walk_refusal_message_lines_for_one_copied_user_message_with_outcome
 
 def approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_newest_outcome_or_none_find(minutes_text, parser):
     """Return [(the copied line's USER_MESSAGE_COPIED_LINE match, its id's newest outcome or None)].
-    Raise CopiedUserMessageLinesShareAnId when two copied lines hold one id, since one outcome line would settle both."""
+    Raise WalkMinutesUserMessageCopiedLinesDuplicateIdError when two copied lines hold one id, since one outcome line would settle both."""
     lines = prose_lines(minutes_text, parser)
     outcomes = {match["id"]: match["outcome"] for match in map(WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE.match, lines) if match}
     copied = list(filter(None, map(USER_MESSAGE_COPIED_LINE.match, lines)))
@@ -1116,7 +1116,7 @@ def approval_walk_user_message_lines_copied_to_walk_minutes_each_paired_with_new
         by_id.setdefault(match["id"], []).append(match)
     shared = {copied_id: matches for copied_id, matches in by_id.items() if len(matches) > 1}
     if shared:
-        raise CopiedUserMessageLinesShareAnId(shared, max(int(copied_id) for copied_id in by_id) + 1)
+        raise WalkMinutesUserMessageCopiedLinesDuplicateIdError(shared, max(int(copied_id) for copied_id in by_id) + 1)
     return [(match, outcomes.get(match["id"])) for match in copied]
 
 
