@@ -5192,6 +5192,103 @@ def test_read_step_tells_the_agent_to_correct_a_malformed_search_line_not_to_add
           len(dropped) == 1 and "Only evidence is missing" in dropped[0], described(result))
 
 
+DEFERRAL = "work-starts-after-prerequisite-met"
+DEFERRAL_LABEL = "work starts after its prerequisite is met"
+
+
+def deferral_case(prerequisite="#not_asked_prerequisite PR 5741\n\n",
+                  rating="medium: until it is built, a sweep killed at the wrong moment loses a promise.", extra=""):
+    """Item 1 recommends building the counter's new total after PR 5741 merges, as item 8 of fleet-restart-at-login's
+    walk of 2026-11-28 did for the idle sweep; `prerequisite` is its prerequisite line, and `extra` more lines."""
+    document = RATED_NONE_DOCUMENT.replace(
+        "## Item 1 of 3: print the poem count after the list\n\n#not_asked_touches tools/counter.py\n\n"
+        "#case_against none.\n\nRecommendation: print it.",
+        "## Item 1 of 3: build the counter's new total after PR 5741 merges\n\n"
+        "Built first, it would change the lines PR 5741 rewrites, so PR 5741 would be rebuilt over it.\n\n"
+        f"{prerequisite}{extra}#case_against {rating}\n\n"
+        "The alternative: build it on main now.\n\nRecommendation: build it after PR 5741 merges.", 1)
+    return Case(next_to_present="item 1 of 3", document=document)
+
+
+def refused_as_deferral(case, *problems):
+    before = case.minutes.read_text()
+    result = case.run("check", "--not-asked", DEFERRAL)
+    return (result.returncode == 1
+            and f"cannot be settled without asking the user as {DEFERRAL_LABEL}, because:" in result.stderr
+            and "or the case against names anything besides what waiting costs" in result.stderr
+            and all(problem in result.stderr for problem in problems)
+            and case.minutes.read_text() == before and case.calls.read_text() == "", described(result))
+
+
+def test_an_item_deferring_work_until_a_prerequisite_is_ready_settles_at_any_rating():
+    for rating in ("none.", "medium: until it is built, a sweep killed at the wrong moment loses a promise.",
+                   "very strong: the total feeds the bill."):
+        case = deferral_case(rating=rating)
+        result = case.run("check", "--not-asked", DEFERRAL)
+        minutes = case.minutes.read_text()
+        check(f"an item rated {rating.split(':')[0].rstrip('.')} that defers work until PR 5741 merges is settled, "
+              "and the agent is told to judge that waiting is its only choice and what it waits for is not ready",
+              result.returncode == 0
+              and re.search(rf"\nitem 1 of 3: settled without asking the user, not asked, {DEFERRAL_LABEL} "
+                            r"#case_against_[a-z_]+ \(\d{4}-\d\d-\d\d \d\d:\d\dZ\), which makes its change\. "
+                            r"Fast reads:\n", minutes) is not None
+              and "whether the item's only choice is to wait for what its `#not_asked_prerequisite` lines name, "
+                  "whether that is still not met, whether the item recommends waiting, and whether its case "
+                  "against names nothing besides what waiting costs" in result.stdout,
+              described(result) + minutes)
+    closed = case.run("close")
+    check("close records the deferral as accepted, and moves `#next_to_present` past it",
+          closed.returncode == 0
+          and f"\nitem 1 of 3: not asked, {DEFERRAL_LABEL}; every text the change adds has had a fast read. "
+              "<accepted>\n" in case.minutes.read_text()
+          and marker(case).startswith("#next_to_present item 2 of "), described(closed) + case.minutes.read_text())
+    for prerequisite in ("pull request 5741", "task #879", "GHI 940",
+                         "item `Write a task for reboot-test when the idle sweep gives up`"):
+        case = deferral_case(prerequisite=f"#not_asked_prerequisite {prerequisite}\n\n")
+        result = case.run("check", "--not-asked", DEFERRAL)
+        check(f"a prerequisite line naming {prerequisite} settles the item", result.returncode == 0, described(result))
+
+
+def test_an_item_deferring_work_is_refused_without_a_named_prerequisite_or_with_another_choice():
+    check("an item with no prerequisite line is refused, and told what the line names",
+          *refused_as_deferral(deferral_case(prerequisite=""), "it has no `#not_asked_prerequisite` line; add one such "
+                               "line for each pull request, task, GHI or approval-walk item the deferred work waits for"))
+    check("a prerequisite line that names nothing it could wait for is refused",
+          *refused_as_deferral(deferral_case(prerequisite="#not_asked_prerequisite the idle sweep rewrite\n\n"),
+                               "line `the idle sweep rewrite` names no pull request, task, GHI or approval-walk item"))
+    check("an item with a `#new` text is refused, since a deferral adds none",
+          *refused_as_deferral(deferral_case(extra="#new The counter prints its total.\n\n"),
+                               "it has a `#new` line, which A would add"))
+    check("an item with an `Option N` line is refused, since the option is a choice besides deferring",
+          *refused_as_deferral(deferral_case(extra="Option 2: build half of it now.\n\n"),
+                               "its line `Option 2: build half of it now.` opens a `Part N.` paragraph or an "
+                               "`Option N` line"))
+    check("an item with a `Part N.` paragraph is refused, since each part is answered on its own",
+          *refused_as_deferral(deferral_case(extra="Part 1. Wait for PR 5741.\n\nPart 2. Then build it.\n\n"),
+                               "its line `Part 1. Wait for PR 5741.` opens", "its line `Part 2. Then build it.`"))
+
+
+def test_read_step_offers_the_deferral_row_by_what_its_prerequisite_line_needs():
+    def deferral_rows(case):
+        result = case.run(WAITING_ITEM_READ)
+        return [row for row in no_answer_rows_printed(result) if row.startswith(f"- {DEFERRAL_LABEL}:")], result
+
+    rows, result = deferral_rows(case := deferral_case())
+    check("an item whose prerequisite line names a pull request is offered the deferral row with its command",
+          len(rows) == 1 and "Its evidence passes" in rows[0] and check_command_for(case, "--not-asked", DEFERRAL)
+          in rows[0], described(result))
+    rows, result = deferral_rows(deferral_case(prerequisite=""))
+    check("an item with no prerequisite line is told to add one",
+          len(rows) == 1 and "Only evidence is missing" in rows[0] and "#not_asked_prerequisite" in rows[0],
+          described(result))
+    rows, result = deferral_rows(deferral_case(prerequisite="#not_asked_prerequisite later\n\n"))
+    check("an item whose prerequisite line names nothing is told to correct that line, not to add one",
+          len(rows) == 1 and "needs correcting" in rows[0], described(result))
+    rows, result = deferral_rows(deferral_case(extra="#new The counter prints its total.\n\n"))
+    check("an item with a `#new` text, which no evidence line cures, is not offered the deferral row", rows == [],
+          described(result))
+
+
 def test_an_item_of_no_kind_with_an_empty_touches_line_settles_as_a_change_that_touches_no_file():
     case = rated_none_case(touches="#not_asked_touches\n\n")
     result = case.run("check", "--not-asked", "none")
@@ -5320,8 +5417,8 @@ def test_a_not_asked_value_other_than_a_kind_or_a_no_kind_value_is_refused_as_us
         check(f"`--not-asked {value}` is refused as usage, writing nothing",
               result.returncode == 2
               and f"`{value}` is not a kind: give 1, 2, 3, 4, 5, 6, 7, 8, or, for an item of no kind, adds-nothing, "
-                  "none, weak-cost-only, weak-alters-earlier-approved-text-only or "
-                  "proposed-check-dropped-search-found-no-case" in result.stderr
+                  "none, weak-cost-only, weak-alters-earlier-approved-text-only, "
+                  "proposed-check-dropped-search-found-no-case or work-starts-after-prerequisite-met" in result.stderr
               and case.minutes.read_text().rstrip().endswith("#next_to_present item 1 of 3"), described(result))
 
 
@@ -6563,7 +6660,7 @@ def test_a_waiting_item_read_that_exits_other_than_expected_fails_a_check_and_en
 def test_help_prints_every_row_of_the_no_answer_table():
     usage = subprocess.run([sys.executable, str(PROGRAM), "--help"], capture_output=True, text=True).stdout
     for value in (1, 2, 3, 4, 5, 6, 7, "none", "weak-cost-only", "weak-alters-earlier-approved-text-only",
-                  "proposed-check-dropped-search-found-no-case"):
+                  "proposed-check-dropped-search-found-no-case", "work-starts-after-prerequisite-met"):
         check(f"--help lists the no-answer table's row --not-asked {value}",
               f"\n  --not-asked {value}: " in usage, usage[-3000:])
     check("--help lists the handoff row with its citation",

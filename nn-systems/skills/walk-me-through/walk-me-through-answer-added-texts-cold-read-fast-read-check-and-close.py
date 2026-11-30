@@ -135,7 +135,10 @@ names each glossary term the change puts in, in backquotes when it holds a space
 `#not_asked_search` gives the first and last day of the search for the problem a
 dropped proposal guarded against, the count of cases found and the places
 searched, after `places:`, as in `#not_asked_search YYYY-MM-DD to YYYY-MM-DD, 0 cases,
-places: the log-store's session dialogs and user messages and the commits on main`. An unused or old name is searched for as written and,
+places: the log-store's session dialogs and user messages and the commits on main`;
+`#not_asked_prerequisite` names what deferred work waits for: a pull request, as
+`PR 5741` or `pull request 5741`, a task, as `task #879`, a GHI, as `GHI 940`, or
+an approval-walk item, as `item` and its heading. An unused or old name is searched for as written and,
 when it has two or more words, with its words joined by hyphens, by underscores
 and by nothing, a run of digits both kept with the letters before it and
 split off as a word of its own; every
@@ -688,11 +691,11 @@ NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or 
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
 OPTION_NUMBERS = (2, 3)
-EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search))"
+EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search|prerequisite))"
                            rf"{MARKER_END}[*_`]*[:\s]*(.*)$")
-TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH = (
+TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH, PREREQUISITE = (
     f"#not_asked_{name}" for name in ("touches", "branch", "test", "source", "unused", "rename", "glossary_term",
-                                      "hashtag_marker", "search"))
+                                      "hashtag_marker", "search", "prerequisite"))
 NotAskedEvidence = collections.namedtuple("NotAskedEvidence",
                                           "value rating found touched tests lines marks top item")
 # unchecked: what the agent judges after settling by the row, when it differs from NOT_ASKED_UNCHECKED.
@@ -862,6 +865,23 @@ def dropped_proposal_search_problems(found):
     return problems
 
 
+def deferral_problems(found):
+    """Return why an item that defers work cannot settle: its recommendation adds no `#new` text, it holds no other
+    choice, a `Part N.` paragraph or an `Option N` line, and each `#not_asked_prerequisite` line names a pull request,
+    task, GHI or approval-walk item."""
+    problems = [NOT_ASKED_DEFERRAL_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
+    part_start = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE).PART_START
+    problems += [NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM.format(line=line.strip()) for line in found.lines
+                 if OPTION_LINE.match(line) or part_start.match(line)]
+    values = found.found[PREREQUISITE]
+    if not values:
+        problems.append(MissingEvidenceLine(NOT_ASKED_NO_LINE_PROBLEM.format(marker=PREREQUISITE,
+                                                                             why=NOT_ASKED_WHY[PREREQUISITE])))
+    problems += [MalformedEvidenceLine(NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM.format(marker=PREREQUISITE, value=value))
+                 for value in values if not PREREQUISITE_NAMED.search(value)]
+    return problems
+
+
 NOT_ASKED_FLAG, ALREADY_DECIDED_FLAG = "--not-asked", "--already-decided"
 NOT_ASKED_ANY_RATING = (NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_WEAK)
 NOT_ASKED_ADDS_NOTHING = "adds-nothing"
@@ -869,6 +889,8 @@ NOT_ASKED_ADDS_NOTHING_LABEL = "adds nothing"
 EVERY_RATING = ("none", "weak", "medium", "strong", "very strong")
 DROPPED_PROPOSAL_VALUE = "proposed-check-dropped-search-found-no-case"
 DROPPED_PROPOSAL_GROUND = "that the problem the dropped proposal guarded against may still come, at any rating"
+WORK_STARTS_AFTER_PREREQUISITE_MET_VALUE = "work-starts-after-prerequisite-met"
+DEFERRAL_GROUND = "what waiting costs"
 HANDOFF_INTERNALS_VALUE = "handoff-internals"
 HANDOFF_INTERNALS_CITATION = ("the user-ruling on the handoff's internals in nn-systems/handoff/handoff.system.design.md, "
                               "section User-rulings")
@@ -948,6 +970,18 @@ NO_ANSWER_CASES = (
                  EVERY_RATING, (SEARCH,), (dropped_proposal_search_problems,),
                  "a search line giving a window of at least 30 days that ends no earlier than yesterday, 0 cases, "
                  "and the places searched; no `#new` text", None, NOT_ASKED_FLAG),
+    # The user rules that waiting for what work needs needs no answer from him, at any rating.
+    NoAnswerCase(WORK_STARTS_AFTER_PREREQUISITE_MET_VALUE, "work starts after its prerequisite is met",
+                 "an item whose only choice is to start work only after its prerequisite is met, such as the merge of "
+                 "a pull request it would otherwise conflict with, or an item or task it depends on, and which "
+                 "recommends waiting; an item that recommends building now is not this row's",
+                 EVERY_RATING, (PREREQUISITE,), (deferral_problems,),
+                 "a `#not_asked_prerequisite` line for each pull request, task, GHI or approval-walk item the work "
+                 "waits for, written as `PR 5741`, `pull request 5741`, `task #879`, `GHI 940` or `item` and its "
+                 "heading; no `#new` text, `Part N.` paragraph or `Option N` line", None, NOT_ASKED_FLAG,
+                 "whether the item's only choice is to wait for what its `#not_asked_prerequisite` lines name, "
+                 "whether that is still not met, whether the item recommends waiting, and whether its case against "
+                 "names nothing besides " + DEFERRAL_GROUND),
     NoAnswerCase(HANDOFF_INTERNALS_VALUE, "the handoff's own internals",
                  "an item about the handoff's own internals, such as what the handoff-supervisor, the session-handoff "
                  "file or the initial-agent-instructions do, when it only removes or shortens something and its case "
@@ -973,6 +1007,8 @@ NO_ANSWER_TABLE_RULES = (
     "An item that recommends dropping a proposed check, test, guard, refusal or hook needs no answer, whatever its "
     "case against's rating, when a search of the last 30 days, of every place the problem would leave a trace, found "
     "no case of it.",
+    "An item whose only choice is to start work only after its prerequisite is met, and which recommends waiting, "
+    "needs no answer, whatever its case against's rating.",
     "Every other item is shown, including any rated above none that adds a rule, instruction sentence, check, hook, "
     "job, glossary term, design choice, setting or recurring expense.",
     "Before settling an item, run its row's command and ask the advisor whether a later ruling or another open item "
@@ -985,9 +1021,8 @@ NO_ANSWER_TABLE_RULES = (
 def not_asked_grounds(value):
     """What the case against may name for the item to settle as the row `value`, as refusals and judgement lines
     say it."""
-    if value == DROPPED_PROPOSAL_VALUE:
-        return DROPPED_PROPOSAL_GROUND
-    return NOT_ASKED_GROUNDS.get(value, NOT_ASKED_EITHER_GROUND)
+    return {DROPPED_PROPOSAL_VALUE: DROPPED_PROPOSAL_GROUND, WORK_STARTS_AFTER_PREREQUISITE_MET_VALUE: DEFERRAL_GROUND}.get(
+        value, NOT_ASKED_GROUNDS.get(value, NOT_ASKED_EITHER_GROUND))
 
 
 def no_answer_case(value):
@@ -1556,6 +1591,14 @@ NOT_ASKED_ADDS_NOTHING_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A woul
                                           "something and it is shown.")
 NOT_ASKED_DROPPED_PROPOSAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would add; an item that drops a "
                                                "proposal adds no text, so it recommends something else and is shown.")
+NOT_ASKED_DEFERRAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would add; an item that only defers work adds "
+                                       "no text, so it decides more than when the work is done and is shown.")
+NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM = ("- its line `{line}` opens a `Part N.` paragraph or an `Option N` line, a "
+                                           "choice besides deferring, which the user makes, so it is shown.")
+NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM = ("- its `{marker}` line `{value}` names no pull request, task, GHI or "
+                                        "approval-walk item, written as `PR 5741`, `pull request 5741`, `task #879`, "
+                                        "`GHI 940` or `item` and its heading.")
+PREREQUISITE_NAMED = re.compile(r"\b(?:PR|pull request|task|GHI)\s+#?\d+|\bitem\s+\S", re.I)
 # Fixed fields, not prose: a tally phrase such as `0 cases in total; will look in ...` holds an `in` that names no
 # place searched, so the places are only what follows `places:`.
 SEARCH_LINE = re.compile(r"(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2}), (\d+) cases?, places: *(.*[A-Za-z].*)",
@@ -1569,6 +1612,8 @@ NOT_ASKED_WHY = {
     SEARCH: ("give on it the search's first and last day, the count of cases found and the places searched, as in "
              "`#not_asked_search 2026-10-26 to 2026-11-25, 0 cases, places: the log-store's session dialogs and user "
              "messages and the commits on main`."),
+    PREREQUISITE: ("add one such line for each pull request, task, GHI or approval-walk item the deferred work waits "
+                   "for, as in `#not_asked_prerequisite PR 5741`."),
 }
 NOT_ASKED_JUDGEMENT_LINES = (
     "{item} is recorded as settled without asking the user, {label}; the program checked only what code can.",
