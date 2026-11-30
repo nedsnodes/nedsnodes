@@ -1879,7 +1879,7 @@ def run_cases(scratch: Path):
                           "about a ruling of the user's, and writing that "
                           "question to the log-store failed:")
                       and detail in lines_out[0]
-                      and lines_out[1] == ("ghi-guide-agent's question: the ruling "
+                      and lines_out[1] == ("ghi-guide's question: the ruling "
                                            "may not hold")
                       and lines_out[2] == ("Run the same scripts/ghi-issue-write.py "
                                            "command again now; the user need not "

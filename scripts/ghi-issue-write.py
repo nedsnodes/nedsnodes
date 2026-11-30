@@ -1426,7 +1426,7 @@ def record_ruling_question(prefix: str, repo: str, conflict, title: str,
             f"Nothing was {operation_done}: ghi-guide raised a question about "
             "a ruling of the user's, and writing that question to the "
             f"log-store failed: {failure}\n"
-            f"ghi-guide-agent's question: {conflict.sentence}\n"
+            f"ghi-guide's question: {conflict.sentence}\n"
             "Run the same scripts/ghi-issue-write.py command again now; the "
             "user need not answer anything first.\n"
             "If this message appears again, do not rerun: tell the user what "
