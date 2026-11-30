@@ -1808,7 +1808,7 @@ TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE = (
 def trailing_unnumbered_sub_step_after_kept_version_document():
     """Item 2 whose last numbered sub-step, 2.2, has a version kept below it, with a live unnumbered `###` sub-step
     after that version, and an older version of item 2 kept under its own Withdrawn heading holding a `###` heading
-    of the same title, as approval-walk ned-box-helper-open-items-approval-walk-2026-11-26 held item 31."""
+    of the same title."""
     document = withdrawn_versions_inserted(TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE, "## Item 2 of 3: two",
                                            ["An older body.\n\n### third\n\nOld third."], number="2")
     document = withdrawn_versions_inserted(document, "### Item 2.2 of 3: second", ["An older second."],
