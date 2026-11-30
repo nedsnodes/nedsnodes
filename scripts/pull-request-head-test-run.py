@@ -24,7 +24,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 import time
 import traceback
 from datetime import datetime, timezone
@@ -332,7 +331,8 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
 
     started = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     run_name = f"{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
-    directory = (Path(arguments.temporary_directory or tempfile.gettempdir()).resolve()
+    directory = (Path(arguments.temporary_directory or run_all_test_suites
+                      .temporary_log_directories_parent_from_tmpdir_or_home_cache()).resolve()
                  / PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME / f"{head}-{run_name}")
     directory.mkdir(parents=True, exist_ok=True)
     logs = directory / PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME

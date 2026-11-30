@@ -138,6 +138,11 @@ _git_environment_fixture_spec = importlib.util.spec_from_file_location(
 _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+_verdict_line_spec = importlib.util.spec_from_file_location(
+    "nn_test_suite_verdict_line_print_and_exit_common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
+_verdict_line_spec.loader.exec_module(verdict_line)
 
 # The scratch repository every cold-read suite builds, defined once.
 _scratch_repository_fixture_spec = importlib.util.spec_from_file_location(
@@ -294,7 +299,9 @@ counter_path = pathlib.Path(os.environ["COLD_READ_CLAUDE_CELL_TEST_STUB_COUNTER_
 launches = (int(counter_path.read_text()) if counter_path.is_file() else 0) + 1
 counter_path.write_text(str(launches))
 if "pid_file" in plan:
-    pathlib.Path(plan["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file = pathlib.Path(plan["pid_file"] + ".partial")
+    partial_pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    partial_pid_file.replace(plan["pid_file"])
 if "dump_prompt" in plan:
     pathlib.Path(plan["dump_prompt"]).write_text(prompt, encoding="utf-8")
 if "dump_settings" in plan:
@@ -360,11 +367,13 @@ ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the use
                           "wants to know when the fast read fell back to Sonnet.")
 
 failures = []
+passes = []
 
 
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
+        passes.append(case_name)
     else:
         print(f"FAIL  {case_name}: {detail}")
         failures.append(case_name)
@@ -411,6 +420,29 @@ def build_scratch_repository(scratch):
     other_document.write_text("# A design\n\nOne committed line.\n", encoding="utf-8")
     return scratch_repository_fixture.commit_seeded_cold_read_scratch_repository(
         repository)
+
+
+def shorten_question_4_time_limit_once_stub_runs(repository, seconds, stub_pid_file):
+    """Set the scratch read's Question 4 time limit to `seconds`, and have its
+    timer stop the cell only once the stub has written `stub_pid_file` or the
+    launcher has ended, because on a loaded machine the limit can pass before
+    the stub starts, and then there is no model for the case to see killed.
+    The timer gives up that wait after 60 s."""
+    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
+    text = copied_fast_read.read_text(encoding="utf-8")
+    for old, new in (
+            ("COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
+             f"COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = {seconds}\n"),
+            ("    if process.poll() is None:\n        stopped_at_time_limit.set()\n",
+             "    for _ in range(1200):\n"
+             f"        if process.poll() is not None or os.path.exists({str(stub_pid_file)!r}):\n"
+             "            break\n"
+             "        stopped_at_time_limit.wait(0.05)\n"
+             "    if process.poll() is None:\n        stopped_at_time_limit.set()\n")):
+        if text.count(old) != 1:
+            raise AssertionError(f"cold-read-fast-read.py holds {text.count(old)} copies, not 1, of {old!r}")
+        text = text.replace(old, new)
+    copied_fast_read.write_text(text, encoding="utf-8")
 
 
 def run_fast_read(repository, stub_directory, plan, expected_report, target_argument,
@@ -1132,7 +1164,7 @@ with tempfile.TemporaryDirectory() as scratch:
     copied_agy_cell = repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"
     copied_agy_cell.write_text(
         copied_agy_cell.read_text(encoding="utf-8")
-        .replace("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
+        .replace("COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 15 * 60\n",
                  "COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 1\n")
         .replace("COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 60\n",
                  "COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 1\n"),
@@ -1306,15 +1338,10 @@ with tempfile.TemporaryDirectory() as scratch:
           f"section={question_4_part!r}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 5\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     hanging_stub_pid_file = scratch / "hanging-question-4-stub.pid"
     hanging_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 5, hanging_stub_pid_file)
     hanging_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: questions 1 to 3\n"}},
@@ -1360,15 +1387,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # waits for a file that this case writes only once the hanging Question 4
     # stub has died, or after 15 s if it never does.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     slow_read_stub_pid_file = scratch / "slow-questions-1-to-3-question-4-stub.pid"
     slow_read_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, slow_read_stub_pid_file)
     question_4_stopped_file = scratch / "question-4-stub-stopped-while-questions-1-to-3-ran"
     question_4_stopped_file.unlink(missing_ok=True)
     question_4_died_while_questions_1_to_3_ran = []
@@ -1479,7 +1501,8 @@ with tempfile.TemporaryDirectory() as scratch:
     abandoned_stub_pid_file.unlink(missing_ok=True)
     abandoned_read_started_at = time.monotonic()
     result = run_fast_read(
-        repository, stubs, {"*": {"fail_first_attempts": 99}},
+        repository, stubs, {"*": {"wait_for_file": str(abandoned_stub_pid_file),
+                                  "fail_first_attempts": 99}},
         suggestions, walk_draft_relative, counter,
         question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER,
                          "pid_file": str(abandoned_stub_pid_file)},
@@ -1506,15 +1529,10 @@ with tempfile.TemporaryDirectory() as scratch:
     # Questions 1 to 3 fail only after the time limit has stopped the Question
     # 4 cell, which leaves the cell's exit code set though no section took it.
     repository = build_scratch_repository(scratch)
-    copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
-    copied_fast_read.write_text(
-        copied_fast_read.read_text(encoding="utf-8").replace(
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60\n",
-            "COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 2\n"),
-        encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     reaped_stub_pid_file = scratch / "reaped-question-4-stub.pid"
     reaped_stub_pid_file.unlink(missing_ok=True)
+    shorten_question_4_time_limit_once_stub_runs(repository, 2, reaped_stub_pid_file)
     questions_1_to_3_released_file = scratch / "questions-1-to-3-released-to-fail"
     questions_1_to_3_released_file.unlink(missing_ok=True)
     question_4_died_before_questions_1_to_3_failed = []
@@ -1773,6 +1791,33 @@ with tempfile.TemporaryDirectory() as scratch:
           and "target not found" in result.stderr and launches_counted(counter) == 0
           and "Traceback" not in result.stderr,
           f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
+    # --- --target given twice: each document gets its own read ------------
+    # The stub writes one report path, so the walk draft is the one read that
+    # launches; the second target is no file and is refused, exit 64.
+    repository = build_scratch_repository(scratch)
+    walk_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    missing_target = "docs/walk/no-such-item-draft.md"
+    result = run_fast_read(
+        repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
+        walk_suggestions, "docs/walk/a-walk-item-draft.md", counter,
+        options=("--without-question-4", "--target", missing_target))
+    walk_header = "==> --target docs/walk/a-walk-item-draft.md <=="
+    missing_header = f"==> --target {missing_target} <=="
+    check("--target given twice reads each document, each read's one stdout line under its header, in the "
+          "order given, and exits with the highest exit code, the refused target's 64",
+          result.returncode == 64
+          and result.stdout.splitlines() == [walk_header, str(walk_suggestions), missing_header,
+                                             f"FAILED (target not found: {repository / missing_target})"]
+          and walk_suggestions.is_file() and launches_counted(counter) == 1,
+          f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr[-600:]!r}")
+    check("--target given twice prints each read's stderr under its header, the shared options applied to "
+          "each read",
+          result.stderr.startswith(walk_header + "\n")
+          and result.stderr.index(missing_header) > result.stderr.index(walk_header)
+          and "target not found" in result.stderr.split(missing_header, 1)[1]
+          and launches_counted(question_4_counter_path(counter)) == 0,
+          f"stderr={result.stderr[-600:]!r}")
 
     # --- A relative --target is the current directory's file ---------------
     # Run with the current directory in another checkout, the read must review
@@ -2259,6 +2304,15 @@ check("the ssh time limit of a read on ned-box follows the agy cell's per-model 
       + warning_module.COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS + 5 * 60
       + warning_module.new_words.NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS
       + warning_module.COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS)
+check("the ssh time limit of a read on ned-box is built from the agy cell's 15-minute "
+      "default, killed a minute later, the Sonnet backup's 10 minutes, the new-words "
+      "meaning checks' 10 minutes and the Question 4 cell's 10 minutes",
+      warning_module.agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS == 16 * 60
+      and warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS
+      == warning_module.FAST_READ_ATTEMPTS
+      * len(warning_module.agy_cell.TIER_TO_AGY_MODEL_CHAIN[warning_module.FAST_READ_TIER]) * 16 * 60
+      + 10 * 60 + 5 * 60 + 10 * 60 + 10 * 60,
+      repr(warning_module.COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS))
 check("the Question 4 prompt carries the fast-clarify prompt's reading rules whole, "
       "from their first sentence to their last",
       warning_module.FAST_CLARIFY_PROMPT_DOCUMENT_READING_RULES.startswith(warning_module.FAST_CLARIFY_PROMPT_DOCUMENT_READING_RULES_OPENING_WORDS)
@@ -2428,7 +2482,7 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           "unless step 2 of the /cold-read skill exempts this change" in result.stderr
           and "the cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
@@ -2536,7 +2590,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           "cold-read-fast-read: bare issue, pull request or task numbers in this "
           "walk draft: 2; the suggestions file lists each one." in result.stderr,
           repr(result.stderr))
-    check("stdout is still exactly the report path",
+    check("with the bare-number count, stdout is still exactly the report path",
           result.stdout.strip() == str(draft_suggestions)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     suggestions_text = (draft_suggestions.read_text(encoding="utf-8")
@@ -3537,5 +3591,4 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-    sys.exit(1)
-print("all cases passed")
+verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))
