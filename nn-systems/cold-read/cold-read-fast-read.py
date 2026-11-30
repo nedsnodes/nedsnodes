@@ -1559,15 +1559,22 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
-    completed = subprocess.run(
+    process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, check=False,
+        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
     )
-    if completed.stderr:
-        print(completed.stderr, file=sys.stderr, end="")
-    if completed.stdout:
-        print(completed.stdout, file=sys.stderr, end="")
-    return completed.returncode, completed.stderr + completed.stdout
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
+        # chance to stop its reviewer, which runs in a session of its own.
+        cell_common.stop_process_tree(process)
+        raise
+    if stderr:
+        print(stderr, file=sys.stderr, end="")
+    if stdout:
+        print(stdout, file=sys.stderr, end="")
+    return process.returncode, stderr + stdout
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:

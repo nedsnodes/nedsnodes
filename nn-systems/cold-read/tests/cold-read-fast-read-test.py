@@ -209,7 +209,8 @@ EMBEDDED_PROMPT_COPY_AND_SOURCE_PAIRS = (
 # the plan from the environment, and a counter file that counts launches so
 # "fail_first_attempts": N fails the first N and succeeds after; "hang"
 # sleeps past any deadline a case sets; "wait_for_file" fails unless that file
-# appears within 20 s; "started_file" is written first thing; "answers_by_prompt",
+# appears within 20 s; "started_file" is written first thing; "pid_file" gets
+# the stub's process ID, first thing; "answers_by_prompt",
 # a list of [text, answer], writes the answer of the first text the prompt holds
 # and succeeds, which is how a case answers the new-word calls apart from the
 # fast-clarify cell, since all run on one model.
@@ -223,6 +224,8 @@ step = plan.get(model, plan.get("*", {}))
 counter_path = pathlib.Path(os.environ["COLD_READ_AGY_CELL_TEST_STUB_COUNTER_PATH"])
 launches = (int(counter_path.read_text()) if counter_path.is_file() else 0) + 1
 counter_path.write_text(str(launches))
+if "pid_file" in step:
+    pathlib.Path(step["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
 if "started_file" in step:
     pathlib.Path(step["started_file"]).write_text("started", encoding="utf-8")
 if step.get("hang"):
@@ -455,8 +458,8 @@ def run_fast_read(repository, stub_directory, plan, expected_report, target_argu
     """The read as a subprocess, with the stub agy first on PATH, run from
     `current_directory`, by default `repository`, with `options` after
     --target. With
-    `signal_once_file_exists`, the read is sent `stop_signal` once that
-    file exists, or after 60 s if it never does.
+    `signal_once_file_exists`, a path or a tuple of paths, the read is sent
+    `stop_signal` once every one of them exists, or after 60 s if one never does.
 
     `expected_report` is where the stub writes -- the path the case expects
     the rule to choose. If the read chooses another, the cell finds no report
@@ -503,8 +506,11 @@ def run_fast_read(repository, stub_directory, plan, expected_report, target_argu
                               env=environment, cwd=current_directory or repository)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, env=environment, cwd=current_directory or repository)
+    signal_once_files_exist = (signal_once_file_exists if isinstance(signal_once_file_exists, tuple)
+                               else (signal_once_file_exists,))
     for _ in range(600):
-        if pathlib.Path(signal_once_file_exists).exists() or process.poll() is not None:
+        if (all(pathlib.Path(path).exists() for path in signal_once_files_exist)
+                or process.poll() is not None):
             break
         time.sleep(0.1)
     if process.poll() is None:
@@ -1574,8 +1580,8 @@ with tempfile.TemporaryDirectory() as scratch:
 
     # A session-handoff stops a background read with SIGTERM, and a closing
     # terminal stops a read run in it with SIGHUP, while the fast-clarify cell
-    # runs; the Question 4 cell, in a session of its own, must not outlive it,
-    # nor must the read's temporary directory.
+    # runs; the Question 4 cell and the fast-clarify cell's reviewer, each in a
+    # session of its own, must not outlive it, nor must the read's temporary directory.
     for stop_signal in (signal.SIGTERM, signal.SIGHUP):
         repository = build_scratch_repository(scratch)
         suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
@@ -1583,13 +1589,19 @@ with tempfile.TemporaryDirectory() as scratch:
         signalled_stub_pid_file.unlink(missing_ok=True)
         signalled_prompt_file = scratch / "signalled-question-4-prompt.txt"
         signalled_prompt_file.unlink(missing_ok=True)
+        fast_clarify_stub_pid_file = scratch / "signalled-fast-clarify-stub.pid"
+        fast_clarify_stub_pid_file.unlink(missing_ok=True)
+        fast_clarify_started_file = scratch / "signalled-fast-clarify-stub.started"
+        fast_clarify_started_file.unlink(missing_ok=True)
         result = run_fast_read(
-            repository, stubs, {"*": {"hang": True}},
+            repository, stubs, {"*": {"hang": True, "pid_file": str(fast_clarify_stub_pid_file),
+                                      "started_file": str(fast_clarify_started_file)}},
             suggestions, walk_draft_relative, counter,
             question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER,
                              "pid_file": str(signalled_stub_pid_file),
                              "dump_prompt": str(signalled_prompt_file)},
-            signal_once_file_exists=signalled_prompt_file, stop_signal=stop_signal,
+            signal_once_file_exists=(signalled_prompt_file, fast_clarify_started_file),
+            stop_signal=stop_signal,
         )
         signalled_stub_pid = (int(signalled_stub_pid_file.read_text())
                               if signalled_stub_pid_file.is_file() else None)
@@ -1610,6 +1622,20 @@ with tempfile.TemporaryDirectory() as scratch:
               and signalled_scratch is not None and not signalled_scratch.exists(),
               f"exit {result.returncode}; pid {signalled_stub_pid}; scratch {signalled_scratch}; "
               f"stderr={result.stderr!r}")
+        fast_clarify_stub_pid = (int(fast_clarify_stub_pid_file.read_text())
+                                 if fast_clarify_stub_pid_file.is_file() else None)
+        for _ in range(50):
+            if fast_clarify_stub_pid is None or not process_is_running(fast_clarify_stub_pid):
+                break
+            time.sleep(0.1)
+        fast_clarify_reviewer_left_running = (fast_clarify_stub_pid is not None
+                                              and process_is_running(fast_clarify_stub_pid))
+        if fast_clarify_reviewer_left_running:
+            os.kill(fast_clarify_stub_pid, signal.SIGKILL)
+        check(f"a read sent {stop_signal.name} while the fast-clarify cell runs stops that "
+              f"cell's launcher with SIGTERM, so the launcher stops the reviewer it started",
+              fast_clarify_stub_pid is not None and not fast_clarify_reviewer_left_running,
+              f"exit {result.returncode}; pid {fast_clarify_stub_pid}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
     records_report = (repository / "cold-read-records" / f"a-design-{record_stamp}"
