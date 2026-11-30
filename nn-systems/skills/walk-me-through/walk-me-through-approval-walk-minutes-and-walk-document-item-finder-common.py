@@ -162,6 +162,10 @@ MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT = r"(?:(?:[-*+]|\d+[.)
 APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
     rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b#?[:\s]*(.*)$")
 
+# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document, its
+# Withdrawn versions left out.
+NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
 REPOSITORY_TOP = Path(__file__).resolve().parents[3]
 SUITE_RUNNER_FILE = REPOSITORY_TOP / "scripts" / "run-all-test-suites.py"
 GIT_MODULE_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
@@ -327,6 +331,33 @@ def prose_lines(text, parser, tokens=None):
                                                 for child in token.children or [])):
             lines[first:end] = without_html_comments(lines[first:end])
     return lines
+
+
+def approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(text, parser, tokens=None):
+    """Return the 0-based numbers of the walk-document's lines between a numbered start mark and the first end mark of
+    its kind and number, with no start mark of that kind and number between them: they are a proposed text, so their
+    headings and hashtag lines are not the item's. Marks that have between them a heading that could start or end an
+    item, one of level 1 or 2, one with a running count or a Withdrawn one, are no pair, so that a forgotten mark
+    never hides an item."""
+    if not re.search(r"#new(?:_if_d)?_start_\d", text):
+        return set()
+    tokens = parser.parse(text) if tokens is None else tokens
+    boundaries = [token.map[0] for index, token in enumerate(tokens)
+                  if token.type == "heading_open" and token.map is not None and token.level == 0
+                  and (heading_level(token) <= 2 or HEADING_COUNT.match(tokens[index + 1].content)
+                       or WITHDRAWN_HEADING.match(tokens[index + 1].content))]
+    marks = [(number, match[1], match[2], int(match[3]))
+             for number, match in enumerate(map(NEW_TEXT_PAIR_MARK_LINE.match, prose_lines(text, parser, tokens)))
+             if match]
+    inside = set()
+    for position, (first, mark, kind, number) in enumerate(marks):
+        if kind != "start" or first in inside:
+            continue
+        following = next((later for later in marks[position + 1:] if (later[1], later[3]) == (mark, number)), None)
+        if (following and following[2] == "end"
+                and not any(first < boundary < following[0] for boundary in boundaries)):
+            inside.update(range(first + 1, following[0]))
+    return inside
 
 
 def item_opening_lines(text, parser, tokens=None):
@@ -621,7 +652,10 @@ def item_unit_spans(document_text, parser):
     line, which is where the next running count starts, or the document's line count, or, in a unit that
     starts on a heading, the next top-level heading as high as that heading or higher, such as
     `## Item 3: corrections` or `## Part 2` below `### Item 2.1 of 9`, or, in a unit that
-    names at most one item, the next heading WITHDRAWN_HEADING reads, whichever is soonest. In a unit that names several
+    names at most one item, the next heading WITHDRAWN_HEADING reads, whichever is soonest. A heading inside a pair of
+    numbered new-text marks, as
+    approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks finds them, ends none. In a unit
+    that names several
     items, such a heading ends only the item it falls in, as
     approval_walk_item_line_range_within_heading_shared_by_several_items reads it.
 
@@ -637,12 +671,14 @@ def item_unit_spans(document_text, parser):
     """
     lines = document_text.split("\n")
     tokens = parser.parse(document_text)
+    inside_pairs = approval_walk_document_line_numbers_between_numbered_new_text_start_and_end_marks(document_text, parser, tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
                  and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
     headings = [(token.map[0], heading_level(token), label_numbers(tokens[index + 1].content))
                 for index, token in enumerate(tokens)
-                if token.type == "heading_open" and token.map is not None and token.level == 0]
+                if token.type == "heading_open" and token.map is not None and token.level == 0
+                and token.map[0] not in inside_pairs]
     raw_starts = item_unit_starts(tokens, lines)
     levels = [heading_level(tokens[start[0]]) if tokens[start[0]].type == "heading_open" else 0
               for start in raw_starts]
