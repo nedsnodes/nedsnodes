@@ -46,6 +46,18 @@ URL = f"https://github.com/o/r/pull/{NUMBER}"
 ADVISOR_SENTENCE = ("This is the pull request's third fix-round, its last before merge-lane-2 brings it to "
                     "the user: before you change anything, call the advisor with the blocking findings and "
                     "the fix you plan.")
+
+
+# The brief prints its checkout's path, and a checkout's directory can be named after a branch such as
+# "...-with-advisor-turned-off-topic-branch", so these look for prose and commands, never a bare word.
+def asks_for_no_advisor(out):
+    return "the advisor" not in out
+
+
+def runs_no_test_suites_of_its_own(out):
+    return "run-all-test-suites.py" not in out and "Run the affected nn-test-suites" not in out
+
+
 CARRYING_OUT_USER_RULING_PARAGRAPH = (
     "When a finding asks you to change a file the instruction-file guard protects, and the fix only makes the "
     "file do what a ruling of the user's already says, the change is a user-approved-change: before each edit, "
@@ -315,7 +327,7 @@ def origin_branch_line_of_pull_request_view_route(routes):
     return f"{facts['headRefOid']}\trefs/heads/{facts['headRefName']}\n"
 
 
-def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None):
+def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None, program=PROGRAM):
     bin_directory = root / "bin"
     bin_directory.mkdir(exist_ok=True)
     (bin_directory / "gh").write_text(FAKE_GH)
@@ -336,7 +348,7 @@ def run(root, repository, routes, *arguments, path_has_gh=True, environment_extr
     environment["PATH"] = (f"{bin_directory}{os.pathsep}{environment['PATH']}" if path_has_gh
                            else str(git_only_directory))
     environment.update(environment_extra or {})
-    completed = subprocess.run([sys.executable, str(PROGRAM), str(NUMBER), *arguments],
+    completed = subprocess.run([sys.executable, str(program), str(NUMBER), *arguments],
                                cwd=repository, capture_output=True, text=True, env=environment,
                                timeout=120)
     return completed.returncode, completed.stdout, completed.stderr
@@ -411,7 +423,7 @@ def brief_cases(root, repository, base, frozen_head):
           frozen_head in load_program().frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(
               topic_git_directory), str(topic_git_directory))
     check("brief: the first changes-requested review's brief does not ask for the advisor",
-          ADVISOR_SENTENCE not in out and "advisor" not in out, out)
+          asks_for_no_advisor(out), out)
     check("brief: carries both blocking findings word for word, in order, and not the note",
           out.index("hook.py swallows") < out.index("no case for the timeout")
           and "A non-blocking note" not in out and "1. hook.py:12" in out and "2. test.py (" in out, out)
@@ -432,7 +444,7 @@ def brief_cases(root, repository, base, frozen_head):
     check("brief: names the conflict check and then the check command, and no test run of its own, since "
           "the check runs the suites",
           out.index(f"branch-conflict-check.py --pull-request {NUMBER}") < out.index(f"{NUMBER} --check")
-          and "run-all-test-suites" not in out and "Run the affected nn-test-suites" not in out
+          and runs_no_test_suites_of_its_own(out)
           and "Before the push, the check runs the nn-test-suites" in out, out)
     check("brief: says what to do when the check refuses and when a step fails after the push",
           "git commit --amend is allowed before the push" in out
@@ -608,7 +620,7 @@ def brief_cases(root, repository, base, frozen_head):
           code == 0 and f"Frozen-head: {frozen_head}" in out and "Blocking findings (2)" in out
           and "an earlier round's finding" not in out, err + out)
     check("brief: the second changes-requested review's brief does not ask for the advisor",
-          code == 0 and "advisor" not in out, err + out)
+          code == 0 and asks_for_no_advisor(out), err + out)
 
     def earlier_rounds(count):
         return [review(commit_id=f"earlier-head-{review_id}", review_id=review_id)
@@ -634,7 +646,7 @@ def brief_cases(root, repository, base, frozen_head):
                           review(commit_id=frozen_head, review_id=11)]))
         check(f"brief: a {uncounted_state} review of an earlier commit does not make the second "
               "changes-requested review's brief ask for the advisor",
-              code == 0 and "advisor" not in out, err + out)
+              code == 0 and asks_for_no_advisor(out), err + out)
         code, out, err = run(root, repository, routes_for(
             frozen_head, [review(commit_id=base, review_id=9), uncounted,
                           review(commit_id="earlier-head-10", review_id=10),
@@ -645,12 +657,12 @@ def brief_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(3) + [review(commit_id=frozen_head, review_id=11)]))
     check("brief: the fourth changes-requested review's brief does not ask for the advisor",
-          code == 0 and "advisor" not in out, err + out)
+          code == 0 and asks_for_no_advisor(out), err + out)
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(2) + [review(commit_id=frozen_head, review_id=11)]),
         "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: the third round's check passes and prints no advisor sentence",
-          code == 0 and "Nothing pushed" in out and "advisor" not in out, err + out)
+          code == 0 and "Nothing pushed" in out and asks_for_no_advisor(out), err + out)
 
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head),
@@ -1752,7 +1764,7 @@ def split_review_cases(root, repository, base, frozen_head):
           f"The round's reviews: {URL}#pullrequestreview-5722016646 and {URL}#pullrequestreview-5722014373 "
           f"and {URL}#pullrequestreview-5722016079\n" in out, out)
     check("2131: two changes-requested reviews of one head are one round, so the second head's brief "
-          "does not ask for the advisor", code == 0 and "advisor" not in out, out)
+          "does not ask for the advisor", code == 0 and asks_for_no_advisor(out), out)
     code, out, err = run(root, repository, routes, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("2131: the check takes answers to both parts' Blocks", code == 0 and "2 findings answered" in out,
           err + out)
@@ -1823,7 +1835,7 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     unanswered = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record("f" * 40, [20, 21])])}})
     code, out, err = run(root, repository, unanswered)
     check("a record of a round on another head leaves both changes-requested reviews of this head in one round",
-          code == 0 and "Blocking findings (3)" in out and "advisor" not in out, err + out)
+          code == 0 and "Blocking findings (3)" in out and asks_for_no_advisor(out), err + out)
 
     one_round = routes_for(frozen_head, [reviewer, first], review_id=21) | comments_route(20, [])
     code, out, err = run(root, repository, one_round, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
@@ -3523,7 +3535,22 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
           and "merge-lane-2" not in refusal, refusal)
 
 
+def checkout_path_holding_checked_words_case(root, repository, _base, frozen_head):
+    # A copy, not a symlink: the program prints its own resolved path.
+    checkout = root / "run-all-test-suites-with-advisor-checkout"
+    for directory in ["scripts", "nn-systems", ".claude/guard-hooks"]:
+        shutil.copytree(PROGRAM.resolve().parents[1] / directory, checkout / directory,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+                         program=checkout / "scripts" / PROGRAM.name)
+    check("checkout path: the brief run from a checkout whose path holds run-all-test-suites and advisor prints "
+          "that path", code == 0 and f"python3 {checkout / 'scripts' / PROGRAM.name} {NUMBER}" in out, err + out)
+    check("checkout path: that brief still counts as running no test suites of its own and not asking for the "
+          "advisor", runs_no_test_suites_of_its_own(out) and asks_for_no_advisor(out), out)
+
+
 gh_timeout_case()
+case("checkout path holding checked words", checkout_path_holding_checked_words_case)
 case("merge-lane name line", merge_lane_name_line_cases)
 case("suites", suite_cases)
 case("stop signal", stop_signal_cases)
