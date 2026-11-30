@@ -141,8 +141,8 @@ no verdict, posted as COMMENT with the body as written, for the review
 scripts/merge-gate.sh asks for when the pull request has activity after
 reviewed-since: one saying what merge-lane-2 read. The program asks the gate's
 own check, merge-gate.sh --print-new-activity-count-after-reviewed-since-bound,
-how much was posted or edited after the latest time the gate accepts as
-reviewed-since, and refuses the file when the answer is nothing, since a verdict
+how much was posted or edited after reviewed-since, which the gate works out
+itself, and refuses the file when the answer is nothing, since a verdict
 review is then what is due.
 
 GitHub refuses a whole review when one inline comment is on a line outside the
@@ -174,10 +174,10 @@ for changes by mac-claude there, whichever gives the same verdict, names that
 review. When posting as mac-claude fails, the message says that
 ned-review-merge's review stands, and the program exits 2. A case not handled:
 activity posted between ned-review-merge's review and a mac-claude approval that
-a rerun posts later. merge-gate.sh's activity count starts at the later approval
-and misses it, so a review with no verdict that answers it is refused. The merge
-batch, which gives merge-gate.sh ned-review-merge's latest review time, counts it
-and is refused too; a merge-gate.sh run given the later approval's time does not. The remedy is a fresh verdict review:
+a rerun posts later. merge-gate.sh works out reviewed-since as the later
+approval's time, both for its activity count and when the merge batch runs it,
+so it misses that activity: a review with no verdict that answers it is refused,
+and the merge is not refused for it. The remedy is a fresh verdict review:
 change the review file, then run this program again, so that both are posted anew.
 
 The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
@@ -1197,8 +1197,8 @@ def reason_of(error):
 
 
 def new_activity_count_after_reviewed_since_bound(number):
-    """What scripts/merge-gate.sh counts as posted or edited on the pull request after the latest
-    reviewed-since it accepts, or raise GhFailed naming why the gate could not count it."""
+    """What scripts/merge-gate.sh counts as posted or edited on the pull request after
+    reviewed-since, or raise GhFailed naming why the gate could not count it."""
     completed = subprocess.run(["bash", str(MERGE_GATE), NEW_ACTIVITY_COUNT_OPTION, str(number)],
                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if completed.returncode != 0 or not completed.stdout.strip().isdigit():
