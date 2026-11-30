@@ -45,8 +45,7 @@ launcher's list holds the logged-out text alone, and a codex whose stderr
 carries the captured 401 line leaves the cell naming `cause: logged-out` in
 its own stderr, the line the grid lifts.
 
-The service tier is pinned for both tiers: the deep tier and the
-second-strongest-model tier each ask codex for the Fast service tier.
+No service tier is named, so codex runs at the standard speed.
 
 Everything else about this cell — the model and effort pins, the memory store
 being off for the launch, the stray-write detector, the provenance stamp's
@@ -437,24 +436,10 @@ with tempfile.TemporaryDirectory() as scratch:
           bool(added_directories) and not Path(added_directories[0]).exists(),
           repr(added_directories))
 
-    def service_tier_settings(argv):
-        return [argv[index + 1] for index, argument in enumerate(argv[:-1])
-                if argument == "-c" and argv[index + 1].startswith("service_tier=")]
-
-    check("the deep tier asks codex for the Fast service tier",
-          service_tier_settings(received_argv) == ['service_tier="priority"'],
-          repr(service_tier_settings(received_argv)))
-    second_tier_argv_dump = scratch / "second-strongest-model-cell-argv.json"
-    report.unlink(missing_ok=True)
-    result = run_cell(stubs, STUB_CODEX_WRITES_REPORT, report,
-                      "--cell", "defect-hunt", "--tier", "second-strongest-model",
-                      "--target", str(target), argv_path=second_tier_argv_dump)
-    second_tier_argv = (json.loads(second_tier_argv_dump.read_text(encoding="utf-8"))
-                        if second_tier_argv_dump.is_file() else None)
-    check("the second-strongest-model tier asks codex for the Fast service tier",
-          result.returncode == 0 and second_tier_argv is not None
-          and service_tier_settings(second_tier_argv) == ['service_tier="priority"'],
-          f"exit {result.returncode}; argv={second_tier_argv!r}; stderr={result.stderr[-300:]!r}")
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(received_argv)
+          and not [argument for argument in received_argv if "service_tier" in argument],
+          repr(received_argv))
 
     # --- A report that cannot be moved to its destination fails the cell ----
     locked_directory = scratch / "a-directory-the-cell-cannot-write"
@@ -510,6 +495,8 @@ with tempfile.TemporaryDirectory() as scratch:
             "nn-systems/cold-read/cold-read-codex-cell.py",
             "nn-systems/cold-read/cold-read-cell-common.py",
             "nn-systems/cold-read/cold-read-record-names-common.py",
+            "nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py",
+            "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py",
             "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
             "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py"):
         (copied_checkout / relative_path).parent.mkdir(parents=True, exist_ok=True)

@@ -19,7 +19,10 @@ Usage:
   --temporary-directory
                 where this program keeps its one directory, which holds the
                 worktree, the run's logs, the record's local copies and this
-                program's lock; default, the system temp directory
+                program's lock; default, the directory the runner makes its
+                own log directories in: TMPDIR when it is set, and otherwise
+                ~/.cache/run-all-test-suites-temporary-log-directories, on
+                disk, since ned-box's /tmp is a tmpfs that holds RAM
   --recorded-inputs-directory
                 passed through to the runner, as its --recorded-inputs-directory
                 and its --suite-files-only-strace-saw-lists-directory; default,
@@ -59,9 +62,9 @@ WHAT ONE RUN DOES, in order.
      worktree a killed run left at the same path is removed first. Only then
      does it delete the ref, also when the worktree add fails or the run is
      interrupted, even during the fetch, so a gc between the two cannot prune
-     the commit; a failed delete is written to the record and makes the run
-     exit 4, though the suites still run, and on an interrupt, which writes no
-     record, it is printed to stderr instead.
+     the commit; a failed delete is printed to stderr at once, as an interrupt
+     later in the run writes no record, and is written to the record and makes
+     the run exit 4, though the suites still run.
   3. Runs `<the Python running this program>
      <worktree>/scripts/run-all-test-suites.py --log-dir <logs>
      --record-inputs-with-strace --wait-for-lock-seconds 3600` from the
@@ -111,8 +114,7 @@ answers. A later run on the same day replaces the day's local copy, as it
 replaces the day's record; a run on another day writes another file, so the
 command a refusal named still writes that day's record under that day's name
 after later runs. This program removes no local copy: one is left per day a
-run was made, each about a kilobyte, until the machine clears its temporary
-directory.
+run was made, each about a kilobyte.
 
 THE LOGS stay on the machine: <temporary directory>/
 nedschorus-scheduled-full-test-run-of-main/logs, which each run replaces and the
@@ -186,7 +188,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -480,7 +481,8 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
                else SCHEDULED_FULL_TEST_RUN_MACHINE_NAME_ELSEWHERE)
     pacific_date = mark.pacific_time_of(now).date().isoformat()
     clone = Path(arguments.clone).resolve()
-    directory = (Path(arguments.temporary_directory or tempfile.gettempdir()).resolve()
+    directory = (Path(arguments.temporary_directory or run_all_test_suites
+                      .temporary_log_directories_parent_from_tmpdir_or_home_cache()).resolve()
                  / SCHEDULED_FULL_TEST_RUN_DIRECTORY_NAME)
     directory.mkdir(parents=True, exist_ok=True)
     lock_file = directory / SCHEDULED_FULL_TEST_RUN_LOCK_FILE_NAME
@@ -504,6 +506,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
     logs = directory / SCHEDULED_FULL_TEST_RUN_LOGS_DIRECTORY_NAME
     run_started = monotonic()
     steps_failed = []
+    cleanup_steps_failed = []
     commit = None
     completed = None
     seconds_waiting_for_lock = 0
@@ -511,14 +514,11 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
     fetch_destination = scheduled_full_test_run_main_fetch_destination_git_ref_name_for_temporary_directory(directory)
     fetched = None
     added = None
-    unwinding = True
 
     def cleanup_step_failed(what_failed, instruction):
-        steps_failed.append((what_failed, instruction))
-        # An unwinding interrupt skips the stderr report and the record below, so this is
-        # the one place the leftover and its remedy can be printed.
-        if unwinding:
-            print(f"{PROGRAM}: {what_failed}\n{instruction}", file=sys.stderr)
+        cleanup_steps_failed.append(what_failed)
+        # Printed now, because an interrupt later skips the stderr report and the record below.
+        print(f"{PROGRAM}: {what_failed}\n{instruction}", file=sys.stderr)
 
     try:
         # The ref is deleted only once the worktree's detached HEAD holds the commit, so a
@@ -592,7 +592,6 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
                     f"and printed no {run_all_test_suites.SUMMARY_LINE_PREFIX} line, "
                     f"which is no verdict",
                     "Read the runner's stderr in the record, then run this again."))
-        unwinding = False
     finally:
         # Encloses the ref delete too, so an interrupt there does not leave the worktree.
         if added is not None and added.returncode == 0:
@@ -610,6 +609,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
         f"{now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
         f"origin/main: {commit or 'not resolved'}"]
     record_lines.extend(what_failed for what_failed, _ in steps_failed)
+    record_lines.extend(cleanup_steps_failed)
     if completed is None:
         record_lines.append("runner exit code: none, the runner was not run")
     else:
@@ -660,7 +660,7 @@ def scheduled_full_test_run_under_lock(arguments, now, monotonic, on_ned_box, ma
         return EXIT_RECORD_NOT_WRITTEN
 
     print(f"{PROGRAM}: record written to {citation}")
-    if steps_failed:
+    if steps_failed or cleanup_steps_failed:
         return EXIT_STEP_OF_THIS_PROGRAM_FAILED
     return completed.returncode
 

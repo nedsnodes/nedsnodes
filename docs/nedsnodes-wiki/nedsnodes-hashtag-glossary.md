@@ -39,13 +39,14 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#held_on_ruling#` — the pull request review line `#held_on_ruling <walk name> item <number>` that holds the pull request until the user rules on that approval-walk item.
 - `#item_page#` — the walk-minutes line `#item_page item N of M <link>`, or `#item_page item N of M publish failed: <reason>`, that records the published page of an approval-walk item or that its publish failed.
 - `#kept_text#` — a cold-read-fast-read finding tag: the finding is about sentences the edit did not change and did not cause.
-- `#nc_test_suite_could_not_run#` — the verdict line a test suite prints last, with exit 2, when it could not run.
-- `#nc_test_suite_fail#` — the verdict line a test suite prints last, with exit 1, when a test case failed.
-- `#nc_test_suite_pass#` — the verdict line a test suite prints last, with exit 0, when every test case passed.
+- `#nc_test_suite_could_not_run#` — the hashtag that ends the verdict line a test suite prints last, with exit 2, when it could not run.
+- `#nc_test_suite_fail#` — the hashtag that ends the verdict line a test suite prints last, with exit 1, when a test case failed.
+- `#nc_test_suite_pass#` — the hashtag that ends the verdict line a test suite prints last, with exit 0, when every test case passed.
 - `#new#` — the walk-document line that holds a text an approval-walk item's recommendation adds, which the walk check program gives a cold-read-fast-read when the user answers A.
 - `#new_if_d#` — the walk-document line that holds a text an approval-walk item's alternative adds, which the walk check program gives a cold-read-fast-read when the user answers D.
 - `#next_to_present#` — the walk-minutes line `#next_to_present item N of M` that names the approval-walk item the user has not yet answered; the last such line names it unless a later `#approval_walk_paused#` line pauses the walk, and `#next_to_present none, closed` closes the walk.
 - `#no_defect_fixed#` — the pull request description line saying the pull request fixes no defect.
+- `#not_asked_branch#` — the approval-walk item evidence line that names the branch on origin holding each file of the item's `#not_asked_touches#` line that does not exist in the checkout.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.

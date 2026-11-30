@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for nn-systems/general-tools/tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete.py.
 
-Each case builds a scratch tmp place, a scratch reviewer scratch place, a scratch process table, a
+Each case builds a scratch tmp place, a scratch reviewer scratch place, a scratch head test run place, a scratch process table, a
 scratch home, a scratch deleted-folders log and a stub `gh` in a temporary directory, never the
 real /tmp, ~/.cache, /proc or log-store, and runs the program on them.
 
@@ -54,10 +54,11 @@ class Scene:
                                                            dir=WORKSPACE)))
         self.tmp = self.base / "tmp"
         self.reviewers = self.base / "reviewer-scratch"
+        self.head_test_runs = self.base / "head-test-runs"
         self.proc = self.base / "proc"
         self.home = self.base / "home"
         self.bin = self.base / "bin"
-        for directory in (self.tmp, self.reviewers, self.proc / "net", self.home, self.bin):
+        for directory in (self.tmp, self.reviewers, self.head_test_runs, self.proc / "net", self.home, self.bin):
             directory.mkdir(parents=True)
         self.log = self.base / "log-store" / "deleted-log" / "ned-box.txt"
         self.sockets()
@@ -103,6 +104,7 @@ class Scene:
     def arguments(self, *extra):
         return [sys.executable, str(PROGRAM), "--tmp-directory-whose-folders-are-swept", str(self.tmp),
                 "--merge-lane-pull-request-reviewer-scratch-directories-parent-directory", str(self.reviewers),
+                "--pull-request-head-test-run-directories-parent-directory", str(self.head_test_runs),
                 "--deleted-folders-log-file", str(self.log), "--proc-filesystem-directory", str(self.proc), *extra]
 
     def run(self, *extra, path=None):
@@ -112,7 +114,7 @@ class Scene:
 
     def sweep(self, dry_run=False):
         return program.tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
-            self.tmp, self.reviewers, self.log, self.proc, dry_run=dry_run)
+            self.tmp, self.reviewers, self.head_test_runs, self.log, self.proc, dry_run=dry_run)
 
     def logged(self):
         return [line.split("\t")[1:] for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -293,10 +295,57 @@ def run_reviewer_cases():
     os.symlink(str(s.tmp), linked_place)
     s.process(300, cwd=os.path.realpath(folder))
     result = program.tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
-        linked_place, s.reviewers, s.log, s.proc, dry_run=False)
+        linked_place, s.reviewers, s.head_test_runs, s.log, s.proc, dry_run=False)
     check("a place named through a symlink is compared with the process table's resolved paths",
           folder.is_dir() and result["kept_in_use"] == 1, str(result))
 
+
+def run_head_test_run_place_cases():
+    s = Scene()
+    finished = s.folder("0123abcd-20260101T000000Z-1", s.head_test_runs)
+    recent = s.folder("0123abcd-20260101T000000Z-2", s.head_test_runs, old=False)
+    in_use = s.folder("0123abcd-20260101T000000Z-3", s.head_test_runs)
+    s.process(600, fds=[in_use / "checkout-1" / "deep" / "file"])
+    result = s.run()
+    check("a head test run's directory unchanged for 24 hours and unused is deleted and logged",
+          not finished.exists() and result.returncode == 0 and s.logged() == [["deleting", str(finished)]],
+          result.stdout + result.stderr)
+    check("a head test run's directory changed in the last 24 hours is kept, as a run in progress is", recent.is_dir())
+    check("a head test run's directory a process uses is kept", in_use.is_dir())
+
+    s = Scene()
+    folder = s.folder("pymp-a1b2c3d4")
+    s.head_test_runs.rmdir()
+    result = s.run()
+    check("a head test run place that does not exist is no failure, and the other places are swept",
+          not folder.exists() and result.returncode == 0, result.stderr)
+
+    s = Scene()
+    s.head_test_runs.chmod(0)
+    result = s.run()
+    s.head_test_runs.chmod(0o755)
+    check("a head test run place that cannot be listed is a failure and exits 1",
+          f"{s.head_test_runs} was not checked: it could not be listed" in result.stderr
+          and result.returncode == 1, result.stderr)
+
+    s = Scene()
+    shared = s.folder("0123abcd-20260101T000000Z-1", s.head_test_runs)
+    s.tmp.rmdir()
+    s.tmp = s.head_test_runs
+    result = s.run()
+    check("a directory named as both the tmp place and the head test run place is swept once: "
+          "its folder is deleted and logged once, with no failure",
+          not shared.exists() and result.returncode == 0 and s.logged() == [["deleting", str(shared)]],
+          result.stdout + result.stderr)
+
+    s = Scene()
+    s.head_test_runs.rmdir()
+    s.tmp = s.head_test_runs
+    result = s.run()
+    check("a directory named as both the tmp place and the head test run place that does not exist "
+          "is a failure, since the tmp place must exist, and exits 1",
+          f"{s.head_test_runs.resolve()} was not checked: it could not be listed" in result.stderr
+          and result.returncode == 1, result.stderr)
 
 def run_unreadable_cases():
     s = Scene()
@@ -387,7 +436,7 @@ def run_unreadable_cases():
                 raise PermissionError(13, "Permission denied", self.path)
             return self.entry.stat(follow_symlinks=follow_symlinks)
 
-    # program.os is os, which os.walk also lists with, so only the two places' listings are wrapped.
+    # program.os is os, which os.walk also lists with, so only two places' listings are wrapped.
     program.os.scandir = lambda place: ([EntryWhoseStatIsRefused(entry) for entry in scandir(place)]
                                         if place in (s.tmp, s.reviewers) else scandir(place))
     try:
@@ -447,6 +496,7 @@ WORKSPACE = scratch_common.make_test_scratch_directory_after_removing_killed_run
 try:
     run_tmp_place_cases()
     run_reviewer_cases()
+    run_head_test_run_place_cases()
     run_unreadable_cases()
 finally:
     for directory, subdirectories, _ in os.walk(WORKSPACE):

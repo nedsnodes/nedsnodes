@@ -12,7 +12,7 @@ assigned to a name ending in one of AGENT_STRING_NAME_SUFFIXES, or in one of
 them followed by S; the value, in a dict literal, of one of
 TOOL_MESSAGE_TO_AGENT_HOOK_OUTPUT_KEYS, the keys through which a Claude Code hook's JSON
 output reaches the agent, when that value is a string-building expression, as string_building_parts
-says and a local name's binding below may be, or a name assigned a string once at module level; and the module docstring of a file
+says and a local name's binding below may be, a + chain holding such a local name, as prompt + END, or a name assigned a string once at module level; and the module docstring of a file
 whose source holds the text __doc__ anywhere, comments and strings included,
 since argparse prints __doc__ for --help. A string written in a function's return statement is a message too when a
 call of that function, by its bare name, reaches one of the forms above the way a local name
@@ -78,7 +78,11 @@ and keywords, unless the definition has type parameters, as in class Holder[T]: 
 each type parameter's bound and default, are read with the type parameters' names hiding the
 function's locals of the same names.
 
-A message built any other way is not found.
+A message built any other way is not found. Nor is a local in a + chain without a literal, as in
+cmd + END, when the return expression, or the hook output key's value, is itself the chain and one of its operands is
+a list or tuple display or a list comprehension, even where collections.UserString turns that list into
+text. A list the chain does not itself show, as in cmd + args or cmd + list(args), is not told from a
+string.
 
 An entry's kind is "prompt", text a program hands an agent as its instructions, when it was
 found by following local names and reached the form through a local name containing
@@ -581,7 +585,7 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
                     pass  # A comprehension's own target: neither the function's local nor the module's constant.
                 elif self.enclosing_local_string_bindings and value.id in self.enclosing_local_string_bindings[-1]:
                     self.collect_local_strings_reaching(value)
-            elif string_building_parts(value):
+            elif string_building_parts(value) or self.is_addition_chain_holding_a_local_string(value):
                 self.collect_sink_expression(value, label)
             self.collect_module_constants_named(value)
         self.generic_visit(node)
@@ -594,9 +598,25 @@ class AgentFacingStringNodeCollector(ast.NodeVisitor):
             self.collect_module_constants_named(node.value, "prompt" if is_prompt else "message")
             self.function_names_called_for_text.update(function_names_called_for_text(node.value))
         # A local returned inside a list, a tuple or a call is data, such as a command's argument.
-        if isinstance(node.value, ast.Name) or (node.value is not None and string_building_parts(node.value)):
+        if isinstance(node.value, ast.Name) or (node.value is not None and (
+                string_building_parts(node.value) or self.is_addition_chain_holding_a_local_string(node.value))):
             self.collect_local_strings_reaching(node.value, is_prompt=is_prompt)
         self.generic_visit(node)
+
+    def is_addition_chain_holding_a_local_string(self, expression):
+        """True for a + chain one of whose operands is a local name of the innermost function that
+        local_string_bindings binds to a string built from a literal, as in instruction + END. A chain
+        with a list or tuple operand builds a list, as in cmd + [FLAG] + args, so it is not one."""
+        if not (self.enclosing_local_string_bindings and isinstance(expression, ast.BinOp)
+                and isinstance(expression.op, ast.Add)):
+            return False
+        bindings = self.enclosing_local_string_bindings[-1]
+        operands = addition_chain_operands(expression)
+        if any(isinstance(operand, (ast.List, ast.Tuple, ast.ListComp)) for operand in operands):
+            return False
+        return any(isinstance(operand, ast.Name) and operand.id in bindings
+                   and operand.id not in self.hidden_names_stack[-1]
+                   for operand in operands)
 
 
 def is_string_expression(expression):

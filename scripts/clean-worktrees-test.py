@@ -2310,6 +2310,30 @@ with tempfile.TemporaryDirectory() as scratch:
     not_a_worktree = run_one_named(REMOVE_WORKTREE_FLAG, str(scratch / "nowhere"))
     check(f"{REMOVE_WORKTREE_FLAG} on a path that is no worktree keeps nothing removed and fails",
           kept_and_failed(not_a_worktree, str(scratch / "nowhere")), not_a_worktree.stdout)
+    first_of_two_wt = named_worktree("first-of-two-wt")
+    second_of_two_wt = named_worktree("second-of-two-wt")
+    nowhere = str(scratch / "nowhere")
+    several = run_one_named(REMOVE_WORKTREE_FLAG, str(first_of_two_wt), REMOVE_WORKTREE_FLAG, nowhere,
+                            REMOVE_WORKTREE_FLAG, str(second_of_two_wt))
+    several_lines = several.stdout.splitlines()
+    headers = [f"==> {REMOVE_WORKTREE_FLAG} {path} <==" for path in (first_of_two_wt, nowhere, second_of_two_wt)]
+    check(f"{REMOVE_WORKTREE_FLAG} given three times handles each worktree in turn, each one's lines under "
+          "its header, and goes on past the one it kept",
+          [line for line in several_lines if line.startswith("==> ")] == headers
+          and not first_of_two_wt.exists() and not second_of_two_wt.exists()
+          and several_lines.index(headers[0])
+          < next((number for number, line in enumerate(several_lines)
+                  if line.startswith("first-of-two-wt: removed")), -1)
+          < several_lines.index(headers[1]) < several_lines.index(headers[2]),
+          several.stdout + several.stderr)
+    check(f"{REMOVE_WORKTREE_FLAG} given three times, one of them kept, exits 1, the highest any gave",
+          several.returncode == 1, several.returncode)
+    twice_branch = run_one_named(FORCE_DELETE_BRANCH_FLAG, "a", FORCE_DELETE_BRANCH_FLAG, "b")
+    check(f"{FORCE_DELETE_BRANCH_FLAG} given twice is refused as a bad invocation",
+          twice_branch.returncode == 2 and "Usage:" in twice_branch.stderr, twice_branch.stderr)
+    mixed = run_one_named(REMOVE_WORKTREE_FLAG, nowhere, FORCE_DELETE_BRANCH_FLAG, "a")
+    check(f"{REMOVE_WORKTREE_FLAG} with {FORCE_DELETE_BRANCH_FLAG} is refused as a bad invocation",
+          mixed.returncode == 2 and "Usage:" in mixed.stderr, mixed.stderr)
     main_checkout_named = run_one_named(REMOVE_WORKTREE_FLAG, str(checkout))
     check(f"{REMOVE_WORKTREE_FLAG} never removes the main checkout",
           kept_and_failed(main_checkout_named, str(checkout)) and checkout.exists(),

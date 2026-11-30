@@ -621,19 +621,96 @@ with tempfile.TemporaryDirectory() as directory:
           and case.entries() == [] and case.query("SELECT count(*) FROM source_files_read") == [(0,)],
           f"exit {exit_code}: {stderr} {calls}")
 
-# The index file cannot be written.
+# The index file cannot be written, after an earlier run wrote both files.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("earlier", "2026-10-21T00:00:00Z")])
+    earlier_run = case.run()
+    index_path = case.store_directory / program.INDEX_FILE_NAME
+    anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
+    earlier_index, earlier_anchors = index_path.read_bytes(), anchor_path.read_bytes()
+    earlier_anchor_inode = anchor_path.stat().st_ino
+    case.transcript("ned-box", [human("kept", "2026-10-22T00:00:00Z")])
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
+    result = case.run()
+    check("an index file that cannot be written is reported FAILED, exit 1, the store keeps the entries, and the "
+          "anchor list is left as the earlier run wrote it, in step with the index file on disk",
+          earlier_run.returncode == 0 and result.returncode == 1
+          and f"FAILED: the index file {index_path}:" in result.stderr
+          and f"FAILED: the anchor list {anchor_path}: not written, because the index file was not" in result.stderr
+          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr and "not written" in result.stdout
+          and sorted(entry[1] for entry in case.entries()) == ["earlier", "kept"]
+          and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors
+          and anchor_path.stat().st_ino == earlier_anchor_inode, described(result))
+
+# A metadata read failing after the rename cannot make write_whole report a file it replaced as not written.
+with tempfile.TemporaryDirectory() as directory:
+    target = Path(directory) / "file.jsonl"
+    real_stat = Path.stat
+
+    def stat_failing_on_target(self, *args, **kwargs):
+        if self == target:
+            raise OSError("injected stat failure")
+        return real_stat(self, *args, **kwargs)
+
+    Path.stat = stat_failing_on_target
+    try:
+        written = program.write_whole(target, ["one", "two"])
+        error = None
+    except OSError as raised:
+        written, error = None, raised
+    finally:
+        Path.stat = real_stat
+    check("write_whole counts the bytes before the rename, so no stat after it can fail the write",
+          error is None and written == len("one\ntwo\n") and target.read_text() == "one\ntwo\n",
+          f"written {written}, error {error}")
+
+
+class ConnectionWithRunHistoryInsertFailing:
+    """A store connection whose run-history insert fails, as on a full disk; everything else is the real one."""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def __enter__(self):
+        self.connection.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self.connection.__exit__(*exc)
+
+    def execute(self, sql, *args):
+        if sql.startswith("INSERT INTO index_program_runs"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.connection.execute(sql, *args)
+
+
+# The index file and then the run-history line both fail, as on a full disk.
 with tempfile.TemporaryDirectory() as directory:
     case = Case(directory)
     case.transcript("ned-box", [human("kept", "2026-10-22T00:00:00Z")])
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
-    result = case.run()
-    check("an index file that cannot be written is reported FAILED, exit 1, and the store keeps the entries",
-          result.returncode == 1
-          and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in result.stderr
-          and "FAILED: the anchor list" not in result.stderr
-          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr and "not written" in result.stdout
-          and [entry[1] for entry in case.entries()] == ["kept"]
-          and not (case.store_directory / program.INDEX_FILE_NAME).exists(), described(result))
+    real_open_store = program.open_store
+    program.open_store = lambda path: ConnectionWithRunHistoryInsertFailing(real_open_store(path))
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = program.run(case.log_store, case.agents, case.checkout)
+        raised = None
+    except Exception as error:
+        exit_code, raised = None, error
+    finally:
+        program.open_store = real_open_store
+    printed = stderr.getvalue()
+    check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
+          "text are printed before the run-history error is raised",
+          isinstance(raised, sqlite3.OperationalError) and str(raised) == "database or disk is full"
+          and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in printed
+          and f"`python3 {PROGRAM.resolve()}` once more" in printed,
+          f"exit {exit_code}, raised {raised!r}: {printed}")
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.
 with tempfile.TemporaryDirectory() as directory:

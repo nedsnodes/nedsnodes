@@ -164,8 +164,9 @@ Running a sanity-check, and reading its output:
   that the audit is unreviewed when none did. A report saved by an agent's
   second launch carries `relaunched_after=<cause class>` in its provenance
   line.
-- Without `--problem-statement` the fresh-eyes agents print `SKIPPED`, loudly,
-  never silently — that audit works from the problem statement alone.
+- The fresh-eyes audit requires `--problem-statement`. Without it, a run
+  requesting only fresh-eyes exits 2. A mixed run prints `SKIPPED` for those
+  cells and runs the other audits.
 - Cut and mechanization reports get a quote scan: every quoted span of four
   or more words is searched for across the tracked files, and a span found in
   none prints `WARNING: <audit>-adversarial-prompt-<runtime> quote found in no tracked file: ...` — triage
@@ -343,6 +344,12 @@ _command_line_prefix_spec = importlib.util.spec_from_file_location(
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 command_line_prefix = importlib.util.module_from_spec(_command_line_prefix_spec)
 _command_line_prefix_spec.loader.exec_module(command_line_prefix)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 # The Codex cells' permission profile, as it appears in their sessions.
 CODEX_CREDENTIAL_DENYING_PERMISSION_PROFILE = "sanity-check-no-credentials"
 
@@ -829,11 +836,13 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         # record). A replaced byte costs one character of a log line; and the
         # encoding is named, so a run started where the locale is not UTF-8
         # reads the review as the CLI wrote it.
-        completed = run_agent_binary_unless_run_stopped(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", timeout=CELL_TIMEOUT_SECONDS,
-        )
+        with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+                "sanity-check-adversarial-prompts") as environment:
+            completed = run_agent_binary_unless_run_stopped(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace", timeout=CELL_TIMEOUT_SECONDS, env=environment,
+            )
         if completed is None:
             # The run was stopped before codex could start: see run_claude.
             return 1, "", CODEX_MODEL, "", None
@@ -1851,7 +1860,7 @@ def main() -> int:
                         help="context document, inside this checkout (repeatable)")
     parser.add_argument("--problem-statement", type=pathlib.Path, default=None,
                         help="review-request file for the fresh-eyes audit; "
-                             "without it the fresh-eyes agents are SKIPPED, loudly")
+                             "required for a fresh-eyes-only run, otherwise fresh-eyes is skipped")
     parser.add_argument("--adversarial-prompt", action="append",
                         choices=list(ADVERSARIAL_PROMPTS), default=None,
                         help="run only this audit (repeatable); default: all three")
@@ -1932,6 +1941,10 @@ def main() -> int:
         print(assemble_prompt(args.print_surface, args.target, args.context,
                               args.problem_statement, str(illustrative_scratch)))
         return 0
+
+    if args.problem_statement is None and set(args.adversarial_prompt or ()) == {"fresh-eyes"}:
+        print("--adversarial-prompt fresh-eyes alone needs --problem-statement", file=sys.stderr)
+        return 2
 
     # Everything the run prints from here is also kept for its record.
     run_log = RunOutputCopiedToRecordLog(sys.stdout)
@@ -2029,11 +2042,6 @@ def run_cells_in_review_copy(args, target_path: pathlib.Path, run_log: RunOutput
     # lazily inside each cell.
     for adversarial_prompt in dict.fromkeys(cell_prompt for cell_prompt, _ in cells):
         prompt_body(adversarial_prompt)
-
-    if not cells:
-        print("sanity-check wrote no reports: every agent above failed or was "
-              "skipped; there is nothing to triage.", flush=True)
-        return 0
 
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT,
@@ -2206,4 +2214,4 @@ def print_run_completion(out_dir: pathlib.Path, ship=None) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

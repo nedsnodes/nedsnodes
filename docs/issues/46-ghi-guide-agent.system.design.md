@@ -117,7 +117,7 @@ Accepted residual: an issue can change between verdict and write.
 
 **What link-only-GHI costs.** Every issue gets a file and a pull request: a two-line issue needs a markdown document and a merge. Merge-lane merges those pull requests as it merges every other, and reads nothing, since a GHI-MD is prose under `docs/` and silent to reviewers; so the cost is small rather than zero, and it is the price of one copy of every fact. **The existing corpus is migrated in its own build-slice, after this tool exists:** measured 2026-09-19, 81 open issues of which 20 have a GHI-MD, so 61 need one written. Until an issue is migrated it keeps its prose body and is read as it stands.
 
-**Codex** is in scope as the planned companion runtime; until its hook equivalence is verified at build, Codex-side writes ride the accepted-holes class with the skill as their up-front layer.
+**Codex** is in scope as the planned companion agent-binary; until its hook equivalence is verified at build, Codex-side writes ride the accepted-holes class with the skill as their up-front layer.
 
 ## Maintenance and fixers
 
@@ -294,7 +294,7 @@ The git gate's guarantee rests on branch protection: one credential can push, so
 | Cut | Why | Grows back when |
 |---|---|---|
 | Vector or graph database | The context window is the database | Retrieval quality measurably degrades, or the open corpus outgrows the window |
-| GitHub MCP server as the write surface | Generic writes carrying none of our checks | A runtime whose writes cannot be hooked becomes a write surface |
+| GitHub MCP server as the write surface | Generic writes carrying none of our checks | An agent-binary whose writes cannot be hooked becomes a write surface |
 | Hard block on raw `gh` writes | Single point of failure for all issue writes | The delta shows deliberate evasion, not breakage |
 | GitHub-side purge of old closed issues | The weight lands on context and attention; the closed file carries them cheaply | The closed-file treatment no longer suffices |
 | Multi-watchdog process supervision | One overall timeout at one-question scale | The single timeout proves too blunt |
@@ -306,7 +306,7 @@ Each with its failure branch (item 7 is a plain measurement and carries none):
 
 1. An issue's `updated` timestamp moves on close, reopen, and label changes as on body edits and comments (documented; untested here) — else the reincarnation-time rewrite bounds the lag.
 2. `updatedInput` combined with `additionalContext` in one PreToolUse reply (undocumented) — else the tool's reply carries everything and context injection goes unused.
-3. Codex-side pre-tool hook equivalents (the runtime has hooks; field names unverified) — else Codex writes stay in the accepted-holes class.
+3. Codex-side pre-tool hook equivalents (Codex has hooks; field names unverified) — else Codex writes stay in the accepted-holes class.
 4. The cross-reference timeline event as the backlink source for issue↔issue links (API shape) — else backlinks derive from body parsing alone.
 5. The tool's appended lines after relayed `gh` output do not confuse authors — else adjust the reply format.
 6. Both box credentials survive unattended operation (the box's auth has expired before) — the sweep checks validity and flags expiry before it bites.

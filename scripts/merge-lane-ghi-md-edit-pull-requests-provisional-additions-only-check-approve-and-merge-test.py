@@ -70,6 +70,10 @@ elif argv[0] == "api":
 else:
     key = " ".join(argv[:2])
 route = routes[key]
+marker = os.path.join(directory, "failed-once-" + key.replace("/", "-"))
+if "first" in route and not os.path.exists(marker):
+    open(marker, "w").close()
+    route = route["first"]
 if route.get("killed"):
     os.kill(os.getpid(), 9)
 sys.stdout.buffer.write(bytes.fromhex(route["out_hex"]) if "out_hex" in route
@@ -670,6 +674,29 @@ def main():
               code == 2 and approvals(scratch) == [] and "exited -9" in output,
               f"exit {code}\n{output}")
 
+        # --- a read that fails with HTTP 502 or 504 is run once more; a write is not
+        gateway_error = {"exit": 1, "out": "[cut", "err": "HTTP 504: 504 Gateway Timeout\n"}
+        for key in routes_for():
+            if key == "api 9":
+                continue
+            scratch = Scratch(root, "once-" + key.replace(" ", "-").replace(".", "-"))
+            routes = routes_for()
+            routes[key]["first"] = gateway_error
+            scratch.routes(routes)
+            code, output = scratch.run()
+            check(f"a gh read, {key}, that fails once with HTTP 504 is run once more, and the "
+                  f"pull request merges",
+                  code == 0 and len(approvals(scratch)) == 1 and len(scratch.merge_calls()) == 1
+                  and len(scratch.gh_calls()) == len(routes) + 1, f"exit {code}\n{output}")
+        scratch = Scratch(root, "approval-gateway-error")
+        routes = routes_for()
+        routes["api 9"]["first"] = gateway_error
+        scratch.routes(routes)
+        code, output = scratch.run()
+        check("the approval, a write, that fails with HTTP 504 is not run again",
+              code == 1 and len(approvals(scratch)) == 1 and scratch.merge_calls() == [],
+              f"exit {code}\n{output}")
+
         # --- failures that stop the invocation
         scratch = Scratch(root, "list-fails")
         scratch.routes({"pr list": {"exit": 1, "err": "HTTP 502"}})
@@ -678,6 +705,8 @@ def main():
               "merge-lane-2",
               code == 2 and "gh pr list --repo exited 1: HTTP 502" in output
               and "HTTP 502" in scratch.message("invocation-stopped.txt"), f"exit {code}\n{output}")
+        check("a gh pr list that fails with HTTP 502 is run once more, and no third time",
+              len(scratch.gh_calls()) == 2, scratch.gh_calls())
         scratch.routes({"pr list": {"exit": 1}})
         code, output = scratch.run()
         check("a failed gh that prints no error is named so, exit 2",
