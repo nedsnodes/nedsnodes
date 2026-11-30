@@ -538,6 +538,73 @@ def main():
         check("the test run is stopped with SIGTERM, on which the runner kills its suites",
               stopped_by.exists() and stopped_by.read_text() == "SIGTERM", "SIGTERM not received")
 
+        def run_capturing_stderr(command, line_received):
+            errors = io.StringIO()
+            saved, sys.stderr = sys.stderr, errors
+            try:
+                program.run_passing_on_each_output_line(command, scratch, line_received)
+            except RuntimeError:
+                pass
+            finally:
+                sys.stderr = saved
+            return errors.getvalue()
+
+        errors = run_capturing_stderr(
+            [sys.executable, "-c", "import os, signal, time; "
+                                   "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                   "print(os.getpid(), flush=True); time.sleep(60)"],
+            stop_at_first_line)
+        check("a test run killed after the grace is said on stderr, naming how to find a suite's "
+              "process group it left stopped",
+              "did not end within 1 s of SIGTERM and was killed" in errors
+              and f"is under {scratch}." in errors and "kill -KILL -<its pgid>" in errors, errors)
+
+        ended_on_its_own = Path(scratch, "ended_on_its_own")
+        errors = run_capturing_stderr(
+            [sys.executable, "-c",
+             # os.write, not print: a SIGTERM landing while print still holds stdout's
+             # buffer makes the handler's write a reentrant call that raises.
+             "import os, pathlib, signal\n"
+             "def stop(number, frame):\n"
+             "    left = memoryview(b'x' * 1000000)\n"
+             "    while left:\n"
+             "        left = left[os.write(1, left):]\n"
+             f"    pathlib.Path({str(ended_on_its_own)!r}).touch()\n"
+             "    os._exit(1)\n"
+             "signal.signal(signal.SIGTERM, stop)\n"
+             "os.write(1, f'{os.getpid()}\\n'.encode())\n"
+             "while True:\n"
+             "    signal.pause()\n"], stop_at_first_line)
+        check("a test run that writes more than a pipe holds as it stops is read until it ends, "
+              "not killed, and nothing is said on stderr",
+              ended_on_its_own.exists() and errors == "", errors)
+
+        # A stop signal that lands as Popen returns, before the run is tracked, still stops it.
+        real_popen = program.subprocess.Popen
+        started_pids = []
+
+        class PopenSignalledOnceStarted(real_popen):
+            def __init__(self, *arguments, **options):
+                super().__init__(*arguments, **options)
+                started_pids.append(self.pid)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        program.subprocess.Popen = PopenSignalledOnceStarted
+        try:
+            with program.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c", "import time; time.sleep(60)"], scratch, lines.append)
+            exit_code = None
+        except SystemExit as stop:
+            exit_code = stop.code
+        finally:
+            program.subprocess.Popen = real_popen
+        time.sleep(0.2)
+        check("a SIGTERM that lands just after the test run starts raises SystemExit(143) and "
+              "stops the run",
+              exit_code == 143 and started_pids
+              and not Path("/proc", str(started_pids[0])).exists(), (exit_code, started_pids))
+
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
         def write(self, text):
