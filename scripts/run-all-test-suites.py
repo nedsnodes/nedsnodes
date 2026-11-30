@@ -1750,9 +1750,8 @@ def suite_sandbox_lists_read_from_checkout_under_test(top):
                     and bound.id in SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST):
                 found.setdefault(bound.id, None)
     # A checkout committed before a run read a list from it lacks the list, or assigns it the
-    # set it was then, as the nightly mutation pass's checkouts do. It gets this program's own
-    # list, with each suite also under the path it had before the project rename, since such a
-    # checkout may predate the rename.
+    # set it was then. It gets this program's own list, with each suite also under the path it
+    # had before the project rename, since such a checkout may predate the rename.
     supplied_by_this_program = []
     for name in SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST:
         if name not in found or isinstance(found[name], set):

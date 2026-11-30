@@ -46,6 +46,25 @@ CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE = (
     "scripts/unvalidated-negative-result-check-fixtures/*",
     "scripts/project-rename-repository-contents-rewrite-hack.py",
     "scripts/project-rename-repository-contents-rewrite-hack-test.py",
+    # GHI-MDs that cite the removed nn-mutation-testing programs as the issue stood; a GHI-MD
+    # changes only through edit-GHI, never in the pull request that removes a path.
+    "docs/issues/1123-agents-reuse-what-the-project-has-already-solved.md",
+    "docs/issues/1518-fixed-markers-list-every-literal-string-programs-and-prompts-match-with-its-readers-and-proposed-hashtag.md",
+    "docs/issues/1660-the-pull-request-head-test-run-takes-its.md",
+    "docs/issues/1834-ned-box-runs-out-of-reclaimable-memory-so.md",
+    "docs/issues/1939-mutation-testing-of-a-module-with-many-dependent.md",
+    "docs/issues/2004-baseline-timeout-in-mutation-testing-of-a-module.md",
+    "docs/issues/2135-mutation-testing-before-push-mutates-only-failure-handling.md",
+    "docs/issues/2381-test-suites-that-run-without-a-sandbox-leave.md",
+    "docs/issues/2384-each-round-of-a-pull-request-runs-its.md",
+    "docs/issues/2569-the-test-runner-scripts-run-all-test-suites.md",
+    "docs/issues/2780-the-recorded-mutant-killed-check-in-scripts-mutation-testing-changed-lines-quick-or-full-pass-survivors-py-can-apply-a-recorded-mutant-to-a-second-copy-of-its-hunk.md",
+    "docs/issues/2846-the-scheduled-full-mutation-pass-rechecks-a-surviving-mutant-on-main-before-it-stops-tracking-it-instead-of-reporting-a-survivor-task-it-cannot-find-as-lost.md",
+    "docs/issues/3433-tests-that-find-a-file-through-the-program-own-file-name-constant-pin-each-name-other-programs-or-agents-read.md",
+    "docs/issues/4359-write-one-design-for-background-and-in-review-mutation-testing.md",
+    "docs/issues/4466-scheduled-full-mutation-pass-opens-a-duplicate-failed-step-task-when-the-failure-first-line-holds-a-random-temporary-path.md",
+    "docs/issues/4508-the-recorded-mutant-killed-check-in-scripts-mutation-testing-changed-lines-quick-or-full-pass-survivors-py-reports-a-mutant-gone-while-the-line-it-mutates-is-still-on-origin-main.md",
+    "docs/issues/5292-rename-every-file-whose-name-ends-in-test-common-or-hack-to-end-in-test-common-or-hack.md",
 )
 
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")

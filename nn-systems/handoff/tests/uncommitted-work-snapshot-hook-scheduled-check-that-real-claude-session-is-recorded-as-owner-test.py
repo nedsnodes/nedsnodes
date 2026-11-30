@@ -606,7 +606,7 @@ def scratch_clone_of(repository, clone):
 
 
 def test_the_scratch_clone_holds_uncommitted_edits_of_the_files_the_hook_loads():
-    # The mutation runner and an agent testing an edit both run this suite on uncommitted code.
+    # A hand mutant run and an agent testing an edit both run this suite on uncommitted code.
     repository = repository_whose_modules_load("committed = True\n")
     for arguments in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "modules"]):
         subprocess.run(["git", "-C", str(repository), "-c", "user.name=test",
