@@ -300,20 +300,23 @@ def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_be
     field = (f"field `reviewed_before` (the nn-head-commit reviewed in the earlier round) of entry `{tag}` in the "
              "brief specifications file")
     if not isinstance(reviewed_before, str):
-        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, the SHA of the "
+                         "nn-head-commit reviewed in the earlier round")
     try:
         found = common.commit_full_sha_or_none(review_tools_worktree, reviewed_before)
     except common.git_output.GitCommandFailed as failure:
         raise StepFailed(
             f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}",
-            instruction="If git's error says the value is not a commit, set the field to that commit's name and run "
+            instruction="If git's error says the value is not a commit, set the field to the SHA of the "
+                        "nn-head-commit reviewed in the earlier round, and run "
                         "this again.\n"
                         f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
                         f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
                         "subagent tells the agent that dispatched it.") from None
     if found is None:
         raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
-                         f"{review_tools_worktree}; set it to that commit's name")
+                         f"{review_tools_worktree}; set it to the SHA of the nn-head-commit reviewed in the "
+                         "earlier round")
 
 
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
