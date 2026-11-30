@@ -674,7 +674,8 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         record = read_json(answers_file, {})
         request_now = saved_follow_up_request(states, number)
     except (StepFailed, Refused) as failure:
-        raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
+        raise opened_pull_request_link_not_recorded(
+            number, opened, link, description_file, title_and_description_text, failure) from None
     if request_now.text != request.text:
         retry = "open-pull-request --handled-finding-numbers <n>[,<n>...]"
         if confirm_dispatching_agent_checked_new_shared_names:
@@ -686,12 +687,12 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
                       f"for may be other findings now. {description_file} is kept.\n"
                       "Read the new request's findings in "
                       f"{state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, number)}.\n"
-                      f"If {link} handles some of them and is still open, run this, which opens no second "
+                      f"If {link} handles some or all of them and is still open, run this, which opens no second "
                       f"pull request but records {link} and removes {description_file}, as a background command and "
                       f"with {branch} checked out: {command(number, retry)}\n"
-                      f"If {link} handles some of them and has merged, run this for each finding it handles: "
+                      f"If {link} handles some or all of them and has merged, run this for each finding it handles: "
                       f"{command(number, record_merged)}\n"
-                      f"If {link} handles none of them, or was closed without merging, leave it as it is.\n"
+                      f"If {link} handles none of them, or was closed without merging, leave {link} as it is.\n"
                       f"If {link} has merged, was closed without merging or handles none of them, remove "
                       f"{description_file}, unless it now holds the next topic branch's title and description.")
     answers = record.get("answers", {})
@@ -704,7 +705,8 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         try:
             write_json(answers_file, record)
         except StepFailed as failure:
-            raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
+            raise opened_pull_request_link_not_recorded(
+                number, opened, link, description_file, title_and_description_text, failure) from None
         print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
               "request, and recorded it.")
     if answered_meanwhile:
@@ -721,23 +723,37 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         print(f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
               "and description the file held when open-pull-request started.\n"
               "If it now holds the next topic branch's title and description, leave it.\n"
-              f"If it holds a correction for {link}, make the correction with gh pr edit, and once that succeeds remove "
-              "the file. A corrected description ends with the line "
-              f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\": add that line when the file lacks it.")
+              f"If it holds a correction for {link}: first add the line "
+              f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\" at the file's end when it lacks it, then run "
+              f"gh pr edit {link} with the file's first line as --title and the text below its blank line as --body, "
+              "and once that succeeds remove the file.")
     print(still_unanswered_text(number, request, answers))
     return 1 if answered_meanwhile else 0
 
 
-def opened_pull_request_link_not_recorded(number, opened, link, description_file, failure):
-    """The StepFailed for a pull request that is open when a record open-pull-request needs cannot be read or written."""
+def opened_pull_request_link_not_recorded(number, opened, link, description_file, title_and_description_text,
+                                         failure):
+    """The StepFailed for a pull request that is open when a record open-pull-request needs cannot be read or written.
+    The rerun it asks for gives the pull request the file's text, so when the file no longer holds the text the pull
+    request was opened with, it asks for that text to be put back first."""
     # A Refused's other lines say what to do when the file was never there.
     stopped = StepFailed(f"{opened} {link}, but its link was not recorded and {description_file} is kept, because "
                          f"{str(failure).splitlines()[0]}")
+    rerun = ("run the same open-pull-request command again, which finds the pull request open, records its link and "
+             f"removes {description_file}")
+    if read_text_if_present(description_file) == title_and_description_text:
+        once_fixed = f"Once the cause is fixed, {rerun}."
+    else:
+        once_fixed = (f"{description_file} changed while open-pull-request ran, and the run asked for here gives "
+                      f"{link} the file's text. Once the cause is fixed, move the file out of the worktree if it is "
+                      f"there, write {link}'s title and description back into {description_file}, "
+                      f"{TITLE_AND_DESCRIPTION_FORM}, {rerun}, then move the file you moved back.")
     stopped.instructions = (
         pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped))
         + f"\n{SUBAGENT_LINE}\n"
-        "Once the cause is fixed, run the same open-pull-request command again, which finds the pull request open, "
-        f"records its link and removes {description_file}.")
+        "Whoever that sentence reaches fixes the cause, or asks the user to; do not wait for the fix, but go on with "
+        "other work.\n"
+        + once_fixed)
     return stopped
 
 

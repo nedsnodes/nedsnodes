@@ -1077,9 +1077,9 @@ def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_pro
               and f"{description} changed while open-pull-request ran, so it was left in place; {LINK} has the title "
                   "and description the file held when open-pull-request started.\n"
                   "If it now holds the next topic branch's title and description, leave it.\n"
-                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, and once that succeeds "
-                  "remove the file. A corrected description ends with the line \"#follow_up_request pull request "
-                  "1964\": add that line when the file lacks it.\n"
+                  f"If it holds a correction for {LINK}: first add the line \"#follow_up_request pull request 1964\" "
+                  f"at the file's end when it lacks it, then run gh pr edit {LINK} with the file's first line as --title "
+                  "and the text below its blank line as --body, and once that succeeds remove the file.\n"
               in out, out + err)
     finally:
         case.close()
@@ -1143,7 +1143,7 @@ def test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile()
               and f"Read the new request's findings in {saved}.\n" in err
               and f"If {LINK} has merged, was closed without merging or handles none of them, remove {description}, "
                   "unless it now holds the next topic branch's title and description.\n" in err
-              and f"If {LINK} handles none of them, or was closed without merging, leave it as it is.\n" in err
+              and f"If {LINK} handles none of them, or was closed without merging, leave {LINK} as it is.\n" in err
               and f'record-finding-leave-out-reason <n> --reason "Handled by {LINK}, which merged before its link could '
                   'be recorded"\n' in err
               and description.exists() and case.answers() is None, out + err)
@@ -1238,6 +1238,30 @@ def test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds(
               f"{program.push_time_limit_seconds(environment)} != {expected}")
 
 
+def test_open_asks_for_the_pull_requests_text_back_when_the_file_changed_before_a_record_failed():
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        path = case.states() / program.FINDING_ANSWERS_FILE_NAME_FORMAT.format(number=NUMBER)
+        change = (f"printf 'Next title\\n\\nNext description\\n' > {shlex.quote(str(description))}; "
+                  f": > {shlex.quote(str(path))}")
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=change)
+        check("a record that fails after the title and description file was rewritten asks for the pull request's "
+              "text back in the file before the run again, since that run gives the pull request the file's text",
+              code == 2 and f"{description} changed while open-pull-request ran, and the run asked for here gives "
+              f"{LINK} the file's text. Once the cause is fixed, move the file out of the worktree if it is there, "
+              f"write {LINK}'s title and description back into {description}, the pull request's title on the first "
+              "line, a blank line, then the description, run the same open-pull-request command again, which finds "
+              f"the pull request open, records its link and removes {description}, then move the file you moved "
+              "back.\n" in err
+              and "Once the cause is fixed, run the same" not in err
+              and description.read_text() == "Next title\n\nNext description\n", out + err)
+    finally:
+        case.close()
+
+
 def test_open_passes_on_what_a_push_that_succeeds_prints():
     case = Case()
     try:
@@ -1280,7 +1304,9 @@ def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
                   code == 2 and err.startswith(f"FAILED: Opened {LINK}, but its link was not recorded and {description} "
                                                f"is kept, because {error.format(path)}")
                   and fails_line("open-pull-request") + f"Opened {LINK}, but" in err
-                  and err.endswith("Once the cause is fixed, run the same open-pull-request command again, which finds "
+                  and err.endswith("Whoever that sentence reaches fixes the cause, or asks the user to; do not wait "
+                                   "for the fix, but go on with other work.\n"
+                                   "Once the cause is fixed, run the same open-pull-request command again, which finds "
                                    f"the pull request open, records its link and removes {description}.\n")
                   and description.exists(), out + err)
             path.unlink(missing_ok=True)
@@ -2295,6 +2321,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_records_nothing_when_the_ready_for_review_program_refuses,
              test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
              test_open_names_the_link_when_the_records_cannot_be_read_again_or_written,
+             test_open_asks_for_the_pull_requests_text_back_when_the_file_changed_before_a_record_failed,
              test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output,
              test_open_when_the_ready_for_review_program_cannot_start_or_is_killed,
              test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile,
