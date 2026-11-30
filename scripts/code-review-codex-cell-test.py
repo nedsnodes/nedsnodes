@@ -678,7 +678,8 @@ with tempfile.TemporaryDirectory() as scratch:
                         "")
     check("codex is launched with no service tier named, so it runs at the standard speed",
           bool(launched_command)
-          and not [argument for argument in launched_command if "service_tier" in argument],
+          and not [override for override in config_overrides(launched_command)
+                   if override.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
           repr(launched_command))
     check("codex runs under no --sandbox, which Codex will not combine with a profile",
           "--sandbox" not in launched_command, f"composed command was {launched_command}")
