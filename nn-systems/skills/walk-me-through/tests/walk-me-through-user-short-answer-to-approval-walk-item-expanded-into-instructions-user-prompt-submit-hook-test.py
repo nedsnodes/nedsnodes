@@ -1575,10 +1575,7 @@ def test_r_with_no_walk_total_gives_counts_with_an_m_placeholder():
 
 def test_numbered_r_reads_the_walk_in_the_payloads_cwd_not_the_hooks_own():
     case = Case(next_to_present="item 4 of 9", document=NUMBERED_R_DOCUMENT)
-    payload = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session",
-               "cwd": str(case.checkout), "prompt": "37.4 r"}
-    result = subprocess.run([sys.executable, str(HOOK_SCRIPT)], input=json.dumps(payload),
-                            capture_output=True, text=True, cwd=SUITE_ROOT)
+    result = case.run("37.4 r", process_cwd=SUITE_ROOT)
     context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if not_blocked(result) else ""
     check("'37.4 r' run from outside the checkout still finds item 37.4 in the payload's cwd",
           context.startswith(EXPANDED_RULE_ID_OPENING + f"The user answered \"37.4 r\" to item 4 of 9 of approval-walk {WALK_NAME}.\n"
