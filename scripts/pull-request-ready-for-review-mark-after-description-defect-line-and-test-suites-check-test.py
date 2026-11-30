@@ -579,32 +579,6 @@ def main():
               "not killed, and nothing is said on stderr",
               ended_on_its_own.exists() and errors == "", errors)
 
-        # A stop signal that lands as Popen returns, before the run is tracked, still stops it.
-        real_popen = program.subprocess.Popen
-        started_pids = []
-
-        class PopenSignalledOnceStarted(real_popen):
-            def __init__(self, *arguments, **options):
-                super().__init__(*arguments, **options)
-                started_pids.append(self.pid)
-                os.kill(os.getpid(), signal.SIGTERM)
-
-        program.subprocess.Popen = PopenSignalledOnceStarted
-        try:
-            with program.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
-                program.run_passing_on_each_output_line(
-                    [sys.executable, "-c", "import time; time.sleep(60)"], scratch, lines.append)
-            exit_code = None
-        except SystemExit as stop:
-            exit_code = stop.code
-        finally:
-            program.subprocess.Popen = real_popen
-        time.sleep(0.2)
-        check("a SIGTERM that lands just after the test run starts raises SystemExit(143) and "
-              "stops the run",
-              exit_code == 143 and started_pids
-              and not Path("/proc", str(started_pids[0])).exists(), (exit_code, started_pids))
-
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
         def write(self, text):

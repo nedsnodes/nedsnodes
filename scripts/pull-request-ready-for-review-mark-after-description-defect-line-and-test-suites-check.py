@@ -61,12 +61,10 @@ Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 ba
 
 import argparse
 import collections
-import contextlib
 import importlib.util
 import json
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -166,24 +164,6 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
-@contextlib.contextmanager
-def stop_signals_held_until_block_ends():
-    """While the block runs, a stop signal that stop_signals would turn into SystemExit is only
-    recorded; the SystemExit is raised when the block ends, so code between starting a process
-    and tracking it cannot be skipped."""
-    received = []
-    held = {number: signal.signal(number, lambda number, _frame: received.append(number))
-            for number in stop_signals.STOP_SIGNALS
-            if signal.getsignal(number) is stop_signals.raise_system_exit_for_stop_signal}
-    try:
-        yield
-    finally:
-        for number, handler in held.items():
-            signal.signal(number, handler)
-        if received:
-            stop_signals.raise_system_exit_for_stop_signal(received[0], None)
-
-
 def test_runner_stopped_and_whether_it_had_to_be_killed(process):
     """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
     TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
@@ -208,16 +188,14 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
     that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
     runner may then have left a suite's process group stopped."""
-    process = None
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               text=True)
     try:
-        with stop_signals_held_until_block_ends():
-            process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
-                                       stdout=subprocess.PIPE, text=True)
         for line in process.stdout:
             line_received(line)
         process.wait()
     except BaseException:
-        if process is not None and test_runner_stopped_and_whether_it_had_to_be_killed(process):
+        if test_runner_stopped_and_whether_it_had_to_be_killed(process):
             sys.stderr.write(
                 MESSAGE_PREFIX + f"the test runner did not end within "
                 f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "
@@ -227,8 +205,7 @@ def run_passing_on_each_output_line(command, cwd, line_received):
                 "For each one found: run kill -KILL -<its pgid>.\n")
         raise
     finally:
-        if process is not None:
-            process.stdout.close()
+        process.stdout.close()
     return process.returncode
 
 
