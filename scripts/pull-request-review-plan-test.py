@@ -592,14 +592,28 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
         fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
         fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
         result = fixture.run_review_plan()
-        check(f"settings run the dispatcher and its guard list is {name}: a refusal names the list and the revision",
+        check(f"main's guard list is {name}: a refusal names the list and the revision, and sends it to "
+              "agent-controls-master only",
               result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
               and expected in result.stderr and "Traceback" not in result.stderr
-              and f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, "
-                  "which owns the Bash guards, because then no Bash guard runs." in result.stderr.splitlines()
-              and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
-                  "request's branch; then run this again." in result.stderr.splitlines(),
+              and "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole "
+                  "message." in result.stderr.splitlines()
+              and "author" not in result.stderr and "run `" in result.stderr,
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    main_head = dispatcher_base(json.dumps(
+        {"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n")
+    fixture.write_fixture_file(list_path, '{"guards": [{"path": "scripts/sibling-program.py"}]}\n')
+    head = fixture.commit_fixture_changes("branch drops a guard's timeout")
+    fixture.configure_github_answers(head, live_base=main_head)
+    result = fixture.run_review_plan()
+    check("only the head's guard list is unreadable: the refusal names the head and sends it to the pull request's "
+          "author only",
+          result.returncode == 1 and head in result.stderr and "holds the entry" in result.stderr
+          and "Send the pull request's author an agent message holding this whole message; the author fixes that "
+              "file, or merges main on the pull request's branch." in result.stderr.splitlines()
+          and "agent-controls-master" not in result.stderr and "Traceback" not in result.stderr,
+          (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
     main_head = dispatcher_base(b'{"guards": [{"path": "scripts/sib\xffling.py", "timeout_seconds": 30}]}\n')
     fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
