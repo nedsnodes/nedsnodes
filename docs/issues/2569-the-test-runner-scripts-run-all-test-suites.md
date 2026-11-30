@@ -54,6 +54,8 @@ The user ruled on the rest of the design below in three items of the approval-wa
 - Item 4 of 8, approved "A" on 2026-11-29 at 15:43 UTC: a saved recording removes the other recordings that match its checkout, as step 2 of Saving under Part 1 says, and a matching failing recording that remains decides, as step 3 of Selection says.
 - Item 7.2 of 8, approved "A" on 2026-11-30 at 00:46 UTC: step 4 of Selection does not require a recording made while the nn-test-suite ran a content-reading git command on the checkout to have been made at the checkout's own commit, as the paragraph under Selection that opens "Step 4 does not require" now says; and the rest of Part 1 is approved as this GHI-MD states it, to be built as pull request (1) under Build.
 
+The user ruled on 2026-11-30 at 16:17 UTC, approving "A" on item 1 of 4 of the approval-walk test-systems-master-part-1-count-and-head-run-recheck-approval-walk-2026-11-30, whose walk-minutes are nedlern@ned-box:/home/nedlern/agents/test-systems-master/docs/walk/test-systems-master-part-1-count-and-head-run-recheck-approval-walk-2026-11-30-minutes.md, that nothing is built for a head test run that starts while main's after-merge test run is still testing its nn-test-suites. Such a head test run reruns nn-test-suites that the after-merge test run is about to pass on the same files, because their recordings are not in the store yet. Neither option weighed is built: option 1, the head test run waits for the after-merge test run to end before it selects its nn-test-suites; option 2, the head test run runs last the nn-test-suites the after-merge test run is still testing, and before each re-reads the store, leaving out any the after-merge test run has passed meanwhile. The measurement the ruling rests on is under Evidence; the question is not reopened without new figures.
+
 ## Design
 
 This section is the design for the two reasons above, which the user approved as What the user has decided records. Where the sections above it, other than What the user has decided, differ from it, this design stands.
@@ -150,6 +152,13 @@ Each in its own pull request, from main. The user approved pull requests (2) and
 ## Evidence
 
 The measurement, its scripts and the totals for each selection reason: nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/reboot-test/test-speed-2026-11-04/findings.md and nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/reboot-test/test-speed-2026-11-04/head-run-selection-reasons.txt.
+
+The measurement behind the ruling of 2026-11-30 on head test runs that start during main's after-merge test run, as What the user has decided records, replays the 256 head test runs of 182 pull requests from 2026-11-26 to 2026-11-29T06:07Z in a model of ned-box's CPU, and measures each option by its effect on the time from a pull request's design to its merge into main. The model's duration for one head test run differs from the real one by a median of 159 seconds.
+
+- Option 1 saves 6.9% of the head test runs' CPU time, but each merge-lane runs one review at a time and the head test run is the last step of most reviews, so its wait also delays the reviews queued behind it: against the model's own baseline, about 945 seconds slower per pull request when the CPU time it frees is credited in full to other runs, and about 970 seconds slower with no such credit.
+- Option 2 saves 1.8% of the head test runs' CPU time. Of the 93 head test runs whose order it changes, 35 take longer, 37 take the same time and 21 take less; it adds at most 164 seconds to one and saves at most 286 seconds on one. Net, between 4 seconds faster and 2 seconds slower per pull request, too close to zero for a model whose median error is 159 seconds per head test run to tell apart.
+
+The scripts and their outputs, `design-to-main-net-effect-output.txt` and `head-run-wall-under-each-option-output.txt` among them, are in nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/test-systems-master/head-run-during-after-merge-run-2026-11-30/design-to-main/, and the CPU-time figures in `simulate-option-2-output.txt` in its parent directory.
 
 ## Related
 
