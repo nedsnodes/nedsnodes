@@ -14,10 +14,11 @@ default ~/.cache/merge-lane-pull-request-reviewer-scratch-directories; and the h
 --pull-request-head-test-run-directories-parent-directory, default
 ~/.cache/run-all-test-suites-temporary-log-directories/nedschorus-pull-request-head-test-run, where
 scripts/pull-request-head-test-run.py run by hand, with neither --temporary-directory nor TMPDIR set,
-keeps one directory per run; a run given either writes under that directory instead, which this
-program does not look at unless told to. The head test run place may be absent, as it is until
-such a run makes it. Two options that name the same directory make one place, which must exist
-unless its only role is the head test run place. It deletes each entry,
+keeps one directory per run; a run given either writes under that directory instead, which is
+not made a place of its own, though a place that holds it, such as /tmp, still sweeps it. The
+head test run place may be absent, as it is until such a run makes it. A directory that two
+options name is swept once, and must exist unless only the head test run place's option names it.
+An entry that is or holds another place is left to that place's own sweep. It deletes each entry,
 whatever its name, unless a keep-check below keeps it. It runs once a day on ned-box as the second step of
 claude-code-temp-folders-of-exited-agent-sessions-delete.py, which runs it when given
 --then-tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete; that job's entry in
@@ -106,14 +107,15 @@ _test_scratch_specification = importlib.util.spec_from_file_location(
 test_scratch = importlib.util.module_from_spec(_test_scratch_specification)
 _test_scratch_specification.loader.exec_module(test_scratch)
 
-_head_test_run_specification = importlib.util.spec_from_file_location(
-    "pull_request_head_test_run", REPOSITORY_ROOT / "scripts" / "pull-request-head-test-run.py")
-head_test_run = importlib.util.module_from_spec(_head_test_run_specification)
-_head_test_run_specification.loader.exec_module(head_test_run)
-# Built from the writer's own names, so that moving where a hand run writes moves the sweep too.
+_test_run_log_places_specification = importlib.util.spec_from_file_location(
+    "test_run_log_directories_parent_and_head_test_run_directory_name_common",
+    GENERAL_TOOLS / "test-run-log-directories-parent-and-head-test-run-directory-name-common.py")
+test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_specification)
+_test_run_log_places_specification.loader.exec_module(test_run_log_places)
+# The writer's own names, so that moving where a hand run writes moves the sweep too.
 DEFAULT_PULL_REQUEST_HEAD_TEST_RUN_DIRECTORIES_PARENT_DIRECTORY = (
-    head_test_run.run_all_test_suites.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
-    / head_test_run.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME)
+    test_run_log_places.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+    / test_run_log_places.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME)
 
 
 class NeededFileOrListingUnreadable(Exception):
@@ -218,6 +220,11 @@ def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
             continue
         for entry in entries:
             if place == tmp_place and entry.name == CLAUDE_CODE_TEMP_FOLDER_THE_FIRST_STEP_LOOKS_AFTER:
+                continue
+            # A folder that holds another place is left to that place's own scan, which keeps
+            # what is in use there; deleting the whole folder would also make that scan fail.
+            if any(Path(entry.path) == other or Path(entry.path) in other.parents
+                   for other in place_must_exist if other != place):
                 continue
             try:
                 if entry.is_dir(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_uid == os.getuid():
