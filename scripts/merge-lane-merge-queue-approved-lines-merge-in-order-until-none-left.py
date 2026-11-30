@@ -7,7 +7,8 @@ Usage:
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-list-waiting
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-run-in-queue-order [--merge-only <pull request>]
   Each takes --merge-queue-file, --merge-batches-directory, --merge-program-outputs-directory,
-  --merge-program, --follow-up-program and --gh, which only tests change.
+  --merge-program, --follow-up-program and --gh, which only tests change. The two directories
+  are given together or not at all, since each one's default belongs with the other's.
 
 merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
@@ -97,6 +98,9 @@ pull request, which must be waiting, merges first; the merge batch goes on only 
 merged and its after-merge test run passed, and otherwise stops again, with the stop file
 and a stopped notice naming its outcome.
 
+A gh read that fails with HTTP 502 or 504 is run once more, at once; this program itself
+runs no gh command that writes.
+
 merge-batch-list-waiting prints, without merging, each waiting pull request with its state
 on GitHub and its base branch.
 
@@ -137,6 +141,12 @@ _review_plan_spec = importlib.util.spec_from_file_location(
     "pull_request_review_plan", SCRIPTS / "pull-request-review-plan.py")
 review_plan = importlib.util.module_from_spec(_review_plan_spec)
 _review_plan_spec.loader.exec_module(review_plan)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    SCRIPTS.parent / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 
 REPOSITORY = "nedsnodes/nedsnodes"
 MERGE_ACCOUNT = "ned-review-merge"
@@ -203,9 +213,11 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--merge-queue-file", type=absolute_path, default=DEFAULT_MERGE_QUEUE_FILE)
     parser.add_argument("--merge-batches-directory", type=absolute_path,
-                        default=DEFAULT_MERGE_BATCHES_DIRECTORY)
+                        help="needs --merge-program-outputs-directory too "
+                             f"(default: {DEFAULT_MERGE_BATCHES_DIRECTORY})")
     parser.add_argument("--merge-program-outputs-directory", type=absolute_path,
-                        default=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+                        help="needs --merge-batches-directory too (default: "
+                             f"{common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY})")
     parser.add_argument("--merge-program", type=absolute_path, default=MERGE_PROGRAM)
     parser.add_argument("--follow-up-program", type=absolute_path, default=FOLLOW_UP_PROGRAM)
     parser.add_argument("--gh", default="gh")
@@ -215,7 +227,17 @@ def parse_arguments(argv):
     for name in ("merge-batch-resume", "merge-batch-run-in-queue-order"):
         subcommands.add_parser(name).add_argument("--merge-only", type=int)
     subcommands.add_parser("merge-batch-list-waiting")
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        parser.error("--merge-batches-directory and --merge-program-outputs-directory must be given "
+                     "together, because the in-progress file is in the first and the stop file in the "
+                     "second, and a merge batch reads both; nothing was read or written.\n"
+                     "  To use the default directories, give neither.\n"
+                     "  To use other directories, give both.")
+    if arguments.merge_batches_directory is None:
+        arguments.merge_batches_directory = DEFAULT_MERGE_BATCHES_DIRECTORY
+        arguments.merge_program_outputs_directory = common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    return arguments
 
 
 class MergeQueuePullRequestMergeBatchRunner:
@@ -254,13 +276,15 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.log(f"appended to the merge queue file: {line}")
 
     def append_while_still_last(self, number, checked_line, line):
-        """Append line only while checked_line is still pull request number's last line.
+        """Append line only while checked_line, a last_line() answer, is still pull request
+        number's last line.
 
         Read and appended under one hold of the queue file's lock, so a line a lane appends
         meanwhile is never put behind the outcome of a check of the line before it.
         """
         with self.queue_locked():
-            if self.last_line(number) != checked_line:
+            lines = Path(self.arguments.merge_queue_file).read_text().splitlines()
+            if self.last_line(lines, number) != checked_line:
                 self.log(f"pull request {number} got a new line while it was checked, so "
                          f"{line!r} is not appended and the new line is read at once")
                 return False
@@ -269,13 +293,17 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.log(f"appended to the merge queue file: {line}")
         return True
 
-    def last_line(self, number):
-        """Return pull request number's last line in the queue file; the caller holds its lock."""
+    def last_line(self, lines, number):
+        """Return the place and text of pull request number's last line, or None.
+
+        The place tells a new approval from an earlier equal one; the text tells an edit made
+        in place, such as a HOLD- put in front of the line.
+        """
         last = None
-        for queued in Path(self.arguments.merge_queue_file).read_text().splitlines():
-            match = APPROVED_LINE.match(queued) or DONE_LINE.match(queued) or HELD_LINE.match(queued)
+        for place, line in enumerate(lines):
+            match = APPROVED_LINE.match(line) or DONE_LINE.match(line) or HELD_LINE.match(line)
             if match and int(match["pr"]) == number:
-                last = queued
+                last = place, line
         return last
 
     def waiting(self, lines):
@@ -298,8 +326,9 @@ class MergeQueuePullRequestMergeBatchRunner:
     # GitHub
 
     def gh(self, *arguments):
-        completed = subprocess.run([self.arguments.gh, *arguments], capture_output=True,
-                                   text=True, stdin=subprocess.DEVNULL)
+        # Every gh command this program runs is a read.
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            [self.arguments.gh, *arguments], text=True)
         if completed.returncode != 0:
             raise ReadOrWriteFailed(f"gh {' '.join(arguments[:3])} exited {completed.returncode}: "
                                     f"{completed.stderr.strip() or 'no error printed'}")
@@ -563,8 +592,8 @@ class MergeQueuePullRequestMergeBatchRunner:
                 self.wait(SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS)
             if decision[0] == NEXT_MERGE_STOPS:
                 raise StopFileFound(decision[1])
-            waiting = [line for line in self.waiting(self.queue_lines())
-                       if int(line["pr"]) not in tried]
+            lines = self.queue_lines()
+            waiting = [line for line in self.waiting(lines) if int(line["pr"]) not in tried]
             if merge_only is not None and merge_only not in tried:
                 first = [line for line in waiting if int(line["pr"]) == merge_only]
                 if not first:
@@ -582,7 +611,7 @@ class MergeQueuePullRequestMergeBatchRunner:
             tried.add(number)
             self.merged_cleanly = None
             self.outcome = None
-            appended_now = self.one_pull_request(line)
+            appended_now = self.one_pull_request(line, self.last_line(lines, number))
             appended |= appended_now
             if self.outcome == READ_AGAIN_OUTCOME:
                 tried.discard(number)
@@ -618,9 +647,9 @@ class MergeQueuePullRequestMergeBatchRunner:
                                               f"latest after-merge test run is still running")
         return NEXT_MERGE_STARTS, ""
 
-    def one_pull_request(self, line):
+    def one_pull_request(self, line, checked_line):
         """Check and merge one waiting pull request, setting self.outcome; return whether a
-        line was appended."""
+        line was appended. checked_line is last_line()'s answer for line."""
         number, head, author = int(line["pr"]), line["head"], line["author"]
         state = self.pull_request(number)
         merge_commit = (state.get("mergeCommit") or {}).get("oid")
@@ -631,11 +660,11 @@ class MergeQueuePullRequestMergeBatchRunner:
             self.outcome = f"{merged_line}; this program did not see its after-merge test run"
             return True
         if state.get("state") == "CLOSED":
-            return self.held(number, author, "closed on GitHub", line.string)
+            return self.held(number, author, "closed on GitHub", checked_line)
         if state.get("headRefOid") != head:
             return self.held(number, author, f"nn-head-commit moved to {state.get('headRefOid')}"
                                              f": needs a review of the new nn-head-commit",
-                             line.string)
+                             checked_line)
         base = state.get("baseRefName")
         if base != "main":
             if len(self.open_pull_requests_with_branch(base)) == 1:
@@ -644,9 +673,9 @@ class MergeQueuePullRequestMergeBatchRunner:
                 return False
             return self.held(number, author, f"base branch {base} is not main and is not the "
                                              f"branch of exactly one open pull request",
-                             line.string)
+                             checked_line)
         return self.merged(number, head, author,
-                           self.reviewed_since(number, head, line["since"]), line.string)
+                           self.reviewed_since(number, head, line["since"]), checked_line)
 
     def held(self, number, author, why, checked_line):
         held_line = f"HELD {number} {why}"
@@ -663,7 +692,8 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def merged(self, number, head, author, reviewed_since, checked_line):
         with self.queue_locked():
-            if self.last_line(number) != checked_line:
+            lines = Path(self.arguments.merge_queue_file).read_text().splitlines()
+            if self.last_line(lines, number) != checked_line:
                 self.log(f"pull request {number} got a new line while it was chosen and checked, "
                          f"so it does not merge now and its new line is read at once")
                 self.outcome = READ_AGAIN_OUTCOME

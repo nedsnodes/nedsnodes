@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Tests for nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py.
+
+scripts/branch-conflict-check-test.py, scripts/clean-worktrees-test.py and
+nn-systems/cold-read/tests/cold-read-fast-read-test.py pin each program's use of the module. These
+cases pin the module itself: the repeatable option keeps every value in order; with one input either
+runner only calls the function for one input, so its output has no header and its exception is not
+caught; with several, each input runs under its header on both streams, an input that raises, cannot
+start or is killed by a signal counts as exit_code_when_input_did_not_finish while the rest still run,
+and the exit code is the highest any input gave; child processes run at the same time up to the cap,
+and no further, and their output is printed grouped in input order; and a parent stopped by SIGTERM
+stops its children, prints the results already in hand and what the stopped children printed, and names
+the inputs that did not finish or never started. The concurrency cases wait on files the children write, not on sleeps, and a child
+that waits CHILD_WAIT_SECONDS for a file that never comes gives up with its own exit code, so a broken
+case fails rather than hangs.
+
+Run: python3 nn-systems/general-tools/tests/repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common-test.py
+Prints one line per case and exits non-zero if any case fails.
+"""
+
+import argparse
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+MODULE_PATH = (Path(__file__).resolve().parents[1]
+               / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common", MODULE_PATH)
+many_inputs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(many_inputs)
+
+CHILD_WAIT_SECONDS = 20
+CHILD_GAVE_UP_EXIT_CODE = 9
+
+failures = 0
+
+
+def check(name, condition, detail=None):
+    global failures
+    if condition:
+        print(f"PASS  {name}")
+    else:
+        failures += 1
+        print(f"FAIL  {name}: {detail!r}")
+
+
+def captured(call):
+    """(return value or the exception raised, stdout text, stderr text) of call()."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        try:
+            result = call()
+        except Exception as error:
+            result = error
+    return result, stdout.getvalue(), stderr.getvalue()
+
+
+def header(value, option="--item"):
+    return many_inputs.input_name_header_line_above_its_output_build(option, value)
+
+
+# --- The repeatable option ---
+
+parser = argparse.ArgumentParser()
+many_inputs.repeatable_command_line_option_add(parser, "--item", type=int)
+check("the option not given parses to an empty list", parser.parse_args([]).item == [])
+check("the option given twice parses to both values, in the order given",
+      parser.parse_args(["--item", "5309", "--item", "5238"]).item == [5309, 5238])
+check("a second parse does not see the first parse's values",
+      parser.parse_args(["--item", "1"]).item == [1] and parser.parse_args([]).item == [])
+check("the header names the option and the value as head and tail do",
+      header("a.md", "--target") == "==> --target a.md <==")
+
+
+# --- In turn ---
+
+def run_one_printing(value):
+    print(f"out {value}")
+    print(f"err {value}", file=sys.stderr)
+    if value == "raises":
+        raise RuntimeError("the input's own failure")
+    return {"zero": 0, "three": 3, "one": 1}[value]
+
+
+result, out, err = captured(lambda: many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+    "--item", ["three"], run_one_printing))
+check("in turn, one input prints exactly what its function prints, with no header, and gives its exit code",
+      result == 3 and out == "out three\n" and err == "err three\n", (result, out, err))
+
+result, out, err = captured(lambda: many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+    "--item", ["raises"], run_one_printing))
+check("in turn, one input's unhandled exception is not caught, as before the option could be repeated",
+      isinstance(result, RuntimeError) and header("raises") not in out, (result, out, err))
+
+result, out, err = captured(lambda: many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+    "--item", ["raises", "zero", "one"], run_one_printing, exit_code_when_input_did_not_finish=2))
+check("in turn, after an input raises the others still run, each under its header on stdout",
+      out == (f"{header('raises')}\nout raises\n{header('zero')}\nout zero\n{header('one')}\nout one\n"), out)
+check("in turn, stderr has each header too, and the raised input's traceback and its did-not-finish line",
+      err.startswith(f"{header('raises')}\nerr raises\nTraceback")
+      and "RuntimeError: the input's own failure" in err
+      and "--item raises: did not finish, because of the unhandled error above, so it counts as exit 2" in err
+      and "To retry it alone, run the same command again with --item raises as the only --item." in err
+      and err.endswith(f"{header('zero')}\nerr zero\n{header('one')}\nerr one\n"), err)
+check("in turn, the exit code is the highest any input gave, the raised one's included", result == 2, result)
+
+result, _, _ = captured(lambda: many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+    "--item", ["zero", "three", "one"], run_one_printing))
+check("in turn, with no input failing to finish, the exit code is the highest returned", result == 3, result)
+
+result, _, _ = captured(lambda: many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+    "--item", [], run_one_printing))
+check("in turn, no input at all is a caller's error", isinstance(result, ValueError), result)
+
+
+def run_one_stopped(value):
+    raise SystemExit(143)
+
+
+stopped_out = io.StringIO()
+try:
+    with contextlib.redirect_stdout(stopped_out), contextlib.redirect_stderr(io.StringIO()):
+        many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+            "--item", ["a", "b"], run_one_stopped)
+    stopped = False
+except SystemExit:
+    stopped = True
+check("in turn, a SystemExit, as a stop signal raises, stops every input rather than counting as one's failure",
+      stopped and header("b") not in stopped_out.getvalue(), stopped_out.getvalue())
+
+
+# --- At once, as child processes ---
+
+# Prints its line, then, when given a file to wait for, waits for it; writes its own file, prints its
+# second line, and exits with the code given.
+CHILD = r'''
+import os, sys, time
+name, exit_code, own_file, wait_for, wait_seconds = sys.argv[1:6]
+print(f"{name} first", flush=True)
+print(f"{name} err", file=sys.stderr, flush=True)
+if own_file:
+    open(own_file, "w").close()
+if wait_for:
+    deadline = time.monotonic() + float(wait_seconds)
+    while not os.path.exists(wait_for):
+        if time.monotonic() > deadline:
+            print(f"{name} gave up", flush=True)
+            sys.exit(int(os.environ["CHILD_GAVE_UP_EXIT_CODE"]))
+        time.sleep(0.05)
+if exit_code == "killed":
+    os.kill(os.getpid(), 9)
+print(f"{name} second", flush=True)
+sys.exit(int(exit_code))
+'''
+
+# Runs the at-once runner from argv's JSON plan, so its stdout and stderr are real file descriptors.
+PARENT = r'''
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("many_inputs", sys.argv[1])
+many_inputs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(many_inputs)
+plan = json.loads(sys.argv[2])
+commands = plan["commands"]
+sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+    "--item", list(commands), lambda value: print(f"in process {value}") or 4,
+    lambda value: commands[value], plan["at_most_at_once"], exit_code_when_input_did_not_finish=7))
+'''
+
+with tempfile.TemporaryDirectory() as scratch_name:
+    scratch = Path(scratch_name)
+    child_program = scratch / "child.py"
+    child_program.write_text(CHILD, encoding="utf-8")
+    parent_program = scratch / "parent.py"
+    parent_program.write_text(PARENT, encoding="utf-8")
+    environment = dict(os.environ, CHILD_GAVE_UP_EXIT_CODE=str(CHILD_GAVE_UP_EXIT_CODE))
+
+    def child(name, exit_code, own_file="", wait_for="", wait_seconds=CHILD_WAIT_SECONDS):
+        return [sys.executable, str(child_program), name, str(exit_code), str(own_file), str(wait_for),
+                str(wait_seconds)]
+
+    def run_parent(commands, at_most_at_once):
+        return subprocess.run([sys.executable, str(parent_program), str(MODULE_PATH),
+                               json.dumps({"commands": commands, "at_most_at_once": at_most_at_once})],
+                              capture_output=True, text=True, env=environment, timeout=120)
+
+    one = run_parent({"only": child("only", 0)}, 2)
+    check("at once, one input runs the function for one input in this process, with no header and no child",
+          one.returncode == 4 and one.stdout == "in process only\n" and one.stderr == "", one)
+
+    # a waits for the file b writes, so a finishes last; it can finish at all only if both run at once.
+    b_started = scratch / "b-started"
+    both = run_parent({"a": child("a", 0, wait_for=b_started), "b": child("b", 3, own_file=b_started)}, 2)
+    check("at once, two inputs run at the same time, and each one's stdout is printed whole under its header, "
+          "in input order though the first finished last",
+          both.stdout == f"{header('a')}\na first\na second\n{header('b')}\nb first\nb second\n", both.stdout)
+    check("at once, each input's stderr is printed under its header too",
+          both.stderr == f"{header('a')}\na err\n{header('b')}\nb err\n", both.stderr)
+    check("at once, the exit code is the highest any input gave", both.returncode == 3, both.returncode)
+
+    b_started.unlink()
+    capped = run_parent({"a": child("a", 0, wait_for=b_started, wait_seconds=1),
+                         "b": child("b", 0, own_file=b_started)}, 1)
+    check("at once, no more children run at the same time than at_most_at_once: with one, a waits in vain "
+          "for b, which starts only after a has ended",
+          capped.returncode == CHILD_GAVE_UP_EXIT_CODE and "a gave up" in capped.stdout
+          and capped.stdout.endswith(f"{header('b')}\nb first\nb second\n"), capped)
+
+    failing = run_parent({"killed": child("killed", "killed"),
+                          "missing": [str(scratch / "no-such-program")],
+                          "fine": child("fine", 0)}, 3)
+    check("at once, a child killed by a signal counts as exit_code_when_input_did_not_finish, says so on "
+          "stderr under its header, and the others still run",
+          failing.returncode == 7 and f"{header('killed')}\nkilled err\n--item killed: did not finish, because "
+          f"signal 9 killed its process, so it counts as exit 7" in failing.stderr
+          and f"{header('fine')}\nfine first\nfine second\n" in failing.stdout, failing)
+    check("at once, a child that cannot start counts as exit_code_when_input_did_not_finish, with the cause "
+          "on stderr under its header",
+          f"{header('missing')}\n--item missing: did not finish, because its process could not be started "
+          f"(FileNotFoundError" in failing.stderr and f"{header('missing')}\n{header('fine')}" in failing.stdout,
+          failing)
+
+    try:
+        many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+            "--item", [], None, None, 1)
+        empty_refused = False
+    except ValueError:
+        empty_refused = True
+    check("at once, no input at all is a caller's error", empty_refused)
+
+    # Each child writes its pid as it starts, then waits to be stopped.
+    sleeper = ("import os, sys, time\nopen(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
+               "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n")
+
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def stopped_while_children_run(pid_files, at_most_at_once, started):
+        """Start the parent on one sleeper per pid file, send it SIGTERM once `started` of them have
+        written their pids, and return (its exit code, the pids written, the pids still alive)."""
+        parent = subprocess.Popen(
+            [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({
+                "commands": {str(path): [sys.executable, "-c", sleeper, str(path)] for path in pid_files},
+                "at_most_at_once": at_most_at_once})],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+        deadline = time.monotonic() + CHILD_WAIT_SECONDS
+        while sum(path.exists() for path in pid_files) < started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        parent.send_signal(signal.SIGTERM)
+        try:
+            parent.communicate(timeout=CHILD_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            parent.kill()
+            parent.communicate()
+        child_pids = [int(path.read_text()) for path in pid_files if path.exists()]
+        deadline = time.monotonic() + CHILD_WAIT_SECONDS
+        while any(alive(pid) for pid in child_pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        still_alive = [pid for pid in child_pids if alive(pid)]
+        for pid in still_alive:
+            os.kill(pid, signal.SIGKILL)
+        return parent.returncode, child_pids, still_alive
+
+    exit_code, child_pids, still_alive = stopped_while_children_run(
+        [scratch / "first.pid", scratch / "second.pid"], 2, 2)
+    check("at once, a parent stopped by SIGTERM ends with 128 plus the signal and stops its children",
+          len(child_pids) == 2 and exit_code == 128 + signal.SIGTERM and not still_alive,
+          (child_pids, exit_code, still_alive))
+
+    waiting_pid_file = scratch / "waiting.pid"
+    exit_code, child_pids, still_alive = stopped_while_children_run(
+        [scratch / "running.pid", waiting_pid_file], 1, 1)
+    check("at once, a parent stopped by SIGTERM starts none of the inputs still waiting for a free slot",
+          len(child_pids) == 1 and not waiting_pid_file.exists() and exit_code == 128 + signal.SIGTERM
+          and not still_alive, (child_pids, exit_code, still_alive))
+
+    # a runs until it is stopped, b ends while a runs, c takes b's slot and runs until it is stopped, d waits.
+    stops_with_a_word = ("import signal, sys, time\n"
+                         "def stop(*_):\n    print('a abandoned', flush=True)\n    sys.exit(143)\n"
+                         "signal.signal(signal.SIGTERM, stop)\nprint('a running', flush=True)\n"
+                         "open(sys.argv[1], 'w').close()\ntime.sleep(120)\n")
+    a_running, c_started = scratch / "a-running", scratch / "c.pid"
+    parent = subprocess.Popen(
+        [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": [sys.executable, "-c", stops_with_a_word, str(a_running)],
+            "b": child("b", 3),
+            "c": [sys.executable, "-c", sleeper, str(c_started)],
+            "d": child("d", 0)}, "at_most_at_once": 2})],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+    deadline = time.monotonic() + CHILD_WAIT_SECONDS
+    while not (a_running.exists() and c_started.exists()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    parent.send_signal(signal.SIGTERM)
+    try:
+        out, err = parent.communicate(timeout=CHILD_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        parent.kill()
+        out, err = parent.communicate()
+    check("at once, a parent stopped by SIGTERM prints the result already in hand first, then what each "
+          "stopped child printed, each under its header",
+          parent.returncode == 128 + signal.SIGTERM
+          and out == f"{header('b')}\nb first\nb second\n{header('a')}\na running\na abandoned\n{header('c')}\n",
+          (parent.returncode, out, err))
+    check("at once, a stopped parent's stderr names the inputs that did not finish and those never started, "
+          "and says of none that the others are not affected",
+          err.startswith(f"{header('b')}\nb err\n{header('a')}\n{header('c')}\nThis run was stopped (SystemExit: 143)")
+          and "Did not finish: --item a, --item c. " in err and "Never started: --item d.\n" in err
+          and "--item b" not in err.split("This run was stopped", 1)[1] and "are not affected" not in err, err)
+
+    no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
+                             "b": child("b", 0)}, 2)
+    check("at once, output that does not end in a newline is given one, so the next header has its own line",
+          no_newline.stdout.startswith(f"{header('a')}\na\n{header('b')}\n")
+          and no_newline.stderr.startswith(f"{header('a')}\ne\n{header('b')}\n"), no_newline)
+
+print()
+if failures:
+    print(f"{failures} case(s) failed")
+    sys.exit(1)
+print("all cases passed")

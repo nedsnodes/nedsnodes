@@ -2,14 +2,16 @@
 """Post a pull request review, the Claude reviewer's as mac-claude or merge-lane-2's as ned-review-merge, then read it back from GitHub.
 
 Did the review get posted on the named nn-head-commit, as the review file
-says? Exits 0 if the review was posted and read back as expected, 2 otherwise.
+says? Exits 0 if the review was posted and read back as expected, and with it any
+review the same run posts as mac-claude, as below; 2 otherwise.
 
 Usage:
   scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py
       --pull-request N --head-commit SHA
       [--github-account mac-claude|ned-review-merge]
       [--merge-lane-worktrees-and-outputs-directory DIR]
-      [--pull-request-review-plan-program PATH] <review file>
+      [--pull-request-review-plan-program PATH]
+      [--findings-record-codex-finding-match-program PATH] <review file>
 
 The review file is one JSON object with exactly "verdict", APPROVE or
 REQUEST_CHANGES; "body", the review's text; and "comments", a list of inline
@@ -39,7 +41,9 @@ Its event is the verdict, except on a pull request ned-review-merge opened,
 where GitHub refuses an approving or changes-requesting review from the
 author: there the event is COMMENT, the body still opens with the verdict line
 and carries every mark below, and the fix-round program reads such a review
-that opens with REQUEST_CHANGES as a round. For this file, this
+that opens with REQUEST_CHANGES as a round. When the review tier of that pull
+request's commit runs no Claude reviewer, the same run then posts that verdict
+as mac-claude, as the paragraph that starts "The verdict as mac-claude" says. For this file, this
 program alone writes what the fix-round program,
 pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py,
 reads blocking findings by, using that program's BLOCKING_MARKER_PATTERN,
@@ -90,6 +94,35 @@ object is refused too; the agent then asks merge-lane-2. Then:
   after-merge follow-up program read findings only from comments. It adds the grades to
   the posted body under a heading. Two findings of one report with the same priority and
   heading text get one id, and one grade answers both;
+- before the grades are checked, each Codex finding whose text answers `#defect_already_on_main` yes
+  goes to
+  scripts/findings-record-codex-finding-match-and-row-add-or-decide.py match, which
+  answers SAME with the findings record row already holding the finding, or NEW. A SAME
+  finding whose text answers `#pull_request_triggers_the_defect` no needs no grade; one
+  that answers yes is graded like any other. For each SAME finding, the posted
+  body quotes its row's state, grade and decision under a heading, and calls it a possible
+  regression when the row is fixed; the row's grade is left out when the body lists the finding
+  with a grade of its own. Once every
+  grade is accepted, the same program's add adds each NEW finding, with its grade, to the
+  findings record, before the review is posted. The success line counts the findings held
+  and added, and names each possible regression and possible miss. When either
+  subcommand exits nonzero or prints an answer this program cannot read, nothing is
+  posted;
+- a finding with no grade in the file and no findings record row needing none needs no grade
+  when a review the merge-lane account posted earlier on the same commit graded it, as when
+  a description edit settles a must-fix-now finding and the next round has no new commit;
+  body_with_codex_answers() says when the program reads the pull request's reviews for
+  those grades. A file may grade such a finding again, and its grade replaces the earlier one.
+  Such a finding that the match answers NEW with no row is added with its earlier grade, and
+  the program refuses one that has no grade at all.
+  For each one the earlier review graded must-fix-now, the file's optional
+  "merge_lane_codex_review_earlier_must_fix_now_finding_answers" lists
+  {"finding": <id>, "answer": "settled" or "still-open"}: the program refuses a file that
+  answers neither, an answer for any other finding, and an APPROVE file that answers
+  still-open; a still-open finding is then held open as a must-fix-now grade is, with its
+  comment. The posted body lists each earlier-graded finding under the graded-findings
+  heading with its earlier grade and review, and for must-fix-now its answer, so that only
+  a comment, never that list, holds a finding open;
 - a run that found nothing, or exited nonzero, needs no grade, and the review posts as
   it would without this check;
 - when no run record names the commit, the program reads the commit's review tier from
@@ -122,6 +155,31 @@ file, takes no inline comments. A must-fix-now comment moved into the body
 still counts in N but carries no inline mark; the fix-round program refuses a
 round whose review's body holds one, instead of missing the finding.
 
+The verdict as mac-claude: merge-lane-2's verdict review on a pull request
+ned-review-merge opened is a COMMENT, so the verdict GitHub counts must come
+from mac-claude. Once the Codex checks above pass, the program reads the
+commit's review tier from pull-request-review-plan.py --json, the delta tier
+when a delta-only review applies. At a tier that runs a Claude reviewer, that
+reviewer posts the verdict. At any other, the program posts merge-lane-2's
+review and then, with mac-claude's token, the same verdict as an approval or a
+request for changes whose body is the verdict line and one line, which names
+the merge-lane GIT_AUTHOR_NAME names and the review it posted, and says no
+Claude reviewer ran; it has no inline comments, so the fix-round program reads
+each finding once. The plan, mac-claude's token and GIT_AUTHOR_NAME are checked
+before anything is posted. merge-lane-2's review there ends with the review
+file's SHA-256 in an HTML comment. When the latest ned-review-merge verdict
+review on the commit carries the review file's SHA-256, the run is a rerun: it
+posts no second copy, and posts as mac-claude only when no approval or request
+for changes by mac-claude there, whichever gives the same verdict, names that
+review. When posting as mac-claude fails, the message says that
+ned-review-merge's review stands, and the program exits 2. A case not handled:
+activity posted between ned-review-merge's review and a mac-claude approval that
+a rerun posts later. merge-gate.sh's activity count starts at the later approval
+and misses it, so a review with no verdict that answers it is refused. The merge
+batch, which gives merge-gate.sh ned-review-merge's latest review time, counts it
+and is refused too; a merge-gate.sh run given the later approval's time does not. The remedy is a fresh verdict review:
+change the review file, then run this program again, so that both are posted anew.
+
 The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
 even when the review is posted as a comment.
 
@@ -141,6 +199,7 @@ that review <id> was posted if it came after GitHub returned the id.
 """
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import json
@@ -185,8 +244,11 @@ NON_BLOCKING_CATEGORY_MARK_FORMAT = "**{category}** "
 BLOCKING_COUNT_FORMAT = "**Blocking: {count}**"
 DOES_NOT_HOLD_GRADE = "does-not-hold"
 CODEX_FINDING_GRADES_KEY = "merge_lane_codex_review_finding_grades"
+EARLIER_MUST_FIX_NOW_ANSWERS_KEY = "merge_lane_codex_review_earlier_must_fix_now_finding_answers"
+SETTLED_ANSWER, STILL_OPEN_ANSWER = "settled", "still-open"
 NO_REVIEWER_TIER = "no-reviewer-tier"
-REVIEW_TIERS_THAT_RUN_CODEX = ("codex-review-and-head-tests-tier", "claude-and-codex-review-and-head-tests-tier")
+REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER = "claude-and-codex-review-and-head-tests-tier"
+REVIEW_TIERS_THAT_RUN_CODEX = ("codex-review-and-head-tests-tier", REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER)
 REVIEW_PLAN_PROGRAM = Path(__file__).resolve().with_name("pull-request-review-plan.py")
 # The plan prints its JSON and exits 3 when a message in it has no fast-read command; its tier still holds.
 REVIEW_PLAN_EXIT_CODES_WITH_A_PLAN = (0, 3)
@@ -198,6 +260,9 @@ CODEX_FINDING_WORKTREE_PATH = re.compile(r"\S*/pr\d+-head/")
 CODEX_REPORT_PROVENANCE_COMMENT = re.compile(r"\A<!--.*?-->\n?", re.DOTALL)
 CODEX_REVIEW_OBJECT_NON_EMPTY_FINDINGS_LIST_REGEX = re.compile(r'"findings"\s*:\s*\[\s*\{')
 CODEX_GRADES_BODY_HEADING = "**Codex findings graded:**"
+FINDINGS_RECORD_BODY_HEADING = "**Codex findings the findings record already holds:**"
+FINDINGS_RECORD_CODEX_FINDING_MATCH_PROGRAM = Path(__file__).resolve().with_name(
+    "findings-record-codex-finding-match-and-row-add-or-decide.py")
 # docs/agents/pr-reviewer-instructions.md asks a reviewer to end each finding on code with these hashtag lines.
 FINDING_FACT_LINE_HASHTAGS = ("#defect_already_on_main", "#pull_request_triggers_the_defect",
                               "#false_report_of_success_on_failure", "#defect_evidence")
@@ -206,12 +271,12 @@ FINDING_FACT_LINE_OLDER_LABELS = {"Main has it": "#defect_already_on_main",
                                   "This pull request makes it happen": "#pull_request_triggers_the_defect",
                                   "Reports success on failure": "#false_report_of_success_on_failure",
                                   "Shown by": "#defect_evidence"}
-# A hashtag or a label may open a list item of any kind and sit inside code or bold marks, and a label's colon
+# A hashtag, with or without its closing `#`, or a label may open a list item of any kind and sit inside code or bold marks, and a label's colon
 # may sit inside or outside them.
 FINDING_FACT_LINE = re.compile(
     r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[`*_]*(?:("
     + "|".join(re.escape(hashtag) for hashtag in FINDING_FACT_LINE_HASHTAGS)
-    + r")(?!\w)|("
+    + r")#?(?!\w)|("
     + "|".join(re.escape(label) for label in FINDING_FACT_LINE_OLDER_LABELS)
     + r")[`*_]*:)(.*)$", re.MULTILINE)
 FINDING_FACT_LINE_MARKS_AND_SPACE = re.compile(r"[`*_\s]")
@@ -224,6 +289,12 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # The state GitHub gives a review posted with each event.
 EVENT_STATES = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED",
                 "COMMENT": "COMMENTED"}
+# Ends merge-lane-2's review when a mac-claude review of its verdict follows, so that a rerun finds it.
+REVIEW_FILE_SHA256_BODY_LINE_FORMAT = "<!-- review file SHA-256: {sha256} -->"
+# The part of the mac-claude review's line that a rerun finds it by; the ";" ends the review id.
+MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT = "gave this verdict in ned-review-merge's review {review_id};"
+MAC_CLAUDE_REVIEW_BODY_LINE_NAMING_MERGE_LANE_FORMAT = (
+    "{merge_lane} {names_review} no Claude reviewer ran, because the review tier, {tier}, calls for none.")
 EXIT_POSTED = 0
 EXIT_NOT_POSTED = 2
 
@@ -247,14 +318,19 @@ NO_NEW_ACTIVITY = (
     "If the gate refused for new activity, run the gate again: what it counted may have been your own "
     "review.")
 NOT_A_MERGE_LANE = (
-    "review not posted: the review requests changes, so its body must name the merge-lane that posts it, "
-    "which this program takes from GIT_AUTHOR_NAME, but GIT_AUTHOR_NAME is {name!r}, not a merge-lane's name "
-    "such as merge-lane-1. The fix-round program sends the pull request author's messages to the merge-lane "
-    "that line names.\n"
+    "review not posted: {why}, so this program must name the merge-lane that posts the review, "
+    "which it takes from GIT_AUTHOR_NAME, but GIT_AUTHOR_NAME is {name!r}, not a merge-lane's name "
+    "such as merge-lane-1.\n"
     "Do not post the review any other way.\n"
     "If you are a merge-lane, run the same command again with your agent-seat's name before it, as in "
     "GIT_AUTHOR_NAME=merge-lane-1 python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py ...\n"
     "Otherwise tell the user this message.")
+CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE = (
+    "the review requests changes, and the fix-round program sends the pull request author's messages to the "
+    "merge-lane the review's body names")
+MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE = (
+    "ned-review-merge opened pull request {number} and the review tier runs no Claude reviewer, and the "
+    "review this program then posts as mac-claude says which merge-lane gave the verdict")
 NOT_POSTED = (
     "review not posted: {reason}.\n"
     "Do not post the review any other way.\n"
@@ -273,6 +349,16 @@ POST_FAILED = (
     "If it lists one or more reviews, do not post again: {account} already has a review on this "
     "commit, whether this command's post or an earlier one, and the list gives each one's id and "
     "link.")
+POST_FAILED_AND_RERUN_POSTS_ONLY_WHAT_IS_MISSING = (
+    "review may or may not be posted: posting the review as {account} failed: {reason}\n"
+    "GitHub may have made the review before the failure.\n"
+    "Do not post the review any other way.\n"
+    "Run the same command again, once, with the review file unchanged: it finds on GitHub what is already "
+    "posted and posts only what is missing.\n"
+    "If that run fails too, tell the user both messages.")
+MERGE_LANE_REVIEW_STANDS_THOUGH_MAC_CLAUDE_REVIEW_FAILED = (
+    "review {review_id} by ned-review-merge stands on pull request {number}; the failure below is only of "
+    "mac-claude's review with the same verdict.\n")
 CODEX_FINDINGS_NOT_GRADED = (
     "review not posted: {count} Codex finding(s) on commit {head} have no grade in the review file "
     "{path}:\n{findings}\n"
@@ -306,15 +392,18 @@ CODEX_GRADE_WITH_NO_COMMENT = (
 # compared without it, because a finding's id changes when its line range does.
 CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN = re.compile(r" ?\(?Codex finding ([0-9a-f]{12})\)?")
 REVIEW_TIER_UNREADABLE = (
-    "review not posted: no Codex run record names commit {head}, and its review tier could not be read "
-    "from {program}: {reason}\n"
-    "Without the tier, this program cannot tell whether a Codex run belongs to this review.\n"
+    "review not posted: the review tier of commit {head} could not be read from {program}: {reason}\n"
+    "Without the tier, this program cannot tell which reviewers' runs belong to this review.\n"
     "If the text above gives a step, do it, then run the same command again.\n"
     "Otherwise, tell the user this message.")
 READ_BACK_FAILED = (
     "review {review_id} was posted, but reading it back failed: {reason}\n"
     "Do not post the review again: it is on the pull request.\n"
     "Check review {review_id} on pull request {number} yourself.")
+READ_BACK_FAILED_AND_MAC_CLAUDE_REVIEW_MISSING = (
+    READ_BACK_FAILED
+    + "\nThen run the same command again with the review file unchanged: mac-claude's review with the same "
+      "verdict is not posted yet, and that run posts only it.")
 READ_BACK_DIFFERS = (
     "review {review_id} was posted on pull request {number}, but GitHub's copy differs from what "
     "was asked for: {differences}.\n"
@@ -341,25 +430,107 @@ class CodexRunRecordUnusable(Exception):
     pass
 
 
-def read_review_file(path, account):
-    """Return (verdict, body, comments, Codex answers) from the account's review file, verdict None for
-    merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
-    grades of Codex findings, as a dict holding CODEX_FINDING_GRADES_KEY when the file has it."""
+def codex_grades_of_earlier_reviews_on_commit(reviews, head):
+    """{finding id: (grade, review id)} for each Codex finding a review the merge-lane account posted on this
+    commit graded under CODEX_GRADES_BODY_HEADING; a later review's grade replaces an earlier one's, since
+    GitHub lists reviews oldest first. Only the grades below a body's last line that is exactly
+    CODEX_GRADES_BODY_HEADING are read, the ones this program appended, since the reviewer's own text, or a graded
+    finding's heading, may quote the heading; a PENDING review, which GitHub shows its author unposted, is skipped.
+    Not handled: a body that quotes the heading line after the grades this program appended, or in a review it
+    appended none to, as in a Markdown fence; the read starts at the quoted heading, so every grade this program
+    appended to that review is skipped, and a grade line quoted right below the heading is read as real.
+    A grade's third item is the rest of its line, from which earlier_grade_reason() reads a does-not-hold reason."""
+    graded_line = re.compile(r"- ([0-9a-f]{12}) \(P[0-3]\): (" + "|".join(
+        map(re.escape, (*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE))) + r")(?=[,:])")
+    grades = {}
+    for review in reviews:
+        lines = (review.get("body") or "").splitlines()
+        headings = [index for index, line in enumerate(lines) if line == CODEX_GRADES_BODY_HEADING]
+        if (review.get("commit_id") != head or (review.get("user") or {}).get("login") != MERGE_LANE_ACCOUNT
+                or review.get("state") == "PENDING" or not headings):
+            continue
+        for line in lines[headings[-1] + 1:]:
+            graded = graded_line.match(line)
+            if not graded:
+                break
+            grades[graded[1]] = (graded[2], review["id"], line[graded.end():])
+    return grades
+
+
+EARLIER_GRADE_LINE_REVIEW_SUFFIX = re.compile(
+    rf", graded in review \d+(?:, (?:{SETTLED_ANSWER}|{STILL_OPEN_ANSWER}) in this round)?$")
+
+
+def earlier_grade_reason(rest, heading):
+    """The reason an earlier review's grade line gives before the finding's heading, as a does-not-hold grade
+    has one, from the rest of the line after its grade; None when it gives none. A reason that itself ends
+    ", graded in review <digits>" loses that ending, because an inherited grade's line ends the same way."""
+    return EARLIER_GRADE_LINE_REVIEW_SUFFIX.sub("", rest.removesuffix(f": {heading}")).removeprefix(", ") or None
+
+
+def pull_request_reviews_read(token, number):
+    """The pull request's reviews, oldest first, as GitHub lists them."""
+    pages = gh_json(token, ["--paginate", "--slurp", f"repos/{REPOSITORY}/pulls/{number}/reviews?per_page=100"])
+    return [review for page in pages for review in page]
+
+
+def merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_line):
+    """The id of the review an earlier run posted as ned-review-merge on this commit from the same review file,
+    on a pull request that account opened; None when its latest verdict review there is not that one, since a
+    later review replaced its verdict."""
+    verdict_reviews = [
+        review for review in reviews
+        if review["commit_id"] == head and (review["user"] or {}).get("login") == MERGE_LANE_ACCOUNT
+        and fix_round.merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
+            review, MERGE_LANE_ACCOUNT, MERGE_LANE_ACCOUNT)]
+    if verdict_reviews and sha256_line in verdict_reviews[-1]["body"].splitlines():
+        return verdict_reviews[-1]["id"]
+    return None
+
+
+def mac_claude_verdict_review_of_merge_lane_review_id_or_none(reviews, head, merge_lane_review_id, verdict):
+    """The id of the review an earlier run posted as mac-claude for this ned-review-merge review, giving the
+    same verdict; a dismissed one no longer counts on GitHub, so it is missing."""
+    names_review = MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT.format(review_id=merge_lane_review_id)
+    return next((review["id"] for review in reviews
+                 if review["commit_id"] == head and (review["user"] or {}).get("login") == MAC_CLAUDE_ACCOUNT
+                 and review["state"] == EVENT_STATES[verdict] and names_review in (review["body"] or "")), None)
+
+
+def codex_grades_of_earlier_reviews_read(account, number, head):
+    """Read the pull request's reviews and return codex_grades_of_earlier_reviews_on_commit's answer, or raise
+    CodexRunRecordUnusable naming why they could not be read."""
     try:
-        review = json.loads(path.read_text(encoding="utf-8"))
+        return codex_grades_of_earlier_reviews_on_commit(pull_request_reviews_read(read_token(account), number), head)
+    except (GhFailed, KeyError, TypeError, AttributeError) as error:
+        raise CodexRunRecordUnusable(
+            f"reading pull request {number}'s reviews, to find the Codex findings an earlier review on commit "
+            f"{head} graded, failed: {reason_of(error)}")
+
+
+def read_review_file(path, account):
+    """Return (verdict, body, comments, Codex answers, the SHA-256 of the bytes read) from the account's review
+    file, verdict None for merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
+    grades of Codex findings and its answers on earlier must-fix-now ones, as a dict holding
+    CODEX_FINDING_GRADES_KEY and EARLIER_MUST_FIX_NOW_ANSWERS_KEY when the file has them."""
+    try:
+        content = path.read_bytes()
+        review = json.loads(content.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise ReviewFileUnusable(f"could not be read: {error}")
     except ValueError as error:
         raise ReviewFileUnusable(f"is not JSON: {error}")
+    sha256 = hashlib.sha256(content).hexdigest()
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict) and set(review) == {"body"}:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         if not isinstance(review["body"], str) or not review["body"].strip():
             raise ReviewFileUnusable("has no \"body\" text")
-        return None, review["body"], [], {}
+        return None, review["body"], [], {}, sha256
     codex_answers = {}
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         review = dict(review)
-        if CODEX_FINDING_GRADES_KEY in review:
-            codex_answers[CODEX_FINDING_GRADES_KEY] = review.pop(CODEX_FINDING_GRADES_KEY)
+        for key in (CODEX_FINDING_GRADES_KEY, EARLIER_MUST_FIX_NOW_ANSWERS_KEY):
+            if key in review:
+                codex_answers[key] = review.pop(key)
         codex_answers_check(codex_answers)
     if not isinstance(review, dict) or set(review) != {"verdict", "body", "comments"}:
         raise ReviewFileUnusable(
@@ -384,7 +555,7 @@ def read_review_file(path, account):
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
             + " with no other keys" + (" but an optional \"nit\": true" if categorized else ""))
     if not categorized:
-        return verdict, body, comments, codex_answers
+        return verdict, body, comments, codex_answers, sha256
     for comment in comments:
         where = f"{comment['path']}:{comment['line']}"
         if comment["finding_category"] not in FINDING_CATEGORIES:
@@ -422,7 +593,7 @@ def read_review_file(path, account):
             f"comment, so it refuses the file rather than post it as an approval. Give the "
             f"category {BLOCKING_CATEGORY} to each comment that blocks the merge; if no comment "
             f"blocks it, make the verdict APPROVE")
-    return verdict, body, comments, codex_answers
+    return verdict, body, comments, codex_answers, sha256
 
 
 def one_line_text(value):
@@ -431,6 +602,15 @@ def one_line_text(value):
 
 def codex_answers_check(answers):
     """Raise ReviewFileUnusable when the review file's Codex answers are malformed."""
+    earlier = answers.get(EARLIER_MUST_FIX_NOW_ANSWERS_KEY, [])
+    if not isinstance(earlier, list) or not all(
+            isinstance(entry, dict) and set(entry) == {"finding", "answer"} and isinstance(entry["finding"], str)
+            and entry["answer"] in (SETTLED_ANSWER, STILL_OPEN_ANSWER) for entry in earlier):
+        raise ReviewFileUnusable(
+            f"has a \"{EARLIER_MUST_FIX_NOW_ANSWERS_KEY}\" that is not a list of {{\"finding\": \"<id>\", "
+            f"\"answer\": \"{SETTLED_ANSWER}\" or \"{STILL_OPEN_ANSWER}\"}} entries")
+    if len({entry["finding"] for entry in earlier}) != len(earlier):
+        raise ReviewFileUnusable(f"answers a Codex finding more than once in \"{EARLIER_MUST_FIX_NOW_ANSWERS_KEY}\"")
     grades = answers.get(CODEX_FINDING_GRADES_KEY, [])
     if not isinstance(grades, list):
         raise ReviewFileUnusable(f"has a \"{CODEX_FINDING_GRADES_KEY}\" that is not a list")
@@ -462,22 +642,24 @@ def finding_fact_lines_lacking(text):
 
 
 def codex_findings_in_report(report):
-    """{finding id: (priority, heading text, [the fact-line hashtags each entry lacks])} for each finding heading
-    of a Codex report; a finding's text runs from its heading to the next one. Entries with the same priority
-    and heading share an id, so the list holds one item per entry."""
+    """{finding id: (priority, heading text, [the fact-line hashtags each entry lacks], [each entry's text])} for
+    each finding heading of a Codex report; a finding's text runs from its heading line to the next heading.
+    Entries with the same priority and heading share an id, so each list holds one item per entry."""
     findings, finding_id, finding_lines = {}, None, []
 
     def close_finding():
         if finding_id is not None:
             findings[finding_id][2].append(finding_fact_lines_lacking("\n".join(finding_lines)))
+            findings[finding_id][3].append("\n".join(finding_lines).strip())
     for line in report.splitlines():
         heading = CODEX_FINDING_HEADING.match(line)
         if heading:
             close_finding()
             text = CODEX_FINDING_WORKTREE_PATH.sub("", heading[2])
             identity = f"{heading[1]}\0{text}".encode("utf-8")
-            finding_id, finding_lines = hashlib.sha256(identity).hexdigest()[:12], []
-            findings.setdefault(finding_id, (heading[1], text, []))
+            finding_id = hashlib.sha256(identity).hexdigest()[:12]
+            finding_lines = [CODEX_FINDING_WORKTREE_PATH.sub("", line)]
+            findings.setdefault(finding_id, (heading[1], text, [], []))
         elif finding_id is not None:
             finding_lines.append(line)
     close_finding()
@@ -568,8 +750,10 @@ def codex_findings_on_commit(outputs_directory, number, head):
                 "review as a JSON object, written in a form neither the Codex cell nor this program "
                 "recognizes, such as with text before its ```json fence")
         # Runs on one commit share ids; each run's entries are kept, so the fact-line count sees them all.
-        for finding_id, (priority, text, entries) in report_findings.items():
-            findings.setdefault(finding_id, (priority, text, []))[2].extend(entries)
+        for finding_id, (priority, text, entries, texts) in report_findings.items():
+            kept = findings.setdefault(finding_id, (priority, text, [], []))
+            kept[2].extend(entries)
+            kept[3].extend(texts)
     return findings if recorded else None
 
 
@@ -587,11 +771,16 @@ def review_tier_of_commit(plan_program, number, head):
     def unreadable(reason):
         return CodexRunRecordUnusable(REVIEW_TIER_UNREADABLE.format(head=head, program=plan_program, reason=reason))
     try:
+        token = read_token(MERGE_LANE_ACCOUNT)
+    except GhFailed as error:
+        raise unreadable(error)
+    # The plan reads the pull request with gh, which a session with no gh login of its own cannot do.
+    try:
         completed = subprocess.run(
             [sys.executable, str(plan_program), "--pull-request", str(number), "--json",
              "--repository", str(Path(__file__).resolve().parents[1])],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=REVIEW_PLAN_TIMEOUT_SECONDS,
-            env=common.run_all_test_suites.environment_without_git_redirecting_variables())
+            env={**common.run_all_test_suites.environment_without_git_redirecting_variables(), "GH_TOKEN": token})
     except (OSError, subprocess.TimeoutExpired) as error:
         raise unreadable(f"it could not be run: {error}")
     if completed.returncode not in REVIEW_PLAN_EXIT_CODES_WITH_A_PLAN:
@@ -611,14 +800,26 @@ def review_tier_of_commit(plan_program, number, head):
     return tier, base, base_reason
 
 
-def body_with_codex_answers(body, comments, answers, findings, plan, number, head, review_file, outputs_directory):
-    """Return the body with the Codex grades, or raise CodexRunRecordUnusable with the whole refusal when
-    an answer is missing or does not fit the run records. plan, review_tier_of_commit()'s answer, is None
-    unless findings is None."""
+def body_with_codex_answers(body, comments, answers, findings, plan, number, head, review_file, outputs_directory,
+                            recorded=None, needing_no_grade=None, earlier_grades_read=None, verdict=None):
+    """Return the body with the Codex grades, and with the findings record rows of the findings in recorded,
+    without the row's grade for a finding the Codex grades list, or raise CodexRunRecordUnusable with the whole refusal when an answer is missing or does not fit the run
+    records. plan, review_tier_of_commit()'s answer, is None unless findings is None. recorded holds, by
+    finding id, the match program's SAME answer for each finding the findings record already holds;
+    needing_no_grade is the part of it that findings_record_rows_needing_no_grade() gives, whose findings need
+    no grade unless an earlier review on this commit graded them must-fix-now. earlier_grades_read, called
+    only when a finding has no grade in the file or the file answers an earlier must-fix-now finding, returns
+    codex_grades_of_earlier_reviews_on_commit's answer; a finding an earlier review on this commit graded needs no
+    grade either, since a later round on the same commit, such as one settled by a description edit, has no new
+    Codex run to grade; for one graded must-fix-now, the file answers whether this round settled it, and a
+    still-open one is held open as a must-fix-now grade is. verdict is the file's verdict."""
+    recorded, needing_no_grade = recorded or {}, needing_no_grade or {}
     grades = {entry["finding"]: entry for entry in answers.get(CODEX_FINDING_GRADES_KEY, [])}
+    settled_or_open = {entry["finding"]: entry["answer"]
+                       for entry in answers.get(EARLIER_MUST_FIX_NOW_ANSWERS_KEY, [])}
     if findings is None:
         tier, base, base_reason = plan
-        if grades and tier == NO_REVIEWER_TIER:
+        if (grades or settled_or_open) and tier == NO_REVIEWER_TIER:
             raise CodexRunRecordUnusable(
                 f"review not posted: the review file {review_file} grades Codex findings, but no Codex run "
                 f"record names commit {head}, and the review plan gives {tier}, which runs no Codex.\n"
@@ -633,27 +834,235 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} grades {', '.join(unknown)}, which no Codex "
             f"report on commit {head} holds.\nRemove or correct each, then run the same command again.")
-    missing = [finding for finding in findings if finding not in grades]
+    ungraded = [finding for finding in findings if finding not in grades]
+    earlier = earlier_grades_read() if (ungraded or settled_or_open) and earlier_grades_read else {}
+    graded_before = {finding: earlier[finding] for finding in ungraded if finding in earlier
+                     and (finding not in needing_no_grade or earlier[finding][0] == BLOCKING_CATEGORY)}
+    missing = [finding for finding in ungraded if finding not in needing_no_grade and finding not in graded_before]
+    must_fix_now_before = [finding for finding, (grade, _, _) in graded_before.items()
+                           if grade == BLOCKING_CATEGORY]
+    not_asked = sorted(set(settled_or_open) - set(must_fix_now_before))
+    if not_asked:
+        raise CodexRunRecordUnusable(
+            f"review not posted: the review file {review_file} answers {', '.join(not_asked)} in "
+            f"\"{EARLIER_MUST_FIX_NOW_ANSWERS_KEY}\", but no earlier review on commit {head} graded it "
+            f"{BLOCKING_CATEGORY}, or this file grades it again.\n"
+            f"Remove each such answer, then run the same command again.")
+    unanswered = [finding for finding in must_fix_now_before if finding not in settled_or_open]
+    if unanswered:
+        raise CodexRunRecordUnusable(
+            f"review not posted: {len(unanswered)} Codex finding(s) an earlier review on commit {head} graded "
+            f"{BLOCKING_CATEGORY} have no answer in the review file {review_file}:\n"
+            + "\n".join(f"- {finding}: graded in review {graded_before[finding][1]}: {findings[finding][1]}"
+                        for finding in unanswered)
+            + f"\nAdd one entry per finding to the file's \"{EARLIER_MUST_FIX_NOW_ANSWERS_KEY}\" list, as "
+              f"{{\"finding\": \"<id>\", \"answer\": \"{SETTLED_ANSWER}\"}} when this round settled it, or with "
+              f"\"{STILL_OPEN_ANSWER}\" when it still blocks the merge, with a {BLOCKING_CATEGORY} comment naming it.\n"
+              f"Then run the same command again.")
+    def comments_naming(finding, grade):
+        return [comment for comment in comments if comment["finding_category"] == grade
+                and finding in CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(comment["body"])]
+    settled_yet_blocking = [finding for finding in must_fix_now_before
+                            if settled_or_open[finding] == SETTLED_ANSWER and comments_naming(finding, BLOCKING_CATEGORY)]
+    if settled_yet_blocking:
+        def comment_places(finding):
+            return ", ".join(f"{comment['path']}:{comment['line']}"
+                             for comment in comments_naming(finding, BLOCKING_CATEGORY))
+        raise CodexRunRecordUnusable(
+            f"review not posted: the review file {review_file} answers {SETTLED_ANSWER} for each Codex finding "
+            f"below, but a comment in it whose \"finding_category\" is {BLOCKING_CATEGORY} names the finding, and "
+            f"such a comment holds it open, so the two disagree:\n"
+            + "".join(f"- {finding}: named by the comment(s) on {comment_places(finding)}\n"
+                      for finding in settled_yet_blocking)
+            + f"For each finding above that still blocks the merge, change its \"answer\" in "
+              f"\"{EARLIER_MUST_FIX_NOW_ANSWERS_KEY}\" to {STILL_OPEN_ANSWER}.\n"
+              f"For each finding above that no longer blocks but is not settled, remove that answer and add its grade to "
+              f"\"{CODEX_FINDING_GRADES_KEY}\".\n"
+              f"For each finding above that is settled, remove from each comment listed beside it the text about that "
+              f"finding and the finding's id.\n"
+              f"If a listed comment then describes no defect, remove the comment.\n"
+              f"If it describes only defects that do not block the merge, change its \"finding_category\" to the first "
+              f"of {', '.join(category for category in FINDING_CATEGORIES if category != BLOCKING_CATEGORY)} that one of "
+              f"them has.\n"
+              f"If any finding still blocks the merge, from Codex or not, make the file's \"verdict\" "
+              f"REQUEST_CHANGES; otherwise make it APPROVE.\n"
+              f"Then run the same command again.")
+    still_open = [finding for finding in must_fix_now_before if settled_or_open[finding] == STILL_OPEN_ANSWER]
+    if still_open and verdict == "APPROVE":
+        raise CodexRunRecordUnusable(
+            f"review not posted: the review file {review_file} has the verdict APPROVE but answers "
+            f"{STILL_OPEN_ANSWER} for Codex finding(s) {', '.join(still_open)}, each a {BLOCKING_CATEGORY} finding "
+            f"that blocks the merge.\n"
+            f"For each finding that still blocks, make the verdict REQUEST_CHANGES with a {BLOCKING_CATEGORY} comment "
+            f"naming it; for each finding this round settled, answer {SETTLED_ANSWER}. Then run the same command again.")
     if missing:
         raise CodexRunRecordUnusable(CODEX_FINDINGS_NOT_GRADED.format(
             count=len(missing), head=head, path=review_file,
             findings="\n".join(f"- {finding}: {findings[finding][0]} {findings[finding][1]}" for finding in missing),
-            grades=", ".join((*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE))))
+            grades=", ".join((*FINDING_CATEGORIES, DOES_NOT_HOLD_GRADE)))
+            + findings_record_rows_already_holding_lines(needing_no_grade, "\nThese Codex findings need no grade, since "
+                                                                  "the findings record already holds each:"))
     if not findings:
         return body
-    uncommented = [finding for finding in findings if grades[finding]["grade"] in FINDING_CATEGORIES
-                   and not any(comment["finding_category"] == grades[finding]["grade"]
-                               and finding in CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(comment["body"])
-                               for comment in comments)]
+    graded = [finding for finding in findings if finding in grades]
+    # A still-open finding is held open as a must-fix-now grade is, so it needs that grade's comment.
+    needing_comment = {finding: grades[finding]["grade"] for finding in graded} | dict.fromkeys(
+        still_open, BLOCKING_CATEGORY)
+    uncommented = [finding for finding, grade in needing_comment.items()
+                   if grade in FINDING_CATEGORIES and not comments_naming(finding, grade)]
     if uncommented:
         raise CodexRunRecordUnusable(CODEX_GRADE_WITH_NO_COMMENT.format(
             path=review_file, count=len(uncommented),
-            findings="\n".join(f"- {finding}: {grades[finding]['grade']}: {findings[finding][1]}"
+            findings="\n".join(f"- {finding}: {needing_comment[finding]}: {findings[finding][1]}"
                                for finding in uncommented)))
     lines = [f"- {finding} ({findings[finding][0]}): {grades[finding]['grade']}"
              + (f", {grades[finding]['reason']}" if "reason" in grades[finding] else "")
-             + f": {findings[finding][1]}" for finding in findings]
-    return "\n".join((f"{body}\n\n{CODEX_GRADES_BODY_HEADING}", *lines))
+             + f": {findings[finding][1]}" for finding in graded]
+    for finding, (grade, review_id, rest) in graded_before.items():
+        reason = earlier_grade_reason(rest, findings[finding][1])
+        lines.append(f"- {finding} ({findings[finding][0]}): {grade}" + (f", {reason}" if reason else "")
+                     + f", graded in review {review_id}"
+                     + (f", {settled_or_open[finding]} in this round" if finding in settled_or_open else "")
+                     + f": {findings[finding][1]}")
+    if lines:
+        body = "\n".join((f"{body}\n\n{CODEX_GRADES_BODY_HEADING}", *lines))
+    return body + findings_record_rows_already_holding_lines(recorded, f"\n\n{FINDINGS_RECORD_BODY_HEADING}",
+                                                             listed_with_own_grade={*grades, *graded_before})
+
+
+def indented_continuation_lines(text):
+    """text with each line after the first indented two spaces, so that a quoted line such as
+    CODEX_GRADES_BODY_HEADING is not read as the heading codex_grades_of_earlier_reviews_on_commit() looks for."""
+    return text.replace("\n", "\n  ")
+
+
+def findings_record_rows_already_holding_lines(recorded, heading, listed_with_own_grade=()):
+    """The heading and one line per Codex finding the findings record already holds, quoting its row's state,
+    grade and decision, but not the grade of a finding in listed_with_own_grade, so that a reader never sees two
+    grades for one finding; empty when it holds none of them."""
+    if not recorded:
+        return ""
+    lines = []
+    for finding, answer in recorded.items():
+        row = answer["record"]
+        lines.append(f"- {finding}: the same defect as findings record row {row['record_id']}, state {row['state']}"
+                     + (f", grade {row['grade']}" if finding not in listed_with_own_grade else "")
+                     + (f", decision: {indented_continuation_lines(row['decision'])}" if row["decision"] else "")
+                     + ("; a possible regression, since the row is fixed" if answer["possible_regression"] else ""))
+    return "\n".join((heading, *lines))
+
+
+def findings_record_summary(matched, added):
+    """The success line's account of the findings record match and add, empty when no finding was matched."""
+    if not matched:
+        return ""
+    same = [finding for finding, answer in matched.items() if answer["answer"] == "SAME"]
+    notes = [f"possible regression: {finding} matches fixed row {answer['record']['record_id']}"
+             for finding, answer in matched.items() if answer["answer"] == "SAME" and answer["possible_regression"]]
+    notes += [f"possible miss: {finding} cites the same line as row(s) "
+              f"{', '.join(map(str, answer['possible_miss_of']))}, logged for review"
+              for finding, answer in added.items() if answer["possible_miss_of"]]
+    rows = ", ".join(f"{finding} as row {answer['record_id']}" for finding, answer in added.items())
+    return (f"; findings record: {len(same)} already held, {len(added)} added" + (f" ({rows})" if rows else "")
+            + "".join(f"; {note}" for note in notes))
+
+
+def codex_finding_fact_line_answers(texts, hashtag_wanted):
+    """Every answer the entries of a Codex finding give its hashtag_wanted line, or the older label's, lowercased with
+    marks and spaces removed, so that "not checked" reads as "notchecked", never as "no"."""
+    return [FINDING_FACT_LINE_MARKS_AND_SPACE.sub("", answer).lower()
+            for text in texts for hashtag, label, answer in FINDING_FACT_LINE.findall(text)
+            if (hashtag or FINDING_FACT_LINE_OLDER_LABELS[label]) == hashtag_wanted]
+
+
+def codex_finding_says_main_has_it(texts):
+    """Whether any entry of a Codex finding answers its `#defect_already_on_main` line yes."""
+    return codex_finding_entry_saying_main_has_it(texts) is not None
+
+
+def codex_finding_entry_saying_main_has_it(texts):
+    """The first entry of a Codex finding that answers its `#defect_already_on_main` line yes, the one that puts
+    the finding in the findings record; None when no entry does."""
+    return next((text for text in texts
+                 if "yes" in codex_finding_fact_line_answers([text], "#defect_already_on_main")), None)
+
+
+def findings_record_same_answers(matched):
+    """The SAME answers, by finding id, of the matched findings: those whose defect the findings record holds."""
+    return {finding: answer for finding, answer in matched.items() if answer["answer"] == "SAME"}
+
+
+def findings_record_rows_needing_no_grade(matched, findings):
+    """The SAME answers, by finding id, of the matched findings that need no grade: those whose every entry answers
+    `#pull_request_triggers_the_defect` no. One that answers yes, not checked, or yes in one entry and no in another
+    is still graded, since this pull request may bring the defect back, and the earlier row's grade is for main."""
+    def every_entry_answers_no(texts):
+        answers = codex_finding_fact_line_answers(texts, "#pull_request_triggers_the_defect")
+        return bool(answers) and all(answer == "no" for answer in answers)
+    return {finding: answer for finding, answer in findings_record_same_answers(matched).items()
+            if every_entry_answers_no(findings[finding][3])}
+
+
+def findings_record_program_answers(program, subcommand, number, head, request, answer_is_readable):
+    """Run the findings record program's subcommand on the request; return its answer by finding id, or raise
+    CodexRunRecordUnusable when it exits nonzero or answers other than answer_is_readable accepts for each
+    finding sent."""
+    completed = subprocess.run(
+        [sys.executable, str(program), subcommand, "--pull-request", str(number), "--head-commit", head],
+        input=json.dumps(request), capture_output=True, text=True)
+    if completed.returncode != 0:
+        raise CodexRunRecordUnusable(
+            f"the findings record program {program} {subcommand} exited {completed.returncode}, so the review cannot "
+            f"say which Codex findings the findings record holds; it printed:\n{completed.stderr.strip()}")
+    try:
+        answers = json.loads(completed.stdout)
+        if set(answers) != {entry["finding_id"] for entry in request} or not all(
+                answer_is_readable(answer) for answer in answers.values()):
+            raise ValueError("it does not give a readable answer for exactly the findings sent")
+    except (ValueError, TypeError, KeyError) as error:
+        raise CodexRunRecordUnusable(f"the findings record program {program} {subcommand} printed an answer this "
+                                     f"program cannot read ({error}): {completed.stdout.strip()[:300]}")
+    return answers
+
+
+def findings_record_match(program, number, head, findings):
+    """The findings record program's match answer for each Codex finding that says main has it, by finding id."""
+    request = [{"finding_id": finding, "priority": priority, "heading": heading,
+                "text": codex_finding_entry_saying_main_has_it(texts)}
+               for finding, (priority, heading, _, texts) in findings.items() if codex_finding_says_main_has_it(texts)]
+    if not request:
+        return {}
+    return findings_record_program_answers(
+        program, "match", number, head, request,
+        lambda answer: answer["answer"] == "NEW" and "record_id" in answer
+        or answer["answer"] == "SAME" and isinstance(answer["possible_regression"], bool)
+        and {"record_id", "state", "grade", "decision"} <= set(answer["record"]))
+
+
+def findings_record_add(program, number, head, findings, matched, answers, earlier_grades_read):
+    """Add each matched NEW Codex finding to the findings record, with the file's accepted grade; return the
+    program's add answer by finding id. A NEW finding the file does not grade is one an earlier review on this
+    commit graded, since body_with_codex_answers() has refused any other: it is skipped when the match names its
+    row, and otherwise added with that review's grade and reason, since the earlier posting may have added no row,
+    as when its report answered `#defect_already_on_main` no."""
+    grades = {entry["finding"]: entry for entry in answers.get(CODEX_FINDING_GRADES_KEY, [])}
+    unrecorded = [finding for finding, answer in matched.items()
+                  if answer["answer"] == "NEW" and finding not in grades and answer["record_id"] is None]
+    earlier = earlier_grades_read() if unrecorded else {}
+    for finding in unrecorded:
+        grade, _, rest = earlier[finding]
+        reason = earlier_grade_reason(rest, findings[finding][1])
+        grades[finding] = {"grade": grade, **({"reason": reason} if reason else {})}
+    request = [{"finding_id": finding, "priority": findings[finding][0], "heading": findings[finding][1],
+                "text": codex_finding_entry_saying_main_has_it(findings[finding][3]),
+                "grade": grades[finding]["grade"],
+                **({"reason": grades[finding]["reason"]} if "reason" in grades[finding] else {})}
+               for finding, answer in matched.items() if answer["answer"] == "NEW" and finding in grades]
+    if not request:
+        return {}
+    return findings_record_program_answers(
+        program, "add", number, head, request,
+        lambda answer: isinstance(answer["record_id"], int) and isinstance(answer["possible_miss_of"], list))
 
 
 def review_comment_opening_mark_for_finding_category(category, nit=False):
@@ -811,6 +1220,55 @@ def gh_json(token, arguments, input_text=None):
         raise GhFailed(f"gh printed no JSON: {error}")
 
 
+def is_merge_lane_name(name):
+    """Whether the fix-round program would read name back from a posted review as the merge-lane that posted it."""
+    line = fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT.format(merge_lane=name)
+    return bool(fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(
+        f"REQUEST_CHANGES\n\n{BLOCKING_COUNT_FORMAT.format(count=1)}\n\n{line}"))
+
+
+def review_post_and_read_back(token, account, number, head, event, body, comments,
+                              post_failed=POST_FAILED, read_back_failed=READ_BACK_FAILED):
+    """Post the review and read it back; return (its id, None when posting failed, and the message saying what
+    failed, None when nothing did)."""
+    review_id = None
+    try:
+        try:
+            posted = gh_json(token, ["-X", "POST", f"repos/{REPOSITORY}/pulls/{number}/reviews",
+                                     "--input", "-"],
+                             input_text=json.dumps({"commit_id": head, "event": event, "body": body,
+                                                    "comments": comments}))
+            review_id = posted["id"]
+        except (GhFailed, KeyError, TypeError) as error:
+            return None, post_failed.format(reason=reason_of(error), number=number, head=head,
+                                            repository=REPOSITORY, account=account)
+        try:
+            copy = gh_json(token, [f"repos/{REPOSITORY}/pulls/{number}/reviews/{review_id}"])
+            differences = [f"{field} is {copy.get(field)!r}, not {wanted!r}"
+                           for field, wanted in (("state", EVENT_STATES[event]),
+                                                 ("commit_id", head))
+                           if copy.get(field) != wanted]
+        except (GhFailed, AttributeError) as error:
+            return review_id, read_back_failed.format(review_id=review_id, reason=reason_of(error), number=number)
+        if differences:
+            return review_id, READ_BACK_DIFFERS.format(
+                review_id=review_id, differences="; ".join(differences), number=number, repository=REPOSITORY)
+        return review_id, None
+    except (KeyboardInterrupt, SystemExit):
+        # gh_json's subprocess.run has killed gh before this runs, so nothing more is sent.
+        reason = "this command was interrupted"
+        if review_id is None:
+            return None, post_failed.format(reason=reason, number=number, head=head, repository=REPOSITORY,
+                                            account=account)
+        return review_id, read_back_failed.format(review_id=review_id, reason=reason, number=number)
+
+
+def posted_review_line(review_id, number, account, event, verdict, head):
+    return (f"review {review_id} posted on pull request {number} by {account} as {event}, "
+            f"{f'verdict {verdict}' if verdict else 'no verdict'}, on commit {head}; "
+            f"GitHub's copy reads back as {EVENT_STATES[event]}")
+
+
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         description="Post a pull request review, the Claude reviewer's as mac-claude or "
@@ -831,6 +1289,10 @@ def parse_arguments(argv):
     parser.add_argument("--pull-request-review-plan-program", type=Path, default=REVIEW_PLAN_PROGRAM,
                         help="the program that gives the review tier when no Codex run record names the "
                              "commit (default: this checkout's pull-request-review-plan.py)")
+    parser.add_argument("--findings-record-codex-finding-match-program", type=Path, default=FINDINGS_RECORD_CODEX_FINDING_MATCH_PROGRAM,
+                        help="the program that matches each Codex finding on main's code against the findings "
+                             "record (default: this checkout's "
+                             "findings-record-codex-finding-match-and-row-add-or-decide.py)")
     parser.add_argument("review_file", type=Path,
                         help="the review: a JSON object with verdict, body and comments")
     return parser.parse_args(argv)
@@ -847,7 +1309,7 @@ def main(argv=None):
     arguments = parse_arguments(argv)
     number, head, account = arguments.pull_request, arguments.head_commit, arguments.github_account
     try:
-        verdict, body, comments, codex_answers = read_review_file(arguments.review_file, account)
+        verdict, body, comments, codex_answers, review_file_sha256 = read_review_file(arguments.review_file, account)
     except ReviewFileUnusable as error:
         # merge-lane-2 writes its own file, so no reviewer's run is to blame and it can fix the file.
         print(NOT_POSTED.format(reason=f"the review file {arguments.review_file} {error}")
@@ -858,6 +1320,7 @@ def main(argv=None):
     # The reviewer's findings are its comments, or for merge-lane-2's verdict review, Codex's findings.
     fact_line_lacks = [(f"{comment['path']}:{comment['line']}", finding_fact_lines_lacking(comment["body"]))
                        for comment in comments]
+    matched, added, plan = {}, {}, None
     if verdict is not None and account == MERGE_LANE_ACCOUNT:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         outputs_directory = arguments.merge_lane_worktrees_and_outputs_directory
         try:
@@ -866,8 +1329,15 @@ def main(argv=None):
                                for lacking in finding[2]]
             plan = (review_tier_of_commit(arguments.pull_request_review_plan_program, number, head)
                     if findings is None else None)
-            body = body_with_codex_answers(body, comments, codex_answers, findings, plan, number, head,
-                                           arguments.review_file, outputs_directory)
+            program = arguments.findings_record_codex_finding_match_program
+            matched = findings_record_match(program, number, head, findings) if findings else {}
+            earlier_grades = functools.cache(lambda: codex_grades_of_earlier_reviews_read(account, number, head))
+            body = body_with_codex_answers(
+                body, comments, codex_answers, findings, plan, number, head, arguments.review_file,
+                outputs_directory, findings_record_same_answers(matched),
+                findings_record_rows_needing_no_grade(matched, findings), earlier_grades, verdict)
+            # Added only once the grades are accepted, since a row keeps the grade it was added with.
+            added = findings_record_add(program, number, head, findings, matched, codex_answers, earlier_grades)
         except CodexRunRecordUnusable as error:
             refusal = str(error)
             print(refusal if refusal.startswith("review not posted:") else NOT_POSTED.format(reason=refusal),
@@ -906,8 +1376,9 @@ def main(argv=None):
     elif account == MERGE_LANE_ACCOUNT:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         merge_lane = os.environ.get("GIT_AUTHOR_NAME", "")
         verdict, body, comments = with_finding_category_marks(body, comments, merge_lane)
-        if verdict == "REQUEST_CHANGES" and not fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(f"{verdict}\n\n{body}"):
-            print(NOT_A_MERGE_LANE.format(name=merge_lane), file=sys.stderr)
+        if verdict == "REQUEST_CHANGES" and not is_merge_lane_name(merge_lane):
+            print(NOT_A_MERGE_LANE.format(why=CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE, name=merge_lane),
+                  file=sys.stderr)
             return EXIT_NOT_POSTED
     body, inline_comments = with_outside_comments_in_body(body, comments, lines)
     moved_count = len(comments) - len(inline_comments)
@@ -919,36 +1390,47 @@ def main(argv=None):
         event = "COMMENT" if author == MERGE_LANE_ACCOUNT else verdict
     else:
         event = verdict if author == MERGE_LANE_ACCOUNT else "COMMENT"
-    review_id = None
-    try:
+    body = f"{verdict}\n\n{body}" if verdict else body
+    review_id, mac_claude_token, mac_claude_review_id = None, None, None
+    post_failed, read_back_failed = POST_FAILED, READ_BACK_FAILED
+    # A verdict ned-review-merge posts as a COMMENT, since it opened the pull request.
+    if (verdict and event == "COMMENT"
+            and account == MERGE_LANE_ACCOUNT):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         try:
-            posted = gh_json(token, ["-X", "POST", f"repos/{REPOSITORY}/pulls/{number}/reviews",
-                                     "--input", "-"],
-                             input_text=json.dumps({"commit_id": head, "event": event,
-                                                    "body": f"{verdict}\n\n{body}" if verdict else body,
-                                                    "comments": comments}))
-            review_id = posted["id"]
-        except (GhFailed, KeyError, TypeError) as error:
-            print(POST_FAILED.format(reason=reason_of(error), number=number, head=head,
-                                     repository=REPOSITORY, account=account),
-                  file=sys.stderr)
+            tier = (plan or review_tier_of_commit(arguments.pull_request_review_plan_program, number, head))[0]
+        except CodexRunRecordUnusable as error:
+            print(error, file=sys.stderr)
             return EXIT_NOT_POSTED
-        try:
-            copy = gh_json(token, [f"repos/{REPOSITORY}/pulls/{number}/reviews/{review_id}"])
-            differences = [f"{field} is {copy.get(field)!r}, not {wanted!r}"
-                           for field, wanted in (("state", EVENT_STATES[event]),
-                                                 ("commit_id", head))
-                           if copy.get(field) != wanted]
-        except (GhFailed, AttributeError) as error:
-            print(READ_BACK_FAILED.format(review_id=review_id, reason=reason_of(error),
-                                          number=number),
-                  file=sys.stderr)
-            return EXIT_NOT_POSTED
-        if differences:
-            print(READ_BACK_DIFFERS.format(review_id=review_id,
-                                           differences="; ".join(differences), number=number,
-                                           repository=REPOSITORY),
-                  file=sys.stderr)
+        if tier != REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER:
+            if not is_merge_lane_name(merge_lane):
+                print(NOT_A_MERGE_LANE.format(
+                    why=MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE.format(number=number), name=merge_lane),
+                    file=sys.stderr)
+                return EXIT_NOT_POSTED
+            post_failed = POST_FAILED_AND_RERUN_POSTS_ONLY_WHAT_IS_MISSING
+            read_back_failed = READ_BACK_FAILED_AND_MAC_CLAUDE_REVIEW_MISSING
+            sha256_line = REVIEW_FILE_SHA256_BODY_LINE_FORMAT.format(sha256=review_file_sha256)
+            body += f"\n\n{sha256_line}"
+            try:
+                mac_claude_token = read_token(MAC_CLAUDE_ACCOUNT)
+            except GhFailed as error:
+                print(NOT_POSTED.format(reason=error), file=sys.stderr)
+                return EXIT_NOT_POSTED
+            try:
+                reviews = pull_request_reviews_read(token, number)
+                review_id = merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_line)
+                if review_id is not None:
+                    mac_claude_review_id = mac_claude_verdict_review_of_merge_lane_review_id_or_none(
+                        reviews, head, review_id, verdict)
+            except (GhFailed, fix_round.StepFailed, KeyError, TypeError, AttributeError) as error:
+                print(NOT_POSTED.format(reason=f"reading the reviews already posted failed: {reason_of(error)}"),
+                      file=sys.stderr)
+                return EXIT_NOT_POSTED
+    if review_id is None:
+        review_id, failure = review_post_and_read_back(
+            token, account, number, head, event, body, comments, post_failed, read_back_failed)
+        if failure:
+            print(failure, file=sys.stderr)
             return EXIT_NOT_POSTED
         moved = f"; {moved_count} comment(s) moved into the body" if moved_count else ""
         lacks = [f"{name} lacks {', '.join(repr(hashtag) for hashtag in hashtags)}"
@@ -956,21 +1438,25 @@ def main(argv=None):
         lacking = (f"; {len(lacks)} of {len(fact_line_lacks)} "
                    f"{'Codex ' if account == MERGE_LANE_ACCOUNT else ''}finding(s) lack an answered fact line"
                    f"{': ' + ' | '.join(lacks) if lacks else ''}" if fact_line_lacks and verdict else "")
-        print(f"review {review_id} posted on pull request {number} by {account} as {event}, "
-              f"{f'verdict {verdict}' if verdict else 'no verdict'}, on commit {head}; GitHub's copy reads back as {EVENT_STATES[event]}"
-              f"{lacking}{moved}")
+        print(f"{posted_review_line(review_id, number, account, event, verdict, head)}"
+              f"{lacking}{moved}{findings_record_summary(matched, added)}", flush=True)
+    else:
+        print(f"review {review_id}, which an earlier run posted on pull request {number} by {account} from this "
+              f"review file, stands and is not posted again", flush=True)
+    if mac_claude_token is None:
         return EXIT_POSTED
-    except (KeyboardInterrupt, SystemExit):
-        # gh_json's subprocess.run has killed gh before this runs, so nothing more is sent.
-        reason = "this command was interrupted"
-        if review_id is None:
-            print(POST_FAILED.format(reason=reason, number=number, head=head,
-                                     repository=REPOSITORY, account=account),
-                  file=sys.stderr)
-        else:
-            print(READ_BACK_FAILED.format(review_id=review_id, reason=reason, number=number),
-                  file=sys.stderr)
+    if mac_claude_review_id is not None:
+        print(f"review {mac_claude_review_id}, mac-claude's with the same verdict, stands and is not posted again")
+        return EXIT_POSTED
+    names_review = MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT.format(review_id=review_id)
+    line = MAC_CLAUDE_REVIEW_BODY_LINE_NAMING_MERGE_LANE_FORMAT.format(merge_lane=merge_lane, names_review=names_review, tier=tier)
+    mac_claude_review_id, failure = review_post_and_read_back(
+        mac_claude_token, MAC_CLAUDE_ACCOUNT, number, head, verdict, f"{verdict}\n\n{line}", [], post_failed)
+    if failure:
+        print(MERGE_LANE_REVIEW_STANDS_THOUGH_MAC_CLAUDE_REVIEW_FAILED.format(review_id=review_id, number=number) + failure, file=sys.stderr)
         return EXIT_NOT_POSTED
+    print(posted_review_line(mac_claude_review_id, number, MAC_CLAUDE_ACCOUNT, verdict, verdict, head))
+    return EXIT_POSTED
 
 
 if __name__ == "__main__":

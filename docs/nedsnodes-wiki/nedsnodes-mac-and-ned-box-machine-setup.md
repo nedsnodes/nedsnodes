@@ -19,17 +19,17 @@ The box is the default machine for agent work: more memory, CPU and bandwidth, a
 
 All working copies on a machine are the same repository viewed at different branches, sharing one object store through git worktrees. **Git allows a branch to be checked out in only one worktree at a time**, which is the mechanism that keeps parallel agents from editing one branch's files: git refuses before they get the chance.
 
-1. **The main checkout** — the machine's primary working copy, parked on `main`. This is what `git pull` updates, and what a session reads for the live `.claude/` machinery (hooks, settings). A stale main checkout means stale hooks, which is how the instruction-file guard's worktree bug outlived its fix by a day.
+1. **The reference-checkout** — the machine's primary working copy, parked on `main`. The git hooks of every checkout of the clone run from the reference-checkout's `scripts/git-client-side-hooks/`; Claude Code's hooks, as `.claude/settings.json` registers them, run from the checkout the agent-session was started in, such as an agent-home.
 2. **Agent-homes** — one permanent directory per named long-lived agent, each made on a detached HEAD. The launchers make each one a checkout with `git worktree add --detach` at `origin/main` when the directory is not already a checkout.
-3. **Task worktrees** — disposable, one per background job that edits files, each on its own branch, created by the harness when a session isolates itself and removed when the job ends. Their value leaves as pushed commits; the directory afterwards is litter.
+3. **Task worktrees** — disposable, one per piece of work that edits files, each on its own branch. `scripts/agent-seat-worktree-create-with-owner-file.py` makes one with an owner file, which names the agent-seat or agent-session that owns it: an agent runs it, as for a topic-worktree, and Claude Code's `WorktreeCreate` hook runs it for a subagent started with isolation "worktree". For one made with plain `git worktree add`, the git hook `scripts/git-client-side-hooks/post-checkout` runs `scripts/git-client-side-hooks-post-checkout-new-worktree-owner-file-write.py`, whose docstring says when it writes the owner file. `scripts/clean-worktrees.py --remove`, which each machine runs daily at 06:30 as `nn-systems/general-tools/scheduled-jobs-on-each-machine.json` lists, removes a task worktree once its work is done, as that program's docstring says. Their value leaves as pushed commits; the directory afterwards is litter.
 
 ## Ubuntu — `ned-box`, user `nedlern`
 
-Verified 2026-09-14, every row checked on the box itself.
+Verified 2026-11-28, every row checked on the box itself.
 
 | What | Full path | Branch |
 |---|---|---|
-| Main checkout | `/home/nedlern/Projects/nedsnodes` | `main` |
+| Reference-checkout | `/home/nedlern/Projects/nedsnodes` | `main` |
 | Agent-homes | `/home/nedlern/agents/<name>` | detached HEAD |
 | Task worktrees | `/home/nedlern/Projects/nedsnodes/.claude/worktrees/<name>` | per job |
 | Handoff files | `/home/nedlern/.claude/handoffs/<agent>-handoff.md` | — |
@@ -39,13 +39,15 @@ Verified 2026-09-14, every row checked on the box itself.
 
 The legacy checkout's absence is expected and safe: the main-gatekeeper's `--import` machinery refuses `import-invalid` ("not a readable git repository") until one exists, which is a named refusal rather than a failure. Clone it only when an import is actually needed.
 
+ned-box swaps to a 32G swap file, `/swapfile`, in the top-level subvolume of its btrfs root filesystem `/`; `swapon --show` lists it. It was made with `btrfs filesystem mkswapfile --size 32g /swapfile`, because btrfs cannot swap to a file that `fallocate` made. The line `/swapfile none swap defaults 0 0` in `/etc/fstab` turns it on at every boot.
+
 ## Mac — user `el`
 
-Verified 2026-09-14. The checkout path is also pinned by the repository's own tests (`scripts/handoff-extract-conversation-test.py`).
+Verified 2026-09-14.
 
 | What | Full path |
 |---|---|
-| Main checkout | `/Users/el/Projects/nedsnodes` |
+| Reference-checkout | `/Users/el/Projects/nedsnodes` |
 | Agent-homes | `/Users/el/agents/<name>` |
 | Task worktrees | `/Users/el/Projects/nedsnodes/.claude/worktrees/<name>` |
 | Handoff files | `/Users/el/.claude/handoffs/<agent>-handoff.md` |
@@ -53,7 +55,7 @@ Verified 2026-09-14. The checkout path is also pinned by the repository's own te
 | Auto-memory | `/Users/el/.claude/projects/-Users-el-Projects-nedsnodes/memory/` |
 | Legacy reference system | `/Users/el/Projects/nedlern` |
 
-Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `-handoff-deferred` files in the same directory are markers, not handoffs. A task worktree is named for its job when a person made it and `agent-<id>` when a subagent did.
+Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `<session-uuid>-handoff-deferred` files in the same directory are markers, not handoffs. `scripts/agent-seat-worktree-create-with-owner-file.py` names a task worktree's directory after the branch it is made on, which for a subagent's worktree is `worktree-agent-a` followed by 16 hex digits.
 
 ## Commands, and the machine each runs on
 
@@ -63,10 +65,10 @@ Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.
 | Run a named agent on the Mac | Mac | `/Users/el/Projects/nedsnodes/scripts/launch-claude-mac <name>` |
 | List agents running on a machine | Mac | run the matching launcher with no name |
 | See every checkout and its branch | either | `git -C ~/Projects/nedsnodes worktree list` |
-| Update the box's main checkout | Mac | `ssh nedlern@ned-box 'git -C ~/Projects/nedsnodes pull'` |
+| Update the box's reference-checkout | Mac | `ssh nedlern@ned-box 'git -C ~/Projects/nedsnodes pull'` |
 | Clear stale worktree registrations | either | `git -C ~/Projects/nedsnodes worktree prune` |
 
-Both launchers are attach-or-create: running a name that is already up attaches to that agent rather than starting a second copy. Within one machine, duplicate agents are prevented three ways — the launcher walks every tmux socket before creating a session, the supervisor holds an exclusive per-agent `flock` on its lock file for its whole life (the kernel releases the lock when the supervisor dies, so the next supervisor claims the lock at once), and an agent's home directory is derived from its name rather than chosen. The first of those changed on 2026-08-21, when each agent-seat moved to its OWN tmux server (`tmux -L <name>`, one socket per agent-seat, after a single server's crash killed three Mac agent-seats at once). A session name is therefore no longer unique across the machine, only within one agent-seat's socket, so the launcher walks the whole socket directory rather than asking one server. Across machines no agent state is shared, so nothing stops the same name on both. But the name is also the agent-seat's address for cross-session messages and its directory in the log-store (`seats/<seat>/`), so two agent-seats with one name confuse a sender and overwrite each other's shared files. One name means one agent-seat across both machines (see `nedsnodes-agent-seat-model.md`), and nothing enforces that across machines.
+Both launchers are attach-or-create: running a name that is already up attaches to that agent rather than starting a second copy. Within one machine, duplicate agents are prevented three ways — the launcher walks every tmux socket before creating a session, the supervisor holds an exclusive per-agent `flock` on its lock file for its whole life (the kernel releases the lock when the supervisor dies, so the next supervisor claims the lock at once), and an agent's home directory is derived from its name rather than chosen. The first of those changed on 2026-08-21, when each agent-seat moved to its OWN tmux server (`tmux -L <name>`, one socket per agent-seat, after a single server's crash killed three Mac agent-seats at once). A session name is therefore no longer unique across the machine, only within one agent-seat's socket, so the launcher walks the whole socket directory rather than asking one server. Across machines no agent state is shared, so nothing stops the same name on both. But the name is also the agent-seat's address for cross-session messages and its directory in the log-store (`seats/<seat>/`), so two agent-seats with one name confuse a sender and overwrite each other's shared files. One name means one agent-seat across both machines (see `docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md`), and nothing enforces that across machines.
 
 ## What crosses between machines, and what does not
 
@@ -74,7 +76,7 @@ Both launchers are attach-or-create: running a name that is already up attaches 
 
 **Does not cross:** worktrees and their directories, agent-homes, handoff files, supervisor locks, tmux sessions, Claude credentials (each machine authenticates separately), and anything uncommitted. A pull on one machine tells the other nothing.
 
-**A consequence worth remembering:** pulling the main checkout does not update agent-homes or task worktrees, because each has its own HEAD: a task worktree sits on its own branch, and an agent-home on a detached HEAD. After a merge to `main`, the main checkout needs its own pull. `main` is merged into a pull-request branch only by a hand-merge, to clear a conflict; an agent sees the change because the handoff-supervisor fast-forwards a clean agent-home at launch and `scripts/checkout-freshness-catch-up.py` fast-forwards it at each turn boundary, `scripts/checkout-freshness-catch-up.py` rebases a never-pushed branch onto `main` at each turn boundary, and new work starts on an nn-topic-branch cut from current `main`.
+**A consequence worth remembering:** pulling the reference-checkout does not update agent-homes or task worktrees, because each has its own HEAD: a task worktree sits on its own branch, and an agent-home on a detached HEAD. The reference-checkout is fast-forwarded to `origin/main` by the programs `docs/nedsnodes-wiki/nedsnodes-handoff-architecture-overview.md` names for it; one of them, `scripts/checkout-freshness-catch-up.py`, does it at the turn boundaries of an agent-session running in any checkout of the same clone, and when a launcher launches an agent-seat on that machine. When the reference-checkout is off `main`, or holds a local commit or an uncommitted change to a tracked file, `scripts/checkout-freshness-catch-up.py` leaves it as it is and says why, to the user at a turn boundary and in the launcher's output at a launch. `main` is merged into a pull-request branch only by a hand-merge, to clear a conflict; an agent sees the change because the handoff-supervisor fast-forwards a clean agent-home at launch and `scripts/checkout-freshness-catch-up.py` fast-forwards it at each turn boundary, `scripts/checkout-freshness-catch-up.py` rebases a never-pushed branch onto `main` at each turn boundary, and new work starts on an nn-topic-branch cut from current `main`.
 
 ## What the system needs in order to run
 

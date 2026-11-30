@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Give one document the cold-read-fast-read: one fast-clarify cold-read-cell
+"""Give each document --target names the cold-read-fast-read: one fast-clarify cold-read-cell
 on the fast cold-read-tier and, at the same time, unless --without-question-4
 is given, one cold-read-cell on Opus for Question 4.
 
@@ -7,6 +7,7 @@ Usage:
   nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md
   nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md --without-question-4
   nn-systems/cold-read/cold-read-fast-read.py --target <file> --text-intended-reader-category agent-readable
+  nn-systems/cold-read/cold-read-fast-read.py --target a.md --target b.md
   nn-systems/cold-read/cold-read-fast-read.py --record-finding-outcomes-in-cold-read-record <record directory> \
       --finding-outcome 'Q2.1=applied' --finding-outcome 'Q4.1=declined: <reason>' ...
 
@@ -46,13 +47,28 @@ when the read itself failed there is no suggestions file, so that line says so
 and the numbers are listed on stderr instead, each with its line
 (user-ruled 2026-09-17, item 5 of nedschorus#418: the walk-me-through skill
 forbids bare numbers, and walk files had carried 33 and 35 of them
-unchecked). Bare file names are deliberately not checked, by the same rulings;
-the walk's word limit for an item is checked by the walk check program,
-nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py,
-before it reads an item. Every cold-read-cell's own progress -- the
+unchecked). Bare file names are deliberately not checked, by the same rulings.
+Every cold-read-cell's own progress -- the
 launcher's stderr, the agent-binary's stderr, the stray-write and recovery lines --
 is re-emitted on this program's stderr, so a caller watching stdout gets the
 one line and a caller reading stderr gets the whole account.
+
+SEVERAL DOCUMENTS. --target given once for each of several documents gives
+each its own read, as everything else here says of one, with the other options
+applied to every read. The reads run at the same time, at most
+COLD_READ_FAST_READS_AT_ONCE_AT_MOST of them, each as its own run of this
+program with one --target. Each read's stdout and stderr are printed whole
+once it and every target before it have ended, so in the order the targets
+were given, each under a line
+`==> --target <path as given> <==` on that stream, so its one stdout line is
+the line after its header. The exit code is the highest any read gave; a
+read killed by a signal counts as 1. When this program is stopped by SIGTERM
+or SIGHUP, the reads still running are sent SIGTERM, and stop as one read
+does; the reads already finished are printed first, then what each stopped
+read printed, and stderr ends by naming the targets whose read did not finish
+or never started. The same walk draft given twice keeps one report, because
+both reads write its one suggestions file. With one --target, no header line
+is printed.
 
 WHAT THE REVIEWER ACTUALLY READS is not the cold-read-target but a copy of it
 with an id on every sentence, `<file stem>-with-sentence-ids.md`, written by
@@ -353,6 +369,14 @@ _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
     / "git-redirecting-environment-variables-removal-common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
+# Each read runs two or three model cells at once, so a long list of targets waits for a free slot.
+COLD_READ_FAST_READS_AT_ONCE_AT_MOST = 4
 WALK_DIRECTORY_RELATIVE = pathlib.Path("docs") / "walk"
 RECORDS_DIR = record_names.RECORDS_DIR
 
@@ -365,12 +389,9 @@ FAST_READ_ATTEMPTS = 2
 # They count only on a line agy opens with its error prefix: the launcher's
 # output also carries the model's own text, which can quote them.
 GEMINI_MONTHLY_SPENDING_CAP_TEXT = "exceeded its monthly spending cap"
-AGY_ERROR_LINE_PREFIX = "AGY_ERROR:"
 GEMINI_SPENDING_CAP_PAGE = "https://ai.studio/spend"
-# Gemini's words when the Ultra sign-in's quota is used up, and the reset time
-# it gives after them, as in `Resets in 2h27m27s.`; counted on agy's error line
-# only, as the cap's words are. A retry fails the same way until the reset.
-GEMINI_ULTRA_QUOTA_TEXT = "Individual quota reached"
+# The reset time Gemini gives after its quota words, agy_cell.common's
+# GEMINI_ULTRA_QUOTA_TEXT, as in `Resets in 2h27m27s.`.
 GEMINI_ULTRA_QUOTA_RESET = re.compile(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
 ULTRA_QUOTA_LINE_OPENING = "Ultra quota used up; Sonnet read this;"
 ULTRA_QUOTA_RELAY_INSTRUCTION = (
@@ -476,9 +497,9 @@ WHAT_SHOULD_BE_CODE_QUESTION_ANSWER_REPORT_SCRATCH_DIRECTORY_NAME = "what-should
 FAST_CLARIFY_CELL_REPORT_SCRATCH_DIRECTORY_NAME = "fast-clarify-cell-report"
 WHAT_SHOULD_BE_CODE_QUESTION_LAUNCHER_OUTPUT_SCRATCH_FILE_NAME = (
     "cold-read-fast-read-what-should-be-code-launcher-output.txt")
-# Opus 5.5 defect-hunt cells at xhigh, a larger task than one question at
-# high, took a median of 14 minutes and at most 44 in the log-store's records.
-COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60
+# A Question 4 cell takes under 3 minutes at p99, so one still running at 10
+# has hung.
+COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60
 
 PROGRAM = "cold-read-fast-read"
 CHANGED_SENTENCE_IDS_PLACEHOLDER = "{CHANGED_SENTENCE_IDS}"
@@ -569,9 +590,10 @@ _cell_common_spec = importlib.util.spec_from_file_location(
     "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
-# The claude launcher sets no time limit of its own; the Sonnet backup is
-# allowed as long as one Gemini attempt.
-COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS = 30 * 60
+# The claude launcher sets no time limit of its own, so this is only the
+# Sonnet backup's share of the ssh time limit below; it takes under 3 minutes
+# at p99.
+COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS = 10 * 60
 # Each Gemini attempt of the read on ned-box is bounded by the time after
 # which the agy cell kills each model of the cold-read-tier's chain; the five
 # minutes more cover git, the shipper and the connect.
@@ -1552,17 +1574,8 @@ def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> 
     `AGY_ERROR:`, with the cap's words in it. False for any launcher other
     than the agy launcher, whatever its output holds."""
     return launcher == AGY_CELL_LAUNCHER and any(
-        line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_MONTHLY_SPENDING_CAP_TEXT in line
+        line.startswith(agy_cell.common.AGY_ERROR_LINE_PREFIX) and GEMINI_MONTHLY_SPENDING_CAP_TEXT in line
         for line in output.splitlines())
-
-
-def gemini_ultra_quota_error_line(launcher: pathlib.Path, output: str) -> str:
-    """agy's own error line, opening `AGY_ERROR:`, when it names the Ultra
-    sign-in's quota, else "". Always "" for a launcher other than agy's."""
-    if launcher != AGY_CELL_LAUNCHER:
-        return ""
-    return next((line for line in output.splitlines()
-                 if line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_ULTRA_QUOTA_TEXT in line), "")
 
 
 def gemini_ultra_quota_reset_time(error_line: str) -> str:
@@ -1581,7 +1594,7 @@ def gemini_quota_refusal(error_line: str) -> str:
     """Gemini's quota refusal in its own words, with the reset time it gave, so
     the reader needs no term of ours for the sign-in whose quota ran out."""
     reset = gemini_ultra_quota_reset_time(error_line)
-    return (f'Gemini refused with "{GEMINI_ULTRA_QUOTA_TEXT}"; '
+    return (f'Gemini refused with "{agy_cell.common.GEMINI_ULTRA_QUOTA_TEXT}"; '
             + (f"the quota resets in {reset}" if reset else "Gemini gave no reset time"))
 
 
@@ -1610,7 +1623,8 @@ def cold_read_cell_reviewer_launcher_failure_cause_line(
     if gemini_monthly_spending_cap_reached(launcher, output):
         return (f"exit {exit_code}: Gemini's monthly spending cap is reached; the "
                 f"user can raise it at {GEMINI_SPENDING_CAP_PAGE}")
-    quota_line = gemini_ultra_quota_error_line(launcher, output)
+    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output)
+                  if launcher == AGY_CELL_LAUNCHER else "")
     if quota_line:
         return f"exit {exit_code}: {gemini_quota_refusal(quota_line)}"
     cause_prefix = f"{launcher.stem}: {agy_cell.common.CAUSE_PHRASE} "
@@ -1897,9 +1911,10 @@ def finding_outcomes_record(record_dir: pathlib.Path, values: list) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "--target",
-        help="document path, relative to the current directory or absolute")
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--target",
+        help="document path, relative to the current directory or absolute; give it once for each of "
+             "several documents to read them at the same time")
     parser.add_argument(
         WITHOUT_QUESTION_4_OPTION, action="store_true",
         help="ask Questions 1 to 3 only; start no Question 4 cell")
@@ -1916,7 +1931,7 @@ def main() -> int:
              f"'Q2.1={finding_outcomes.APPLIED}' or 'Q4.1={finding_outcomes.DECLINED}: <reason>'")
     args = parser.parse_args()
     outcomes_record = getattr(args, finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION[2:].replace("-", "_"))
-    if (args.target is None) == (outcomes_record is None):
+    if (not args.target) == (outcomes_record is None):
         parser.error(f"give --target, or {finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION}, but not both")
     if outcomes_record is not None:
         return finding_outcomes_record(outcomes_record.resolve(), args.finding_outcome)
@@ -1927,8 +1942,24 @@ def main() -> int:
     # and the temporary directory's cleanup; the default action runs neither.
     signal.signal(signal.SIGTERM, cell_common.exit_on_sigterm)
     signal.signal(signal.SIGHUP, cell_common.exit_on_sigterm)
+    shared_options = cold_read_fast_read_options_every_target_is_read_with(args)
+    return many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+        "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
+        lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
+                                 f"--target={target_argument}", *shared_options],
+        COLD_READ_FAST_READS_AT_ONCE_AT_MOST)
 
-    target = pathlib.Path(args.target).resolve()
+
+def cold_read_fast_read_options_every_target_is_read_with(args) -> tuple:
+    """The options given, other than --target, as the command line of one read takes them."""
+    return (((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
+            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
+               if args.text_intended_reader_category else ()))
+
+
+def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
+    """The read of one --target, as the module docstring says; its exit code."""
+    target = pathlib.Path(target_argument).resolve()
     if not target.is_file():
         print(f"{PROGRAM}: target not found: {target}", file=sys.stderr)
         print(f"FAILED (target not found: {target})")
@@ -1958,10 +1989,7 @@ def main() -> int:
         return 1
     except NedBoxWorktreeUnreadableThroughMacMount as error:
         return cold_read_fast_read_run_on_ned_box_over_ssh(
-            error.ned_box_target,
-            ((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
-            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
-               if args.text_intended_reader_category else ()))
+            error.ned_box_target, cold_read_fast_read_options_every_target_is_read_with(args))
     except CheckoutRootUnreadable as error:
         print(f"{PROGRAM}: no fast read ran and no report was written: could "
               f"not tell which checkout holds the target, so could not tell "
@@ -2048,7 +2076,7 @@ def main() -> int:
                           "retried, because a retry cannot pass a monthly cap.",
                           file=sys.stderr)
                     break
-                quota_error_line = gemini_ultra_quota_error_line(AGY_CELL_LAUNCHER, output)
+                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output)
                 if quota_error_line:
                     print(f"{PROGRAM}: {gemini_quota_not_retried_message(quota_error_line)}",
                           file=sys.stderr)

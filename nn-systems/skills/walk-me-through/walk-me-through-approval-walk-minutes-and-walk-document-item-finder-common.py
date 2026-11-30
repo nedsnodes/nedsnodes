@@ -50,9 +50,8 @@ any heading other than `##`, as in `## Part 2` headings over `### Item 2 of
 3` items, has no unnumbered items: its `##`
 headings are parts or sections. A dotted count, as in a `### Item 1.1 of 3`
 sub-step, does not decide this. The answer program's close step numbers an
-unnumbered item when it is shown. M is display only: approval_walk_item_total_shown_and_waiting_counted_from_walk_document counts it from the
-walk-document, the whole numbers its item headings hold, a dotted number
-counting as the item before its first dot, plus its unnumbered items, so an
+unnumbered item when it is shown. M is display only, counted as
+approval_walk_item_total_shown_and_waiting_counted_from_walk_document says, so an
 item added changes no other heading. The close step writes it into the
 `#next_to_present` line, and the hooks show the M that line gives; no M is
 compared, and an `of M` a heading or the minutes give is read only to choose
@@ -161,7 +160,7 @@ MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT = r"(?:(?:[-*+]|\d+[.)
 # The walk check program and the short-answer hook both read marks with this one pattern, so that a line one of them
 # takes for a mark the other cannot skip.
 APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
-    rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b[:\s]*(.*)$")
+    rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b#?[:\s]*(.*)$")
 
 REPOSITORY_TOP = Path(__file__).resolve().parents[3]
 SUITE_RUNNER_FILE = REPOSITORY_TOP / "scripts" / "run-all-test-suites.py"
@@ -172,11 +171,12 @@ MARKDOWN_PARSER_MODULE_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
 WALK_DIRECTORY = Path("docs") / "walk"
 MINUTES_SUFFIX = "-minutes.md"
-# Group 1 is set only for the hashtag; the old form is read so that open walks it marks are migrated.
+# Group 1 is set only for the hashtag, read with or without its closing `#`; the old form is read so that open walks
+# it marks are migrated.
 # The value runs to the line's end, the next marker or a pause hashtag, so two markers on a line are read as two
 # and a pause on the marker's line is not read as part of the value.
 NEXT_MARKER = re.compile(
-    r"(?:(#next_to_present)\b|Next to present:)[*_`\s:]*"
+    r"(?:(#next_to_present)\b#?|Next to present:)[*_`\s:]*"
     r"((?:(?!#next_to_present\b|Next to present:|#approval_walk_paused\b)[^\n])*)",
     re.I)
 PAUSE_MARKER = re.compile(r"#approval_walk_paused\b", re.I)
@@ -231,7 +231,7 @@ NUMBER_OR_JOINER = re.compile(rf"{NUMBER}|\bto\b|-|\u2013", re.I)
 # `of M` is optional because only the item number is read, and the handoff-supervisor asks for a line without it
 # when no total is known.
 ITEM_PAGE_LINE_PATTERN = re.compile(
-    rf"^#item_page[ \t]+item[ \t]+({NUMBER})[ \t]+(?:of[ \t]+\d+[ \t]+)?"
+    rf"^#item_page#?[ \t]+item[ \t]+({NUMBER})[ \t]+(?:of[ \t]+\d+[ \t]+)?"
     rf"(?:(publish failed:[ \t]*\S.*?)|(?:version[ \t]+(\d+)[ \t]+)?(\S+)(?:[ \t]+\(([^\n]*)\))?)[ \t]*$",
     re.I | re.M)
 ITEM_PAGE_NOTE_VERSION = re.compile(r"\bversion[ \t]+(\d+)", re.I)
@@ -943,15 +943,17 @@ def approval_walk_document_new_item_insert_line_number_past_whole_item_sub_steps
 
 def approval_walk_item_total_shown_and_waiting_counted_from_walk_document(units):
     """M, as a string: the whole numbers the numbered items of units hold, a dotted number such as 6.1 counting
-    as its item 6, plus the unnumbered items; so it counts the items shown and the items waiting."""
-    whole = {number.split(".")[0] for unit in units for number in unit[0]}
-    return str(len(whole) + sum(map(approval_walk_unit_is_unnumbered_item, units)))
+    as its item 6, or the highest of them when that is more, because a number can leave the walk-document; plus
+    the unnumbered items. So every item, numbered or still unnumbered, fits under M."""
+    whole = {int(number.split(".")[0]) for unit in units for number in unit[0]}
+    return str(max(len(whole), max(whole, default=0)) + sum(map(approval_walk_unit_is_unnumbered_item, units)))
 
 
 def approval_walk_next_unnumbered_item_number(units):
     """The number the close step gives the next unnumbered item it shows: one more than the highest whole number
     any item heading of units holds, so no number is used twice even where waiting items carry numbers."""
     return str(max((int(number.split(".")[0]) for unit in units for number in unit[0]), default=0) + 1)
+
 
 
 def waiting_item_units(document, value, numbers, total, parser, all_units=None):
