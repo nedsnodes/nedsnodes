@@ -727,10 +727,10 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py"}]}', encoding="utf-8")
     unchecked = {}
     check("a guard list the dispatcher refuses: the hook's registration is unchecked, with the dispatcher's refusal",
-          lint.registered_hook_repository_paths(root, unchecked) is None
+          lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, unchecked) is None
           and "holds the entry" in unchecked.get(guard_list, ""), str(unchecked))
     try:
-        lint.registered_hook_repository_paths(root, None)
+        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, None)
         raised = None
     except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
         raised = error
