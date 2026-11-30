@@ -29,8 +29,11 @@ not-needed` for a task whose subject marks it as an approval-walk's unanswered q
 WHAT EACH ANSWER DOES. CLOSE marks the task completed, recording the answer in its metadata, so
 the writer's prune copies it to the log-store and removes it. KEEP changes nothing. MOVE groups
 the tasks by GHI and runs scripts/ghi-issue-write.py once per GHI from a throwaway worktree cut
-from origin/main: `edit` after adding each task under the GHI-MD's heading "Provisional
-additions (not yet vetted by the user)", or `create` on a new GHI-MD. Only when that run exits 0
+from origin/main: `edit` after adding each task, as a paragraph with no heading of its own, under the GHI-MD's
+heading "Provisional additions (not yet vetted by the user)", or `create` on a new GHI-MD. The
+added text holds no date, so a `create` that filed the issue and stopped before its pull request
+is resumed, not refused, by the next session-handoff that moves the same tasks under the same
+title. Only when that run exits 0
 and ghi-issue-write.py's result line names the pull request it opened are the
 moved tasks marked completed and replaced by one task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
 merging, because the GHI does not show the text until the rerun after the merge. A failed move
@@ -82,12 +85,17 @@ task_file_rewrite = _load_module_by_path(
     REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
 
 GHI_ISSUE_WRITE_RELATIVE_PATH = Path("scripts") / "ghi-issue-write.py"
-GHI_ISSUE_WRITE_TIMEOUT_SECONDS = 900
+# Covers ghi-issue-write.py's gh and git calls other than its adjudication and its push, which
+# ghi_issue_write_timeout_seconds adds from that program's own limits.
+GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS = 900
 GIT_TIMEOUT_SECONDS = 120
 GITHUB_REPOSITORY = due_task_hook.GITHUB_REPOSITORY
 PROVISIONAL_ADDITIONS_HEADING = "## Provisional additions (not yet vetted by the user)"
 ANSWER_METADATA_KEY = "handoff_task_list_answer"
 RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
+# The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
+RULING_QUESTION_BLOCK_FIRST_LINE = re.compile(
+    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks |could not read ghi-guide-agent's questions)")
 # walk-me-through SKILL.md files an unanswered question as a task under this subject.
 UNANSWERED_WALK_QUESTION_SUBJECT = re.compile(r"^Open Walk .*\bQuestion:")
 
@@ -280,12 +288,13 @@ def run_command(command, cwd, timeout):
                           stdin=subprocess.DEVNULL, timeout=timeout, check=False)
 
 
-def task_section_markdown(task_id: str, task: dict, agent_seat: str, now: datetime, heading_level: str) -> str:
+def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_level=None) -> str:
+    """The task's text; under a heading of `heading_level`, or, with None, opening with a bold line,
+    because the merge-lane's provisional-additions check refuses any added heading."""
     description = str(task.get("description") or "").strip()
-    return (f"{heading_level} Task #{task_id} of agent-seat {agent_seat}: "
-            f"{single_line(task.get('subject', ''))}\n\n"
-            f"Moved here from that agent-seat's task list at its session-handoff of "
-            f"{now.strftime('%Y-%m-%d')}.\n\n"
+    name = f"Task #{task_id} of agent-seat {agent_seat}: {single_line(task.get('subject', ''))}"
+    return ((f"{heading_level} {name}" if heading_level else f"**{name}**") + "\n\n"
+            "Moved here from that agent-seat's task list at a session-handoff.\n\n"
             + (description + "\n" if description else ""))
 
 
@@ -304,28 +313,41 @@ def ghi_md_with_tasks_added(text: str, sections: list) -> str:
     return before + insertion + ("\n" + after if after else "")
 
 
-def new_ghi_md(title: str, sections: list, agent_seat: str, now: datetime) -> str:
+def new_ghi_md(title: str, sections: list, agent_seat: str) -> str:
     return (f"# {title}\n\n"
-            f"Filed from agent-seat {agent_seat}'s task list at its session-handoff of "
-            f"{now.strftime('%Y-%m-%d')}; not yet vetted by the user.\n"
+            f"Filed from agent-seat {agent_seat}'s task list at a session-handoff; not yet vetted by the user.\n"
             + "".join("\n" + section for section in sections))
 
 
+def ghi_issue_write_module():
+    return _load_module_by_path("ghi_issue_write", REPOSITORY_ROOT / GHI_ISSUE_WRITE_RELATIVE_PATH)
+
+
+def ghi_issue_write_timeout_seconds() -> float:
+    module = ghi_issue_write_module()
+    return (module.ADJUDICATION_TIMEOUT_SECONDS + module.push_time_limit_seconds(os.environ)
+            + GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS)
+
+
 def filed_ghi_md_path(worktree: Path, number: int) -> "Path | str":
-    """The one tracked file named for the GHI, or a clause saying why there is not one."""
-    listed = run_command(["git", "ls-files", "--", "*.md"], worktree, GIT_TIMEOUT_SECONDS)
-    if listed.returncode != 0:
-        return f"git ls-files exited {listed.returncode}: {single_line(listed.stderr)}"
-    pattern = re.compile(rf"(^|/){number}-[^/]*\.md$")
-    matches = [line for line in listed.stdout.splitlines()
-               if pattern.search(line) and (line.startswith("docs/issues/") or line.startswith("nn-systems/"))]
+    """The one GHI-MD named for the GHI, found by ghi-issue-write.py's own rule, or a clause saying
+    why there is not one. A landed design that rule also finds carries no number in its name."""
+    module = ghi_issue_write_module()
+    try:
+        paths = module.ghi_md_paths_for_issue(number, worktree, module.run, revision="HEAD")
+    except (module.Refused, subprocess.SubprocessError, OSError) as error:
+        return f"listing the GHI-MDs of GHI {number} on main failed: {single_line(error)}"
+    matches = [path for path in paths if Path(path).name.startswith(f"{number}-")]
     if len(matches) != 1:
         return f"main holds {len(matches)} GHI-MDs named for GHI {number}, not one"
     return worktree / matches[0]
 
 
-def ghi_issue_write_module():
-    return _load_module_by_path("ghi_issue_write", REPOSITORY_ROOT / GHI_ISSUE_WRITE_RELATIVE_PATH)
+def ruling_question_lines(stdout: str) -> str:
+    """ghi-issue-write.py's closing blocks about ghi-guide-agent's open ruling questions, or ""."""
+    lines = (stdout or "").splitlines()
+    start = next((index for index, line in enumerate(lines) if RULING_QUESTION_BLOCK_FIRST_LINE.match(line)), None)
+    return "" if start is None else "\n".join(lines[start:]).strip()
 
 
 def landed_path_of_new_ghi_md(number: int, title: str, source_name: str) -> str:
@@ -338,7 +360,8 @@ class MoveFailed(Exception):
 
 def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_root: Path) -> dict:
     """Run ghi-issue-write.py for one GHI from a throwaway worktree; return
-    {"ghi": number, "pull_request": number, "rerun_command": text}. Raises MoveFailed."""
+    {"ghi": number, "pull_request": number, "rerun_command": text, "ruling_question": text or ""}.
+    Raises MoveFailed."""
     fetched = run_command(["git", "fetch", "--quiet", "origin", "main"], repository_root, GIT_TIMEOUT_SECONDS)
     if fetched.returncode != 0:
         raise MoveFailed(f"git fetch origin main exited {fetched.returncode}: {single_line(fetched.stderr)}")
@@ -350,8 +373,7 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
         if added.returncode != 0:
             raise MoveFailed(f"git worktree add exited {added.returncode}: {single_line(added.stderr)}")
         if isinstance(target, int):
-            sections = [task_section_markdown(task_id, tasks[task_id], agent_seat, now, "###")
-                        for task_id in task_ids]
+            sections = [task_section_markdown(task_id, tasks[task_id], agent_seat) for task_id in task_ids]
             path = filed_ghi_md_path(worktree, target)
             if isinstance(path, str):
                 raise MoveFailed(path)
@@ -361,12 +383,11 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
                        "--why", f"adds tasks {', '.join('#' + task_id for task_id in task_ids)} of agent-seat "
                                 f"{agent_seat}, moved at its session-handoff"]
         else:
-            sections = [task_section_markdown(task_id, tasks[task_id], agent_seat, now, "##")
-                        for task_id in task_ids]
+            sections = [task_section_markdown(task_id, tasks[task_id], agent_seat, "##") for task_id in task_ids]
             path = worktree / "handoff-task-list-moved-tasks-new-ghi.md"
-            path.write_text(new_ghi_md(target, sections, agent_seat, now), encoding="utf-8")
+            path.write_text(new_ghi_md(target, sections, agent_seat), encoding="utf-8")
             command = [sys.executable, str(worktree / GHI_ISSUE_WRITE_RELATIVE_PATH), "create", str(path)]
-        completed = run_command(command, worktree, GHI_ISSUE_WRITE_TIMEOUT_SECONDS)
+        completed = run_command(command, worktree, ghi_issue_write_timeout_seconds())
         said = (completed.stdout or "") + "\n" + (completed.stderr or "")
         if completed.returncode != 0:
             raise MoveFailed(f"ghi-issue-write.py exited {completed.returncode}: {single_line(said)[:1500]}")
@@ -379,7 +400,8 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
             rerun = f"scripts/ghi-issue-write.py edit {relative}"
         else:
             rerun = f"scripts/ghi-issue-write.py create {landed_path_of_new_ghi_md(number, target, path.name)}"
-        return {"ghi": number, "pull_request": pull_request, "rerun_command": rerun}
+        return {"ghi": number, "pull_request": pull_request, "rerun_command": rerun,
+                "ruling_question": ruling_question_lines(completed.stdout)}
     finally:
         run_command(["git", "worktree", "remove", "--force", str(worktree)], repository_root, GIT_TIMEOUT_SECONDS)
         shutil.rmtree(parent, ignore_errors=True)
@@ -389,7 +411,9 @@ def rerun_task_description(move: dict, task_ids, tasks) -> str:
     moved = "; ".join(f'#{task_id} "{single_line(tasks[task_id].get("subject", ""))}"' for task_id in task_ids)
     return (f"The session-handoff moved these tasks into GHI {move['ghi']} through pull request "
             f"{move['pull_request']}: {moved}. Once that pull request merges, from a checkout of main, "
-            f"run `{move['rerun_command']}`, so the GHI's body links the file that holds them.")
+            f"run `{move['rerun_command']}`, so the GHI's body links the file that holds them."
+            + (f"\n\nghi-issue-write.py also said, at the move:\n{move['ruling_question']}"
+               if move.get("ruling_question") else ""))
 
 
 def carry_out_answers(answers: dict, tasks: dict, list_directory: Path, agent_seat: str, now: datetime,
@@ -439,7 +463,9 @@ def carry_out_answers(answers: dict, tasks: dict, list_directory: Path, agent_se
             except (OSError, ValueError) as error:
                 report.append(f"task {task_id} is moved into GHI {move['ghi']} but could not be closed: {error}")
         report.append(f"tasks {', '.join(task_ids)} moved into GHI {move['ghi']} by pull request "
-                      f"{move['pull_request']}; task #{rerun_id} reruns ghi-issue-write.py once it merges")
+                      f"{move['pull_request']}; task #{rerun_id} reruns ghi-issue-write.py once it merges"
+                      + (f". ghi-issue-write.py also said: {single_line(move['ruling_question'])}"
+                         if move.get("ruling_question") else ""))
     return report
 
 
