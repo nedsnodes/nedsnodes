@@ -33,9 +33,9 @@ from origin/main: `edit` after adding each task, as a paragraph with no heading 
 heading "Provisional additions (not yet vetted by the user)", or `create` on a new GHI-MD. The
 added text holds no date, so a `create` that filed the issue and stopped before its pull request
 is resumed, not refused, by the next session-handoff that moves the same tasks under the same
-title. Not handled: a filing that stopped before its pull request under this program's version of
-before 2026-11-30, whose added text held the session-handoff's date; ghi-issue-write.py refuses
-that one as already being filed, so finish it by hand. Only when that run exits 0
+title. Not handled: a filing that stopped before its pull request while this program's added text
+still held the session-handoff's date; ghi-issue-write.py refuses that one as already being
+filed, so finish it by hand. Only when that run exits 0
 and ghi-issue-write.py's result line names the pull request it opened are the
 moved tasks marked completed and replaced by one task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
 merging, because the GHI does not show the text until the rerun after the merge. A failed move
