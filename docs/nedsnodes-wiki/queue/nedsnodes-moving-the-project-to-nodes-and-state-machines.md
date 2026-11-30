@@ -248,11 +248,10 @@ Item 67 of that approval-walk also promised a report of how long session-handoff
 The user expects to "review pretty much every Python's and script we've got to see where it fits". The review records each program's one outcome in a ledger file, and a test lists every program without one:
 
 - **Stays a plain program or cpc-tool.** Most programs that no state-machine calls.
-- **Wrapped.** It keeps working as it is until it adopts the tool contract, and a thin wrapper makes it a state-node.
-- **Converted.** It adopts the shared contract module.
-- **Part of a state-machine.** Its step order moves into a state-machine file.
+- **State-node.** A state-machine calls it, and it becomes a state-node by a wrapper or by conversion, as the last paragraph of section 3 says.
+- **Part of a state-machine.** Its step order moves into a state-machine file, one program at a time.
 
-Every outcome but the first adopts the tool contract of section 3 when that program is next rewritten. Rewrites go one at a time.
+A program adopts the shared contract module when entry 7 of GHI 3065's GHI-MD says, whatever its outcome here, and the ledger's contract state records whether it has.
 
 The state-and-node inventory of 2026-11-22 (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/MD-skills/nodes-design/state-and-node-inventory-2026-11-22/reconciled-inventory.md`) is the starting list. It found that some states have no handler, that seven have conflicting handlers or definitions, and that the approval-walk, follow-up and fix-round are if-chain state-machines. These are the candidates the user named:
 
@@ -307,7 +306,7 @@ Each line names cases the build or later evidence settles, as the glossary's ent
 - How the hook that detaches a background command puts it under the state-runner's process wrapper, and who creates its state-machine-run.
 - Which code the state-runner takes from the two step programs, and whether those programs move onto the state-runner at step 4 or later.
 - The state registry file's path and row format, how the state lint recognizes a state literal, and what it compares against before the file is on `origin/main`.
-- The program ledger's path and row format, and which files count as programs.
+- The path and row format of the one ledger file of entry 7 of [GHI 3065's GHI-MD](https://github.com/nedsnodes/nedsnodes/issues/3065), which files are a Python program that gets a row in it, and where the outcome of a program that is not Python is recorded.
 - What the state-runner does when a `user` state-node's `agent` field names an agent that no `cpc-node` of the state-machine file uses.
 - What `idempotent: true` means for a `cpc-node`, `user`, `state-machine` or `parallel` state-node, and how it is tested.
 - When the JSON Schema library replaces `answer_problems()` in `scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py`.
