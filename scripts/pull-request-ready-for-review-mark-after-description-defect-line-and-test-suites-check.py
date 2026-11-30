@@ -61,6 +61,7 @@ import argparse
 import collections
 import importlib.util
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -589,5 +590,16 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
     return EXIT_MARKED_READY
 
 
+def exit_status_with_standard_output_flushed(status):
+    """status, once standard output is flushed. When the flush fails, standard output is pointed
+    at /dev/null, because the interpreter flushes it again at exit and, on a second failure,
+    exits 120 in place of status."""
+    try:
+        sys.stdout.flush()
+    except OSError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return status
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(exit_status_with_standard_output_flushed(main()))
