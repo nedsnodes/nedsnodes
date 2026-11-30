@@ -174,10 +174,10 @@ for changes by mac-claude there, whichever gives the same verdict, names that
 review. When posting as mac-claude fails, the message says that
 ned-review-merge's review stands, and the program exits 2. A case not handled:
 activity posted between ned-review-merge's review and a mac-claude approval that
-a rerun posts later. merge-gate.sh's activity count starts at the later approval
-and misses it, so a review with no verdict that answers it is refused. The merge
-batch, which gives merge-gate.sh ned-review-merge's latest review time, counts it
-and is refused too; a merge-gate.sh run given the later approval's time does not. The remedy is a fresh verdict review:
+a rerun posts later. merge-gate.sh works out reviewed-since as the later
+approval's time, both for its activity count and when the merge batch runs it,
+so it misses that activity: a review with no verdict that answers it is refused,
+and the merge is not refused for it. The remedy is a fresh verdict review:
 change the review file, then run this program again, so that both are posted anew.
 
 The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
