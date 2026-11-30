@@ -125,8 +125,8 @@ def test_a_failed_gh_call_is_reported_with_what_it_left_done():
     fake = FakeGh(OLDER, NEWER, fail=[("api",)])
     code, out, err = run(fake, "5373", "5823")
     check("a failed branch delete says the pull request is closed and gives the delete command",
-          code == 1 and "pull request 5373 is closed with its comment linking 5823, but deleting its branch "
-                        "readme-sync-topic-branch" in err
+          code == 1 and "pull request 5373 is closed with its comment linking pull request 5823, but deleting its "
+                        "branch readme-sync-topic-branch" in err
           and "Do not run this program again" in err
           and "`gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/readme-sync-topic-branch`" in err,
           f"{code} {fake.calls} {err}")

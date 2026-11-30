@@ -24,29 +24,32 @@ FIELDS = "number,title,url,state,createdAt,headRefName,isCrossRepository"
 BRANCH_ALREADY_GONE = "Reference does not exist"
 COMMENT = "Closed because [{title}]({url}) replaces it."
 BRANCH_DELETE = ["api", "-X", "DELETE", "repos/{{owner}}/{{repo}}/git/refs/heads/{branch}"]
-WALK_CHECK = "nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
+WALK_CHECK = ("nn-systems/skills/walk-me-through/"
+              "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
 NOT_KIND_10 = ("Closing pull request {older} therefore cannot settle without the user as kind 10 of the no-answer "
                "table in " + WALK_CHECK + ".\n"
-               "If the close came from an approval-walk item, show that approval-walk item to the user, giving the "
-               "REFUSED line above as the reason it did not settle.\n"
-               "If it came from anywhere else, leave pull request {older} open and tell whoever asked for the close "
-               "the REFUSED line above.\n"
-               "A subagent passes the REFUSED line to the agent that dispatched it instead.")
+               "A subagent passes the REFUSED line to the agent that dispatched it, and does neither step below.\n"
+               "If the close came from an approval-walk item, present that approval-walk item to the user for his "
+               "answer, giving the REFUSED line above as the reason it did not settle without him.\n"
+               "Otherwise leave pull request {older} open, and tell whoever asked for the close, or the user if you "
+               "chose it yourself, the REFUSED line above.")
 GH_FAILED_MESSAGE = ("FAILED: `gh {command}` exited {code} while {doing}, so nothing has been closed or deleted. "
                      "gh said: {said}\n"
                      "If gh said it is not logged in, tell the user gh is logged out on the machine you are on, "
                      "naming it.\n"
                      "Otherwise run this program again once with the same two pull requests, {older} then {newer}; "
-                     "if it fails again, treat this FAILED line as the reason the close did not settle: show the "
-                     "approval-walk item that proposed it to the user, or, outside an approval-walk, tell whoever "
-                     "asked for the close. A subagent passes the FAILED line to the agent that dispatched it.")
+                     "if it fails again, treat the FAILED line that run prints as the reason the close did not "
+                     "settle: present the approval-walk item that proposed it to the user for his answer, or, "
+                     "outside an approval-walk, tell whoever asked for the close. A subagent passes the FAILED line "
+                     "to the agent that dispatched it.")
 BRANCH_DELETE_FAILED_MESSAGE = (
-    "FAILED: pull request {older} is closed with its comment linking {newer}, but deleting its branch {branch} with "
-    "`gh {delete}` exited {code}. gh said: {said}\n"
+    "FAILED: pull request {older} is closed with its comment linking pull request {newer}, but deleting its "
+    "branch {branch} with `gh {delete}` exited {code}. gh said: {said}\n"
     "Do not run this program again: it refuses a pull request that is already closed.\n"
     "Run `gh {delete}` once yourself, from a checkout of this repository, so that gh fills in {{owner}} and "
     "{{repo}}; if it fails again, tell the user that branch {branch} of closed pull request {older} could not be "
-    "deleted, with what gh said. A subagent tells the agent that dispatched it instead.")
+    "deleted, with what gh said, so that he can delete it on GitHub. A subagent tells the agent that "
+    "dispatched it instead.")
 SHAPE_REFUSAL = ("REFUSED: `{words}` is not two pull requests, each a number or its link; nothing was done. Give the "
                  "pull request to close first, then the newer one that replaces it.\n{usage}")
 SAME_REFUSAL = ("REFUSED: the pull request to close and the newer one that replaces it are both pull request "
@@ -54,8 +57,9 @@ SAME_REFUSAL = ("REFUSED: the pull request to close and the newer one that repla
                 "close first, then the newer one that replaces it.")
 OLDER_NOT_OPEN_REFUSAL = ("REFUSED: pull request {number}, the one to close, is already {state}, so there is "
                           "nothing to close; nothing was done.\n"
-                          "If its branch {branch} is still on GitHub and pull request {newer} replaces it, delete "
-                          "the branch with `gh {delete}`, run from a checkout of this repository.\n"
+                          "If its branch {branch} is still on GitHub and pull request {newer} replaces pull "
+                          "request {number}, delete the branch with `gh {delete}`, run from a checkout of this "
+                          "repository.\n"
                           "Otherwise do nothing more.")
 CROSS_REPOSITORY_REFUSAL = ("REFUSED: pull request {older}'s branch is in another repository, where this program "
                             "cannot delete it; nothing was done.\n" + NOT_KIND_10)
