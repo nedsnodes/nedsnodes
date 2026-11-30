@@ -31,7 +31,7 @@ the writer's prune copies it to the log-store and removes it. KEEP changes nothi
 the tasks by GHI and runs scripts/ghi-issue-write.py once per GHI from a throwaway worktree cut
 from origin/main: `edit` after adding each task under the GHI-MD's heading "Provisional
 additions (not yet vetted by the user)", or `create` on a new GHI-MD. Only when that run exits 0
-and its last line, ghi-issue-write.py's result line, names the pull request it opened are the
+and ghi-issue-write.py's result line names the pull request it opened are the
 moved tasks marked completed and replaced by one task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
 merging, because the GHI does not show the text until the rerun after the merge. A failed move
 keeps its tasks open and is reported; it does not stop the session-handoff. Not handled: another
@@ -372,7 +372,7 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
             raise MoveFailed(f"ghi-issue-write.py exited {completed.returncode}: {single_line(said)[:1500]}")
         result = ghi_issue_write_module().issue_and_pull_request_from_result_line(completed.stdout)
         if result is None or result[1] is None:
-            raise MoveFailed("ghi-issue-write.py exited 0 but its last line names no pull request it "
+            raise MoveFailed("ghi-issue-write.py exited 0 but its result line names no pull request it "
                              f"opened: {single_line(said)[:1500]}")
         number, pull_request = result
         if isinstance(target, int):

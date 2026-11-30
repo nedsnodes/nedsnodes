@@ -256,6 +256,8 @@ if "LINKAFTER" in path.read_text(encoding="utf-8"):
 if "NORESULT" in path.read_text(encoding="utf-8"):
     sys.exit(0)
 print(f"ghi-issue-write result: issue {number} pull request 654")
+print("Once the pull request from step 4 merges, pull main and rerun: scripts/ghi-issue-write.py "
+      f"{operation} {path}")
 """
 
 
