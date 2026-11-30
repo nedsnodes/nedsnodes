@@ -66,6 +66,8 @@ Reason 2: `nn-systems/general-tools/tests/bash-guards-verdict-changes-between-gi
 
 Both figures come from the PASS and FAIL lines of nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/pr*/stderr, the latest test run of each pull request, leaving out test runs where a file under `EVERY_SUITE_RUNS_WHEN_THESE_CHANGE` differed. [Pull request 2684](https://github.com/nedsnodes/nedsnodes/pull/2684), which merged on 2026-11-06 as a4cf4060b, changed `selective_test_run_selection_without_no_sandbox_suites`, which runs after `suites_selected_since`; this design does not touch it, so the two do not conflict.
 
+Recordings saved apart: since ee7c1b0ce, "Merge-lane head test runs save recordings apart; the merge adopts those that match main", committed on 2026-11-10, `scripts/run-all-test-suites.py` has the options `--save-recorded-inputs-to-directory` and `--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout` and the function `adopt_passing_recordings_that_match_the_checkout`, described in its docstring section RECORDINGS ADOPTED AFTER A MERGE. So merge-lane-2's head test runs no longer write the store they select by, and Part 1 below does not say how adoption works with a directory of recordings per nn-test-suite.
+
 ### Part 1: several recordings per nn-test-suite
 
 **Two checks of a recording against the checkout.** The design names the two halves of today's `selection_reason`, and keeps each half's rules as the runner's docstring states them today.
@@ -123,7 +125,7 @@ Selection takes no lock: a test run lists each directory once at its start and r
 
 ### Part 2: the nn-test-suites that run a content-reading git command on the checkout
 
-The GHI-MD as filed weighed two options, which can be combined: option 1, an nn-test-suite runs git on a test fixture repository it builds instead of on the checkout; option 2, the runner learns which paths a git command reads from its arguments. In merge-lane-2's recordings in nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/store/ and its test runs' reports of 2026-11-05 to 2026-11-06, four nn-test-suites were still selected this way. Pull request 3182 removed the row of the fourth, `scripts/unvalidated-negative-result-check-test.py`, as What the user has decided says. Of the three below, only `scripts/branch-leaves-no-citations-of-removed-paths-test.py` is still selected by Reason 2 on origin/main; the other two rows record what was built.
+The GHI-MD as filed weighed two options, which can be combined: option 1, an nn-test-suite runs git on a test fixture repository it builds instead of on the checkout; option 2, the runner learns which paths a git command reads from its arguments. In merge-lane-2's recordings in nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/store/ and its test runs' reports of 2026-11-05 to 2026-11-06, four nn-test-suites were still selected this way. Pull request 3182 removed the row of the fourth, `scripts/unvalidated-negative-result-check-test.py`, as What the user has decided says. Of the three below, only `scripts/branch-leaves-no-citations-of-removed-paths-test.py` is still selected by Reason 2 on origin/main; the other two rows record what was built. Two more nn-test-suites are selected by Reason 2: in merge-lane-2's store, nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/store/c8652c93ef1c27e3/, read on 2026-11-29, the recording of `scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left-test.py` ran `cat-file` on the checkout, and that of `scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget-test.py` ran `update-ref`, which [pull request 5213](https://github.com/nedsnodes/nedsnodes/pull/5213), "Test runner counts git update-ref on another repository as reading no work tree", open on 2026-11-29, counts as reading no file of the checkout.
 
 | nn-test-suite | git call run from the checkout | Seconds the nn-test-suite runs | What the design does |
 |---|---|---|---|
@@ -155,12 +157,13 @@ On 2026-11-04, `scripts/ghi-guide-agent-ask.py --include-closed`, asked for a GH
 
 ## Next action
 
-1. Agent-seat test-systems-master builds pull request (1), Part 1, from main, as Build says.
-2. A week after pull request (1) merges, its author makes the count Why 32 describes and records it in this GHI-MD.
+1. Agent-seat test-systems-master checks whether Part 1 still saves test-run time now that merge-lane-2's head test runs save their recordings apart, as What changed since filing says; pull request (1) waits for that check.
+2. If it does, agent-seat test-systems-master builds pull request (1), Part 1, from main, as Build says, and in it also changes `adopt_passing_recordings_that_match_the_checkout` and `scripts/run-all-test-suites-recordings-saved-apart-then-adopted-when-they-match-the-merge-commit-test.py` to work with a directory of recordings per nn-test-suite.
+3. A week after pull request (1) merges, its author makes the count Why 32 describes and records it in this GHI-MD.
 
 ## Deferred-decisions
 
 - Whether the format-6 recordings, which a runner of a later format leaves in place and does not count, are ever removed, to be set by the pull request that next changes the format.
 - What step 3 and step 4 of Selection print for `<recorded_at>` or the commit when a readable recording lacks one or holds one that is not valid, to be set by pull request (1).
 - Whether `suite_timeout_and_the_recorded_seconds_it_came_from` uses the recordings the test run read at its start, as selection and the starting order do, to be set by pull request (1).
-- How the runner's recordings saved apart and adopted when they match the merge commit (`read_only_recordings` in `scripts/run-all-test-suites.py`) use the directory of recordings per nn-test-suite, and how `scripts/run-all-test-suites-recordings-saved-apart-then-adopted-when-they-match-the-merge-commit-test.py`, which also calls `load_recording`, changes with it, to be set by pull request (1).
+- How adoption, `adopt_passing_recordings_that_match_the_checkout`, and the read-only directory of `--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout` work with a directory of recordings per nn-test-suite, to be set by pull request (1).
