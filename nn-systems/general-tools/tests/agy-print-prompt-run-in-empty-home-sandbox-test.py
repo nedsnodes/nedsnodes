@@ -15,7 +15,8 @@ and a stub agy stands in for the real one.
   - With agy missing from PATH the program refuses, exit 1, naming agy,
     with that one line and nothing else on stderr.
   - A stub agy that fails exits the program with the stub's code, its stderr
-    passed through and a line naming the failure; a stub that succeeds has
+    passed through and a line naming the failure, followed by what it printed
+    on stdout; a stub that succeeds has
     its result line's response printed and its arguments as the program built them;
     it runs as the sandbox's agy with only .gemini in its home, in the empty
     /tmp/agy-working-directory, with no agy on PATH and only the prompt's
@@ -26,7 +27,15 @@ and a stub agy stands in for the real one.
   - A PROMPT of - exactly as long as agy reads whole reaches agy whole; one
     byte longer is refused, exit 64, before agy is given it.
   - A stub agy that exits 0 with no result line, or with a result whose
-    status is not SUCCESS, makes the program exit 1 with nothing on stdout.
+    status is not SUCCESS, makes the program exit 1 with nothing on stdout;
+    with no result line, what the stub printed is on stderr.
+  - A stub agy that prints its result line, then hangs, has its answer
+    printed and the program exit 0 within seconds, its hanging process
+    killed.
+  - A result whose response holds U+0085, written unescaped, is printed whole.
+  - SIGTERM sent to the program while agy runs ends the program and kills agy.
+  - A stub agy that exits without reading a prompt larger than the pipe's
+    buffer has its own exit code passed through, with no traceback.
   - Without --model the program refuses, exit 2.
   - Run in this process with sys.platform set, the program hands agy a fresh
     temporary working directory on macOS and none on any other platform.
@@ -49,9 +58,11 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 SCRIPT_PATH = (pathlib.Path(__file__).resolve().parent.parent
                / "agy-print-prompt-run-in-empty-home-sandbox.py")
@@ -194,12 +205,73 @@ def cases_with_the_stand_in_sandbox(root, home):
           repr((result.returncode, result.stderr)))
 
     failing = root / "failing-agy"
-    stub_agy(failing, "echo agy-stub-failure-text >&2\nexit 7\n")
+    stub_agy(failing, "echo agy-stub-failure-text >&2\necho agy-stub-error-event\nexit 7\n")
     result = run_program(home, f"{failing}:{fake_directory}", "--model", "m", "prompt")
-    check("agy failing: exit code passed through, its stderr kept, failure named",
+    check("agy failing: exit code passed through, its stderr kept, failure named, its stdout "
+          "copied to stderr after that",
           result.returncode == 7 and "agy-stub-failure-text" in result.stderr
-          and "failed with exit code 7" in result.stderr,
-          repr((result.returncode, result.stderr)))
+          and "failed with exit code 7" in result.stderr and result.stdout == ""
+          and "agy-stub-error-event" in result.stderr
+          and result.stderr.index("failed with exit code 7") < result.stderr.index("agy-stub-error-event"),
+          repr((result.returncode, result.stdout, result.stderr)))
+
+    hanging = root / "hanging-agy"
+    hanging_pid_file = root / "hanging-agy-pid.txt"
+    stub_agy(hanging, f'cat > /dev/null\necho $$ > "{hanging_pid_file}"\n'
+                      'echo \'{"event":"result","result":{"status":"SUCCESS","response":"early answer"}}\'\n'
+                      'exec sleep 60\n')
+    started = time.monotonic()
+    result = run_program(home, f"{hanging}:{fake_directory}", "--model", "m", "prompt")
+    elapsed = time.monotonic() - started
+    hanging_pid = int(hanging_pid_file.read_text()) if hanging_pid_file.is_file() else None
+    check("agy printing its result line, then hanging: the answer printed, exit 0, within "
+          "seconds, the hanging agy killed",
+          result.returncode == 0 and result.stdout == "early answer" and elapsed < 20
+          and hanging_pid is not None and not pathlib.Path(f"/proc/{hanging_pid}").exists(),
+          repr((result.returncode, result.stdout, result.stderr, round(elapsed, 1), hanging_pid)))
+
+    silent = root / "silent-agy"
+    silent_pid_file = root / "silent-agy-pid.txt"
+    stub_agy(silent, f'echo $$ > "{silent_pid_file}"\nexec sleep 60\n')
+    environment = {**os.environ, "HOME": str(home), "PATH": f"{silent}:{fake_directory}"}
+    terminated = subprocess.Popen([sys.executable, str(SCRIPT_PATH), "--model", "m", "prompt"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=environment)
+    waited_until = time.monotonic() + 15
+    while not silent_pid_file.is_file() and time.monotonic() < waited_until:
+        time.sleep(0.1)
+    terminated.send_signal(signal.SIGTERM)
+    try:
+        terminated.communicate(timeout=15)
+    except subprocess.TimeoutExpired:
+        terminated.kill()
+        terminated.communicate()
+    silent_pid = int(silent_pid_file.read_text()) if silent_pid_file.is_file() else None
+    time.sleep(0.5)
+    check("SIGTERM while agy runs: the program exits 143 and agy is killed",
+          terminated.returncode == 128 + signal.SIGTERM and silent_pid is not None
+          and not pathlib.Path(f"/proc/{silent_pid}").exists(),
+          repr((terminated.returncode, silent_pid)))
+
+    unread = root / "unread-agy"
+    stub_agy(unread, "exit 3\n")
+    result = run_program(home, f"{unread}:{fake_directory}", "--model", "m", "-",
+                         caller_stdin="a prompt agy never reads\n" * 6000)
+    check("agy exiting without reading a prompt larger than the pipe's buffer: its exit code "
+          "passed through, no traceback",
+          result.returncode == 3 and "Traceback" not in result.stderr
+          and "failed with exit code 3" in result.stderr,
+          repr((result.returncode, result.stderr[-500:])))
+
+    next_line = root / "next-line-agy"
+    stub_agy(next_line, 'cat > /dev/null\npython3 -c \'import json, sys; sys.stdout.reconfigure(encoding="utf-8"); '
+                        'print(json.dumps({"event": "result", '
+                        '"result": {"status": "SUCCESS", "response": "one\\u0085two"}}, ensure_ascii=False))\'\n')
+    result = run_program(home, f"{next_line}:{fake_directory}", "--model", "m", "prompt",
+                         extra_environment={"PYTHONIOENCODING": "utf-8"})
+    check("a result whose response holds an unescaped U+0085: printed whole, exit 0",
+          result.returncode == 0 and result.stdout == "one\u0085two",
+          repr((result.returncode, result.stdout, result.stderr)))
 
     echoing = root / "echoing-agy"
     stub_agy(echoing, ECHOING_AGY_BODY)
@@ -282,14 +354,16 @@ def cases_with_the_stand_in_sandbox(root, home):
             ("printed no result line", "not a result line", "printed no result line"),
             ("a result whose status is ERROR",
              '{"event":"result","result":{"status":"ERROR","response":"partial"}}',
-             "its result line's status is not SUCCESS")):
+             "agy's result line has a status other than SUCCESS")):
         no_answer = root / f"no-answer-agy-{len(wanted)}"
         stub_agy(no_answer, f"cat > /dev/null\necho '{stub_stdout}'\nexit 0\n")
         result = run_program(home, f"{no_answer}:{fake_directory}", "--model", "m", "say hi")
         check(f"agy exiting 0 having {case}: exit 1, nothing on stdout, the cause and what "
-              "to do on stderr",
+              "to do on stderr" + (", then what agy printed" if "no result" in case else ""),
               result.returncode == 1 and result.stdout == "" and wanted in result.stderr
-              and "report this failure" in result.stderr,
+              and "report this failure" in result.stderr
+              and ("no result" not in case or (stub_stdout in result.stderr and
+                   result.stderr.index("report this failure") < result.stderr.index(stub_stdout))),
               repr((result.returncode, result.stdout, result.stderr)))
 
     result = run_program(home, f"{echoing}:{fake_directory}", "say hi")
@@ -324,24 +398,23 @@ class StubGeminiLauncher:
 
 def agy_run_with_stubs(platform):
     """Run main() in this process as if sys.platform were platform, with which(),
-    the Gemini launcher and subprocess.run stubbed, and return the exit code, the
-    cwd the program handed subprocess.run with whether that directory existed then,
-    and the environment it handed subprocess.run."""
+    the Gemini launcher and the agy run stubbed, and return the exit code, the
+    cwd the program handed the agy run with whether that directory existed then,
+    and the environment it handed the agy run."""
     seen = {}
 
-    def fake_run(command, **keywords):
-        seen["cwd"] = keywords.get("cwd")
+    def fake_run(command, stdin_text, cwd, environment, pass_fds, parse_result_line):
+        seen["cwd"] = cwd
         seen["existed"] = seen["cwd"] is not None and os.path.isdir(seen["cwd"])
-        seen["env"] = keywords.get("env")
-        return subprocess.CompletedProcess(
-            command, 0, '{"event":"result","result":{"status":"SUCCESS","response":""}}\n')
+        seen["env"] = environment
+        return (0, ""), [], None
 
-    saved = (sys.platform, sys.argv, program.shutil.which, program.subprocess.run,
+    saved = (sys.platform, sys.argv, program.shutil.which, program.agy_run_until_its_result_line,
              program.load_cold_read_skill_agy_cell_launcher_program_module)
     sys.platform = platform
     sys.argv = [str(SCRIPT_PATH), "--model", "m", "prompt"]
     program.shutil.which = lambda name: f"/stub/{name}"
-    program.subprocess.run = fake_run
+    program.agy_run_until_its_result_line = fake_run
     program.load_cold_read_skill_agy_cell_launcher_program_module = lambda: StubGeminiLauncher
     os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE] = "x"
     saved_home = os.environ["HOME"]
@@ -352,7 +425,7 @@ def agy_run_with_stubs(platform):
             exit_code = program.main()
     finally:
         os.environ["HOME"] = saved_home
-        (sys.platform, sys.argv, program.shutil.which, program.subprocess.run,
+        (sys.platform, sys.argv, program.shutil.which, program.agy_run_until_its_result_line,
          program.load_cold_read_skill_agy_cell_launcher_program_module) = saved
         del os.environ[StubGeminiLauncher.EXTRA_REMOVED_VARIABLE]
     return exit_code, seen.get("cwd"), seen.get("existed"), seen.get("env")
