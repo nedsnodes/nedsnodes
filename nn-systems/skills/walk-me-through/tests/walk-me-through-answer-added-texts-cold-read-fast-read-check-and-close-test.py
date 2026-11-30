@@ -5198,8 +5198,8 @@ DEFERRAL_LABEL = "work starts after its prerequisite is met"
 
 def deferral_case(prerequisite="#not_asked_prerequisite PR 5741\n\n",
                   rating="medium: until it is built, a sweep killed at the wrong moment loses a promise.", extra=""):
-    """Item 1 recommends building the counter's new total after PR 5741 merges, as item 8 of fleet-restart-at-login's
-    walk of 2026-11-28 did for the idle sweep; `prerequisite` is its prerequisite line, and `extra` more lines."""
+    """Item 1 recommends building the counter's new total after a pull request merges; `prerequisite` is its
+    prerequisite line, and `extra` more lines."""
     document = RATED_NONE_DOCUMENT.replace(
         "## Item 1 of 3: print the poem count after the list\n\n#not_asked_touches tools/counter.py\n\n"
         "#case_against none.\n\nRecommendation: print it.",
