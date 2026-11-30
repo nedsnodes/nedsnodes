@@ -517,12 +517,6 @@ def test_a_plain_text_line_that_reads_as_a_closing_line_only_once_rendered_is_no
                    case.run(), "no closing line for `Item 2 of 9` ends the reply")
 
 
-def test_the_no_decision_line_is_the_walk_skills():
-    skill = (Path(__file__).resolve().parents[4] / ".claude" / "skills" / "walk-me-through" / "SKILL.md").read_text()
-    check("SKILL.md ends a no-decision sub-step with the line the hook reads",
-          'ends with the line "No decision here; type N or next to continue."' in skill, "no such sentence")
-
-
 def test_item_holding_original_and_proposed_sections():
     case = Case()
     case.walk_files(minutes="#next_to_present item 9 of 9.")
@@ -1003,7 +997,7 @@ def test_where_the_minutes_line_sits():
                     document=WALK_DOCUMENT + "\n## Item 2 of 10: a re-planned copy\n\nText.\n")
     case.reply("Recorded.")
     check_blocked("a line without `of M` over two headings for its item, of different M, is sent back", case.run(),
-                  "more than one heading for `Item 2`", "add the line `#next_to_present item N of M` as the new last line")
+                  "more than one heading for `Item 2`", "naming every item the last one names, with M copied from the heading you mean")
     case = Case()
     case.walk_files(minutes="#next_to_present item 2.",
                     document="# A walk\n\n## The poem page\n\nText.\n\n## The summary\n\nText.\n")

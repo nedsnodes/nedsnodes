@@ -78,8 +78,11 @@ When bwrap is on PATH but cannot start, the script exits 2 before making the
 worktree.
 
 LOG DIRECTORIES. Each run of the suite runner is given a --log-dir of its own
-inside one directory per run of this script, made in the system temp
-directory and named with TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX. A
+inside one directory per run of this script, named with
+TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX and made where the runner makes
+its own log directories: TMPDIR when it is set, and otherwise
+~/.cache/run-all-test-suites-temporary-log-directories, on disk, since
+ned-box's /tmp is a tmpfs that holds RAM. A
 run's log directory is removed once its outcome is known, unless the script
 reports that run's failure: a run on the unmutated head that fails, a mutant
 printed as ERRORED, or a recorded mutant that could not be judged. A pass that
@@ -827,8 +830,8 @@ def test_suite_runner_command(suites, worktree, arguments, recorded_inputs_direc
     """The suite runner's command: one run of the suites on the worktree, changing no recording.
 
     Every caller adds a --log-dir in this script's log directories parent: without one, the
-    runner keeps a log directory in the system temp directory for two days, and a run per
-    mutant fills that directory's file system."""
+    runner keeps each run's log directory for two days, and a run per
+    mutant fills its file system."""
     command = [sys.executable, str(TEST_SUITE_RUNNER_PATH), "--checkout", str(worktree),
                "--python", arguments.python,
                "--recorded-inputs-directory", str(recorded_inputs_directory),
@@ -1816,8 +1819,11 @@ def recorded_mutant_not_applied_verdict(checkout, path, hunks, head, why_not_app
             f"If your branch removed or changed that line on purpose: the mutant is gone from "
             f"your branch; leave the survivor task that names this diff file open, and the "
             f"nightly mutation pass rechecks it once your branch is merged.\n"
-            f"If your branch changed that line by accident: run git checkout origin/main -- "
-            f"{shlex.quote(place.rsplit(':', 1)[0])}, commit, and run this command again.\n"
+            f"If your branch changed that line by accident: edit the line back as origin/main has "
+            f"it at {place}, which git diff origin/main -- {shlex.quote(place.rsplit(':', 1)[0])} "
+            f"shows, commit, and run this command again. Do not run git checkout origin/main -- "
+            f"on the file: it would also throw away every other change your branch and your "
+            f"uncommitted work made to the file.\n"
             f"Otherwise, make the diff's change by hand at {place}, run that file's suites, and "
             f"put the line back before you commit.\n"
             f"If a suite fails: the mutant is killed, so no new test is needed; mark the survivor "
@@ -1832,9 +1838,11 @@ def recorded_mutant_not_applied_verdict(checkout, path, hunks, head, why_not_app
             f"still has the lines it replaces, so your branch changed them.\n"
             f"If your branch changed them on purpose, the mutant is gone from your branch: once "
             f"your branch is merged, the nightly mutation pass drops it from its task.\n"
-            f"Otherwise, put {path} back as origin/main has it, with git checkout origin/main -- "
-            f"{shlex.quote(path)}, keep your test in another file, commit both, and run this "
-            f"command again.")
+            f"Otherwise, edit the lines the diff replaces back as origin/main has them, which git "
+            f"diff origin/main -- {shlex.quote(path)} shows, keep your test in another file, "
+            f"commit both, and run this command again. Do not run git checkout origin/main -- "
+            f"{shlex.quote(path)}: it would also throw away every other change your branch and "
+            f"your uncommitted work made to {path}.")
     return "could not be judged", (
         f"it does not apply to {path} at head {head[:12]}: {why_not_applied}, and whether "
         f"origin/main still has the lines it replaces cannot be told: there is no local "
@@ -2180,11 +2188,14 @@ def main_with_stop_signals_raising_system_exit(argv):
     # An inherited GIT_DIR or GIT_WORK_TREE would point every git command at another repository,
     # and cosmic-ray launches the suites with this environment, as the runner launches them.
     environment = runner.launch_environment_for_a_test_suite_with_git_redirecting_agent_session_attendance_and_credential_variables_removed()
-    test_suite_runner_log_directories_parents_past_retention_removed(tempfile.gettempdir(),
+    log_directories_parents_parent = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache()
+    log_directories_parents_parent.mkdir(parents=True, exist_ok=True)
+    test_suite_runner_log_directories_parents_past_retention_removed(log_directories_parents_parent,
                                                                      time.time())
     # Resolved, as the runner resolves the --log-dir it names in its first line.
     log_directories_parent = Path(tempfile.mkdtemp(
-        prefix=TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX)).resolve()
+        prefix=TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX,
+        dir=log_directories_parents_parent)).resolve()
     stopped_by_signal = False
     try:
         return quick_or_full_mutation_pass_or_recorded_mutant_killed_check(

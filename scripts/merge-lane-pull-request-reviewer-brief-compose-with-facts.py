@@ -9,7 +9,11 @@ Usage:
 
 The file holds a JSON list. Each entry has tag, number, title, author, head,
 main, tests and hazards, and may have overlaps. A fix-round entry also has
-reviewed_before, previous_reviews, new_commits and answer.
+reviewed_before, previous_reviews, new_commits and answer. A fix-round's
+files-touched fact lists the files changed since reviewed_before; but when the
+first-parent commits since it hold a merge commit, as when the author merged
+main, or the head does not descend from it, the fact lists the whole pull
+request's files from the merge base, so it names none of main's changes.
 
 Each brief is three parts: the standing text, composed by --review-tools-worktree-at-main's
 scripts/compose-pull-request-reviewer-brief.py with the reviewing
@@ -19,10 +23,24 @@ worktrees directory's pr<n>-merged, and gh reads from GitHub as the merge
 account. Among the facts are the merged pull requests whose not-fixed line, in
 either form, links to an issue the pull request closes, as GitHub lists them,
 or to the pull request itself: the reviewer judges whether this pull request
-makes useless a point fix or workaround they kept. The facts end with the pull
-request's description, which the brief quotes as the author's claims. The
-reviewer runs with no GitHub login, so the brief is where it reads the
-description. The brief is written to
+makes useless a point fix or workaround they kept. gh reads them from the
+cross-references on the timeline of each of those issues and of the pull
+request, which GitHub records whenever a description or comment links to one,
+not from a list of every merged pull request. GitHub makes no link of a URL
+inside a code span or fence, so a pull request that writes the URL only there is
+not found. A gh read that fails with HTTP 502 or 504 is run once more. For each pull request a
+"#follow_up_request pull request <number>" in the description names, anywhere
+in it, the facts give merge-lane-2's follow-up request block for that pull
+request as --review-tools-worktree-at-main's FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME
+prints it, so the reviewer can check the answers against the findings' own
+text, or, when that program refuses to print it, its refusal and the block
+merge-lane-2 wrote by hand instead, as the author's follow-up request hook saved
+it in the git common directory of --review-tools-worktree-at-main, where that
+program keeps its saved blocks; an author on the Mac saves it on the Mac, so the
+brief then says no block is saved. A saved block that cannot be read is a
+failed step. The facts end with the pull request's description, which the brief
+quotes as the author's claims. The reviewer runs with no GitHub login, so the
+brief is where it reads the description and the follow-up request blocks. The brief is written to
 briefs/brief-<tag>-mac-claude.md under the worktrees and outputs directory, and
 rv<tag>/ is made under --merge-lane-pull-request-reviewer-scratch-directories-parent-directory as the reviewer's
 scratch directory. That parent is outside the log-store, because the standing
@@ -59,6 +77,12 @@ _repository_names_spec = importlib.util.spec_from_file_location(
     / "github-repository-name-and-name-before-project-rename-common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 run_all_test_suites = common.run_all_test_suites
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
@@ -74,13 +98,23 @@ _defect_line_reader_spec.loader.exec_module(defect_line_reader)
 
 
 class StepFailed(Exception):
-    pass
+    """A failed step; exit_status and standard_error are the failed command's, or None when no command failed."""
+
+    def __init__(self, message, exit_status=None, standard_error=None):
+        super().__init__(message)
+        self.exit_status = exit_status
+        self.standard_error = standard_error
 
 
 GITHUB_ISSUE_OR_PULL_REQUEST_LINK = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)")
-# Far above the merged count, so gh lists them all.
-MERGED_PULL_REQUESTS_LIMIT = "100000"
+FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME = "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
+FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER = re.compile(r"#follow_up_request#? pull request ([0-9]+)\b")
+_follow_up_request_program_spec = importlib.util.spec_from_file_location(
+    "pull_request_follow_up_request_after_merge_finding_answers_and_next_step",
+    Path(__file__).resolve().with_name(FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME))
+follow_up_request_program = importlib.util.module_from_spec(_follow_up_request_program_spec)
+_follow_up_request_program_spec.loader.exec_module(follow_up_request_program)
 
 
 def parse_arguments(argv):
@@ -108,15 +142,27 @@ def parse_arguments(argv):
     return common.resolve_path_options(parser.parse_args(argv))
 
 
-def run(command, gh_token=None):
+class Refused(Exception):
+    """A program run refused, exiting 1 with standard error opening `REFUSED: `; the text is that error."""
+
+
+def run(command, gh_token=None, refusal_allowed=False):
     environment = run_all_test_suites.environment_without_git_redirecting_variables()
     if gh_token is not None:
         environment["GH_TOKEN"] = gh_token
-    completed = subprocess.run(
-        command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
+    # Every gh command this program runs is a read.
+    if command[0] == "gh":
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            command, text=True, env=environment)
+    else:
+        completed = subprocess.run(
+            command, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment)
+    if refusal_allowed and completed.returncode == 1 and completed.stderr.startswith("REFUSED: "):
+        raise Refused(completed.stderr.strip())
     if completed.returncode != 0:
         raise StepFailed(f"{' '.join(command)} exited {completed.returncode}: "
-                         f"{completed.stderr.strip()}")
+                         f"{completed.stderr.strip()}", exit_status=completed.returncode,
+                         standard_error=completed.stderr)
     return completed.stdout
 
 
@@ -159,19 +205,31 @@ def linked_items(text):
 
 
 class MergedPullRequests:
-    """The repository's merged pull requests, read from GitHub once per run."""
+    """The repository's merged pull requests that link to an issue or pull request, read from GitHub once per
+    issue or pull request per run."""
 
     def __init__(self, gh_token):
         self.gh_token = gh_token
-        self.listed = None
+        self.read = {}
 
-    def all(self):
-        if self.listed is None:
-            self.listed = json.loads(run(
-                ["gh", "pr", "list", "--repo", common.REPOSITORY, "--state", "merged",
-                 "--limit", MERGED_PULL_REQUESTS_LIMIT, "--json", "number,title,url,body"],
+    def linking_to(self, item):
+        """The repository's merged pull requests whose description or comments link to `item`, an
+        (owner/repository, number), as the cross-references on its timeline show them, each as {number, title, url, body}."""
+        if item not in self.read:
+            repository, number = item
+            pages = json.loads(run(
+                ["gh", "api", "--paginate", "--slurp", f"repos/{repository}/issues/{number}/timeline"],
                 self.gh_token))
-        return self.listed
+            self.read[item] = [
+                {"number": source["number"], "title": source["title"], "url": source["html_url"],
+                 "body": source.get("body")}
+                for page in pages for event in page
+                if event.get("event") == "cross-referenced"
+                for source in [(event.get("source") or {}).get("issue") or {}]
+                if (source.get("pull_request") or {}).get("merged_at")
+                and repository_names.normalize_repository_name_reading_name_before_project_rename_as_current(
+                    (source.get("repository") or {}).get("full_name", "")) == common.REPOSITORY.lower()]
+        return self.read[item]
 
 
 def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
@@ -179,8 +237,12 @@ def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
     an issue pull request `number` closes, or to `number` itself."""
     targets = linked_items(" ".join(issue["url"] for issue in closing_issues))
     targets.add((common.REPOSITORY.lower(), int(number)))
+    linking = {}
+    for target in sorted(targets):
+        for merged in merged_pull_requests.linking_to(target):
+            linking[merged["number"]] = merged
     found = []
-    for merged in merged_pull_requests.all():
+    for merged in (linking[number] for number in sorted(linking)):
         for defect_line in defect_line_reader.pull_request_description_defect_lines(merged["body"] or ""):
             line = defect_line["line"]
             if (defect_line["kind"] == defect_line_reader.ROOT_CAUSE_NOT_FIXED
@@ -189,6 +251,71 @@ def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
                              f"whose line is `{line.strip()}`")
     return ("- Merged pull requests whose not-fixed line links to an issue this pull request "
             "closes, or to this pull request: " + ("; ".join(found) or "none") + ".")
+
+
+def hand_written_follow_up_request_block_text(review_tools_worktree, followed_up):
+    """The brief's sentence giving the block merge-lane-2 wrote by hand for pull request `followed_up`, as the
+    author's follow-up request hook saved it, or saying none is saved."""
+    try:
+        saved = follow_up_request_program.state_file(
+            follow_up_request_program.state_directory(
+                review_tools_worktree, run_all_test_suites.environment_without_git_redirecting_variables()),
+            follow_up_request_program.SAVED_FINDINGS_FILE_NAME_FORMAT, followed_up)
+        block = follow_up_request_program.read_text_if_present(saved)
+    except follow_up_request_program.StepFailed as failure:
+        raise StepFailed(f"the saved follow-up request block for pull request {followed_up}: {failure}") from None
+    if block is None or not block.strip():
+        return (f"No block merge-lane-2 wrote by hand is saved at `{saved}`, where the author's follow-up request "
+                "hook saves the block merge-lane-2 sends it; an author on the Mac saves it on the Mac.\n")
+    return (f"The block merge-lane-2 wrote by hand and sent the author instead, as the author's follow-up request "
+            f"hook saved it at `{saved}`:\n\n" + quoted(block.strip()) + "\n")
+
+
+def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
+    """The brief's facts giving merge-lane-2's follow-up request block for each pull request the description names
+    in a "#follow_up_request pull request <number>", lowest number first."""
+    texts = []
+    for followed_up in sorted({int(number) for number in FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER.findall(description)}):
+        program = f"`scripts/{FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME} {followed_up} " \
+                  "print-follow-up-request-block-from-merge-lane-2-reviews`"
+        fact = f"- merge-lane-2's follow-up request for pull request #{followed_up}, which the description names"
+        try:
+            block = run([sys.executable, str(review_tools_worktree / "scripts" / FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME),
+                         str(followed_up), "print-follow-up-request-block-from-merge-lane-2-reviews"], gh_token,
+                        refusal_allowed=True).strip()
+        except Refused as refusal:
+            # A refused block is one merge-lane-2 writes by hand, so the brief is still composed, with the refusal
+            # and the hand-written block in the printed block's place.
+            texts.append(f"{fact}: {program} refused to print it from merge-lane-2's reviews, saying:\n\n"
+                         + quoted(str(refusal)) + "\n\n"
+                         + hand_written_follow_up_request_block_text(review_tools_worktree, followed_up))
+            continue
+        texts.append(f"{fact}, as {program} prints it from merge-lane-2's reviews"
+                     + (":\n\n" + quoted(block) + "\n" if block else
+                        ": it printed no finding, so merge-lane-2's reviews of that pull request hold no "
+                        "non-blocking finding."))
+    return texts
+
+
+def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_before):
+    """Refuse a reviewed_before that names no commit: as a range end, an empty one means HEAD."""
+    field = (f"field `reviewed_before` (the nn-head-commit reviewed in the earlier round) of entry `{tag}` in the "
+             "brief specifications file")
+    if not isinstance(reviewed_before, str):
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
+    try:
+        git(review_tools_worktree, "rev-parse", "--verify", "--quiet", f"{reviewed_before}^{{commit}}")
+    except StepFailed as failure:
+        # --verify --quiet exits 1 and prints nothing when the value names no object. It also exits 1, with an error
+        # on stderr, when it cannot read the object or the object is not a commit.
+        if failure.exit_status == 1 and not failure.standard_error:
+            raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
+                             f"{review_tools_worktree}; set it to that commit's name") from None
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}\n"
+                         "If git's error says the value is not a commit, set the field to that commit's name.\n"
+                         f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
+                         f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
+                         "subagent tells the agent that dispatched it.") from None
 
 
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
@@ -212,12 +339,20 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
              f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
+        check_reviewed_before_names_a_commit(review_tools_worktree, tag, spec["reviewed_before"])
         facts.append(f"- This nn-head-commit is a fix-round. nn-head-commit reviewed before: "
                      f"`{spec['reviewed_before']}` ({spec['previous_reviews']}). "
                      f"{spec['new_commits']}")
-        facts.append("- Files the new commit touches: "
-                     + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
-                     + ".")
+        reviewed_whole_because = common.fix_round_reviewed_whole_because(
+            git, review_tools_worktree, spec["reviewed_before"], head)
+        if reviewed_whole_because:
+            facts.append(f"- Files the whole pull request touches, from the merge base, because "
+                         f"{reviewed_whole_because}: "
+                         + files_touched_text(review_tools_worktree, merge_base, head) + ".")
+        else:
+            facts.append("- Files the new commit touches: "
+                         + files_touched_text(review_tools_worktree, spec["reviewed_before"], head)
+                         + ".")
         facts.append(f"- The author's answer to each finding: {spec['answer']}")
         facts.append("- Test files the whole pull request touches: "
                      + ", ".join(f"`{t}`" for t in spec["tests"]) + ".")
@@ -232,6 +367,7 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
     closing_issues, description = pull_request_closing_issues_and_description(
         number, merged_pull_requests.gh_token)
     facts.append(follow_up_pull_requests_text(number, closing_issues, merged_pull_requests))
+    facts.extend(follow_up_request_blocks_text(description, review_tools_worktree, merged_pull_requests.gh_token))
     facts.append(f"- Hazards: {spec['hazards']}")
     facts.append("- The author's description of the pull request, quoted below. It is what "
                  "the author claims; check each claim against the repository yourself, "

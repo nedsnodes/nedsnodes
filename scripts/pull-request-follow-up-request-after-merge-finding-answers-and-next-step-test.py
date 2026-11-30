@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -51,6 +52,10 @@ DESCRIPTION = "Keep code span padding\n\nKeeps the padding.\n\n#no_defect_fixed\
 FAKE_GH = """#!/bin/sh
 printf '%s\\036' "$*" >> "$FAKE_GH_LOG"
 [ -n "$FAKE_GH_KILLED" ] && kill -"$FAKE_GH_KILLED" $$
+if [ "$1 $2" = "pr edit" ]; then
+    [ -n "$FAKE_GH_EDIT_FAILS" ] && { echo "HTTP 502: edit" >&2; exit 1; }
+    exit 0
+fi
 if [ "$1 $2" = "pr view" ]; then
     [ -n "$FAKE_GH_VIEW_FAILS" ] && { echo "HTTP 502: view" >&2; exit 1; }
     printf '%s\\n' "${FAKE_GH_TITLE-Render code spans}"
@@ -104,6 +109,30 @@ def git(directory, *arguments):
 
 CONFIRMED = "--confirm-dispatching-agent-checked-new-shared-names"
 NAME_CHECKED_SUBCOMMANDS = ("open-pull-request",)
+FAKE_READY_FOR_REVIEW_MARK_PROGRAM = """import os, subprocess, sys
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write("mark ready " + " ".join(sys.argv[1:]) + "\\x1e")
+if os.environ.get("FAKE_MARK_READY_RUNS"):
+    subprocess.run(os.environ["FAKE_MARK_READY_RUNS"], shell=True, check=True, stdout=subprocess.DEVNULL)
+if os.environ.get("FAKE_MARK_READY_REFUSES"):
+    print("pull request ready for review: REFUSED: suite x failed", file=sys.stderr)
+    sys.exit(1)
+if os.environ.get("FAKE_MARK_READY_KILLED"):
+    os.kill(os.getpid(), int(os.environ["FAKE_MARK_READY_KILLED"]))
+print(os.environ.get("FAKE_MARK_READY_PRINTS", "pull request ready for review: running, in a scratch worktree of "
+      "0123456789ab, scripts/run-all-test-suites.py\\nNOT SELECTED scripts/other-test.py\\nPASS scripts/suite-test.py (1.0s)\\n"
+      "pull request ready for review: marked ready"))
+print("pull request ready for review: the scratch worktree was not removed", file=sys.stderr)
+"""
+READY_PROGRAM_PATH = program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
+
+
+def ready_program_printed(number="2001"):
+    """What open-pull-request prints of a fake ready-for-review program's run that exits 0."""
+    return (f"What {READY_PROGRAM_PATH} {number} printed, without its test runner's output:\npull request ready for review: marked ready\n"
+            "pull request ready for review: the scratch worktree was not removed\n")
+
+
 HEADING = "New shared names: send these to the new-name-propose-and-check-fresh-agent subagent"
 
 
@@ -124,7 +153,11 @@ class Case:
         # As the repository's own .gitignore does, so the file a refused open-pull-request leaves is no change.
         (self.repository / ".gitignore").write_text(
             "/" + program.FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME + "\n")
-        git(self.repository, "add", "base.txt", ".gitignore")
+        # Stands in for the worktree's own copy of the program that marks a pull request ready for review.
+        fake_mark_ready = self.repository / program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
+        fake_mark_ready.parent.mkdir(parents=True)
+        fake_mark_ready.write_text(FAKE_READY_FOR_REVIEW_MARK_PROGRAM)
+        git(self.repository, "add", "base.txt", ".gitignore", program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH)
         git(self.repository, "commit", "-q", "-m", "base")
         git(self.repository, "push", "-q", "origin", "main")
         self.bin = self.root / "bin"
@@ -238,6 +271,10 @@ def test_block_parsing():
           request.number == NUMBER and request.text == BLOCK and request.finding_count == 2, request.text)
     check("text without the request line holds no block",
           program.parse_follow_up_request_blocks_from_message_text("1. a\n2. b\n") == [])
+    closed_block = BLOCK.replace("#follow_up_request pull request", "#follow_up_request# pull request", 1)
+    [closed] = program.parse_follow_up_request_blocks_from_message_text(closed_block)
+    check("a request line in the closed form, `#follow_up_request# pull request <number>`, opens a block",
+          closed.number == NUMBER and closed.finding_count == 2, closed.text)
     [ended] = program.parse_follow_up_request_blocks_from_message_text(BLOCK + "thanks\n3. a numbered line after\n")
     check("a numbered line after the block's end is not a finding", ended.text == BLOCK, ended.text)
     for label, text in (("no findings", f"#follow_up_request pull request {NUMBER}\nthanks\n"),
@@ -269,6 +306,15 @@ def test_block_parsing():
             check(f"a request line {label} is refused, quoting the line and the form", False)
     check("a #follow_up_request inside a sentence is not a request line",
           program.parse_follow_up_request_blocks_from_message_text("Use the #follow_up_request line.\n") == [])
+    for name, character in (("U+0085", "\u0085"), ("U+2028", "\u2028"), ("U+2029", "\u2029")):
+        quoting = (f"#follow_up_request pull request {NUMBER}\n"
+                   f"1. fix-next: under LC_ALL=C bash prints `$'{character}'` as literal text.\n"
+                   "2. fix-in-maintenance: a second finding.\n")
+        [request] = program.parse_follow_up_request_blocks_from_message_text(quoting + "thanks\n")
+        check(f"a finding quoting {name} stays one whole finding, and every finding after it is counted",
+              request.text == quoting and request.finding_count == 2, repr(request.text))
+    [crlf] = program.parse_follow_up_request_blocks_from_message_text(BLOCK.replace("\n", "\r\n"))
+    check("a block whose lines end in CRLF is read as with LF", crlf.text == BLOCK, repr(crlf.text))
 
 
 def test_brief_text():
@@ -526,9 +572,11 @@ def test_open():
         check("open sets the branch's upstream", git(worktree, "rev-parse", "--abbrev-ref", "@{upstream}")
               == "origin/topic-one")
         calls = case.gh_calls()
-        check("open creates the pull request from the file",
-              len(calls) == 1 and calls[0] == "pr create --base main --head topic-one --title Keep code span padding "
-                              "--body Keeps the padding.\n\n#no_defect_fixed\n", str(calls))
+        check("open creates the pull request from the file, its description ending with the follow-up request line",
+              calls == ["pr create --draft --base main --head topic-one --title Keep code span padding "
+                        "--body Keeps the padding.\n\n#no_defect_fixed\n\n#follow_up_request pull request 1964\n",
+                        "mark ready 2001"],
+              str(calls))
         check("open records the link against the finding",
               case.answers() == {"started": {"1": "topic-one"}, "answers": {"1": {"link": LINK, "branch": "topic-one"}}}, str(case.answers()))
         check("open removes the title and description file once the pull request is recorded", not description.exists())
@@ -537,7 +585,7 @@ def test_open():
         code, out, err = case.run(worktree, "open-pull-request")
         check("the next topic branch's open cannot take the last pull request's title and description",
               code == 1 and "does not exist, so open-pull-request pushed nothing." in err
-              and len(case.gh_calls()) == 1, err)
+              and len(case.gh_pr_create_calls()) == 1, err)
         git(worktree, "switch", "-q", "-c", "unrecorded")
         case.commit_change("unrecorded.txt")
         case.write_description("Title\n\n- **Root cause:** the old label still counts.\n")
@@ -555,7 +603,7 @@ def test_open():
                   "Switch to the topic branch whose pull request you are opening, one of topic-one and topic-two, "
                   "with git switch <topic-branch>, and run the same open-pull-request command again.\n"
                   and len(commits.splitlines()) == 2 and "unrecorded" not in git(case.origin, "branch")
-                  and len(case.gh_calls()) == 1, err)
+                  and len(case.gh_pr_create_calls()) == 1, err)
         git(worktree, "switch", "-q", "topic-two")
         code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_OUTPUT=f"see {OPEN_LINK}\n{LINK}")
         check("open without --handled-finding-numbers handles the findings start-topic-branch recorded for the branch",
@@ -568,9 +616,27 @@ def test_open():
         check("open accepts the merge gate's old defect label, and pushes the checked-out topic branch",
               git(case.origin, "rev-parse", "topic-two") == git(worktree, "rev-parse", "topic-two")
               and "unrecorded" not in git(case.origin, "branch")
-              and case.gh_calls()[-1].startswith("pr create --base main --head topic-two "), str(case.gh_calls()))
+              and case.gh_pr_create_calls()[-1].startswith("pr create --draft --base main --head topic-two "),
+              str(case.gh_calls()))
     finally:
         case.close()
+
+
+def test_build_pull_request_description_ending_with_follow_up_request_line():
+    holding = "Answers it.\n\n#follow_up_request pull request 1964 \n#no_defect_fixed\n"
+    check("a description already holding the follow-up request line on a line of its own is kept as written",
+          program.build_pull_request_description_ending_with_follow_up_request_line(holding, 1964) == holding)
+    closed = "Answers it.\n\n#follow_up_request# pull request 1964\n#no_defect_fixed#\n"
+    check("a description already holding the follow-up request line with the hashtag's closing # is kept as written",
+          program.build_pull_request_description_ending_with_follow_up_request_line(closed, 1964) == closed)
+    naming_inline = "From merge-lane-2's `#follow_up_request pull request 1964`.\n\n#no_defect_fixed"
+    check("a description naming the request only inside a sentence gets the line at its end",
+          program.build_pull_request_description_ending_with_follow_up_request_line(naming_inline, 1964)
+          == naming_inline + "\n\n#follow_up_request pull request 1964\n")
+    other = "Answers it.\n\n#follow_up_request pull request 1963\n#no_defect_fixed\n"
+    check("a description holding another pull request's follow-up request line gets this one's at its end",
+          program.build_pull_request_description_ending_with_follow_up_request_line(other, 1964)
+          == other + "\n#follow_up_request pull request 1964\n")
 
 
 def test_new_shared_names_wait_for_the_dispatching_agent():
@@ -623,7 +689,8 @@ def test_open_pushes_the_checked_out_recorded_branch_not_the_last():
         check("open pushes the checked-out recorded topic branch, not the last one recorded",
               code == 0 and git(case.origin, "for-each-ref", "--format=%(objectname)", "refs/heads/topic-one")
               == git(worktree, "rev-parse", "topic-one") and "topic-two" not in git(case.origin, "branch")
-              and case.gh_calls()[-1].startswith("pr create --base main --head topic-one "), out + err)
+              and case.gh_pr_create_calls()[-1].startswith("pr create --draft --base main --head topic-one "),
+              out + err)
         check("open by default handles the findings recorded for the checked-out branch",
               "for finding 1 of pull request 1964's follow-up request" in out
               and case.answers()["answers"] == {"1": {"link": LINK, "branch": "topic-one"}}, str(case.answers()))
@@ -803,7 +870,7 @@ def test_open_failures():
         code, out, err, creates = run_counting_pr_creates(FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
         check("gh pr create that refuses a second pull request records the one already open, with no second try",
               code == 0 and creates == 1
-              and out.startswith(f"Found already open {OPEN_LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n")
+              and out.startswith(ready_program_printed("2002") + f"Found already open {OPEN_LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n")
               and case.answers() == {"started": {"1": "topic-one"}, "answers": {"1": {"link": OPEN_LINK, "branch": "topic-one"}}}, out + err)
     finally:
         case.close()
@@ -824,7 +891,7 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
               "failure",
               code == 0 and len(case.gh_pr_create_calls()) == 2
               and out.startswith("Notice: gh pr create failed once (gh pr create exited 1: GraphQL: first try failed) "
-                                 f"and passed on the second try.\nOpened {LINK} for finding 1 of pull request 1964's "
+                                 f"and passed on the second try.\n{ready_program_printed()}Opened {LINK} for finding 1 of pull request 1964's "
                                  "follow-up request, and recorded it.\n")
               and case.answers()["answers"] == {"1": {"link": LINK, "branch": "topic-one"}}, out + err)
     finally:
@@ -836,7 +903,7 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
         check("a second try of gh pr create that finds the pull request already open records it, with the notice",
               code == 0 and len(case.gh_pr_create_calls()) == 2
               and out.startswith("Notice: gh pr create failed once (gh pr create exited 1: GraphQL: first try failed) "
-                                 f"and passed on the second try.\nFound already open {OPEN_LINK} for finding 1")
+                                 f"and passed on the second try.\n{ready_program_printed('2002')}Found already open {OPEN_LINK} for finding 1")
               and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}, out + err)
     finally:
         case.close()
@@ -850,7 +917,7 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
         check("gh pr create that does not finish in time once and passes on the second try is recorded, with the notice",
               len(case.gh_pr_create_calls()) == 2
               and out.getvalue().startswith("Notice: gh pr create failed once (gh pr create did not finish within "
-                                            "0.5 s) and passed on the second try.\nOpened ")
+                                            "0.5 s) and passed on the second try.\n" + ready_program_printed() + "Opened ")
               and case.answers()["answers"]["1"]["link"] == LINK, out.getvalue())
     finally:
         program.GH_TIMEOUT_SECONDS = original_timeout
@@ -861,10 +928,298 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
                                   FAKE_GH_LIST_OUTPUT=OPEN_LINK + "\n")
         check("gh pr create that exits 0 without a link records the one link gh pr list finds, with a notice",
               code == 0 and len(case.gh_pr_create_calls()) == 1
-              and case.gh_calls()[-1] == "pr list --head topic-one --json url --jq .[].url"
+              and case.gh_calls()[-2:] == ["pr list --head topic-one --json url --jq .[].url", "mark ready 2002"]
               and out.startswith("Notice: gh pr create exited 0 but printed no pull request link; gh pr list --head "
-                                 f"topic-one found {OPEN_LINK}.\nOpened {OPEN_LINK} for finding 1")
+                                 f"topic-one found {OPEN_LINK}.\n{ready_program_printed('2002')}Opened {OPEN_LINK} for finding 1")
               and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}, out + err)
+    finally:
+        case.close()
+
+
+def test_open_finds_pull_request_already_open():
+    body = "Keeps the padding.\n\n#no_defect_fixed\n\n#follow_up_request pull request 1964\n"
+    edit = f"pr edit {OPEN_LINK} --title Keep code span padding --body {body}"
+    mark_ready = "mark ready 2002"
+    recorded = {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
+
+    def run_after_create(case, worktree, **environment):
+        before = len(case.gh_calls())
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN, **environment)
+        # Left out: gh pr create, and the title lookup a failure's sentence for the user makes.
+        calls = [call for call in case.gh_calls()[before:]
+                 if not call.startswith(("pr create ", f"pr view {NUMBER} "))]
+        return code, out, err, calls
+
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        code, out, err, calls = run_after_create(case, worktree)
+        check("a pull request found already open, as the turn-end hook opens one, gets the built title and description, "
+              "then the ready-for-review program runs on it, then it is recorded and the file removed",
+              code == 0 and calls == [edit, mark_ready]
+              and out.startswith(ready_program_printed("2002") + f"Found already open {OPEN_LINK} for finding 1")
+              and case.answers()["answers"] == recorded and not description.exists(), f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        code, out, err, calls = run_after_create(case, worktree, FAKE_GH_EDIT_FAILS="1")
+        check("a pull request found already open where gh pr edit fails is FAILED with exit 2, naming the failure, "
+              "running no ready-for-review program, keeping the title and description file and recording no link",
+              code == 2 and calls == [edit]
+              and err.startswith(f"FAILED: gh pr create found pull request {OPEN_LINK} already open, and giving it "
+                                 f"the title and description in {description} failed: gh pr edit exited 1: HTTP 502: "
+                                 "edit; the file is kept and no link was recorded\n")
+              and "If GitHub or the network failed, run the same open-pull-request command again once.\n" in err
+              and fails_line("open-pull-request", start="If neither holds, or the command run again fails the same way, pass")
+              in err and err.endswith(SUBAGENT_END)
+              and description.exists() and "answers" not in case.answers(), f"{calls}\n{out}{err}")
+        code, out, err, calls = run_after_create(case, worktree)
+        check("after gh pr edit fails, the same open-pull-request command run again sets the title and description, "
+              "runs the ready-for-review program and records it",
+              code == 0 and calls == [edit, mark_ready] and case.answers()["answers"] == recorded
+              and not description.exists(), f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+
+def test_open_records_nothing_when_the_ready_for_review_program_refuses():
+    for label, environment, opened_link, mark_ready in (
+            ("a pull request it opened", {}, LINK, "mark ready 2001"),
+            ("a pull request found already open", {"FAKE_GH_CREATE_ERROR": ALREADY_OPEN}, OPEN_LINK,
+             "mark ready 2002")):
+        case = Case()
+        try:
+            worktree = started(case)
+            case.commit_change()
+            description = case.write_description()
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_REFUSES="1", **environment)
+            check(f"when the ready-for-review program refuses {label}, open-pull-request is FAILED with exit 2, "
+                  "quoting its output, keeping the title and description file and recording no link",
+                  code == 2 and case.gh_calls()[-1] == mark_ready
+                  and err.startswith(f"FAILED: {program.PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH} {mark_ready.split()[-1]} "
+                                     f"exited 1, so it did not confirm that pull request {opened_link} is ready for "
+                                     f"review. {description} is kept and no link was recorded. Its output, which says what it changed:\n"
+                                     "pull request ready for review: REFUSED: suite x failed\n")
+                  and "committing the fix on topic-one, then, with topic-one checked out and its title and "
+                      f"description in {description}, run the same open-pull-request command again" in err
+                  and description.exists() and "answers" not in case.answers(), out + err)
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+            check(f"after the ready-for-review program refused {label}, the same command run again finds the pull "
+                  "request open, runs the program again and records the link",
+                  code == 0 and case.gh_calls()[-1] == "mark ready 2002"
+                  and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
+                  and not description.exists(), out + err)
+        finally:
+            case.close()
+
+
+def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran():
+    def run_program(*arguments):
+        return " ".join(shlex.quote(str(word)) for word in (sys.executable, PROGRAM, NUMBER, *arguments))
+
+    leave_out_finding_1 = run_program("record-finding-leave-out-reason", "1", "--reason", "no longer holds")
+    leave_out_finding_2 = run_program("record-finding-leave-out-reason", "2", "--reason", "no longer holds")
+    left_out = {"reason": "no longer holds"}
+    recorded = {"link": LINK, "branch": "topic-one"}
+    kept = (f"Opened {LINK}, but finding 1 of pull request 1964's follow-up request got another answer while "
+            "open-pull-request ran, so that answer was kept and the link was not recorded:\n"
+            "1. Left out: no longer holds\n"
+            "If the pull request does not handle a finding listed here, leave that finding as it is.\n"
+            f"If it does handle one, add \" (handled after that answer by {LINK})\" at the end of that finding's line in "
+            "the message finish-and-print-merge-lane-2-message prints, before you send it.\n")
+    for label, findings, meanwhile, expected_code, expected_answers, expected_out in (
+            ("an answer to another finding is kept", "1", leave_out_finding_2, 0, {"1": recorded, "2": left_out},
+             ready_program_printed()
+             + f"Opened {LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n"
+             "Every finding has an answer: run "
+             f"{program.command(NUMBER, 'finish-and-print-merge-lane-2-message')}\n"),
+            ("another answer to the only finding it handles is kept and reported", "1", leave_out_finding_1, 1,
+             {"1": left_out}, ready_program_printed() + kept + "Finding 2 has no answer yet.\n"),
+            ("another answer to one of the findings it handles is kept and reported, and the other gets the link",
+             "1,2", leave_out_finding_1, 1, {"1": left_out, "2": recorded},
+             ready_program_printed()
+             + f"Opened {LINK} for finding 2 of pull request 1964's follow-up request, and recorded it.\n" + kept
+             + "Every finding has an answer: run "
+             f"{program.command(NUMBER, 'finish-and-print-merge-lane-2-message')}\n")):
+        case = Case()
+        try:
+            worktree = started(case, findings=findings)
+            case.commit_change()
+            description = case.write_description()
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=meanwhile)
+            check(f"while the ready-for-review program runs, {label}",
+                  code == expected_code and out == expected_out and err == ""
+                  and case.answers()["answers"] == expected_answers and not description.exists(), out + err)
+        finally:
+            case.close()
+
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        code, out, err = case.run(
+            worktree, "open-pull-request",
+            FAKE_MARK_READY_RUNS=run_program("start-topic-branch", "topic-two", "--finding-numbers", "2")
+            + f" && printf 'Next title' > {shlex.quote(str(description))}")
+        check("while the ready-for-review program runs, a topic branch started and a new title and description file "
+              "are kept, and the file is reported",
+              code == 0 and case.answers() == {"started": {"1": "topic-one", "2": "topic-two"},
+                                               "answers": {"1": recorded}}
+              and description.read_text() == "Next title"
+              and f"{description} changed while open-pull-request ran, so it was left in place; {LINK} has the title "
+                  "and description the file held when open-pull-request started.\n"
+                  "If it now holds the next topic branch's title and description, leave it.\n"
+                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, and once that succeeds "
+                  "remove the file. A corrected description ends with the line \"#follow_up_request pull request "
+                  "1964\": add that line when the file lacks it.\n"
+              in out, out + err)
+    finally:
+        case.close()
+
+
+def test_open_when_the_ready_for_review_program_cannot_start_or_is_killed():
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_KILLED="9")
+        check("a ready-for-review program killed by a signal before it prints is FAILED with exit 2, saying it printed "
+              "nothing, keeping the title and description file and recording no link",
+              code == 2 and err.startswith(
+                  f"FAILED: {READY_PROGRAM_PATH} 2001 exited -9, so it did not confirm that pull request {LINK} is ready "
+                  f"for review. {description} is kept and no link was recorded. It printed nothing.\n")
+              and "Run the same open-pull-request command again once, with topic-one checked "
+                  f"out and {description} unchanged.\nIf it prints nothing that time too, tell the user" in err
+              and "Do what that output says" not in err
+              and description.exists() and "answers" not in case.answers(), out + err)
+        original_executable = sys.executable
+        failed = None
+        with case.in_process(worktree):
+            sys.executable = str(case.root / "missing-python")
+            try:
+                program.mark_ready_for_review_after_its_test_suites_pass(NUMBER, "topic-one", str(worktree), LINK, description)
+            except program.StepFailed as failure:
+                failed = failure
+            finally:
+                sys.executable = original_executable
+        check("a ready-for-review program that cannot start is FAILED, naming the error and that the command can run again",
+              failed is not None and str(failed).startswith(
+                  f"{READY_PROGRAM_PATH} could not start for pull request {LINK}: [Errno 2]")
+              and str(failed).endswith(f"{description} is kept and no link was recorded")
+              and failed.instructions.startswith("If the error is one you can fix, fix it, then run the same "
+                                                 "open-pull-request command again, which finds the pull request open ")
+              and fails_line("open-pull-request", start="If you cannot fix it, or the command run again fails the same "
+                             "way, pass") in failed.instructions, f"{failed}\n{failed and failed.instructions}")
+    finally:
+        case.close()
+
+
+def test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile():
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        saved = case.states() / program.SAVED_FINDINGS_FILE_NAME_FORMAT.format(number=NUMBER)
+        new_block = f"#follow_up_request pull request {NUMBER}\n1. another finding.\n2. a second.\n"
+        answers_file = case.states() / program.FINDING_ANSWERS_FILE_NAME_FORMAT.format(number=NUMBER)
+        meanwhile = f"rm {shlex.quote(str(answers_file))} && printf %s {shlex.quote(new_block)} > {shlex.quote(str(saved))}"
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=meanwhile)
+        check("a new follow-up request saved while the ready-for-review program runs is REFUSED with exit 1, naming the "
+              "pull request, recording no link and keeping the title and description file",
+              code == 1 and err.startswith(
+                  f"REFUSED: Opened {LINK}, but a new follow-up request for pull request 1964 was saved while "
+                  "open-pull-request ran, so the link was not recorded: finding 1 it was run for may be other findings "
+                  f"now. {description} is kept.\n")
+              and f"Read the new request's findings in {saved}.\n" in err
+              and f"If {LINK} has merged, was closed without merging or handles none of them, remove {description}, "
+                  "unless it now holds the next topic branch's title and description.\n" in err
+              and f"If {LINK} handles none of them, or was closed without merging, leave it as it is.\n" in err
+              and f'record-finding-leave-out-reason <n> --reason "Handled by {LINK}, which merged before its link could '
+                  'be recorded"\n' in err
+              and description.exists() and case.answers() is None, out + err)
+        [command] = [line.partition(": ")[2] for line in err.splitlines() if "is still open, run this" in line]
+        _, program_path, number, *arguments = shlex.split(command.replace("<n>[,<n>...]", "2"))
+        code, out, err = case.run(worktree, *arguments, confirmed=False, FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+        check("the command that refusal prints, run as printed, records the pull request's link for the new request's "
+              "finding", (program_path, number) == (program.PROGRAM, str(NUMBER)) and code == 0 and case.answers()["answers"] == {"2": {"link": OPEN_LINK, "branch": "topic-one"}}
+              and not description.exists(), out + err)
+    finally:
+        case.close()
+
+
+def test_start_refuses_before_the_switch():
+    case = Case()
+    try:
+        worktree = started(case)
+        topic_branches_file = case.states() / program.TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT.format(number=NUMBER)
+        topic_branches_text = topic_branches_file.read_text()
+        topic_branches_file.write_text("{")
+        code, out, err = case.run(worktree, "start-topic-branch", "topic-two", "--finding-numbers", "2")
+        check("a topic-branches file that cannot be read is FAILED with exit 2 before any branch is made",
+              code == 2 and err.startswith(f"FAILED: could not read {topic_branches_file}")
+              and git(worktree, "branch", "--show-current") == "topic-one"
+              and "topic-two" not in git(worktree, "branch"), out + err)
+        topic_branches_file.write_text(topic_branches_text)
+        original_run_git = program.git_output.run_git
+
+        def another_subcommand_answers_finding_2_during_the_fetch(directory, arguments, **options):
+            if arguments[0] == "fetch":
+                case.run(worktree, "record-finding-leave-out-reason", "2", "--reason", "no longer holds")
+            return original_run_git(directory, arguments, **options)
+        program.git_output.run_git = another_subcommand_answers_finding_2_during_the_fetch
+        refused = None
+        try:
+            with case.in_process(worktree):
+                program.start_topic_branch(NUMBER, "topic-two", [2])
+        except program.Refused as refusal:
+            refused = refusal
+        finally:
+            program.git_output.run_git = original_run_git
+        check("a finding another subcommand answers during the fetch is refused, and no branch is made for it",
+              "Finding 2 of pull request 1964's follow-up request already has an answer" in str(refused)
+              and "topic-two" not in git(worktree, "branch"), str(refused))
+    finally:
+        case.close()
+
+
+def test_start_keeps_what_another_subcommand_wrote_during_the_switch():
+    case = Case()
+    try:
+        worktree = started(case)
+        other = case.subagent_worktree("other-worktree")
+        original_run_git = program.git_output.run_git
+        meanwhile = []
+
+        def other_subcommands_run_during_the_switch(directory, arguments, **options):
+            if arguments[0] == "switch":
+                meanwhile.append(case.run(other, "start-topic-branch", "topic-three", "--finding-numbers", "2"))
+                meanwhile.append(case.run(other, "record-finding-leave-out-reason", "1", "--reason", "no longer holds"))
+            return original_run_git(directory, arguments, **options)
+        program.git_output.run_git = other_subcommands_run_during_the_switch
+        try:
+            with case.in_process(worktree), contextlib.redirect_stdout(io.StringIO()) as output:
+                program.start_topic_branch(NUMBER, "topic-two", [2])
+        finally:
+            program.git_output.run_git = original_run_git
+        check("the subcommands run during the switch exit 0", [code for code, _, _ in meanwhile] == [0, 0], str(meanwhile))
+        check("start keeps the answer and the branch another subcommand recorded during its switch, and records its own",
+              "On topic branch topic-two" in output.getvalue()
+              and case.answers() == {"started": {"1": "topic-one", "2": "topic-two"},
+                                     "answers": {"1": {"reason": "no longer holds"}}}
+              and case.topic_branches() == [{"branch": "topic-one", "worktree": str(worktree)},
+                                            {"branch": "topic-three", "worktree": str(other)},
+                                            {"branch": "topic-two", "worktree": str(worktree)}],
+              f"{output.getvalue()}{case.answers()} {case.topic_branches()}")
     finally:
         case.close()
 
@@ -902,6 +1257,75 @@ def test_open_passes_on_what_a_push_that_succeeds_prints():
         case.close()
 
 
+def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
+    for label, file_name_format, change, error in (
+            ("the saved request emptied", program.SAVED_FINDINGS_FILE_NAME_FORMAT, ": > {}",
+             "the saved follow-up request {}"),
+            ("the saved request removed", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "rm {}",
+             "No follow-up request from merge-lane-2 is saved for pull request 1964: {} does not exist."),
+            ("the answers file emptied", program.FINDING_ANSWERS_FILE_NAME_FORMAT, ": > {}", "could not read {}"),
+            ("the answers file made read-only", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "chmod 400 {}",
+             "could not write {}")):
+        case = Case()
+        try:
+            worktree = started(case)
+            case.commit_change()
+            description = case.write_description()
+            path = case.states() / file_name_format.format(number=NUMBER)
+            kept = path.read_text()
+            code, out, err = case.run(worktree, "open-pull-request",
+                                      FAKE_MARK_READY_RUNS=change.format(shlex.quote(str(path))))
+            check(f"{label} while the ready-for-review program runs is FAILED with exit 2, naming the pull request, "
+                  "keeping the title and description file and saying to run the command again once it is fixed",
+                  code == 2 and err.startswith(f"FAILED: Opened {LINK}, but its link was not recorded and {description} "
+                                               f"is kept, because {error.format(path)}")
+                  and fails_line("open-pull-request") + f"Opened {LINK}, but" in err
+                  and err.endswith("Once the cause is fixed, run the same open-pull-request command again, which finds "
+                                   f"the pull request open, records its link and removes {description}.\n")
+                  and description.exists(), out + err)
+            path.unlink(missing_ok=True)
+            path.write_text(kept)
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+            check(f"once it is fixed, after {label}, the same command run again records the link and removes the file",
+                  code == 0 and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
+                  and not description.exists(), out + err)
+        finally:
+            case.close()
+
+
+def test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output():
+    ready = program.load_script_beside_this_one(Path(READY_PROGRAM_PATH).name)
+    written = io.StringIO()
+
+    def lines_runner(command, cwd, line_received):
+        for line in ("SELECTED scripts/suite-test.py\n", "PASS scripts/suite-test.py (1.0s)\n", "FAIL scripts/mains-test.py\n"):
+            line_received(line)
+        return 0
+
+    ready.test_run_status_and_log_directory_in_scratch_worktree(
+        "0" * 40, "1" * 40, lambda argv, **options: subprocess.CompletedProcess(
+            argv, 1 if "remove" in argv else 0, "", "busy" if "remove" in argv else ""),
+        lines_runner, written, "retry")
+    mains = (ready.MESSAGE_PREFIX + "every failing test case is main's:\n  scripts/mains-test.py: a case\n"
+             + ready.MESSAGE_PREFIX + "marked ready for review.")
+    printed = written.getvalue()
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_PRINTS=printed + mains)
+        kept_from_run = printed[printed.index(ready.MESSAGE_PREFIX + "the scratch worktree "):]
+        check("of the real ready-for-review program's test run, open-pull-request prints the messages and their "
+              "continuation lines, and none of the test runner's lines",
+              code == 0 and "FAIL scripts/mains-test.py" in printed
+              and "If git worktree list still names it: run git worktree prune.\n" in kept_from_run
+              and out.startswith(f"What {READY_PROGRAM_PATH} 2001 printed, without its test runner's output:\n"
+                                 f"{kept_from_run}{mains}\n"), out + err)
+    finally:
+        case.close()
+
+
 def test_open_title_and_description_file_removal_failure():
     case = Case()
     try:
@@ -913,7 +1337,7 @@ def test_open_title_and_description_file_removal_failure():
         worktree.chmod(0o700)
         check("a title and description file open-pull-request cannot remove is FAILED with exit 2, after the pull "
               "request is opened, said and recorded",
-              code == 2 and out == f"Opened {LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n"
+              code == 2 and out == ready_program_printed() + f"Opened {LINK} for finding 1 of pull request 1964's follow-up request, and recorded it.\n"
               and err.startswith(f"FAILED: could not remove {description}: ")
               and fails_line("open-pull-request") + f"could not remove {description}: " in err
               and err.endswith(SUBAGENT_END)
@@ -1220,7 +1644,9 @@ def branch_text(branch, findings, switch=False):
             f"Write {program.FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: the pull "
             "request's title on the first line, a blank line, then the description.\n"
             "Do not commit it: it is never part of the pull request.\n"
-            f"Then run: python3 {program.PROGRAM} {NUMBER} open-pull-request\n")
+            "Then run, as a background command, because it runs the test suites and can wait up to an hour for the "
+            f"machine's test lock: python3 {program.PROGRAM} {NUMBER} open-pull-request\n"
+            "Wait until it ends before you run next-step again.\n")
 
 
 def test_next_step():
@@ -1456,6 +1882,9 @@ def print_block(reviews, comments, gh_failure=None, read_back=None, description=
     return code, out.getvalue(), err.getvalue()
 
 
+NEW_ID_REFUSAL = "worded as 1 earlier finding(s) but with new Codex finding ids"
+
+
 def merge_lane_review(review_id, state="APPROVED", body="APPROVE\n\nThe review body.", login="ned-review-merge"):
     return {"id": review_id, "user": {"login": login}, "state": state, "body": body}
 
@@ -1546,6 +1975,200 @@ def test_print_block():
           "readable review approves",
           code == 2 and out == "" and err.startswith("FAILED: GitHub returned a review by ned-review-merge without a "
                                                      "state, so its verdict cannot be read: "), out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding ba9876543210).")])
+    check(f"{PRINT_BLOCK} refuses a later comment alike but for a new Codex finding id, which may be the earlier "
+          "finding moved or a new finding worded alike, rather than print the earlier finding once",
+          code == 1 and out == "" and "holds 1 fix-next finding(s) on scripts/thing.py worded as 1 earlier "
+          "finding(s) but with new Codex finding ids" in err and "Its comments are on lines 3; the earlier findings "
+          "are on lines 3." in err and "write the block by hand" in err, out + err)
+    code, out, err = print_block([merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 1, "**fix-next** Rename it (Codex finding ba9876543210).", line=7)])
+    check(f"{PRINT_BLOCK} prints both of one review's comments alike but for their Codex finding ids",
+          code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                               "1. fix-next: `scripts/thing.py:3`: Rename it (Codex finding "
+                                               "0123456789ab).\n"
+                                               "2. fix-next: `scripts/thing.py:7`: Rename it (Codex finding "
+                                               "ba9876543210).\n"), out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding ba9876543210)."),
+                                  merge_lane_comment(12, 2, "**fix-next** Rename it (Codex finding 5555aaaa5555).",
+                                                     line=7)])
+    check(f"{PRINT_BLOCK} refuses, printing nothing, when a later review has two comments alike but for their "
+          "Codex finding ids and one earlier finding alike, naming the lines and saying how to write the block by hand",
+          code == 1 and out == "" and "holds 2 fix-next finding(s) on scripts/thing.py worded as 1 earlier finding(s)"
+          in err and "Its comments are on lines 3, 7; the earlier findings are on lines 3." in err
+          and f"the line #follow_up_request pull request {NUMBER}, then one line" in err, out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding 5555aaaa5555).",
+                                                     line=9),
+                                  merge_lane_comment(12, 2, "**fix-next** Rename it (Codex finding 0123456789ab).")])
+    check(f"{PRINT_BLOCK} pairs an earlier finding with its unchanged restatement, not with a new finding alike "
+          "but for its Codex finding id that GitHub numbered first, and prints the new finding",
+          code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                               "1. fix-next: `scripts/thing.py:3`: Rename it (Codex finding "
+                                               "0123456789ab).\n"
+                                               "2. fix-next: `scripts/thing.py:9`: Rename it (Codex finding "
+                                               "5555aaaa5555).\n"), out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding 5555aaaa5555).",
+                                                     line=9),
+                                  merge_lane_comment(12, 2, "**fix-next** Rename it (Codex finding ba9876543210).",
+                                                     line=5)])
+    check(f"{PRINT_BLOCK} refuses rather than guess by line which of two later comments, both alike but for new "
+          "Codex finding ids, restates the earlier finding",
+          code == 1 and out == "" and "worded as 1 earlier finding(s) but with new Codex finding ids" in err
+          and "Its comments are on lines 9, 5" in err, out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).",
+                                                     line=10),
+                                  merge_lane_comment(11, 1, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=15),
+                                  merge_lane_comment(12, 2, "**fix-next** Rename it (Codex finding cccccccccccc).",
+                                                     line=6),
+                                  merge_lane_comment(13, 2, "**fix-next** Rename it (Codex finding eeeeeeeeeeee).",
+                                                     line=11),
+                                  merge_lane_comment(14, 2, "**fix-next** Rename it (Codex finding dddddddddddd).",
+                                                     line=23)])
+    check(f"{PRINT_BLOCK} refuses when two earlier findings alike but for their Codex finding ids are restated "
+          "with new ids beside a new finding worded alike, rather than drop the new finding",
+          code == 1 and out == "" and "holds 3 fix-next finding(s) on scripts/thing.py worded as 2 earlier "
+          "finding(s)" in err and "Its comments are on lines 6, 11, 23; the earlier findings are on lines 10, 15." in err,
+          out + err)
+    code, out, err = print_block([merge_lane_review(3), merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).",
+                                                     line=10),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=110),
+                                  merge_lane_comment(12, 3, "**fix-next** Rename it (Codex finding cccccccccccc).",
+                                                     line=112),
+                                  merge_lane_comment(13, 3, "**fix-next** Rename it (Codex finding dddddddddddd).",
+                                                     line=12)])
+    check(f"{PRINT_BLOCK} refuses at the second review when a finding moved with a new id, before a third review "
+          "restates it again beside a new finding worded alike, rather than drop the new finding",
+          code == 1 and out == "" and "review 2 of pull request 1964 holds 1 fix-next finding(s)" in err
+          and "Its comments are on lines 110; the earlier findings are on lines 10." in err, out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).",
+                                                     line=10),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=110)])
+    check(f"{PRINT_BLOCK} refuses a later review's one comment alike but for a new Codex finding id on another "
+          "line, though one earlier finding alone is alike, rather than drop a new finding worded alike",
+          code == 1 and out == "" and "Its comments are on lines 110; the earlier findings are on lines 10." in err,
+          out + err)
+    code, out, err = print_block([merge_lane_review(2), merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 2, "**fix-next** Rename it (Codex finding ba9876543210).",
+                                                     line=5),
+                                  merge_lane_comment(12, 2, "**fix-next** Rename it (Codex finding ba9876543210).",
+                                                     line=5)])
+    check(f"{PRINT_BLOCK} refuses a later review's two copies of one comment under one new Codex finding id, "
+          "counted as one finding worded as the earlier one",
+          code == 1 and out == "" and "holds 1 fix-next finding(s) on scripts/thing.py " + NEW_ID_REFUSAL in err
+          and "Its comments are on lines 5, 5; the earlier findings are on lines 3." in err, out + err)
+    code, out, err = print_block([merge_lane_review(1), merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa)."),
+                                  merge_lane_comment(20, 2, "**fix-next** Rename the helper (Codex finding "
+                                                            "aaaaaaaaaaaa)."),
+                                  merge_lane_comment(21, 2, "**fix-next** Rename it (Codex finding eeeeeeeeeeee).",
+                                                     line=9)])
+    check(f"{PRINT_BLOCK} refuses a later review's comment under an earlier finding's Codex finding id but worded "
+          "differently, rather than print it again and drop a new finding worded as the earlier one",
+          code == 1 and out == ""
+          and ("line 3, under the Codex finding id of an earlier finding, in review 1 of pull request 1964 on line 3 "
+               "of the same file, but worded differently") in err
+          and "This comment's text: Rename the helper (Codex finding aaaaaaaaaaaa)." in err
+          and "write the block by hand" in err, out + err)
+    code, out, err = print_block([merge_lane_review(1), merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**Blocks** Fix the leak (Codex finding aaaaaaaaaaaa)."),
+                                  merge_lane_comment(20, 2, "**Blocks** Fix the reader's leak (Codex finding "
+                                                            "aaaaaaaaaaaa).")])
+    check(f"{PRINT_BLOCK} prints no block, and refuses nothing, for two differently worded blocking findings under "
+          "one Codex finding id, which no block holds",
+          code == 0 and out == "" and err == "", out + err)
+    code, out, err = print_block([merge_lane_review(1), merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename the helper (Codex finding "
+                                                            "aaaaaaaaaaaa)."),
+                                  merge_lane_comment(11, 1, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=7),
+                                  merge_lane_comment(20, 2, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa)."),
+                                  merge_lane_comment(21, 2, "**fix-next** Rename it (Codex finding cccccccccccc).",
+                                                     line=7)])
+    check(f"{PRINT_BLOCK} refuses when a later review's comment takes an earlier finding's Codex finding id with "
+          "another earlier finding's wording, rather than pair a new finding under a third id and drop it",
+          code == 1 and out == "" and "worded differently" in err, out + err)
+    code, out, err = print_block([merge_lane_review(1), merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** The reader leaks its file (Codex finding "
+                                                            "00c0c20c45bf)."),
+                                  merge_lane_comment(20, 2, "**fix-next** The writer leaks its file (Codex finding "
+                                                            "00c0c20c45bf).")])
+    check(f"{PRINT_BLOCK} refuses two differently worded findings of two reviews that share a Codex finding id, "
+          "which hashes only priority and heading, rather than print only the first",
+          code == 1 and out == "" and "worded differently" in err, out + err)
+    code, out, err = print_block([merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa)."),
+                                  merge_lane_comment(11, 1, "**fix-next** Add a test for the rename (Codex finding "
+                                                            "aaaaaaaaaaaa).", line=9)])
+    check(f"{PRINT_BLOCK} prints both of one review's two differently worded comments under one Codex finding id",
+          code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                               "1. fix-next: `scripts/thing.py:3`: Rename it (Codex finding "
+                                               "aaaaaaaaaaaa).\n"
+                                               "2. fix-next: `scripts/thing.py:9`: Add a test for the rename "
+                                               "(Codex finding aaaaaaaaaaaa).\n"), out + err)
+    # The order a set of texts iterates in changes with PYTHONHASHSEED, so the case runs under several seeds, each
+    # in an interpreter of its own that loads this file's helpers without running its cases.
+    two_wordings_under_one_new_id = (
+        "R, C = merge_lane_review, merge_lane_comment\n"
+        "print(repr(print_block([R(1), R(2)], ["
+        "C(10, 1, '**fix-next** Rename it (Codex finding aaaaaaaaaaaa).'), "
+        "C(11, 1, '**fix-next** Add a test (Codex finding bbbbbbbbbbbb).', line=7), "
+        "C(20, 2, '**fix-next** Add a test (Codex finding eeeeeeeeeeee).', line=8), "
+        "C(21, 2, '**fix-next** Rename it (Codex finding eeeeeeeeeeee).', line=4)])))\n")
+    helpers_only = Path(__file__).read_text().split("\nfor test in (")[0]
+    # The source goes in on stdin: as one -c argument it would pass the kernel's limit on one argument's length.
+    blocks = {subprocess.run([sys.executable, "-"], input=f"__file__ = {str(Path(__file__).resolve())!r}\n"
+                             + helpers_only + "\n" + two_wordings_under_one_new_id,
+                             capture_output=True, text=True, cwd=Path(__file__).resolve().parent.parent,
+                             env={**os.environ, "PYTHONHASHSEED": seed}).stdout
+              for seed in ("1", "2", "3", "4")}
+    check(f"{PRINT_BLOCK} refuses a later review's two comments under one new Codex finding id, each alike but for "
+          "that id an earlier finding, and refuses alike whatever PYTHONHASHSEED is",
+          len(blocks) == 1 and next(iter(blocks)).startswith("(1, '', \"REFUSED: ")
+          and NEW_ID_REFUSAL in next(iter(blocks)), repr(blocks))
+    code, out, err = print_block([merge_lane_review(1), merge_lane_review(2), merge_lane_review(3)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa)."),
+                                  merge_lane_comment(11, 1, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=7),
+                                  merge_lane_comment(12, 1, "**fix-next** Rename it (Codex finding cccccccccccc).",
+                                                     line=11),
+                                  merge_lane_comment(20, 2, "**fix-next** Rename it (Codex finding bbbbbbbbbbbb).",
+                                                     line=7),
+                                  merge_lane_comment(21, 2, "**fix-next** Rename it (Codex finding cccccccccccc).",
+                                                     line=11),
+                                  merge_lane_comment(22, 2, "**fix-next** Rename it (Codex finding dddddddddddd).",
+                                                     line=5),
+                                  merge_lane_comment(30, 3, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).",
+                                                     line=5),
+                                  merge_lane_comment(31, 3, "**fix-next** Rename it (Codex finding dddddddddddd).",
+                                                     line=5)])
+    check(f"{PRINT_BLOCK} refuses at the second review, whose comment under a new Codex finding id is alike but "
+          "for that id the one earlier finding no restatement took, before a third review can name both ids",
+          code == 1 and out == "" and "review 2 of pull request 1964 holds 1 fix-next finding(s)" in err
+          and "Its comments are on lines 5; the earlier findings are on lines 3." in err, out + err)
+    code, out, err = print_block([merge_lane_review(1)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding 0123456789ab)."),
+                                  merge_lane_comment(11, 1, "**fix-next** Rename it Codex finding 0123456789ab.",
+                                                     line=7)])
+    check(f"{PRINT_BLOCK} prints once one review's two comments naming the same Codex finding id in two forms",
+          code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                               "1. fix-next: `scripts/thing.py:3`: Rename it (Codex finding "
+                                               "0123456789ab).\n"), out + err)
     code, out, err = print_block([merge_lane_review(1)], [merge_lane_comment(10, 1, "**fix-next** Rename it.")],
                                  read_back=lambda text: [])
     check(f"{PRINT_BLOCK} prints nothing and fails with exit 2 when its block does not read back as itself",
@@ -1557,6 +2180,83 @@ def test_print_block():
                                  read_back=lambda text: (_ for _ in ()).throw(ValueError("unreadable")))
     check(f"{PRINT_BLOCK} fails with exit 2 when the parser refuses its block, quoting the parser",
           code == 2 and out == "" and "the block reads back as 'unreadable'" in err, err)
+
+
+def test_print_block_exact_restatements_and_new_id_lookalikes():
+    def block(*entries):
+        return f"#follow_up_request pull request {NUMBER}\n" + "".join(
+            f"{number}. fix-next: `scripts/thing.py:{line}`: {text}\n" for number, (line, text) in enumerate(entries, 1))
+
+    def run(*reviews):
+        """Each review is a list of (line, comment body after the category mark); all but the last request changes."""
+        review_list = [merge_lane_review(number, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\nRound.")
+                       for number in range(1, len(reviews))] + [merge_lane_review(len(reviews))]
+        comments = [merge_lane_comment(100 + index, number, f"**fix-next** {text}", line=line)
+                    for index, (number, line, text) in enumerate(
+                        (number, line, text) for number, posted in enumerate(reviews, 1) for line, text in posted)]
+        return print_block(review_list, comments)
+
+    rename, test_it = "Rename it (Codex finding aaaaaaaaaaaa).", "Add a test for the rename (Codex finding aaaaaaaaaaaa)."
+    rename_bare = "Rename it Codex finding aaaaaaaaaaaa."
+    both = block((3, rename), (9, test_it))
+    reworded = "under the Codex finding id of an earlier finding"
+    lookalike = "but with new Codex finding ids"
+    cases = [
+        ("restates both of review 1's findings under one Codex finding id word for word, and prints both",
+         [[(3, rename), (9, test_it)], [(3, rename), (9, test_it)]], both),
+        ("restates one of two findings under one Codex finding id word for word, and prints both",
+         [[(3, rename), (9, test_it)], [(3, rename)]], both),
+        ("restates one of two findings under one id twice on its line, once per Codex mark form, and prints both",
+         [[(3, rename), (9, test_it)], [(3, rename), (3, rename_bare)]], both),
+        ("restates both findings under one id, and one of them again with the bare Codex mark, and prints both",
+         [[(3, rename), (9, test_it)], [(3, rename), (9, test_it), (3, rename_bare)]], both),
+        ("restates both findings under one id and posts a third copy of one on another line, which is that "
+         "finding, and prints both",
+         [[(3, rename), (9, test_it)], [(3, rename), (9, test_it), (25, rename)]], both),
+        ("takes a fourth review's copy of a finding's text and Codex finding id, on a line its sibling held, as "
+         "that finding, and prints both",
+         [[(3, rename), (9, test_it)], [(25, rename), (25, test_it)], [(3, rename), (25, test_it)], [(25, rename)]],
+         both),
+        ("takes both findings under one id moved word for word to other lines as those findings, and prints both",
+         [[(3, rename), (9, test_it)], [(30, rename), (40, test_it)]], both),
+        ("refuses a review that rewords a finding on its line and posts its old wording on another line",
+         [[(3, rename)], [(3, "Rename it now (Codex finding aaaaaaaaaaaa)."), (25, rename)]], reworded),
+        ("refuses a comment worded as one finding under another finding's Codex finding id, rather than drop the "
+         "comment posted under a third id",
+         [[(3, "Rename it (Codex finding aaaaaaaaaaaa)."), (9, "Delete it (Codex finding bbbbbbbbbbbb).")],
+          [(9, "Rename it (Codex finding bbbbbbbbbbbb)."), (25, "Delete it (Codex finding cccccccccccc).")]],
+         reworded),
+        ("takes two findings alike but for their Codex finding ids, both moved keeping their ids, as those "
+         "findings, and prints both",
+         [[(3, "Rename it (Codex finding aaaaaaaaaaaa)."), (9, "Rename it (Codex finding bbbbbbbbbbbb).")],
+          [(20, "Rename it (Codex finding aaaaaaaaaaaa)."), (30, "Rename it (Codex finding bbbbbbbbbbbb).")]],
+         block((3, "Rename it (Codex finding aaaaaaaaaaaa)."), (9, "Rename it (Codex finding bbbbbbbbbbbb)."))),
+        ("prints a finding moved word for word under its Codex finding id, and a comment alike but for a new id "
+         "as a new finding",
+         [[(3, rename)], [(20, rename), (30, "Rename it (Codex finding bbbbbbbbbbbb).")]],
+         block((3, rename), (30, "Rename it (Codex finding bbbbbbbbbbbb)."))),
+        ("refuses a later comment alike but for a new Codex finding id, posted in both Codex mark forms, which may "
+         "be the finding moved or a new finding worded alike",
+         [[(3, rename)], [(25, "Rename it (Codex finding bbbbbbbbbbbb)."), (25, "Rename it Codex finding bbbbbbbbbbbb.")]],
+         lookalike),
+        ("refuses a review that rewords a finding under its Codex finding id beside a new finding in its old wording",
+         [[(3, rename)], [(3, "Rename the helper (Codex finding aaaaaaaaaaaa)."),
+                          (9, "Rename it (Codex finding bbbbbbbbbbbb).")]], reworded),
+        ("refuses a later comment in an earlier finding's wording under a new Codex finding id far from its line, "
+         "rather than drop it as a restatement",
+         [[(3, rename)], [(90, "Rename it (Codex finding bbbbbbbbbbbb).")]], lookalike),
+        ("refuses a reworded restatement on another line that names the earlier finding's Codex finding id in its text",
+         [[(3013, "Search the form that keeps the emphasis (Codex finding dddddddddddd).")],
+          [(3631, "Codex finding eeeeeeeeeeee repeats Codex finding dddddddddddd: search the form that keeps "
+                  "the emphasis, reworded.")]], reworded),
+    ]
+    for name, reviews, expected in cases:
+        code, out, err = run(*reviews)
+        if expected.startswith("#follow_up_request"):
+            check(f"{PRINT_BLOCK} {name}", code == 0 and err == "" and out == expected, out + err)
+        else:
+            check(f"{PRINT_BLOCK} {name}", code == 1 and out == "" and expected in err
+                  and "write the block by hand" in err, out + err)
 
 
 def test_print_block_with_replaced_pull_requests():
@@ -1585,11 +2285,21 @@ def test_print_block_with_replaced_pull_requests():
           and err.rstrip().endswith("No #follow_up_request block was printed."), err)
 
 
-for test in (test_help, test_block_parsing, test_print_block, test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
-             test_open_refusals, test_open, test_new_shared_names_wait_for_the_dispatching_agent,
+for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
+             test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
+             test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
+             test_new_shared_names_wait_for_the_dispatching_agent,
              test_open_pushes_the_checked_out_recorded_branch_not_the_last,
              test_open_failures, test_open_passes_on_what_a_push_that_succeeds_prints,
-             test_open_gh_pr_create_second_try_and_gh_pr_list,
+             test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
+             test_open_records_nothing_when_the_ready_for_review_program_refuses,
+             test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
+             test_open_names_the_link_when_the_records_cannot_be_read_again_or_written,
+             test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output,
+             test_open_when_the_ready_for_review_program_cannot_start_or_is_killed,
+             test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile,
+             test_start_refuses_before_the_switch,
+             test_start_keeps_what_another_subcommand_wrote_during_the_switch,
              test_push_time_limit_is_the_pre_push_conflict_check_budget_plus_120_seconds,
              test_open_title_and_description_file_removal_failure,
              test_leave_out_and_finish, test_three_findings, test_waiting_for_user_ruling,

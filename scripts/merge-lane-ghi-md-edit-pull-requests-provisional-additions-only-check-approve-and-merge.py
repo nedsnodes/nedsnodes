@@ -67,9 +67,10 @@ one message for merge-lane-2: a file
 needs-a-look/pr<number>-<first 12 characters of the nn-head-commit>.txt under
 the state directory, <merge-lane-worktrees-and-outputs-directory>/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-hold-list-reported-heads-and-needs-a-look-messages,
 by default /home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-hold-list-reported-heads-and-needs-a-look-messages.
-merge-lane-2's watcher, scripts/watch-open-pull-requests-hack.py, prints one
-event line for each file in needs-a-look/ at every start until the file is
-moved; the watcher loads this program by its path and calls its function
+merge-lane-2's watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, reports one
+event line for each file in needs-a-look/: at every start until the file is
+moved, or, run from cron with --poll-once, once per version of the file, in
+its event file; the watcher loads this program by its path and calls its function
 needs_a_look_directory() for the directory. merge-lane-2 moves the file into
 needs-a-look/handled/ as soon as it has read it, and handles the pull
 request after. Whether a pull
@@ -138,6 +139,12 @@ _common_spec = importlib.util.spec_from_file_location(
         "merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 
 PROGRAM = Path(__file__).stem
 REPOSITORY = common.REPOSITORY
@@ -171,7 +178,7 @@ EXIT_STOPPED = 2
 
 def needs_a_look_directory(
         merge_lane_worktrees_and_outputs_directory=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY):
-    """Return the directory of merge-lane-2's messages, which watch-open-pull-requests-hack.py lists too."""
+    """Return the directory of merge-lane-2's messages, which merge-lane-open-prs-watch-and-reviewer-assign.py lists too."""
     return (Path(merge_lane_worktrees_and_outputs_directory) / STATE_DIRECTORY_NAME
             / MESSAGES_DIRECTORY_NAME)
 
@@ -243,12 +250,18 @@ def write_record(path, record):
         raise Stopped(f"could not write the record {path}: {error}") from error
 
 
-def gh_bytes(environment, *arguments):
-    """Run gh; return its stdout as bytes, or raise Stopped naming the call and its error."""
+def gh_bytes(environment, *arguments, writes=False):
+    """Run gh; return its stdout as bytes, or raise Stopped naming the call and its error.
+
+    A command that writes is given writes=True, so that it is never run again."""
     try:
-        completed = subprocess.run(["gh", *arguments], capture_output=True,
-                                   env=environment, stdin=subprocess.DEVNULL,
-                                   timeout=GH_TIMEOUT_SECONDS)
+        if writes:
+            completed = subprocess.run(["gh", *arguments], capture_output=True,
+                                       env=environment, stdin=subprocess.DEVNULL,
+                                       timeout=GH_TIMEOUT_SECONDS)
+        else:
+            completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+                ["gh", *arguments], env=environment, timeout=GH_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Stopped(f"gh {' '.join(arguments[:3])} could not run: {error}") from error
     if completed.returncode != 0:
@@ -259,17 +272,17 @@ def gh_bytes(environment, *arguments):
 
 
 def merge_output_last_lines(output):
-    """The merge program's last lines, from its STOP line on when it printed one."""
+    """The merge program's last lines, from its first STOP line on when it printed one."""
     lines = output.splitlines()
     start = len(lines) - MERGE_OUTPUT_LINES_IN_MESSAGE
     stops = [index for index, line in enumerate(lines) if line.startswith("STOP:")]
     if stops:
-        start = min(start, stops[-1])
+        start = min(start, stops[0])
     return "\n".join(lines[max(start, 0):])
 
 
-def gh_json(environment, *arguments):
-    output = gh_bytes(environment, *arguments).decode("utf-8", errors="replace")
+def gh_json(environment, *arguments, writes=False):
+    output = gh_bytes(environment, *arguments, writes=writes).decode("utf-8", errors="replace")
     try:
         return json.loads(output)
     except ValueError as error:
@@ -511,7 +524,7 @@ class Invocation:
             review = gh_json(self.environment, "api", "--method", "POST",
                              f"repos/{REPOSITORY}/pulls/{number}/reviews",
                              "-f", f"commit_id={head}", "-f", "event=APPROVE",
-                             "-f", f"body={approval_body(path, section_is_new)}")
+                             "-f", f"body={approval_body(path, section_is_new)}", writes=True)
             reviewed_since = review["submitted_at"]
         except (Stopped, KeyError, TypeError) as error:
             self.failed = True

@@ -16,17 +16,22 @@ Usage:
                                  [--only-suites-named SUITE [SUITE ...]]
                                  [--leave-out-suites-that-run-the-real-claude-cli]
                                  [--run-time-limit-seconds-not-counting-admission-waits SECONDS]
+                                 [--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight]
 
   --checkout    the top directory of the checkout to test; default, the
                 checkout this file is in
   --python      the interpreter that runs each suite file; default, the one
                 running this program
-  -j            how many suites of this run may run at once; default, on Linux
-                in nn-test-sandboxes, every suite to run, up to admission's
-                ceiling, and otherwise the machine's core count, or the number
-                of suites to run when that is fewer
+  -j            how many suites of this run may run at once. Default on Linux
+                in nn-test-sandboxes: every suite to run, up to admission's
+                ceiling, except the machine's logical CPU count for a run
+                given
+                --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight.
+                Default elsewhere: the machine's logical CPU count. Never more
+                than the suites to run
   --log-dir     where each suite's output and the report are written;
-                default, a new directory under the system temp directory,
+                default, a new directory under TMPDIR when it is set, and
+                otherwise under ~/.cache/run-all-test-suites-temporary-log-directories,
                 on Linux removed two days after its run ends. Two runs cannot share
                 one --log-dir: the second exits 3
   --lock-file   default ~/.claude/.run-all-test-suites.lock. Where each suite
@@ -40,8 +45,18 @@ Usage:
                 no wait. Accepted and without effect where no lock is taken
   --only-suites-whose-recorded-inputs-changed-since COMMIT
                 run only the suites whose recorded inputs differ between
-                COMMIT and the checkout's files; see RECORDED INPUTS below.
-                Without it every suite runs. Without --only-suites-named,
+                COMMIT and the checkout's files; see SELECTION below.
+                Given more than once, a suite runs only when the
+                comparison with every COMMIT selects it, except that
+                every suite runs when this program differs from the
+                first COMMIT, since a head test run runs main's copy,
+                and one in
+                SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or
+                SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the first
+                COMMIT alone, the safe side, since a pull request head
+                test run leaves out the former, and the latter unless
+                the change edits a file it reads. Without it
+                every suite runs. Without --only-suites-named,
                 and where suites run in nn-test-sandboxes, it keeps a
                 suite in SUITES_RUN_WITHOUT_ANY_SANDBOX only when the
                 change edits a file that suite reads, and leaves out every
@@ -116,7 +131,23 @@ Usage:
                 suites running, as a stop signal does, start no other, and
                 print a line opening with RUN_STOPPED_AT_RUN_TIME_LIMIT_NOT_COUNTING_ADMISSION_WAITS_LINE_PREFIX;
                 the run exits 1 when a suite had failed, otherwise 2. Each
-                suite killed is reported as stopped, not as failed
+                suite killed is reported as stopped, not as failed. When
+                every suite had already ended, the run is reported as if it
+                had no limit
+  --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight
+                passed only by the merge-lane's merge program, for the test
+                run of a merge commit that holds up the next merge: where
+                ADMISSION decides, the run's suites start without waiting
+                for the machine's CPU use to fall under its threshold, and
+                run in TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS
+                at CPU weight 100; every other ADMISSION rule still holds.
+                Where its suites cannot run in cgroup scopes, as when the
+                user's systemd bus cannot be reached, the run keeps the CPU
+                rule and says so, since its suites would get neither the
+                weight nor their memory ceilings. Either way, without -j, it runs at
+                most one suite per logical CPU at once; a -j given wins. Where
+                ADMISSION does not decide, as on macOS or on Linux without
+                bwrap, the flag changes nothing
 
 WHY THIS EXISTS (user-ruled 2026-09-21, walk "redesigning how pull requests
 are processed", items 3 and 6). Until this program, every full run of the
@@ -238,8 +269,12 @@ SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI, names the suites
 from the scripts/run-all-test-suites.py of the checkout whose suites the run
 tests, parsed and never run. A list that file lacks, or assigns the set it
 was before it became a dict, as an older checkout does, is taken from this
-file instead; the report names each file that supplied a list. A run refuses, exit 2, when that file binds one of the four any other
-way, such as to a dict not written out literally.
+file instead; the report names each file that supplied a list. A run refuses, exit 2, when the last
+top-level assignment to one of the four gives it a value not written out literally, such as a dict
+built by a call, or when the file binds it only by another statement, such as a `for` loop, an
+augmented assignment or an assignment inside an `if` block. Such a statement after a literal
+assignment is not seen, so the literal value is read. A `def`, `class` or `import ... as` of
+the name is not seen either, so the list is taken from this file as if the checkout lacked it.
 A suite bwrap reports as exiting 128+N is reported as killed by signal N;
 sandbox-exec replaces itself with the suite, so a suite's exit passes through.
 
@@ -372,7 +407,7 @@ from, so there a run still cleans up after the lock's last holder.
 ADMISSION, on Linux in nn-test-sandboxes.
 Every run on the machine shares one admission, kept in the directory beside
 --lock-file. A suite starts only while the machine's CPU use averaged over the
-last 5 s is under 90% and its available memory is above 10 GB, read with
+last 5 s is under 90% and the machine's available memory is above 10 GB, read with
 psutil; at most 4 suites start per second and at most 64 run at once on the
 machine, each holding an flock on one of 64 slot files, so the kernel frees
 the slot of a killed run. A suite run without any sandbox first takes the
@@ -402,7 +437,13 @@ server runs in system.slice, such as one cron started without systemd-run,
 competes with the suites at the weight of user.slice against system.slice,
 which only root can change; one in an ssh login's session scope, as
 scripts/launch-claude-ubuntu starts it, competes at the weight of that scope
-against all of user@1000.service.
+against all of user@1000.service. A run given
+--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight
+skips only the CPU rule above, and its suites run in
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS at CPU weight 100,
+so together they get as much CPU as one agent-seat's scope, and ten times
+what every other run's suites get together. Where suites cannot run in cgroup
+scopes, the flagged run keeps the CPU rule and has no slice.
 
 MEMORY CEILING, where suites run in cgroup scopes. A suite's scope may hold
 TEST_SUITE_MEMORY_CEILING_BYTES, 4 GB, or what
@@ -426,9 +467,9 @@ case is added to test-case-failure-history.jsonl in
 --recorded-inputs-directory, with its commit and branch, except in a run given
 --leave-recorded-inputs-and-failure-history-unchanged.
 
-CONCURRENCY. -j N runs N suites at once. The default is the machine's core
-count (4 when Python cannot tell), or the number of suites to run when that
-is fewer. Suites start longest first, by the seconds their recordings
+CONCURRENCY. -j N runs N suites at once. Where ADMISSION does not decide,
+the default is the machine's logical CPU count (4 when Python cannot tell),
+or the number of suites to run when that is fewer. Suites start longest first, by the seconds their recordings
 kept, ties in the order git lists them; a suite with no recording, or whose
 recorded run did not pass, starts before them all, since it may be long. A
 run lasts at least as long as its longest suite, and a suite slows when the
@@ -511,126 +552,9 @@ opens `SUMMARY:` and carries the counts. The whole report is also written to
 test-run-report.txt in the log directory, so a run in the background needs no
 pipe to keep it.
 
-RECORDED INPUTS (user-ruled 2026-09-30, walk
-open-questions-concerns-and-recommendations-2026-09-30, item 5, "y both").
-A suite is rerun only when a file it reads has changed: test result caching,
-keyed on inputs recorded while the suite actually ran, the way pytest-testmon
-keys it. merge-lane-2 counted, over 75 code pull requests from 2026-09-24 to
-2026-09-30, what its repeated full runs caught: no defect that the touched
-suites had missed, and two failures caused by directories a Codex run left
-in /tmp. So a full run of every suite is kept for once a day per machine,
-and a pull request's head, and main after a merge, run the suites whose
-inputs changed.
-
-Every run records, for each suite it runs, the tracked files of the checkout
-that the suite and every process it starts read. Searching the test files
-for a changed program's name was measured to be the wrong tool: 57 of the
-79 suites on main load the program they test by file path, not by import,
-and 68 start processes, so neither an import graph nor a name finds what a
-suite depends on. Two recorders, whose findings are added together:
-
-  a Python audit hook, on both machines. The run puts a directory holding a
-  sitecustomize.py first on each suite's PYTHONPATH, so every Python process
-  the suite starts, children included, installs `sys.addaudithook` before
-  its first line runs. It writes down every file opened inside the checkout
-  (`open` covers open(), io.open, os.open and the loader's io.open_code),
-  the script a process runs (`cpython.run_file`), each path passed to a
-  process it starts (`subprocess.Popen`, `os.exec`, `os.posix_spawn`), each
-  directory listed by the suite's own code (`os.listdir`, `os.scandir`; the
-  import system's listings are left out, because every import lists the
-  suite's own directory), and each git command run on the checkout itself —
-  where a clone counts by its source and an init by the directory it names,
-  since both are run from the checkout on repositories that are not it, and
-  an option's value (`-b main`) is not taken for either. For each git call it
-  writes every argument after the program name, unchanged, the absolute
-  normalised starting directory before any -C, and GIT_DIR and GIT_WORK_TREE
-  from the call's environment (the inherited environment when none is
-  given). These facts are JSON, so an argument's newline cannot break the
-  log's line format. The recorder does not classify the calls. Python raises no
-  audit event for a stat, so the recorder also wraps os.path's exists,
-  lexists, isfile, isdir and islink, which pathlib's exists, is_file and
-  is_dir call, and writes down each path inside the checkout they check. An
-  open that fails is written down too: the event comes before the open.
-  Both machines already run a sitecustomize.py of their own (Homebrew's on
-  the Mac sets sys.executable; Debian's on ned-box), so the recorder runs
-  the one it shadows after installing itself. A process started with -I,
-  -E or -S, or with an environment that drops PYTHONPATH, is not recorded.
-
-  strace, on Linux, only in a run given --record-inputs-with-strace, which
-  scripts/scheduled-full-test-run-of-main.py gives, when strace is installed and
-  this program is not itself being traced: `strace -f -ff --seccomp-bpf -z -y -e trace=%file` around
-  each suite, which sees every path any process opens, stats or executes,
-  git and shells included. --seccomp-bpf stops a traced process only at the
-  calls traced, and -z writes only calls that succeeded; the trace is
-  deleted once read, because the heaviest suites write hundreds of
-  megabytes. A run killed before it deletes them leaves the traces of the
-  suites it was running; a later run removes them once nothing of the killed
-  run still runs (see RUN RECORDS below). Inside another strace (a
-  full run that runs this program's own test) a second strace cannot
-  attach, so the audit hook works alone there.
-
-  strace adds to the suites' summed seconds, as measured below, and on
-  ned-box its processes held the machine's CPU at the level where admission
-  stops starting suites, so every other run records with the audit hook
-  alone. A strace run also keeps, apart from the recording, each suite's
-  files only strace saw it read: those a git command or a shell script
-  read. A run that records with the audit hook alone replaces the
-  recording, and a run given its own --recorded-inputs-directory, such as
-  merge-lane-2's head runs, selects by recordings the scheduled run did not
-  make, so selection reads these lists from
-  --suite-files-only-strace-saw-lists-directory, whose default is where the
-  scheduled full run keeps its recordings: a suite also runs when a file on its
-  list differs. A run with the audit hook alone records the files on the
-  list among the files read, with their blob hashes in its checkout. A
-  strace run in which the suite failed or skipped a case without the mark
-  saw only part of what the suite reads, so it adds the files it saw to the
-  last list, or starts the list when there is none; a strace run that passed
-  and skipped only marked cases replaces the list. Each list records when
-  such a run last added to it. A selective run on Linux names how many
-  suites have no list from a strace run in the last
-  FILES_ONLY_STRACE_SAW_LIST_MAXIMUM_AGE_HOURS_BEFORE_NOTICE hours, which a
-  suite added since the last scheduled run, or a missed scheduled run,
-  causes, and, apart, each suite whose list in that time came only from
-  runs that failed or skipped a case without the mark, with the
-  --only-suites-named command that runs those of them the run did not choose.
-
-A recording keeps, per suite: its exit code and seconds; each file read,
-with its git blob hash; each path it opened or checked for, and whether the
-path was there; each directory it listed, with the entries the directory
-held; the git calls run from the checkout, with their arguments, starting
-directory, GIT_DIR, GIT_WORK_TREE, the names of the other GIT_ variables
-set on it and what each call reads; the command names of only the calls
-that read the checkout, of those whose answer can change when a file is
-added or deleted, and of those whose answer can change when any file is,
-with a fingerprint of the checkout's list of files; the git ls-files calls
-tied to that list only through their pathspecs, each with its directory
-relative to the top, its pathspecs and a fingerprint of the files it
-listed; which recorders made it; and, in a strace run,
-the files only strace saw. A starting directory
-inside the checkout is kept relative to its top directory, with '.' for the
-top itself; one outside is kept absolute. A recording made in an older
-format than this program writes selects its suite once, so the suite is
-recorded afresh. The files are those git tracks
-or would add, untracked and not ignored, as the run found them when it
-started. A `.pyc` read is recorded as the source file beside its
-`__pycache__`, because an import that finds a valid cache never opens the
-source. Recordings live outside every checkout, under
---recorded-inputs-directory and then the repository's root commit, one file
-per suite: worktrees come and go and every one of a clone's worktrees, and
-every clone, shares the same paths, so a recording made in one serves them
-all. Every run not given --leave-recorded-inputs-and-failure-history-unchanged
-replaces the recordings of the suites it ran, a failed or
-killed run's included, so the last recording always says how the suite's
-last run ended; the scheduled full run refreshes them all. Each recording is
-written to a temporary file of its own and renamed into place under a short
-lock held per suite, so runs in two checkouts saving one suite at once never
-mix their contents, and a reader sees one whole recording. A run reads each
-recording once, when it starts, and both selection and starting order use
-what it read. A recording that cannot be saved removes the earlier one,
-unless another run saved a newer one since this run read it; that one
-records its own run's inputs, so it is kept. A run given
---save-recorded-inputs-to-directory saves, and on a failed save removes,
-there instead, and leaves --recorded-inputs-directory as it found it.
+RECORDED INPUTS. What each run records about each suite it runs, by which
+recorders, and where the recordings are kept, is on the page
+docs/nedsnodes-wiki/nedsnodes-how-the-test-runner-selects-which-nn-test-suites-a-test-run-runs.md.
 
 RECORDINGS ADOPTED AFTER A MERGE. One recording per suite means the last run
 to save it wins, whatever tree it ran on: a run on another pull request's
@@ -648,141 +572,9 @@ scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-reque
 merge-lane-2's merge program, calls it in its worktree at each merge commit;
 that program's module docstring says from which directories into which.
 
-SELECTION, with --only-suites-whose-recorded-inputs-changed-since COMMIT.
-A call's -C is walked as written when the call has at most one -C, its path
-is made of directory names with no ., .. or empty name, and, where the path
-is in the checkout, no symbolic link is on it. git enters every directory on
-the way, and a recording names only the one a call ends in, by its real
-path, so each rule below that stands for a call by its directory needs its
--C walked as written; a call whose -C is not walked as written is tied to
-the whole list of files. Whatever its kind, every git call records the
-checkout's directories its -C options enter as looked for, and the symbolic
-links they pass as read, so deleting such a directory, or deleting or
-retargeting such a link, selects its suite.
-
-Two explicit allowlists set aside git calls that read no file of the
-checkout. Every call is checked against its full arguments:
-
-  a call sees no file when its only global option is a -C walked as
-  written, or none, and
-  its command is rev-parse followed by at least one argument, all from
-  --show-toplevel, --git-dir, --absolute-git-dir, --git-common-dir,
-  --is-inside-work-tree and --show-prefix; or its command is config followed
-  by exactly one key, exactly --get <key>, or exactly --get-all <key>.
-  A key does not start with '-', contains a '.', contains no '=' and no
-  whitespace; user.* keys are included. The six rev-parse options say where
-  the checkout and its git directory are, from the current directory and
-  the repository's location alone. Config reads answer from configuration
-  in the git directory or the user's home, never from a file of the
-  checkout. Anything else on the call fails this allowlist, including
-  rev-parse --verify <abbreviated hash>, whose answer depends on the object
-  store, which every commit changes: a new object can make the abbreviation
-  ambiguous.
-
-  a call runs on another repository when its only global options are
-  -C <dir>, --git-dir <path>, --git-dir=<path>, --work-tree <path> and
-  --work-tree=<path>; it names a git directory by its last --git-dir value,
-  or otherwise its recorded GIT_DIR; that directory resolves outside both
-  the checkout's top directory and its common git directory; and either
-  its last --work-tree value, or otherwise its recorded GIT_WORK_TREE,
-  resolves outside the top directory, or its command reads no work tree:
-  rev-parse, log, show, cat-file, for-each-ref, config, or worktree whose
-  first argument is list. A -C, when it has one, must be walked as written.
-  Relative paths resolve against the directory the call works in, then
-  through realpath.
-  The common git directory is git rev-parse --git-common-dir, resolved
-  against the top directory when relative, then through realpath; when
-  unknown, only the top directory counts as the checkout. A linked
-  worktree's own git directory is outside its top directory but inside
-  its common git directory, so still belongs to the checkout's repository.
-  The listed commands read the other repository's objects, refs and
-  configuration. Status, diff, add, checkout, ls-files and stash given
-  --git-dir without a work tree use the current directory as their work
-  tree, so still read the checkout.
-
-A call that reads the checkout is still not tied to the checkout's list of
-files when its answer comes from commits, refs, another repository or the
-paths it names, so that adding or deleting any other file cannot change it.
-The command and every option must be on an explicit list, and its only
-global option a -C walked as written naming a directory that exists, or
-none, with no GIT_DIR or GIT_WORK_TREE: rev-parse, log and merge-base given
-revisions with no ':' (a revision with ':' names a path in a tree), none
-starting with '^', holding a glob character or naming a directory, since git
-takes such an operand as a path whose files decide the answer, and none
-that, taken as the path of the file git looks for under its name, holds ..
-or passes a symbolic link, as for -C; ls-remote given an absolute repository
-path outside the checkout's top directory; check-ignore given paths in the
-top directory, since a path below a directory depends on what that directory
-is. The paths git consults in the work tree for such a call are recorded as
-read or looked for: for rev-parse and log, a file named like each revision,
-which makes the argument ambiguous or, for one that does not resolve, gives
-rev-parse its answer; for log, .mailmap; for check-ignore, each path given,
-since a tracked path is never ignored, and the top .gitignore. Every other
-call reading the checkout, such as ls-tree, status, diff, add, stash,
-commit, grep or worktree, stays tied, and so does an option not on the list.
-
-A git ls-files call is tied to the list of files only through its
-pathspecs when what it lists is the files of that list its pathspecs match:
-its only global option a -C walked as written naming a directory inside the
-checkout, or none; no GIT_ variable set on it but those in
-GIT_VARIABLES_CHANGING_NO_FILE_A_LISTING_SEES, only the options in
-GIT_LS_FILES_OPTIONS_LISTING_THE_FILE_LIST, --others only with
---exclude-standard, at least one pathspec, and no pathspec magic but glob,
-literal, icase, exclude and top. Which files a pathspec matches is asked of
-git itself: git ls-files runs with the call's pathspecs from its directory
-on a scratch index holding the files to match. That index holds every path
-as a file, and a directory pathspec matches a submodule but not a file of the
-same name. So when the checkout's index, or the commit given to
---only-suites-whose-recorded-inputs-changed-since, holds any submodule, even
-one the call's pathspecs do not match, a call being recorded is tied to the
-whole list, and a call already recorded as tied only through its pathspecs
-selects its suite. Any other git ls-files
-call, or one git could not match when recorded, stays tied to the whole list.
-
-Anything else stays git on the checkout and follows the rules below,
-including calls with no parseable command, a clone whose source is inside
-the checkout, and an init naming a directory inside it. A call set aside
-does not trigger any of the three git reasons below; the recorded files,
-paths and directory listings are still compared. When every recorded git
-call is set aside and those comparisons pass, the NOT SELECTED line says
-which calls see no file and which commands run on another repository.
-
-The files that differ are `git diff --no-renames COMMIT` against the
-checkout's files, plus untracked files git does not ignore, as added. Every
-suite runs when one of them is this program (it holds the recorder), under
-.claude/guard-hooks/, or .claude/settings.json. Otherwise a suite runs when: it
-has no recording on this machine, or one made by an older version of this
-program; its recorded run did not exit 0, since a run that failed or was
-killed recorded only what it read before it stopped; its recorded run
-skipped a case without the mark `[this machine cannot run it]`, since the
-cases skipped recorded nothing, and a skip can be a run disturbed by
-another (a marked case never runs on this machine, so what it would read
-does not matter here); the suite file itself
-differs; a file it read differs; a path it looked for was added or deleted;
-an entry was added to or deleted from a directory it listed, a new
-subdirectory's name included; a file was added or deleted and it ran a git
-command on the checkout that is tied to the whole list of files, or a git
-ls-files call whose pathspecs match that file, or git could not say which
-files the call lists; or it ran a git
-command on the checkout that reads file contents (anything but the listing
-commands in GIT_COMMANDS_THAT_ONLY_LIST), and any file differs — strace or not, because git reads a committed file's
-content from the object store, where no recorder sees a working file.
-
-Then, because every clone and worktree on a machine shares the store, the
-recording may have been made on another branch, where the suite read other
-files. A suite also runs when its recording does not match the checkout: a
-file it read has another blob hash, a path it looked for is there or absent
-where it was not, a directory it listed holds other entries, or it ran git
-on the checkout tied to the whole list of files, and the checkout's list of
-files has another fingerprint, or a git ls-files call tied to it only
-through its pathspecs, and the files it lists have another fingerprint. A
-recording saved before recordings named the tied commands counts every git
-command it ran on the checkout as tied, and one saved before they named the
-git ls-files calls tied only through their pathspecs ties every git ls-files
-call to the whole list.
-So a suite is NOT SELECTED only when everything its recording saw is the
-same at COMMIT, in the recording, and in the checkout. Each suite gets a
-line saying SELECTED or NOT SELECTED and why, before any runs.
+SELECTION, with --only-suites-whose-recorded-inputs-changed-since COMMIT,
+given once or more. Which suites a run selects, and why, is on the page
+docs/nedsnodes-wiki/nedsnodes-how-the-test-runner-selects-which-nn-test-suites-a-test-run-runs.md.
 
 WHAT IT COSTS AND WHAT IT CHOOSES, measured 2026-09-30 at cd9fb859, full
 runs at -j 4. The Mac, the audit hook alone: 284 s against 278 s without
@@ -1179,6 +971,12 @@ TEST_SUITE_MEMORY_CEILING_BYTES = 4 * 10**9
 # suites without stalling them into their timeouts.
 TEST_SUITE_CGROUP_SLICE = r"nn\x2dtest\x2dsuites.slice"
 TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT = 10
+# The next merge waits on these runs, so they outweigh every other run's suites.
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS = (
+    r"nn\x2dtest\x2dsuites\x2dof\x2dmerge\x2dlane\x2dafter\x2dmerge\x2dtest\x2druns.slice")
+TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT = 100
+MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX = (
+    "this merge-lane after-merge test run keeps admission's CPU rule: ")
 TEST_SUITE_MEMORY_CEILING_BYTES_OF_SUITES_THAT_NEED_MORE = {
     "scripts/scheduled-full-test-run-of-main-test.py": 24 * 10**9,
 }
@@ -1189,13 +987,14 @@ def test_suite_memory_ceiling_bytes(suite):
         suite, TEST_SUITE_MEMORY_CEILING_BYTES)
 
 
-def test_suite_cgroup_scope_command(memory_ceiling_bytes=TEST_SUITE_MEMORY_CEILING_BYTES):
+def test_suite_cgroup_scope_command(memory_ceiling_bytes=TEST_SUITE_MEMORY_CEILING_BYTES,
+                                    cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """systemd-run's command that starts a suite in a cgroup scope of its own under a memory ceiling.
 
     OOMPolicy=continue, because systemd's default stops the whole scope at the first kill,
     the counting shell included, so the suite's counters and the reason it failed are lost."""
     return ("systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no",
-            f"--slice={TEST_SUITE_CGROUP_SLICE}",
+            f"--slice={cgroup_slice}",
             "-p", f"MemoryMax={memory_ceiling_bytes}", "-p", "MemorySwapMax=0",
             "-p", "OOMPolicy=continue", "--")
 
@@ -1208,6 +1007,9 @@ DEFAULT_LOCK_FILE = Path.home() / ".claude" / ".run-all-test-suites.lock"
 RUN_RECORDS_DIRECTORY_SUFFIX = ".runs"
 # Long enough for whoever reads a run's report and failed-suite logs to read them.
 FINISHED_RUN_LOG_RETENTION_SECONDS = 2 * 24 * 3600
+# On disk, because ned-box's /tmp is a tmpfs, where every retained log directory holds RAM.
+TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = (
+    Path.home() / ".cache" / "run-all-test-suites-temporary-log-directories")
 LOG_DIRECTORY_LOCK_FILE_NAME = ".run-all-test-suites-log-directory.lock"
 REPORT_FILE_NAME = "test-run-report.txt"
 SUITES_RUN_AT_ONCE_WHEN_CORE_COUNT_UNKNOWN = 4
@@ -2446,6 +2248,12 @@ def remove_old_suite_temporary_directories_left_by_killed_runners(
     return removed, failures
 
 
+def temporary_log_directories_parent_from_tmpdir_or_home_cache():
+    """Where a run given no --log-dir makes its log directory."""
+    return (Path(tempfile.gettempdir()) if os.environ.get("TMPDIR")
+            else TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET)
+
+
 def clean_up_after_earlier_runs(lock_file, previous_holder, platform=None):
     """Remove what earlier runs left, once nothing of theirs still runs; return report lines.
 
@@ -2468,12 +2276,16 @@ def clean_up_after_earlier_runs(lock_file, previous_holder, platform=None):
     runs_dir = run_records_directory_for_lock_file(lock_file)
     lines += remove_leftovers_of_ended_runs_named_in_run_records(runs_dir)
     if Path(lock_file) == DEFAULT_LOCK_FILE:
-        # Only the machine's own runs share the system temp directory with records this old.
-        removed, failures = remove_old_temporary_log_directories_without_run_records(runs_dir)
-        lines += [f"removed the log directory {log_dir}, left by a run from before run records"
-                  for log_dir in removed]
-        lines += [f"could not remove the log directory {log_dir}, left by a run from before "
-                  f"run records ({why})" for log_dir, why in failures]
+        # Only the machine's own runs share these directories with records this old.
+        parents = (Path(tempfile.gettempdir()),
+                   temporary_log_directories_parent_from_tmpdir_or_home_cache())
+        for temp_dir in dict.fromkeys(parents):
+            removed, failures = remove_old_temporary_log_directories_without_run_records(
+                runs_dir, temp_dir=temp_dir)
+            lines += [f"removed the log directory {log_dir}, left by a run no run record names"
+                      for log_dir in removed]
+            lines += [f"could not remove the log directory {log_dir}, left by a run no run "
+                      f"record names ({why})" for log_dir, why in failures]
     return lines
 
 
@@ -2590,11 +2402,13 @@ class MachineWideTestSuiteAdmission:
     the lock while it waits for room.
     A suite that cannot start waits; once a minute the run reports what the suites
     wait for. One that has waited TEST_SUITE_ADMISSION_WAIT_CEILING_SECONDS raises
-    MachineWideTestSuiteAdmissionWaitedPastCeiling."""
+    MachineWideTestSuiteAdmissionWaitedPastCeiling. With cpu_rule_skipped, as for a
+    merge-lane after-merge test run, the CPU rule alone does not hold a suite back."""
 
     def __init__(self, directory, readings, say, clock=time.monotonic, sleep=time.sleep,
-                 machine_clock=time.monotonic):
+                 machine_clock=time.monotonic, cpu_rule_skipped=False):
         self.directory = Path(directory)
+        self.cpu_rule_skipped = cpu_rule_skipped
         self.readings = readings
         self.say = say
         self.clock = clock
@@ -2645,7 +2459,7 @@ class MachineWideTestSuiteAdmission:
     def why_not_now(self):
         """What keeps a suite from starting now, or None when only a slot is needed."""
         cpu = self.readings.cpu_percent_average()
-        if cpu >= TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW:
+        if not self.cpu_rule_skipped and cpu >= TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW:
             return (f"the machine's CPU use, {cpu:.0f}% over the last "
                     f"{TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s, is not under "
                     f"{TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}%")
@@ -2828,15 +2642,15 @@ def environment_with_user_runtime_directory_when_the_user_session_bus_exists(
     return environment
 
 
-def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=shutil.which,
-                                                                        runner=subprocess.run,
-                                                                        environment=None):
+def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(
+        which=shutil.which, runner=subprocess.run, environment=None,
+        cgroup_slice=TEST_SUITE_CGROUP_SLICE, cpu_weight=TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT):
     """None when each suite can run in a cgroup scope of its own, or why it cannot.
 
     It first adds XDG_RUNTIME_DIR to environment, default this process's, as
     environment_with_user_runtime_directory_when_the_user_session_bus_exists adds it, so
     every suite started after it reaches the user manager whoever started this program.
-    Then it sets TEST_SUITE_CGROUP_SLICE's CPU weight, which lasts until the user's
+    Then it sets cgroup_slice's CPU weight, which lasts until the user's
     systemd restarts, so every run sets it again."""
     environment = os.environ if environment is None else environment
     environment.update(
@@ -2844,8 +2658,8 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
     for program in ("systemd-run", "systemctl", "setpriv", "bash"):
         if which(program) is None:
             return f"{program} is not on PATH"
-    weight_command = ("systemctl", "--user", "set-property", "--runtime", TEST_SUITE_CGROUP_SLICE,
-                      f"CPUWeight={TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT}")
+    weight_command = ("systemctl", "--user", "set-property", "--runtime", cgroup_slice,
+                      f"CPUWeight={cpu_weight}")
     try:
         weight = runner(list(weight_command), stdin=subprocess.DEVNULL, capture_output=True,
                         text=True, timeout=SIGNAL_SANDBOX_START_TIMEOUT_SECONDS, check=False)
@@ -2854,10 +2668,10 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
     if weight.returncode != 0:
         return (f"{' '.join(weight_command)} exited {weight.returncode}: "
                 f"{(weight.stderr or weight.stdout).strip()}")
-    trial_line = " ".join((*test_suite_cgroup_scope_command(),
-                           *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM))
+    trial_scope = test_suite_cgroup_scope_command(cgroup_slice=cgroup_slice)
+    trial_line = " ".join((*trial_scope, *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM))
     try:
-        trial = runner([*test_suite_cgroup_scope_command(),
+        trial = runner([*trial_scope,
                         *TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM, "true"],
                        stdin=subprocess.DEVNULL,
                        capture_output=True, text=True,
@@ -2871,14 +2685,15 @@ def why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(which=sh
 
 
 def command_prefix_running_one_suite_in_its_cgroup_scope(statistics_descriptor, in_bwrap,
-                                                         memory_ceiling_bytes):
+                                                         memory_ceiling_bytes,
+                                                         cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """The command prefix that runs a suite in a cgroup scope of its own, under memory_ceiling_bytes,
     and keeps its counters.
 
     The counters are written to statistics_descriptor, an open file the caller passes on.
     A suite outside bwrap outlives a killed run, as before, and the shell, which waits
     for it, outlives the run with it, so the run's record still sees the suite running."""
-    return (*test_suite_cgroup_scope_command(memory_ceiling_bytes),
+    return (*test_suite_cgroup_scope_command(memory_ceiling_bytes, cgroup_slice),
             *(TEST_SUITE_COUNTER_SHELL_DIES_WITH_THIS_PROGRAM if in_bwrap else ()),
             "bash", "-c", TEST_SUITE_CGROUP_STATISTICS_WRAPPER, str(statistics_descriptor))
 
@@ -2937,16 +2752,18 @@ def copy_lines_of_suite_output(stream, log, started, cases):
                       "unix_time": time.time()})
 
 
-def test_cases_with_failing_case_names_resolved_against_the_suites_other_case_names(cases):
+def test_cases_with_failing_case_names_resolved_against_the_suites_other_case_names(
+        cases, skipped_texts=()):
     """Give each FAIL case the name its suite's other case lines show it has.
 
     A FAIL line prints a case's name, then ": " and a detail, and a name may itself hold ": ",
     as in "--failures-only: prints X", so the line alone cannot say where the name ends. The
     name is the shortest prefix of the line's text, ending just before a ": ", that no PASS case
     of the suite has as its name or as the start of its name followed by ": ", and that no other
-    FAIL line of the suite starts with followed by ": "; when there is none, the whole text."""
+    FAIL line, nor any of skipped_texts, the suite's SKIP lines' case texts, starts with
+    followed by ": "; when there is none, the whole text."""
     passed = [case["name"] for case in cases if case["verdict"] == "PASS"]
-    failing = [case["text"] for case in cases if case["verdict"] == "FAIL"]
+    failing = [case["text"] for case in cases if case["verdict"] == "FAIL"] + list(skipped_texts)
     for case in cases:
         if case["verdict"] != "FAIL":
             continue
@@ -2968,6 +2785,41 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     if text.startswith(SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER):
         text = text[len(SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER):].strip()
     return text
+
+
+TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
+                                       / "general-tools"
+                                       / "nn-test-suite-verdict-line-print-and-exit-common.py")
+
+
+@functools.cache
+def test_suite_verdict_line_module():
+    """The shared module that prints a suite's verdict line."""
+    # Loaded only when asked for: test suites copy this runner into scratch trees without it.
+    specification = importlib.util.spec_from_file_location(
+        "nn_test_suite_verdict_line_print_and_exit_common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
+    """Whether the suite's log ends with a line that is, whole, its failed verdict line, counting
+    failed_count failed test cases.
+
+    The log holds the suite's standard error merged with its standard output, so a verdict line
+    written to standard error counts too, and a standard error line written after the verdict
+    line ends the log in its place: the suite is then judged to have given no verdict line.
+    One line break may end the verdict line; a blank line after it is the last line, and is not
+    the verdict line."""
+    try:
+        text = read_text_without_following_symlinks(log, errors="replace")
+    except (OSError, TypeError):
+        return False
+    last_line = text.removesuffix("\n").split("\n")[-1]
+    pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
+    verdict_line = pattern.fullmatch(last_line)
+    return verdict_line is not None and int(verdict_line["failed"]) == failed_count
 
 
 def test_suite_ran_to_the_end(result):
@@ -3021,10 +2873,12 @@ def write_case_times_suite_resources_and_junit_xml_of_run(log_dir, results):
         failed_after_last_case = int(bool(cases) and result["exit"] != 0 and not failed)
         suite_element = xml.etree.ElementTree.SubElement(
             root, "testsuite", name=result["suite"],
-            tests=str(len(cases) + failed_after_last_case if cases else 1),
+            tests=str((len(cases) + failed_after_last_case if cases else 1) + len(result["skips"])),
             failures=str(failed + failed_after_last_case if cases else int(result["exit"] != 0)),
             skipped=str(len(result["skips"])), time=f"{result['seconds']:.3f}",
             ran_to_the_end=str(test_suite_ran_to_the_end(result)).lower(),
+            exit=str(result["exit"]),
+            output_complete=str(bool(result.get("output_complete"))).lower(),
             judged=str(not (suite_not_run(result) or result.get("stopped by"))).lower())
         for line in result["skips"]:
             skipped_element = xml.etree.ElementTree.SubElement(
@@ -3703,8 +3557,11 @@ def suite_process_started(process, status_read, note_suite_process):
 
 def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefix=(),
                   note_suite_process=None, in_cgroup_scope=False, nice=False, platform=None,
-                  time_limit=None, run_stops=None):
+                  time_limit=None, run_stops=None, cgroup_slice=TEST_SUITE_CGROUP_SLICE):
     """Run one suite; return its result, on Linux with each case line it printed timed.
+
+    The result's "output_complete" is whether every process holding the suite's output had closed
+    it when the result was made. It is False on another platform, where the runner cannot tell.
 
     time_limit is (limit seconds, recorded seconds or None) from
     suite_timeout_and_the_recorded_seconds_it_came_from(); a suite still running at its limit
@@ -3719,7 +3576,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
     ended first; on another platform, where the kill cannot look below the process group,
     a killed suite's directory is kept and "output_note" says so.
 
-    With in_cgroup_scope, the suite runs in a cgroup scope of its own and its CPU seconds
+    With in_cgroup_scope, the suite runs in a cgroup scope of its own in cgroup_slice and its CPU seconds
     and peak memory are read from there; with nice, at low priority. Inside its
     nn-test-sandbox the suite may write only the checkout and its own recorded-input files: the
     run's log directory, where this program writes, stays out of its reach."""
@@ -3787,7 +3644,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         resource_prefix += command_prefix_running_one_suite_in_its_cgroup_scope(
             statistics.fileno(),
             does_signal_sandbox_report_killed_suite_as_exit_code_128_plus_signal(sandbox_prefix),
-            memory_ceiling_bytes)
+            memory_ceiling_bytes, cgroup_slice)
     if nice:
         resource_prefix += ("nice", "-n", str(TEST_SUITE_NICE_INCREMENT))
     # bwrap, and the shell that keeps the cgroup counters, exit 128+N when the suite is
@@ -3802,6 +3659,7 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
     cases = []
     copy_failures = []
     output_note = None
+    output_complete = False
     # Case lines are timed on Linux only; elsewhere the output goes to the log as it always did.
     time_case_lines = platform.startswith("linux")
     started = time.monotonic()
@@ -3857,7 +3715,8 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         seconds = time.monotonic() - started
         if copier is not None:
             copier.join(TEST_SUITE_OUTPUT_DRAIN_SECONDS)
-            if copier.is_alive():
+            output_complete = not copier.is_alive()
+            if not output_complete:
                 output_note = (f"a process the suite started still held its output open "
                                f"{TEST_SUITE_OUTPUT_DRAIN_SECONDS} s after the suite ended; "
                                f"its log may grow after this report")
@@ -3918,15 +3777,18 @@ def run_one_suite(top, interpreter, suite, log_dir, recorder=None, sandbox_prefi
         counters)
     if killed_at_memory_ceiling and exit_code == 0:
         exit_code = -signal.SIGKILL
+    skips = skipped_case_lines(log_file)
     result = {
         "suite": suite,
         "exit": exit_code,
         "seconds": seconds,
         "log": log_file,
-        "skips": skipped_case_lines(log_file),
+        "skips": skips,
         "cases": test_cases_with_failing_case_names_resolved_against_the_suites_other_case_names(
-            list(cases)),
+            list(cases), [skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marker(line)
+                          for line in skips]),
         "output_note": output_note,
+        "output_complete": output_complete,
         "cpu_seconds": None,
         "peak_memory_bytes": None,
         "resources_note": None,
@@ -5011,6 +4873,59 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
     return selection
 
 
+def suites_selected_since_every_commit(top, suites, recordings, commits, differs,
+                                       files_only_strace_saw_by_suite, read_only_recordings,
+                                       read_only_directory):
+    """[(suite, selected, why)] for every suite, in order: suites_selected_since's answer for
+    each of commits, with differs[i] for commits[i], and a suite selected only when the
+    comparison with every commit selects it, except that every suite is selected when this
+    program differs from the first commit, and a suite in
+    SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the
+    first commit alone."""
+    def selected_since(commit, differ):
+        return suites_selected_since(top, suites, recordings, commit, differ,
+                                     files_only_strace_saw_by_suite, read_only_recordings,
+                                     read_only_directory)
+
+    first = selected_since(commits[0], differs[0])
+    if len(commits) == 1:
+        return first
+    if PROGRAM in differs[0]:
+        # A pull request head test run runs main's copy of this program, never the pull
+        # request's, so no suite has run under a changed copy before the after-merge test run.
+        # The later comparisons are not made, so a later commit they could not read stops
+        # nothing; differs already shows that each commit resolves.
+        return [(suite, True, f"judged by the comparison with the first commit alone, "
+                              f"{commits[0][:12]}, since a pull request head test run runs "
+                              f"main's test runner, never a changed one: {why}")
+                for suite, _, why in first]
+    selections = [first] + [selected_since(commit, differ)
+                            for commit, differ in zip(commits[1:], differs[1:])]
+    combined = []
+    for index, suite in enumerate(suites):
+        if suite in SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or suite in SUITES_RUN_WITHOUT_ANY_SANDBOX:
+            # A pull request head test run, whose commit the after-merge test run gives after
+            # the first, leaves out these suites, apart from a no-sandbox suite whose files the
+            # change edits, so judging them all by the first commit is the safe side.
+            _, selected, why = selections[0][index]
+            combined.append((suite, selected, f"judged by the comparison with the first commit "
+                                              f"alone, {commits[0][:12]}, since a pull request "
+                                              f"head test run may leave such a suite out: {why}"))
+            continue
+        answers = [(commit, selection[index]) for commit, selection in zip(commits, selections)]
+        leaving_out = next(((commit, why) for commit, (_, selected, why) in answers
+                            if not selected), None)
+        if leaving_out is not None:
+            commit, why = leaving_out
+            combined.append((suite, False, f"the comparison with {commit[:12]} leaves it out: "
+                                           f"{why}"))
+        else:
+            combined.append((suite, True, "the comparison with each commit selects it: "
+                             + "; ".join(f"{commit[:12]}: {why}"
+                                         for commit, (_, _, why) in answers)))
+    return combined
+
+
 def no_sandbox_suite_file_it_read_that_differs_or_none(suite, recording, files_only_strace_saw,
                                                       differ):
     """The suite's own file, or a file its recording read, that differs; None when none does.
@@ -5036,13 +4951,14 @@ def selection_without_suites_that_run_the_real_claude(selection):
 
 
 def selective_test_run_selection_without_no_sandbox_suites(
-        selection, applies, differ, recordings, files_only_strace_saw_by_suite):
+        selection, applies, differs, recordings, files_only_strace_saw_by_suite):
     """(the selection with each no-sandbox suite the change does not read taken out,
-    [(suite, why) left out]).
+    [(suite, why) left out]); differs holds files_that_differ_since's answer for each commit
+    the run compares with.
 
-    A selected no-sandbox suite stays when its own file or a file its recording read
-    differs, and then waits for the lock all such suites share; every other selected one
-    is left out. The one place a run for one change leaves those suites out."""
+    A selected no-sandbox suite stays when, in differs[0], its own file or a file its
+    recording read differs, and then waits for the lock all such suites share; every other
+    selected one is left out. The one place a run for one change leaves those suites out."""
     if not applies:
         return selection, []
     kept, left_out = [], []
@@ -5050,14 +4966,17 @@ def selective_test_run_selection_without_no_sandbox_suites(
         if not (selected and suite in SUITES_RUN_WITHOUT_ANY_SANDBOX):
             kept.append((suite, selected, why))
             continue
+        # Judged by the first commit alone, as suites_selected_since_every_commit judges it:
+        # a later commit, a head test run's, holds the pull request's own change, so no file
+        # the change edits differs from it, and that run may have left the suite out.
         edited = no_sandbox_suite_file_it_read_that_differs_or_none(
-            suite, recordings.get(suite), files_only_strace_saw_by_suite.get(suite), differ)
+            suite, recordings.get(suite), files_only_strace_saw_by_suite.get(suite), differs[0])
         if edited is None:
             left_out.append((suite, why))
         else:
-            kept.append((suite, True, f"{why}; it runs without a sandbox and reads {edited}, "
-                                      f"which differs, so it runs once it holds the lock all "
-                                      f"such suites share"))
+            kept.append((suite, True, f"{why}; it runs without a sandbox and reads "
+                                      f"{edited}, which differs, so it "
+                                      f"runs once it holds the lock all such suites share"))
     return kept, left_out
 
 
@@ -5159,6 +5078,61 @@ def run_all_test_suites_output_parse_whether_failed_suites_were_the_runs_only_pr
                 RUN_CASE_TIMES_SUITE_RESOURCES_JUNIT_XML_OR_FAILURE_HISTORY_NOT_WRITTEN_LINE_PREFIX)) for line in lines))
 
 
+def suites_on_runner_lines(lines, prefix):
+    """Each suite on a line opening with prefix, with its log when a line names one."""
+    suites = {}
+    for line in lines:
+        if line.startswith(prefix):
+            words = line[len(prefix):].split()
+            if words:
+                log = line.partition(SUITE_LINE_LOG_MARK)[2].strip() or None
+                suites[words[0]] = log or suites.get(words[0])
+    return suites
+
+
+def run_verdicts_by_suite(lines, junit_file):
+    """{suite: verdict} for each suite the run judged, and what went wrong reading junit_file, or
+    None.
+
+    A verdict holds "failed", {test: log}; "passed", the set of tests that passed; "skipped", the
+    text of each SKIP line; "ran_to_the_end", whether the suite ended on its own after every
+    case it would run; "exit", the suite's own exit status as junit.xml writes it;
+    "output_complete", whether its log could no longer grow; and "test_names", every test name in
+    junit.xml, once for each time it is there. This program names each test in junit.xml, a suite that printed no case
+    line being the one test named for the suite; a suite NOT RUN or stopped by the run has no
+    verdict."""
+    logs = suites_on_runner_lines(lines, FAILED_SUITE_LINE_PREFIX)
+    try:
+        root = xml.etree.ElementTree.parse(junit_file).getroot()
+    except FileNotFoundError:
+        return {}, f"{junit_file} does not exist"
+    except (OSError, xml.etree.ElementTree.ParseError) as caught:
+        return {}, f"{junit_file} could not be read: {caught}"
+    verdicts = {}
+    for element in root.iter("testsuite"):
+        if element.get("judged") == "false":
+            continue
+        suite = element.get("name")
+        verdict = verdicts.setdefault(suite, {"failed": {}, "passed": set(), "skipped": [],
+                                              "ran_to_the_end": True, "exit": element.get("exit"),
+                                              "output_complete": True, "test_names": []})
+        verdict["ran_to_the_end"] = (verdict["ran_to_the_end"]
+                                     and element.get("ran_to_the_end") == "true")
+        verdict["output_complete"] = (verdict["output_complete"]
+                                      and element.get("output_complete") == "true")
+        for case in element.iter("testcase"):
+            verdict["test_names"].append(case.get("name"))
+            if case.find("skipped") is not None:
+                verdict["skipped"].append(case.get("name"))
+            elif case.find("failure") is not None:
+                verdict["failed"][case.get("name")] = logs.get(suite)
+            else:
+                verdict["passed"].add(case.get("name"))
+    for verdict in verdicts.values():
+        verdict["passed"] -= set(verdict["failed"])
+    return verdicts, None
+
+
 def run_all_test_suites_output_timed_out_suites_and_limits_parse(text):
     """[(suite, limit seconds)] for each suite whose FAIL line says it ran past its limit.
 
@@ -5238,7 +5212,7 @@ def parse_arguments(argv):
     parser.add_argument("--lock-file", default=str(DEFAULT_LOCK_FILE))
     parser.add_argument("--wait-for-lock-seconds", type=float, default=0)
     parser.add_argument("--only-suites-whose-recorded-inputs-changed-since",
-                        dest="changed_since", metavar="COMMIT")
+                        dest="changed_since", metavar="COMMIT", action="append")
     parser.add_argument("--recorded-inputs-directory",
                         default=str(DEFAULT_RECORDED_INPUTS_DIRECTORY))
     parser.add_argument("--save-recorded-inputs-to-directory")
@@ -5254,6 +5228,7 @@ def parse_arguments(argv):
     parser.add_argument("--leave-out-suites-that-run-the-real-claude-cli", action="store_true")
     parser.add_argument("--run-time-limit-seconds-not-counting-admission-waits",
                         dest="run_time_limit_seconds", type=float, metavar="SECONDS")
+    parser.add_argument("--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight", action="store_true")
     arguments = parser.parse_args(argv)
     if arguments.jobs is not None and arguments.jobs < 1:
         parser.error("-j takes a whole number of at least 1")
@@ -5285,7 +5260,8 @@ def main(argv=None, platform=None):
         top = checkout_top_directory(arguments.checkout)
         suites = suites_listed_by_git(top)
         interpreter, version = interpreter_and_version(arguments.python)
-        changed_since = (resolved_commit(top, arguments.changed_since)
+        changed_since = (list(dict.fromkeys(resolved_commit(top, given)
+                                            for given in arguments.changed_since))
                          if arguments.changed_since else None)
     except CouldNotRun as refusal:
         print(refusal, file=sys.stderr)
@@ -5352,7 +5328,16 @@ def main(argv=None, platform=None):
                       f"run has finished.", file=sys.stderr)
                 return EXIT_LOCKED
         else:
-            log_dir = Path(tempfile.mkdtemp(prefix=f"{PROGRAM_FILE_NAME_STEM}-"))
+            log_dirs_parent = temporary_log_directories_parent_from_tmpdir_or_home_cache()
+            try:
+                log_dirs_parent.mkdir(parents=True, exist_ok=True)
+                log_dir = Path(tempfile.mkdtemp(prefix=f"{PROGRAM_FILE_NAME_STEM}-",
+                                                dir=log_dirs_parent))
+            except OSError as error:
+                print(f"{PROGRAM}: not run — could not make a log directory in "
+                      f"{log_dirs_parent} ({error}).\nRun this again with a --log-dir that "
+                      f"this account can create and write to.", file=sys.stderr)
+                return EXIT_COULD_NOT_RUN
         if platform.startswith("linux"):
             run_record = RunRecord(run_records_directory_for_lock_file(arguments.lock_file), log_dir,
                                    log_dir_is_temporary=not arguments.log_dir)
@@ -5402,12 +5387,13 @@ def main(argv=None, platform=None):
                 read_only_recordings[suite] = load_recording(read_only_recordings_dir, suite)
         try:
             files = checkout_files(top)
-            differ = None
+            differs = None
             if changed_since is not None:
-                differ = files_that_differ_since(top, changed_since)
-                selection = suites_selected_since(top, suites, recordings, changed_since, differ,
-                                                  files_only_strace_saw_by_suite,
-                                                  read_only_recordings, read_only_recordings_dir)
+                differs = [files_that_differ_since(top, commit) for commit in changed_since]
+                selection = suites_selected_since_every_commit(
+                    top, suites, recordings, changed_since, differs,
+                    files_only_strace_saw_by_suite, read_only_recordings,
+                    read_only_recordings_dir)
             else:
                 selection = [(suite, True, "every suite runs without "
                               "--only-suites-whose-recorded-inputs-changed-since")
@@ -5422,12 +5408,17 @@ def main(argv=None, platform=None):
         selection, left_out = selective_test_run_selection_without_no_sandbox_suites(
             selection, applies=(changed_since is not None and arguments.only_suites_named is None
                                 and in_test_sandboxes),
-            differ=differ, recordings=recordings,
+            differs=differs, recordings=recordings,
             files_only_strace_saw_by_suite=files_only_strace_saw_by_suite)
         chosen = suites_longest_recorded_first(
             [suite for suite, selected, _ in selection if selected], recordings)
-        jobs = suites_run_at_once(arguments.jobs, len(chosen), os.cpu_count(),
-                                  admission_decides=in_test_sandboxes)
+        # With the CPU rule skipped, nothing else keeps a flagged run from 64 suites on 16
+        # logical CPUs, which slows each about fourfold, as far as the time limit of 4 times
+        # its recorded seconds; so a flagged run starts one suite per logical CPU.
+        flagged_in_test_sandboxes = in_test_sandboxes and arguments.merge_lane_after_merge_test_run_suites_skip_admission_cpu_threshold_and_run_at_higher_cpu_weight
+        jobs = suites_run_at_once(
+            arguments.jobs, len(chosen), os.cpu_count(),
+            admission_decides=in_test_sandboxes and not flagged_in_test_sandboxes)
         if arguments.leave_records_unchanged:
             strace = recorder = None
         else:
@@ -5438,7 +5429,8 @@ def main(argv=None, platform=None):
         named_note = (f"; {len(suites)} named by --only-suites-named"
                       if arguments.only_suites_named is not None else "")
         selected_note = (f"; {len(chosen)} selected by inputs changed since "
-                         f"{changed_since[:12]}" if changed_since is not None else "")
+                         f"{' and since '.join(commit[:12] for commit in changed_since)}"
+                         if changed_since is not None else "")
         report.line(f"{PROGRAM}: {top} at {commit} ({state}); {len(listed)} suites "
                     f"listed by git{named_note}{selected_note}; {version} ({interpreter}); "
                     f"-j {jobs}{FIRST_REPORT_LINE_LOG_DIRECTORY_MARK}{log_dir}")
@@ -5471,34 +5463,51 @@ def main(argv=None, platform=None):
                 report.line(uncovered)
         admission = None
         cgroup_unavailable_because = None
+        cgroup_slice, cgroup_slice_cpu_weight = (
+            (TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS,
+             TEST_SUITE_CGROUP_SLICE_OF_MERGE_LANE_AFTER_MERGE_TEST_RUNS_CPU_WEIGHT)
+            if arguments.merge_lane_after_merge_test_run_suites_skip_admission_cpu_threshold_and_run_at_higher_cpu_weight
+            else (TEST_SUITE_CGROUP_SLICE, TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT))
+        cpu_rule_skipped = False
         if in_test_sandboxes:
+            cgroup_unavailable_because = why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none(
+                cgroup_slice=cgroup_slice, cpu_weight=cgroup_slice_cpu_weight)
+            # Skipping the CPU rule is safe only at the slice's CPU weight and memory ceilings.
+            cpu_rule_skipped = flagged_in_test_sandboxes and cgroup_unavailable_because is None
             try:
                 readings = TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler(
                     psutil, log_dir / MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME)
                 readings.start()
                 admission = MachineWideTestSuiteAdmission(
                     test_suite_admission_directory_for_lock_file(arguments.lock_file), readings,
-                    report.line)
+                    report.line, cpu_rule_skipped=cpu_rule_skipped)
             except MachineWideTestSuiteAdmissionCouldNotDecide as error:
                 report.line(f"{PROGRAM}: not run — admission could not start: {error}")
                 report.line("Fix what it names, then run this again.")
                 report.close()
                 return EXIT_COULD_NOT_RUN
+            cpu_rule = (
+                "whatever the machine's CPU use, as a merge-lane after-merge test run, while "
+                if cpu_rule_skipped else
+                f"only while the machine's CPU use over {TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s "
+                f"is under {TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}% and ")
             report.line(
-                f"each suite starts only while the machine's CPU use over "
-                f"{TEST_SUITE_ADMISSION_CPU_AVERAGE_SECONDS} s is under "
-                f"{TEST_SUITE_ADMISSION_CPU_PERCENT_BELOW}% and its available memory is above "
+                f"each suite starts {cpu_rule}the machine's available memory is above "
                 f"{TEST_SUITE_ADMISSION_AVAILABLE_MEMORY_BYTES_ABOVE / 10**9:g} GB, at most "
                 f"{TEST_SUITE_ADMISSION_STARTS_PER_SECOND} starts a second and "
                 f"{TEST_SUITE_ADMISSION_SUITES_RUNNING_AT_ONCE_CEILING} suites at once on this "
-                f"machine, at nice {TEST_SUITE_NICE_INCREMENT} in {TEST_SUITE_CGROUP_SLICE} at CPU "
-                f"weight {TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT}; readings every "
+                f"machine, at nice {TEST_SUITE_NICE_INCREMENT} in {cgroup_slice} at CPU "
+                f"weight {cgroup_slice_cpu_weight}; readings every "
                 f"{MACHINE_READINGS_INTERVAL_SECONDS} s in "
                 f"{log_dir / MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME}")
-            cgroup_unavailable_because = why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none()
             if cgroup_unavailable_because is not None:
                 report.line(f"suites run without a cgroup scope each, so their CPU seconds "
                             f"and peak memory are not recorded: {cgroup_unavailable_because}")
+                if flagged_in_test_sandboxes:
+                    report.line(MERGE_LANE_AFTER_MERGE_TEST_RUN_KEEPS_CPU_RULE_BECAUSE_CGROUP_SLICE_NOT_SET_UP_REPORT_LINE_PREFIX
+                                + f"{cgroup_slice} could not be set up, so its suites would get "
+                                f"neither CPU weight {cgroup_slice_cpu_weight} nor their memory "
+                                f"ceilings")
         for line in clean_up_lines:
             report.line(line)
         note_suite_process = run_record.note_suite_process if run_record else None
@@ -5548,6 +5557,7 @@ def main(argv=None, platform=None):
                                        sandbox_prefix=sandbox_prefix,
                                        note_suite_process=note_suite_process,
                                        in_cgroup_scope=cgroup_unavailable_because is None,
+                                       cgroup_slice=cgroup_slice,
                                        nice=True, platform=platform, **options)
             result.update(kind=kind, admission_wait=waited, admitted=True)
             if cgroup_unavailable_because is not None:
@@ -5587,8 +5597,14 @@ def main(argv=None, platform=None):
                                     f"recording is removed, so the next run with "
                                     f"--only-suites-whose-recorded-inputs-changed-since "
                                     f"selects it.")
-            # Raw strace logs can occupy hundreds of megabytes per suite.
-            shutil.rmtree(recording_paths_for(recording_dir, suite)[1], ignore_errors=True)
+            # Raw traces can occupy hundreds of megabytes per suite, and only recording_of reads them.
+            hook_log, strace_dir = recording_paths_for(recording_dir, suite)
+            try:
+                hook_log.unlink(missing_ok=True)
+            except OSError as error:
+                # The suite's verdict stands; only the space the trace takes is lost.
+                report.line(f"raw input trace of {suite} left at {hook_log}: {error}")
+            shutil.rmtree(strace_dir, ignore_errors=True)
             return result
 
         def run_and_record_then_stop_the_run_if_first_to_fail(suite):
@@ -5688,10 +5704,14 @@ def main(argv=None, platform=None):
                             "running finished first.")
             report.close()
             return EXIT_SOME_FAILED if any(map(suite_failed, results)) else EXIT_COULD_NOT_RUN
-        # A stop that came after the last suite ended cut nothing short, so the run is
+        # A stop that came after the last suite ended, such as the run time limit passing
+        # while that suite's thread saves its recording, cut nothing short, so the run is
         # reported and recorded as usual.
-        if run_stop_signals and (len(results) < len(chosen)
-                                 or any(result.get("stopped by") for result in results)):
+        if len(results) == len(chosen) and not any(result.get("stopped by") for result in results):
+            run_stops.clear()
+            run_stop_signals.clear()
+            run_time_limit_passed = False
+        if run_stop_signals:
             report.line(f"{PROGRAM}: not run to the end — stopped by {run_stop_signals[0]}. "
                         f"The process group of every suite still running was killed, and "
                         f"every process below the suite, which in an nn-test-sandbox ends "
@@ -5778,7 +5798,8 @@ def main(argv=None, platform=None):
         skip_count = sum(len(result["skips"]) for result in results)
         left_out_count = len(left_out) + len(left_out_running_the_real_claude)
         not_selected = (f"; {len(suites) - len(chosen) - left_out_count} suites not selected, "
-                        f"their recorded inputs unchanged since {changed_since[:12]}"
+                        f"their recorded inputs unchanged since "
+                        f"{' or since '.join(commit[:12] for commit in changed_since)}"
                         if changed_since is not None else "")
         left_out_note = ((f"; {len(left_out)} no-sandbox suites left out" if left_out else "")
                          + (f"; {len(left_out_running_the_real_claude)} suites that run the real "

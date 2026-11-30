@@ -3,11 +3,14 @@
 every version, and tell the agent to ask him.
 
 Registered under PostToolUse and PostToolUseFailure for every tool. A guarded file is a file
-instruction-file-guard.py protects, plus ~/.claude/CLAUDE.md and ~/.claude/settings.json. At
+instruction-file-guard.py protects, plus ~/.claude/CLAUDE.md, ~/.claude/settings.json and every
+agent-seat's ~/agents/<agent-seat>/CLAUDE.local.md and .claude/settings.local.json, which are
+checked whatever the tool call's working directory. At
 each run the hook compares each checked file's stat data with what it stored at its previous
 run, hashes only a file whose stat data differs, logs each new version in this machine's
 directory of the log-store kind guarded-file-versions-and-approvals/, copies it there unless
-the file's checkout is on a branch whose HEAD commit holds it, and, when the version is not in its path's
+the file's checkout is on a branch whose HEAD commit holds it or the checkout's local origin/main
+holds it at the same path, and, when the version is not in its path's
 approved set, tells the agent to show the user the change and run this program with --approve
 or --restore; for a file whose path has no approved version and that origin/main does not hold,
 when the store keeps its copy, it also offers the rm that deletes it. A version that the checkout's local origin/main holds at the same path enters the
@@ -26,12 +29,19 @@ shown and restored against the newest of them; a file git stops listing and list
 unchanged is again left unstored. A version a run saw and the user did not approve stays
 unapproved, unless origin/main holds it or it is a deletion.
 
+On the Mac the store work stops when ned-box's store has not answered for 15 seconds, and a
+run the store keeps answering stops at 90 seconds and names the long run, which does the same
+work for the checkout it runs in with no 90-second limit.
+
     python3 <this file> --approve <path> <hash> [<path> <hash> ...]
     python3 <this file> --restore <path> <hash> [<path> <hash> ...]
+    python3 <this file> --back-up-and-check-every-changed-guarded-file-in-one-long-run
 
 Design and tests: docs/issues/1268-catch-a-guarded-file-changed-without-the-user.md.
 
-Exit status: the hook always exits 0, since the tool call has already happened. --approve and
+Exit status: the hook always exits 0, since the tool call has already happened. The long run
+exits 0 when it checked a checkout, even when a version still waits for approval, and 1 when the
+backup did not run or it ran in no checkout. --approve and
 --restore exit 0 when done, 1 when they refuse, when the store cannot be reached, when a
 file operation or git fails, when --restore changes some files and fails on others, or when
 --approve records the approval but cannot delete the approval marker, and 64 on a bad command line.
@@ -41,6 +51,7 @@ import difflib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import pickle
 import select
@@ -75,10 +86,18 @@ AGENTS_DIRECTORY_VARIABLE = "GUARDED_FILE_VERSIONS_AGENTS_DIRECTORY"
 DEADLINE_VARIABLE = "GUARDED_FILE_VERSIONS_DEADLINE_SECONDS"
 OWNER_VARIABLE = "GUARDED_FILE_VERSIONS_OWNER_KEY"
 
-# The hook's timeout in .claude/settings.json is 30 s. On the Mac every store operation runs in
-# a child with about half of that, so a hung SMB mount is still reported in additionalContext
-# before Claude Code kills the hook.
+# On the Mac the store work runs in a child, killed when the store has not answered for
+# MAC_STORE_DEADLINE_SECONDS, as with a hung SMB mount, or when a run the store keeps answering
+# reaches GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC. The hook's timeout in .claude/settings.json, 120 s, is
+# longer, so either stop is reported in additionalContext before Claude Code kills the hook.
 MAC_STORE_DEADLINE_SECONDS = 15
+GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC = 90
+BACK_UP_AND_CHECK_EVERY_CHANGED_GUARDED_FILE_IN_ONE_LONG_RUN_OPTION = "--back-up-and-check-every-changed-guarded-file-in-one-long-run"
+SESSION_ID_VARIABLE = "CLAUDE_CODE_SESSION_ID"
+# The child writes an answer mark after each store operation that answered, then the result
+# mark and its pickled result.
+ANSWER_MARK = b"."
+RESULT_MARK = b"="
 
 STATE_FILE_NAME = HOOK_NAME + "-state.json"
 # The checkout state's key for {path: blob id} of the versions the checkout's first run found
@@ -91,6 +110,10 @@ BASE_COMMIT_KEY = "base_commit"
 APPROVED_FILE_NAME = "approved"
 LOG_FILE_NAME = "log"
 DELETED = "deleted"
+SEAT_BRIEF_FILE_NAME = "CLAUDE.local.md"
+# The outside state's key, set once the agent-seat files' versions present when the outside
+# group began to check them were approved, so that only later changes are asked about.
+AGENT_SEAT_FILES_STOCKED_KEY = "agent_seat_files_stocked"
 COPY_MODE = 0o600
 APPROVAL_MARKER_NAME = ".walk-approved"
 # The obvious-fix marker's opening words, as instruction-file-guard.py's refusal gives them.
@@ -192,6 +215,15 @@ STORE_FAILED = (
     "checked against the versions the user approved: {reason}.\n"
     "Tell the user what failed, with this remedy: {remedy}\n"
     "Once the store can be reached, the next tool call checks the files again.")
+BACKUP_DID_NOT_RUN = STORE_FAILED.split(",")[0]
+GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_SECONDS_LIMIT_REACHED_INSTRUCTIONS = (
+    f"The guarded-file backup ran {GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC} seconds with ned-box answering "
+    "and did not finish. Run it yourself once in this checkout, as a Bash call with a 15-minute "
+    "timeout: python3 .claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-"
+    f"ask-hook.py {BACK_UP_AND_CHECK_EVERY_CHANGED_GUARDED_FILE_IN_ONE_LONG_RUN_OPTION}")
+BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE = (
+    "The guarded-file backup copied and checked every changed guarded file of this checkout, and "
+    "none of them waits on the user's approval; carry on with your work.")
 FIRST_RUN_VERSION_LOST = (
     "[rule guarded-file-changed-without-approval-ask-user-afterward] "
     "The guarded-file backup could not approve version {blob} of {path}, the version this "
@@ -216,10 +248,10 @@ RESTORE_INCOMPLETE = ("{program_name} --restore: not every file was put back; th
                       "command printed to standard output say what was done to each. A file that "
                       "failed is in one of two states. Either it is unchanged, still holding the "
                       "version the user declined; or it was put back, or deleted when it has no "
-                      "approved version, but no line in the store's log records that it was. A "
-                      "failed write may also leave, in the same directory, a file whose name "
-                      "begins with the file's name and ends in .restore. Tell the user which "
-                      "files failed and why, giving the error on each file's Failed on line.\n"
+                      "approved version, but no line in the store's log records that it was. When "
+                      "a failed write could not remove its temporary file, that file's Failed on "
+                      "line names the temporary file; delete the temporary file with rm. Tell the "
+                      "user which files failed and why, giving the error on each file's Failed on line.\n"
                       "For a file that failed, do not run git commit --only -m \"Put back the "
                       "approved <file name>\" -- <path>, the command this hook's message asking "
                       "about the change gave for a declined version in a commit: the file may "
@@ -242,6 +274,10 @@ class ApprovalRecordedButApprovalMarkerNotDeleted(Exception):
 
 class StoreUnreachable(Exception):
     """The store could not be checked, opened, read or written."""
+
+
+class GuardedFileBackupStoreOperationsTotalSecondsLimitReached(Exception):
+    """The store work ran its whole limit with the store answering, and was stopped."""
 
 
 class RestoreIncomplete(Exception):
@@ -292,6 +328,12 @@ def guard():
 def snapshots():
     return loaded("uncommitted_work_snapshots",
                   CLONE_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py")
+
+
+def saved_copy_put_back():
+    return loaded("saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+                  CLONE_ROOT / "nn-systems" / "general-tools"
+                  / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
 
 
 # ---------------------------------------------------------------- hashes and checked lines
@@ -384,6 +426,27 @@ def write_all(fd, data: bytes):
         raise OSError(f"a short write: {written} of {len(data)} bytes")
 
 
+# The pipe to the parent, in a child of run_with_deadline; None elsewhere.
+answer_pipe = None
+
+
+def write_backup_store_operation_done_mark_to_parent_pipe():
+    """Tell the parent, when there is one, that the store answered."""
+    if answer_pipe is not None:
+        write_all(answer_pipe, ANSWER_MARK)
+
+
+def answers_the_store(method):
+    """A Store method whose return marks an answer from the store, also when the method knew from
+    this run that the path's directory is missing and did not ask the store. append and copy open
+    the path's directory through path_directory first, so each of their calls answers too."""
+    def answered(*arguments, **keywords):
+        result = method(*arguments, **keywords)
+        write_backup_store_operation_done_mark_to_parent_pipe()
+        return result
+    return answered
+
+
 class Store:
     """One machine's directory of the store, opened once. Every later read and write is relative
     to the open directory, so a mount that disappears part way fails the operation instead of
@@ -420,6 +483,7 @@ class Store:
         self.present = set()
         self.missing = set()
 
+    @answers_the_store
     def path_directory(self, path: str, create: bool):
         """An open descriptor of the directory of path's versions, or None when there is none.
         The directory mirrors the path as this machine sees it, without its leading slash."""
@@ -452,6 +516,7 @@ class Store:
         self.missing.difference_update(prefixes)
         return fd
 
+    @answers_the_store
     def read(self, path: str, name: str) -> bytes:
         fd = self.path_directory(path, create=False)
         if fd is None:
@@ -608,8 +673,8 @@ def versions_head_holds(checkout, versions):
     """The (path, blob id) pairs among versions whose path, in the checkout's HEAD commit, is
     that blob, when HEAD is on a branch; none when HEAD is detached, since a detached HEAD is
     not a durable ref. A branch's HEAD is the one durable ref the hook can ask cheaply on every
-    tool call; a version only another durable ref holds is copied, and the daily prune deletes
-    the copy. Raises BranchUnreadable, a RuntimeError carrying git's stderr, when git
+    tool call; a version only another durable ref than origin/main holds is copied, and the
+    daily prune deletes the copy. Raises BranchUnreadable, a RuntimeError carrying git's stderr, when git
     rev-parse --verify or git symbolic-ref fails with any exit other than 1."""
     if all(blob_id == DELETED for _, blob_id in versions):
         return set()
@@ -711,6 +776,14 @@ def seen_lines(log, key):
             and fields[4] == key]
 
 
+def last_seen_key(log, excluded):
+    """The key of the last version the log records as seen, other than excluded, or None."""
+    for fields in reversed(log):
+        if fields[0] == "seen" and len(fields) >= 7 and fields[4] != excluded:
+            return fields[4]
+    return None
+
+
 def first_seen_time(log, key):
     lines = seen_lines(log, key)
     return int(lines[0][1]) if lines else None
@@ -788,9 +861,22 @@ def home_directory():
     return Path(os.environ.get("HOME") or Path.home())
 
 
-def outside_files():
+def agent_seat_files():
+    """Every agent-seat's seat-brief and .claude/settings.local.json. They are checked from any
+    directory, since an agent-seat can change another agent-seat's file, which that agent-seat's
+    own checkout sees only at its next agent-session."""
+    agents = Path(os.environ.get(AGENTS_DIRECTORY_VARIABLE) or home_directory() / "agents")
+    if not agents.is_dir():
+        return []
+    return sorted(str(path) for seat in agents.iterdir()
+                  for path in (seat / SEAT_BRIEF_FILE_NAME, seat / ".claude" / "settings.local.json")
+                  if path.is_file())
+
+
+def outside_files(seat_files=None):
     claude = home_directory() / ".claude"
-    return [str(claude / "CLAUDE.md"), str(claude / "settings.json")]
+    return ([str(claude / "CLAUDE.md"), str(claude / "settings.json")]
+            + (agent_seat_files() if seat_files is None else seat_files))
 
 
 def is_settings_file(path: str):
@@ -1021,8 +1107,8 @@ def store_phase(store, session, owner, checks, unsettled_unchanged, approvals, q
     each reminder ends with whether its message offers to delete the file.
 
     approvals: [(path, key, how, rule)] git's own work and renames, recorded before the checks.
-    checks: the files whose content changed, each copied unless its checkout's branch HEAD
-    holds it.
+    checks: the files whose content changed, each copied unless its checkout's branch HEAD or
+    origin/main holds it.
     unsettled_unchanged: [(path, key)] files left unsettled by an earlier run. quiet: a rebase,
     merge, cherry-pick or revert is stopped, so every version is copied and nothing is asked.
     origin_main_paths: the paths origin/main holds, in any version."""
@@ -1041,8 +1127,14 @@ def store_phase(store, session, owner, checks, unsettled_unchanged, approvals, q
         log = store.log(check.path)
         approved = store.approved(check.path)
         reason = ""
-        if check.how == HOW_EDIT and check.previous not in (None, DELETED) \
-                and check.previous not in approved:
+        previous = check.previous
+        if check.how == HOW_EDIT and previous is None:
+            # A state that lost the file's entry, such as one an older hook's run rewrote, says
+            # nothing of the version the Edit was made on; the log's last one other than the
+            # Edit's result stands in for it.
+            previous = last_seen_key(log, check.key)
+        if check.how == HOW_EDIT and previous not in (None, DELETED) \
+                and previous not in approved:
             # The guard approved the Edit's change, not the unapproved text it was made on.
             check.how = ""
             reason = EDIT_ON_UNAPPROVED_VERSION
@@ -1119,14 +1211,18 @@ def ask_entry(store, check, log, reason=""):
     return check.path, check.key, diff_text(before, after, check.path), reason
 
 
-def run_with_deadline(function, deadline_seconds):
-    """Run function in a child process and return its result, or raise StoreUnreachable at the
-    deadline, after killing the child: a mount that is still listed while ned-box has gone can
-    make a read wait for SMB to reconnect."""
+def run_with_deadline(function, deadline_seconds, run_limit_seconds=math.inf):
+    """Run function in a child process and return its result. After killing the child, raise
+    StoreUnreachable when the store has not answered for deadline_seconds, since a mount that is
+    still listed while ned-box has gone can make a read wait for SMB to reconnect, or
+    GuardedFileBackupStoreOperationsTotalSecondsLimitReached when the child has run run_limit_seconds. A function that uses no
+    Store method, as the prune's, gives no answer, so it stops at deadline_seconds in all."""
+    global answer_pipe
     read_end, write_end = os.pipe()
     child = os.fork()
     if child == 0:
         os.close(read_end)
+        answer_pipe = write_end
         try:
             result = ("ok", function())
         except StoreUnreachable as error:
@@ -1134,42 +1230,61 @@ def run_with_deadline(function, deadline_seconds):
         except Exception as error:
             result = ("unreachable", f"{type(error).__name__}: {error}")
         try:
-            write_all(write_end, pickle.dumps(result))
+            write_all(write_end, RESULT_MARK + pickle.dumps(result))
         finally:
             os._exit(0)
     os.close(write_end)
-    chunks = []
-    end = time.monotonic() + deadline_seconds
     try:
-        while True:
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                os.kill(child, signal.SIGKILL)
-                raise StoreUnreachable(
-                    f"the store did not answer within {deadline_seconds} seconds")
-            ready, _, _ = select.select([read_end], [], [], remaining)
-            if ready:
-                chunk = os.read(read_end, 1 << 16)
-                if not chunk:
-                    break
-                chunks.append(chunk)
+        received = wait_for_backup_store_child_process_answers_until_silent_or_run_limit(read_end, deadline_seconds, run_limit_seconds)
+    except (StoreUnreachable, GuardedFileBackupStoreOperationsTotalSecondsLimitReached):
+        os.kill(child, signal.SIGKILL)
+        raise
     finally:
         os.close(read_end)
         os.waitpid(child, 0)
-    status, value = pickle.loads(b"".join(chunks)) if chunks else ("unreachable", "no answer")
+    _, marked, result = received.partition(RESULT_MARK)
+    status, value = pickle.loads(result) if marked else ("unreachable", "no answer")
     if status != "ok":
         raise StoreUnreachable(value)
     return value
+
+
+def pipe_readable(fd, seconds):
+    return bool(select.select([fd], [], [], seconds)[0])
+
+
+def wait_for_backup_store_child_process_answers_until_silent_or_run_limit(read_end, deadline_seconds, run_limit_seconds, clock=time.monotonic,
+                           readable=pipe_readable):
+    """Everything the child writes to read_end, once it closes the pipe. Each read is an answer
+    from the store and restarts the deadline. Raises StoreUnreachable when nothing came for
+    deadline_seconds, else GuardedFileBackupStoreOperationsTotalSecondsLimitReached run_limit_seconds after the start."""
+    chunks = []
+    started = last_answer = clock()
+    while True:
+        now = clock()
+        if now - last_answer >= deadline_seconds:
+            raise StoreUnreachable(f"the store did not answer within {deadline_seconds} seconds")
+        if now - started >= run_limit_seconds:
+            raise GuardedFileBackupStoreOperationsTotalSecondsLimitReached()
+        if readable(read_end, min(last_answer + deadline_seconds,
+                                  started + run_limit_seconds) - now):
+            chunk = os.read(read_end, 1 << 16)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+            last_answer = clock()
 
 
 def deadline_seconds():
     return float(os.environ.get(DEADLINE_VARIABLE) or MAC_STORE_DEADLINE_SECONDS)
 
 
-def with_store(machine, work):
-    """work(store) where the machine's store is; on the Mac in a child with a deadline."""
+def with_store(machine, work, run_limit_seconds=math.inf):
+    """work(store) where the machine's store is; on the Mac in a child that is stopped when the
+    store stops answering or at run_limit_seconds."""
     if machine == "mac":
-        return run_with_deadline(lambda: work(Store(machine)), deadline_seconds())
+        return run_with_deadline(lambda: work(Store(machine)), deadline_seconds(),
+                                 run_limit_seconds)
     return work(Store(machine))
 
 
@@ -1217,9 +1332,11 @@ def scan(files, state_files, hash_function):
     return changed, unsettled
 
 
-def run_hook(payload):
-    """Messages for the agent, possibly none."""
-    session = str(payload.get("session_id") or "unknown-session")
+def run_hook(payload, run_limit_seconds=GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC):
+    """Messages for the agent, possibly none. On the Mac the store work is stopped
+    run_limit_seconds after this run started."""
+    started = time.monotonic()
+    session =str(payload.get("session_id") or "unknown-session")
     tool = payload.get("tool_name") or ""
     event = payload.get("hook_event_name") or "PostToolUse"
     tool_input = payload.get("tool_input") or {}
@@ -1234,7 +1351,11 @@ def run_hook(payload):
     outside_state = read_state(outside_path)
     outside_stocking = outside_state is None
     outside_state = outside_state or {"files": {}}
-    groups.append(("outside", outside_path, outside_state, outside_files(), None, outside_stocking))
+    stock_agent_seat_files = not outside_state.get(AGENT_SEAT_FILES_STOCKED_KEY)
+    outside_state[AGENT_SEAT_FILES_STOCKED_KEY] = True
+    seat_files = agent_seat_files()
+    outside = outside_files(seat_files)
+    groups.append(("outside", outside_path, outside_state, outside, None, outside_stocking))
 
     checkout = guard().enclosing_repository_root(cwd) if cwd.is_dir() else None
     if checkout is not None:
@@ -1270,7 +1391,9 @@ def run_hook(payload):
                 == blob}
         decisions = checkout_state.setdefault("guarded", {})
         decisions_before = dict(decisions)
-        groups.append(("checkout", checkout_path, checkout_state, checkout_files(checkout, decisions),
+        # A file the outside group checks is left out here, so one change is not asked about twice.
+        groups.append(("checkout", checkout_path, checkout_state,
+                       sorted(set(checkout_files(checkout, decisions)) - set(outside)),
                        (checkout, git_directory), checkout_stocking))
 
     owner_cache = []
@@ -1338,13 +1461,13 @@ def run_hook(payload):
                       held, main_blobs,
                       repository, at_base, base_versions])
 
-    stocking_machine = outside_stocking
     nothing_to_do = all(not plan[4] and not plan[5] and not plan[6] and not plan[9]
                         for plan in plans)
     if nothing_to_do:
         for plan in plans:
             moved = plan[8] is not None and plan[2].get("reflog") != plan[8]
-            if moved or plan[10] or (plan[0] == "checkout"
+            if moved or plan[10] or (plan[0] == "outside" and stock_agent_seat_files) or (
+                    plan[0] == "checkout"
                                      and (migrated or plan[2].get("guarded") != decisions_before)):
                 if moved:
                     plan[2]["reflog"] = plan[8]
@@ -1353,14 +1476,6 @@ def run_hook(payload):
 
     def work(store):
         results = []
-        if stocking_machine:
-            for path in seat_briefs():
-                if not store.approved(path):
-                    data = read_file(path)
-                    key = blob_hash(data)
-                    store.copy(path, key, data)
-                    store.approve(path, key)
-                    log_seen(store, path, session, owner(), key, key, HOW_STOCK)
         for plan in plans:
             (kind, state_path, state, files, changed, unsettled, approvals, quiet, _, stocking, _,
              held, main_blobs, repository, at_base, base_versions) = plan
@@ -1397,16 +1512,21 @@ def run_hook(payload):
                         continue
                     os.close(directory)
                 how = ""
+                # The agent-seat files' first check stocks the version this run's scan read, so a
+                # write after the scan is not approved in its place.
+                seat_stocking = (kind == "outside" and stock_agent_seat_files
+                                 and path in seat_files and not store.approved(path))
                 if main_blobs.get(path) == key:
                     how = HOW_ORIGIN_MAIN
-                elif stocking:
+                elif stocking or seat_stocking:
                     log = store.log(path)
                     if not (key not in store.approved(path) and seen_lines(log, key)):
                         how = HOW_STOCK
                 elif edit_succeeded and written == path:
                     how = HOW_EDIT
                 previous = state["files"].get(path)
-                checks.append(Check(path, data, key, copy_hash, how, (path, copy_hash) in held,
+                in_git = (path, copy_hash) in held or main_blobs.get(path) == copy_hash
+                checks.append(Check(path, data, key, copy_hash, how, in_git,
                                     previous and previous[4]))
             # Only a first-run version store_phase will approve carries its approval to a rename.
             approvals = first + approvals + renames(
@@ -1426,7 +1546,9 @@ def run_hook(payload):
         return results
 
     try:
-        results = with_store(machine, work)
+        results = with_store(machine, work, run_limit_seconds - (time.monotonic() - started))
+    except GuardedFileBackupStoreOperationsTotalSecondsLimitReached:
+        return [GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_SECONDS_LIMIT_REACHED_INSTRUCTIONS]
     except (StoreUnreachable, OSError, RuntimeError) as error:
         remedy = (REMEDY_MAC if machine == "mac" else REMEDY_NED_BOX).format(
             store=store_directory(machine))
@@ -1463,16 +1585,6 @@ def run_hook(payload):
         reminders += plan_reminders
     return [FIRST_RUN_VERSION_LOST.format(path=path, blob=blob, program=HOOK_PATH)
             for path, blob in lost] + messages(asks, reminders)
-
-
-def seat_briefs():
-    """The seat-briefs, found as the transcript mirror finds them."""
-    agents = Path(os.environ.get(AGENTS_DIRECTORY_VARIABLE) or home_directory() / "agents")
-    if not agents.is_dir():
-        return []
-    mirror = loaded("transcript_mirror_to_log_store",
-                    CLONE_ROOT / "scripts" / "transcript-mirror-to-log-store.py")
-    return [str(agents / relative) for relative in mirror.seat_briefs_in(agents)]
 
 
 def renames(store, changed, state_files, approved_first):
@@ -1546,7 +1658,10 @@ def current_version(path: str):
     if stat_data(path) is None:
         return DELETED, DELETED, b""
     data = read_file(path)
-    checkout = guard().enclosing_repository_root(Path(path).parent)
+    # A file the outside group checks is keyed by its bytes there, so it is here too: git's
+    # filters, such as core.autocrlf, would give a hash the hook never printed.
+    checkout = (None if path in outside_files()
+                else guard().enclosing_repository_root(Path(path).parent))
     copy_hash = (hashes_in_checkout(checkout, [path]).get(path) if checkout is not None
                  else None) or blob_hash(data)
     key = settings_approval_key(data) if is_settings_file(path) else copy_hash
@@ -1693,7 +1808,7 @@ def restore(pairs):
                         store.approve(path, DELETED)
                     message = f"Deleted {path}: it has no approved version."
                 else:
-                    put_back(path, content)
+                    saved_copy_put_back().saved_copy_put_back_at_path(content, path, follow_symlink=False)
                     restored = newest[0]
                     message = f"Put back the approved version {restored} of {path}."
                 log_line(store, path, "restored", "command-line", "", key, restored)
@@ -1732,19 +1847,6 @@ def restore(pairs):
     return lines
 
 
-def put_back(path, content: bytes):
-    # A declined deletion may have taken the file's folder with it.
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary = f"{path}.{os.getpid()}.restore"
-    mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else 0o644
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    try:
-        write_all(descriptor, content)
-    finally:
-        os.close(descriptor)
-    os.replace(temporary, path)
-
-
 def run_command_work(work):
     machine = this_machine()
     if machine == "mac":
@@ -1755,6 +1857,23 @@ def run_command_work(work):
 
 
 # ---------------------------------------------------------------- main
+
+def hook_texts(payload, run_limit_seconds):
+    try:
+        return run_hook(payload, run_limit_seconds)
+    except Exception as error:
+        return [STORE_FAILED.format(reason=f"{type(error).__name__}: {error}",
+                                    remedy="tell the user the hook failed, with this message.")]
+
+
+def unsettled_paths(checkout):
+    """The paths whose version the last run recorded as unapproved, in checkout and outside every
+    checkout."""
+    git_directory = Path(git_text(checkout, "rev-parse", "--absolute-git-dir").strip())
+    states = [read_state(outside_state_path()), read_state(git_directory / STATE_FILE_NAME)]
+    return sorted(path for state in states if state
+                  for path, value in state["files"].items() if not value[6])
+
 
 def main(arguments=None):
     arguments = sys.argv[1:] if arguments is None else arguments
@@ -1788,8 +1907,36 @@ def main(arguments=None):
             return EXIT_REFUSED
         print("\n".join(lines))
         return EXIT_DONE
+    if arguments == [BACK_UP_AND_CHECK_EVERY_CHANGED_GUARDED_FILE_IN_ONE_LONG_RUN_OPTION]:
+        texts = hook_texts({"session_id": os.environ.get(SESSION_ID_VARIABLE),
+                            "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                            "cwd": os.getcwd()}, math.inf)
+        if any(text.startswith(BACKUP_DID_NOT_RUN) for text in texts):
+            print("\n\n".join(texts))
+            return EXIT_REFUSED
+        checkout = guard().enclosing_repository_root(Path.cwd())
+        if checkout is None:
+            texts.append(f"The guarded-file backup checked no checkout: {Path.cwd()} is in none, so "
+                         "it checked only the guarded files outside every checkout.")
+        # Nothing to ask does not mean all is settled: a stopped git operation, or another
+        # session that was asked, keeps a version unsettled without a text.
+        elif not texts and (unapproved := unsettled_paths(checkout)):
+            texts.append("The guarded-file backup copied and checked every changed guarded file "
+                         "of this checkout. This run did not ask about a version the user has not "
+                         "approved, in these files, because a git operation is stopped here, "
+                         "and this hook asks once it ends, or because another session was "
+                         f"asked: {', '.join(unapproved)}.")
+        print("\n\n".join(texts) or BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE)
+        return EXIT_REFUSED if checkout is None else EXIT_DONE
     if arguments:
-        print(f"usage: python3 {HOOK_PATH} [--approve | --restore <path> <hash> ...]",
+        print(f"{HOOK_PATH.name}: refused, nothing was done: it does not take the arguments "
+              f"{' '.join(arguments)!r}.\n"
+              f"usage: python3 {HOOK_PATH} --approve|--restore <path> <hash> "
+              "[<path> <hash> ...], with the pairs the hook's message gives\n"
+              f"   or: python3 {HOOK_PATH} "
+              f"{BACK_UP_AND_CHECK_EVERY_CHANGED_GUARDED_FILE_IN_ONE_LONG_RUN_OPTION}, "
+              "when the hook's message names that option\n"
+              "With no argument it runs as the hook, reading Claude Code's JSON on standard input.",
               file=sys.stderr)
         return EXIT_BAD_INVOCATION
     try:
@@ -1798,11 +1945,7 @@ def main(arguments=None):
         payload, texts = {}, [STORE_FAILED.format(reason=f"the hook's input was not JSON: {error}",
                                                   remedy="tell the user this hook got bad input.")]
     else:
-        try:
-            texts = run_hook(payload)
-        except Exception as error:
-            texts = [STORE_FAILED.format(reason=f"{type(error).__name__}: {error}",
-                                         remedy="tell the user the hook failed, with this message.")]
+        texts = hook_texts(payload, GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_LIMIT_SECONDS_PER_HOOK_RUN_ON_THE_MAC)
     if texts:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": payload.get("hook_event_name") or "PostToolUse",
