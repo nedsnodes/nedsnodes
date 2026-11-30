@@ -207,6 +207,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_NOT_MOVED_ADVICE"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_OPERATION_IN_PROGRESS_LINE"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_WORK_OF_ITS_OWN_LINE"): LATER_PART,
+    ("scripts/checkout-freshness-catch-up.py", "FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE"): HOOK_FAILED,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_CAUSE_LINE"): HOOK_FAILED,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_NOTES_DELIVERY_AGENT_NEXT_STEP_LINES"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_STOP_HOOK_USER_NEXT_STEP_LINES"): LATER_PART,
