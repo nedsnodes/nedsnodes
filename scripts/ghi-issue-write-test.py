@@ -4930,6 +4930,10 @@ def run_main_dispatch_cases(scratch: Path):
     def operation_recorder(name):
         def recorded(path, repo, root, runner, report, **keywords):
             calls.append((name, path, repo, root, runner, keywords))
+            report(f"https://github.com/{repo}/pull/77")
+            report(f"ruling question: see https://github.com/{repo}/pull/88 "
+                   f"and https://github.com/{repo}/issues/99")
+            return 55, True
         return recorded
 
     def close_recorder(path, reason_words, repo, root, runner, report):
@@ -4985,8 +4989,10 @@ def run_main_dispatch_cases(scratch: Path):
                  ["edit", str(source), "--repo", "someone/elsewhere"],
                  "edit", "someone/elsewhere", {"why": None})]:
             calls.clear()
+            printed = io.StringIO()
             try:
-                code = tool.main(argv)
+                with contextlib.redirect_stdout(printed):
+                    code = tool.main(argv)
             except Exception as crash:  # the dispatch itself broke
                 check(case_name, False, f"{type(crash).__name__}: {crash}")
                 continue
@@ -4996,6 +5002,23 @@ def run_main_dispatch_cases(scratch: Path):
                   code == 0 and called == [(operation, source.resolve(), repo,
                                             scratch, tool.run, keywords)],
                   f"code {code}, {calls}")
+            check(f"{case_name}: its last line names the issue and the pull "
+                  "request link it printed alone, not a link inside a later "
+                  "line",
+                  printed.getvalue().splitlines()[-1]
+                  == "ghi-issue-write result: issue 55 pull request 77"
+                  and tool.issue_and_pull_request_from_result_line(
+                      printed.getvalue()) == (55, 77),
+                  printed.getvalue())
+        check("a result line naming no pull request reads as none",
+              tool.issue_and_pull_request_from_result_line(
+                  tool.result_line_built_from_issue_number_and_opened_pull_request_links(
+                      tool.DEFAULT_REPO, 12, ["resuming issue 12"]))
+              == (12, None))
+        check("stdout whose last line is not the result line reads as None",
+              tool.issue_and_pull_request_from_result_line(
+                  "ghi-issue-write result: issue 12 pull request 3\nmore") is None
+              and tool.issue_and_pull_request_from_result_line("") is None)
     finally:
         (tool.repository_root_of, tool.create, tool.edit,
          tool.close_ghi_after_its_outcome_edit_merges_to_main) = saved

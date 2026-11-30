@@ -31,10 +31,12 @@ the writer's prune copies it to the log-store and removes it. KEEP changes nothi
 the tasks by GHI and runs scripts/ghi-issue-write.py once per GHI from a throwaway worktree cut
 from origin/main: `edit` after adding each task under the GHI-MD's heading "Provisional
 additions (not yet vetted by the user)", or `create` on a new GHI-MD. Only when that run exits 0
-and prints its pull request's link are the moved tasks marked completed and replaced by one
-task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
+and its last line, ghi-issue-write.py's result line, names the pull request it opened are the
+moved tasks marked completed and replaced by one task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
 merging, because the GHI does not show the text until the rerun after the merge. A failed move
-keeps its tasks open and is reported; it does not stop the session-handoff.
+keeps its tasks open and is reported; it does not stop the session-handoff. Not handled: another
+writer changing a task's text while its MOVE runs, so that the task closed holds newer text than
+the pull request.
 
 Usage:
   handoff-task-list-close-keep-or-move-answers-check-and-apply.py [--answers-file <path>]
@@ -322,14 +324,12 @@ def filed_ghi_md_path(worktree: Path, number: int) -> "Path | str":
     return worktree / matches[0]
 
 
-def last_link_number(text: str, kind: str):
-    found = re.findall(rf"github\.com/{re.escape(GITHUB_REPOSITORY)}/{kind}/(\d+)", text or "")
-    return int(found[-1]) if found else None
+def ghi_issue_write_module():
+    return _load_module_by_path("ghi_issue_write", REPOSITORY_ROOT / GHI_ISSUE_WRITE_RELATIVE_PATH)
 
 
 def landed_path_of_new_ghi_md(number: int, title: str, source_name: str) -> str:
-    ghi_issue_write = _load_module_by_path("ghi_issue_write", REPOSITORY_ROOT / GHI_ISSUE_WRITE_RELATIVE_PATH)
-    return ghi_issue_write.create_ghi_landing_path_for_ghi_md(number, title, source_name)
+    return ghi_issue_write_module().create_ghi_landing_path_for_ghi_md(number, title, source_name)
 
 
 class MoveFailed(Exception):
@@ -370,11 +370,11 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
         said = (completed.stdout or "") + "\n" + (completed.stderr or "")
         if completed.returncode != 0:
             raise MoveFailed(f"ghi-issue-write.py exited {completed.returncode}: {single_line(said)[:1500]}")
-        pull_request = last_link_number(completed.stdout, "pull")
-        number = target if isinstance(target, int) else last_link_number(completed.stdout, "issues")
-        if pull_request is None or number is None:
-            raise MoveFailed("ghi-issue-write.py exited 0 but printed no pull request link"
-                             + ("" if number else " or issue link") + f": {single_line(said)[:1500]}")
+        result = ghi_issue_write_module().issue_and_pull_request_from_result_line(completed.stdout)
+        if result is None or result[1] is None:
+            raise MoveFailed("ghi-issue-write.py exited 0 but its last line names no pull request it "
+                             f"opened: {single_line(said)[:1500]}")
+        number, pull_request = result
         if isinstance(target, int):
             rerun = f"scripts/ghi-issue-write.py edit {relative}"
         else:

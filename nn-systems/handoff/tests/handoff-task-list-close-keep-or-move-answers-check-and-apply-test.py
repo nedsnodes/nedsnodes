@@ -246,9 +246,16 @@ if "FAIL" in path.read_text(encoding="utf-8"):
     sys.exit(1)
 if "NOLINK" in path.read_text(encoding="utf-8"):
     sys.exit(0)
+number = 321 if operation == "create" else int(path.name.split("-")[0])
 if operation == "create":
     print("https://github.com/nedsnodes/nedsnodes/issues/321")
 print("https://github.com/nedsnodes/nedsnodes/pull/654")
+if "LINKAFTER" in path.read_text(encoding="utf-8"):
+    print("Ruling question: is this a duplicate of https://github.com/nedsnodes/nedsnodes/issues/888, "
+          "as https://github.com/nedsnodes/nedsnodes/pull/999 asked?")
+if "NORESULT" in path.read_text(encoding="utf-8"):
+    sys.exit(0)
+print(f"ghi-issue-write result: issue {number} pull request 654")
 """
 
 
@@ -272,7 +279,9 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     os.environ["HANDOFF_TASK_LIST_TEST_GHI_ISSUE_WRITE_CALLS"] = str(calls)
     tasks = {"4": {"id": "4", "subject": "Fix the thing", "description": "The whole story.", "status": "pending"},
              "5": {"id": "5", "subject": "FAIL this one", "description": "", "status": "pending"},
-             "6": {"id": "6", "subject": "NOLINK", "description": "", "status": "pending"}}
+             "6": {"id": "6", "subject": "NOLINK", "description": "", "status": "pending"},
+             "7": {"id": "7", "subject": "LINKAFTER", "description": "", "status": "pending"},
+             "8": {"id": "8", "subject": "NORESULT", "description": "", "status": "pending"}}
 
     move = program.move_tasks_into_ghi(42, ["4"], tasks, "testseat", NOW, clone)
     recorded = calls.read_text(encoding="utf-8")
@@ -305,10 +314,23 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
 
     try:
         program.move_tasks_into_ghi(42, ["6"], tasks, "testseat", NOW, clone)
-        check("a ghi-issue-write.py that prints no pull request link fails the move", False)
+        check("a ghi-issue-write.py that prints nothing fails the move", False)
     except program.MoveFailed as error:
-        check("a ghi-issue-write.py that prints no pull request link fails the move",
-              "printed no pull request link" in str(error), error)
+        check("a ghi-issue-write.py that prints nothing fails the move",
+              "names no pull request it opened" in str(error), error)
+
+    for target, created in ((42, 42), ("Another new GHI", 321)):
+        move = program.move_tasks_into_ghi(target, ["7"], tasks, "testseat", NOW, clone)
+        check(f"a link printed after the pull request link, in a ruling question, is not taken "
+              f"as the move's pull request or GHI ({target!r})",
+              move["ghi"] == created and move["pull_request"] == 654, move)
+
+    try:
+        program.move_tasks_into_ghi(42, ["8"], tasks, "testseat", NOW, clone)
+        check("a ghi-issue-write.py that prints a pull request link but no result line fails the move", False)
+    except program.MoveFailed as error:
+        check("a ghi-issue-write.py that prints a pull request link but no result line fails the move",
+              "names no pull request it opened" in str(error), error)
 
     try:
         program.move_tasks_into_ghi(43, ["4"], tasks, "testseat", NOW, clone)

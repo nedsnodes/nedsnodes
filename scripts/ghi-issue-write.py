@@ -3353,6 +3353,38 @@ def close_ghi_after_its_outcome_edit_merges_to_main(
         CLOSE_GHI_REFUSED_WHILE_OUTCOME_EDIT_PULL_REQUEST_UNMERGED_EXIT_CODE)
 
 
+GHI_ISSUE_WRITE_RESULT_LINE_PREFIX = "ghi-issue-write result: "
+GHI_ISSUE_WRITE_RESULT_LINE_PATTERN = re.compile(
+    rf"{re.escape(GHI_ISSUE_WRITE_RESULT_LINE_PREFIX)}"
+    r"issue (\d+) pull request (\d+|none)")
+
+
+def result_line_built_from_issue_number_and_opened_pull_request_links(
+        repo: str, number: int, reported_lines) -> str:
+    """The line create and edit print last, for a program to read: the issue,
+    and the pull request this run's `gh pr create` opened, or none. Only a
+    line that is a pull request link and nothing else counts, so a link
+    inside other text, such as a ruling question, is never taken."""
+    link = re.compile(rf"https://github\.com/{re.escape(repo)}/pull/(\d+)")
+    opened = [int(found.group(1)) for found in
+              (link.fullmatch(line.strip()) for line in reported_lines)
+              if found]
+    return (f"{GHI_ISSUE_WRITE_RESULT_LINE_PREFIX}issue {number} pull request "
+            f"{opened[-1] if opened else 'none'}")
+
+
+def issue_and_pull_request_from_result_line(stdout: str):
+    """(issue, pull request or None) from the last line of a create or edit
+    run's stdout, or None when that line is not the result line."""
+    lines = (stdout or "").strip().splitlines()
+    found = (GHI_ISSUE_WRITE_RESULT_LINE_PATTERN.fullmatch(lines[-1].strip())
+             if lines else None)
+    if found is None:
+        return None
+    pull_request = found.group(2)
+    return int(found.group(1)), None if pull_request == "none" else int(pull_request)
+
+
 def repository_root_of(path: Path, runner=run) -> Path:
     """The checkout this path sits in, or a refusal naming it.
 
@@ -3431,9 +3463,12 @@ def main_with_stop_signals_raising_system_exit(argv):
 
     path = Path(arguments.path).resolve()
 
+    reported = []
+
     def report(line):
         if line:
             print(line)
+            reported.append(line)
 
     try:
         if arguments.operation == "create" and arguments.dry_run:
@@ -3483,7 +3518,9 @@ def main_with_stop_signals_raising_system_exit(argv):
             raise Refused(f"no such file: {path}", 64)
         root = repository_root_of(path.parent)
         if arguments.operation == "create":
-            create(path, arguments.repo, root, run, report)
+            number, _ = create(path, arguments.repo, root, run, report)
+            print(result_line_built_from_issue_number_and_opened_pull_request_links(
+                arguments.repo, number, reported))
             return 0
         if arguments.operation == "close":  # pragma: no mutate, create returned above and argparse allows only edit or close here, and "edit" sorts after "close", so <= matches only close
             close_ghi_after_its_outcome_edit_merges_to_main(
@@ -3496,7 +3533,10 @@ def main_with_stop_signals_raising_system_exit(argv):
             report("the issue's title changes only if this edit changed "
                    "that heading and the issue has one filed GHI-MD")
             return 0
-        edit(path, arguments.repo, root, run, report, why=arguments.why)
+        number, _ = edit(path, arguments.repo, root, run, report,
+                         why=arguments.why)
+        print(result_line_built_from_issue_number_and_opened_pull_request_links(
+            arguments.repo, number, reported))
         return 0
     except Refused as refusal:
         print(str(refusal), file=sys.stderr)
