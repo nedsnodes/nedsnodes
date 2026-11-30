@@ -354,9 +354,9 @@ def case_incomplete_search(root):
     except lister.GitFailure as error:
         raised = str(error)
     check("a caller that passes no collector gets an error naming the unsearched glossary, not a partial list",
-          "docs/project-glossary.md" in raised and "Once every file above is fixed, run the same command again." in raised, raised)
+          "docs/project-glossary.md" in raised and "for a Python file, parses. Then run the same command again." in raised, raised)
     check("the command line's report says what to do next",
-          errors.count("Once every file above is fixed, run the same command again.") == 1, errors)
+          errors.count("for a Python file, parses. Then run the same command again.") == 1, errors)
     # A pre-fix cache contains an empty successful result for these same invalid bytes.
     old_digest = hashlib.sha256((clone / "bad.md").read_bytes() + lister.git(
         ["rev-parse", lister.MAIN_REF], clone).strip().encode()).hexdigest()

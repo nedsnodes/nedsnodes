@@ -208,11 +208,10 @@ def sources_not_searched_text(unchecked, whose_names):
         lines.append("A glossary or the ordinary-hyphenated-words list is among them, and either may exempt a "
                      "hyphenated phrase, so no hyphenated phrase is listed.")
     return "\n".join(lines + [
-        "If a file is not valid UTF-8 or not valid Python, fix it.",
-        "If a file cannot be opened, make it readable.",
-        "If a file is not yours to change, tell the agent that dispatched you, or the user if none did, and wait for "
-        "the answer.",
-        "Once every file above is fixed, run the same command again."])
+        "If every file above is yours to change, fix each one so that it opens, is valid UTF-8 and, for a Python "
+        "file, parses. Then run the same command again.",
+        "Otherwise, tell the agent that dispatched you, or the user if none did, which files are not yours to "
+        "change, and wait for the answer before fixing any of them."])
 
 
 def every_glossary_term(checkout: Path, unchecked=None):
