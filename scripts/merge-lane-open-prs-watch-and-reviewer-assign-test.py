@@ -2733,7 +2733,7 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
         check(f"{name}: a line held in place and released starts one batch again, and the poll after "
               "it starts none", counts == expected, f"{counts}")
 
-    machine = machine_for("merge-batch-start-forgotten-by-the-poll's-one-state-write", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine = machine_for("merge-batch-start-forgotten-after-the-poll's-state-write", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
     machine.run()
     machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
@@ -2749,28 +2749,70 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
         code = machine.run()
     finally:
         watcher_module.poll_state_write = saved_write
-    check("a poll that sees other inputs forgets the last merge batch start in its one state write",
-          code == 0 and writes == [False], f"{code} {writes}")
+    check("a poll that sees other inputs forgets the last merge batch start in a state write after "
+          "the poll's own", code == 0 and writes == [True, False], f"{code} {writes}")
 
+    other_line = WAITING_MERGE_QUEUE_LINE.replace("7", "8", 1)
     machine = machine_for("merge-batch-start-not-forgotten", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
     machine.run()
-    machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
+    machine.merge_queue_file.write_text(f"{WAITING_MERGE_QUEUE_LINE}\n{other_line}\n", encoding="utf-8")
 
-    def write_refused(_path, _state):
-        raise OSError("disk full")
+    def write_refused_once_it_forgets_the_start(path, state):
+        if "merge_batch_started_for" not in state:
+            raise OSError("disk full")
+        saved_write(path, state)
 
-    watcher_module.poll_state_write = write_refused
+    watcher_module.poll_state_write = write_refused_once_it_forgets_the_start
     try:
         code = machine.run()
     finally:
         watcher_module.poll_state_write = saved_write
     tasks = machine.tasks_read()
-    check("a poll whose state write fails as it forgets a merge batch start exits 1 and opens one task "
-          "saying no merge batch starts", code == 1 and len(tasks) == 1
-          and "could not record or deliver events" in tasks[0]["subject"]
-          and "disk full" in tasks[0]["description"]
-          and "No merge batch starts until this is repaired." in tasks[0]["description"], f"{code} {tasks}")
+    check("a merge batch start that cannot be forgotten in the state file makes --poll-once exit 1, "
+          "opens one task, and still runs merge-batch-start for the lines that wait",
+          code == 1 and len(tasks) == 1
+          and "forget the last merge batch start" in tasks[0]["subject"]
+          and "disk full" in tasks[0]["description"] and calls(machine) == 2,
+          f"{code} {tasks} {machine.merge_queue_program_call_lines()}")
+
+    machine = machine_for("merge-queue-lock-held-while-the-poll-delivers-events", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.poll = [poll_once_pull_request(1), poll_once_pull_request(2)]
+    ran = threading.Thread(target=machine.run)
+    with open(f"{machine.merge_queue_file}.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        ran.start()
+        deadline = time.monotonic() + 10
+        while not machine.task_files() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        tasks_while_held = machine.tasks_read()
+        calls_while_held = calls(machine)
+    ran.join(30)
+    check("a poll that finds the merge queue file's lock held records and delivers its events before "
+          "it waits on that lock, and starts the merge batch once the lock is free",
+          len(tasks_while_held) == 1 and calls_while_held == 0 and not ran.is_alive()
+          and calls(machine) == 1, f"{tasks_while_held} {calls_while_held} {calls(machine)}")
+
+    machine = machine_for("merge-queue-line-held-during-event-delivery", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    saved_append = watcher_module.event_lines_append
+
+    def append_while_the_line_is_put_on_hold(path, lines, now):
+        machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
+        saved_append(path, lines, now)
+
+    watcher_module.event_lines_append = append_while_the_line_is_put_on_hold
+    try:
+        machine.run()
+    finally:
+        watcher_module.event_lines_append = saved_append
+    calls_after_the_hold = calls(machine)
+    machine.merge_queue_file.write_text(WAITING_MERGE_QUEUE_LINE + "\n", encoding="utf-8")
+    machine.run()
+    check("a line put on hold while the poll delivers its events starts no merge batch, and once the "
+          "same approval is back the next poll starts one",
+          calls_after_the_hold == 0 and calls(machine) == 1,
+          f"{calls_after_the_hold} {machine.merge_queue_program_call_lines()}")
 
     for option in ("--merge-batches-directory", "--merge-program-outputs-directory"):
         machine = machine_for(f"merge-batch-only{option}", f"MERGED 7 {'b' * 40}\n")
