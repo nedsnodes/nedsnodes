@@ -143,6 +143,18 @@ def a_tar_of(lists, extra_files=(), empty_lists=()):
     return buffer.getvalue()
 
 
+# tar sends a symlinked task list as the link alone, so its tasks are not read.
+def a_tar_with_a_top_level_symlink():
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(directory_member("./"))
+        link = tarfile.TarInfo("./nedsnodes-linked-tasks")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/elsewhere/nedsnodes-linked-tasks"
+        archive.addfile(link)
+    return buffer.getvalue()
+
+
 @contextmanager
 def pretending_the_host_is(hostname):
     """Run a case as though it were on that machine.
@@ -186,7 +198,7 @@ def run(argv, runner=None):
 
 def locations_in(store, machine="mac"):
     """The task lists of one store, as the resolver takes them."""
-    return reader.task_lists_in_store(store, machine)
+    return reader.task_lists_in_store(store, machine)[0]
 
 
 SAMPLE = {
@@ -323,25 +335,59 @@ with tempfile.TemporaryDirectory() as root:
     check("looking up a specific seat in an empty store still fails",
           code == 1 and "No task lists" in message, (code, message))
 
-with tempfile.TemporaryDirectory() as root:
-    store = build_store(root, {})
-    (store / "unstattable").mkdir()
-    real_stat = Path.stat
-
-    def stat_failing_for_one_child(self, *arguments, **keywords):
-        if self.name == "unstattable":
-            raise PermissionError(13, "Permission denied", str(self))
-        return real_stat(self, *arguments, **keywords)
-
-    Path.stat = stat_failing_for_one_child
-    try:
-        for option in ("--seats", "--every-task-list"):
+for option in ("--seats", "--every-task-list"):
+    with tempfile.TemporaryDirectory() as root:
+        # Mode 0444 lets the store be listed but fails the stat of each child.
+        store = build_store(root, {"nedsnodes-unstattable-tasks": [task(1, "A")]})
+        store.chmod(0o444)
+        try:
             output, message, code = run_and_code([option, "--store", str(store)])
-            check(f"{option} refuses a store whose child cannot be stat'd, not reading it as empty",
-                  code == 1 and "Could not read the task store" in message
-                  and "No task lists." not in output, (code, output, message))
+        finally:
+            store.chmod(0o755)
+        check(f"{option} names a child of the store that cannot be stat'd, not reading the store as empty",
+              code == 1 and f"Could not read nedsnodes-unstattable-tasks in the task store on "
+              f"{reader.this_machine_name()} at {store}: " in message
+              and "No task lists on the machines read: none." in message
+              and "No task lists." not in output, (code, output, message))
+
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {"nedsnodes-readable-tasks": [task(1, "Beside the link")]})
+        (store / "nedsnodes-dangling-tasks").symlink_to(Path(root) / "nowhere")
+        output, message, code = run_and_code([option, "--store", str(store)])
+        check(f"{option} keeps a readable list beside a dangling symlink, names the link and fails",
+              code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ and not message
+              and "readable" in output.split("This answer is incomplete")[0]
+              and "Could not read nedsnodes-dangling-tasks in the task store" in output, (code, output, message))
+
+for arguments in (["--seats"], ["--every-task-list"], ["--seat", "list-a"]):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {"list-a": [task(1, "Unlistable")]})
+        (store / "list-a").chmod(0o000)
+        try:
+            output, message, code = run_and_code(arguments + ["--store", str(store)])
+        finally:
+            (store / "list-a").chmod(0o755)
+        check(f"{arguments[0]} names a task list directory that cannot be listed, not reading it as empty",
+              code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ and not message
+              and reader.unreadable_files_notice(["list-a"]) in output, (code, output, message))
+
+with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {"list-a": [task(1, "Unlistable")]})
+    (store / "list-a").chmod(0o000)
+    try:
+        output, message, code = run_and_code(["--seat", "list-a", "--task", "1", "--store", str(store)])
     finally:
-        Path.stat = real_stat
+        (store / "list-a").chmod(0o755)
+    check("--seat with --task names a task list directory that cannot be listed and exits 1",
+          code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
+          and reader.unreadable_files_notice(["list-a"]) in output + message
+          and "Unlistable" not in output, (code, output, message))
+
+with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {"list-a": []})
+    (store / "list-a" / ".json").write_text(json.dumps(task(1, "Named only .json")))
+    output, message, code = run_and_code(["--seat", "list-a", "--store", str(store)])
+    check("a task file named exactly .json is read", "Named only .json" in output, (code, output, message))
 
 for option in ("--seats", "--every-task-list"):
     with tempfile.TemporaryDirectory() as root:
@@ -758,8 +804,8 @@ with tempfile.TemporaryDirectory() as root:
           and "Machines read: mac, ned-box (this machine)." in box_out,
           box_out)
     check("on ned-box, a clean read of both machines prints no "
-          "read-in-full warning heading",
-          "Read in full, but with a warning:" not in box_out, box_out)
+          "warning heading",
+          "Warnings:" not in box_out, box_out)
     check("on ned-box, a clean read of both machines exits zero",
           box_code == reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ
           and box_message == "", f"{box_code!r} {box_message!r}")
@@ -835,14 +881,49 @@ with tempfile.TemporaryDirectory() as root:
           and "Machines read: mac, ned-box (this machine)." in warned_out,
           f"{warned_code!r} {warned_message!r} {warned_out!r}")
     check("on ned-box, a Mac that sent its store but warned is reported "
-          "under a heading that says it was read in full, not under the "
-          "heading for what was not read",
-          "Read in full, but with a warning:" in warned_out
-          and "arrived in full and were read" in warned_out
+          "under the heading for warnings, not under the heading for what "
+          "was not read",
+          "could not be added to the request log"
+          in warned_out.split("Warnings:")[-1]
+          and "Warnings:" in warned_out
           and "what follows was not read" not in warned_out
-          and "below" not in warned_out.split(
-              "Read in full, but with a warning:")[-1],
+          and "below" not in warned_out.split("Warnings:")[-1],
           warned_out)
+
+    for case_name, archive, left_out in (
+            ("a symlinked task list", a_tar_with_a_top_level_symlink(),
+             "nedsnodes-linked-tasks in mac's task store"),
+            ("an unreadable task file",
+             a_tar_of({"nedsnodes-mac-tasks": [task(1, "Mac task")]},
+                      extra_files=[("./nedsnodes-mac-tasks/9.json",
+                                    b"{half written")]),
+             "9.json"),
+            ("a child that cannot be stat'd", MAC_TAR,
+             "Could not read nedsnodes-unstattable-tasks")):
+        real_task_lists_in_store = reader.task_lists_in_store
+
+        def task_lists_beside_an_unstattable_child(read_store, machine):
+            if machine == "mac" and case_name.startswith("a child"):
+                (read_store / "nedsnodes-unstattable-tasks").symlink_to(
+                    read_store / "nowhere")
+            return real_task_lists_in_store(read_store, machine)
+
+        reader.task_lists_in_store = task_lists_beside_an_unstattable_child
+        try:
+            with pretending_the_host_is("ned-box"):
+                partly_out, partly_message, partly_code = run_and_code(
+                    ["--seats", "--store", str(store), "--machine", "both"],
+                    runner=a_runner_returning(
+                        stdout=archive, stderr=b"the outcome was not logged"))
+        finally:
+            reader.task_lists_in_store = real_task_lists_in_store
+        check(f"on ned-box, a Mac that warned and whose store held {case_name} "
+              f"is not said to have been read in full",
+              partly_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
+              and left_out in partly_out
+              and "the outcome was not logged" in partly_out
+              and "in full" not in partly_out,
+              f"{partly_code!r} {partly_message!r} {partly_out!r}")
 
     with pretending_the_host_is("ned-box"):
         warned_cut_out, _, warned_cut_code = run_and_code(
@@ -858,8 +939,7 @@ with tempfile.TemporaryDirectory() as root:
           warned_cut_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
           and "did not arrive as a readable archive" in warned_cut_out
           and "could not be added to the request log" in warned_cut_out
-          and "arrived in full and were read" not in warned_cut_out
-          and "Read in full, but with a warning:" not in warned_cut_out
+          and "in full" not in warned_cut_out
           and "Machines read: ned-box (this machine)." in warned_cut_out,
           f"{warned_cut_code!r} {warned_cut_out!r}")
 
@@ -877,7 +957,6 @@ with tempfile.TemporaryDirectory() as root:
           "on without pointing at task lists that were not printed",
           warned_refusal_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
           and "could not be added to the request log" in warned_refusal
-          and "arrived in full and were read" in warned_refusal
           and "below" not in warned_refusal,
           f"{warned_refusal_code!r} {warned_refusal!r}")
 
@@ -1088,18 +1167,6 @@ with tempfile.TemporaryDirectory() as root:
           remote_broken_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ,
           remote_broken_code)
 
-# tar sends a symlinked task list as the link alone, so its tasks are not read.
-def a_tar_with_a_top_level_symlink():
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        archive.addfile(directory_member("./"))
-        link = tarfile.TarInfo("./nedsnodes-linked-tasks")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "/elsewhere/nedsnodes-linked-tasks"
-        archive.addfile(link)
-    return buffer.getvalue()
-
-
 for option in ("--seats", "--every-task-list"):
     with tempfile.TemporaryDirectory() as root:
         store = build_store(root, {})
@@ -1110,7 +1177,9 @@ for option in ("--seats", "--every-task-list"):
                     stdout=a_tar_with_a_top_level_symlink()))
         check(f"{option} names a symlinked task list the other machine sent "
               f"only as a link, and fails",
-              link_code == 1 and "nedsnodes-linked-tasks" in link_message
+              link_code == 1 and "nedsnodes-linked-tasks in ned-box's task "
+              "store, ~/.claude/tasks, is neither" in link_message
+              and "No task lists on the machines read: none." in link_message
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
 

@@ -1077,9 +1077,9 @@ def test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_pro
               and f"{description} changed while open-pull-request ran, so it was left in place; {LINK} has the title "
                   "and description the file held when open-pull-request started.\n"
                   "If it now holds the next topic branch's title and description, leave it.\n"
-                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, adding at the end of the "
-                  "description the line \"#follow_up_request pull request 1964\", unless the file holds it, then remove "
-                  "the file.\n"
+                  f"If it holds a correction for {LINK}, make the correction with gh pr edit, and once that succeeds "
+                  "remove the file. A corrected description ends with the line \"#follow_up_request pull request "
+                  "1964\": add that line when the file lacks it.\n"
               in out, out + err)
     finally:
         case.close()
@@ -1097,8 +1097,9 @@ def test_open_when_the_ready_for_review_program_cannot_start_or_is_killed():
               code == 2 and err.startswith(
                   f"FAILED: {READY_PROGRAM_PATH} 2001 exited -9, so it did not confirm that pull request {LINK} is ready "
                   f"for review. {description} is kept and no link was recorded. It printed nothing.\n")
-              and "If it printed nothing, run the same open-pull-request command again once, with topic-one checked "
-                  f"out and {description} unchanged.\nIf it prints nothing that time too, or " in err
+              and "Run the same open-pull-request command again once, with topic-one checked "
+                  f"out and {description} unchanged.\nIf it prints nothing that time too, tell the user" in err
+              and "Do what that output says" not in err
               and description.exists() and "answers" not in case.answers(), out + err)
         original_executable = sys.executable
         failed = None
@@ -1140,11 +1141,13 @@ def test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile()
                   "open-pull-request ran, so the link was not recorded: finding 1 it was run for may be other findings "
                   f"now. {description} is kept.\n")
               and f"Read the new request's findings in {saved}.\n" in err
-              and "has merged, remove " + str(description) in err
+              and f"If {LINK} has merged, was closed without merging or handles none of them, remove {description}, "
+                  "unless it now holds the next topic branch's title and description.\n" in err
+              and f"If {LINK} handles none of them, or was closed without merging, leave it as it is.\n" in err
               and f'record-finding-leave-out-reason <n> --reason "Handled by {LINK}, which merged before its link could '
                   'be recorded"\n' in err
               and description.exists() and case.answers() is None, out + err)
-        [command] = [line.partition(": ")[2] for line in err.splitlines() if "has not merged, run this" in line]
+        [command] = [line.partition(": ")[2] for line in err.splitlines() if "is still open, run this" in line]
         _, program_path, number, *arguments = shlex.split(command.replace("<n>[,<n>...]", "2"))
         code, out, err = case.run(worktree, *arguments, confirmed=False, FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
         check("the command that refusal prints, run as printed, records the pull request's link for the new request's "
@@ -1254,23 +1257,38 @@ def test_open_passes_on_what_a_push_that_succeeds_prints():
         case.close()
 
 
-def test_open_names_the_link_when_the_records_cannot_be_read_again():
-    for label, file_name_format, error in (
-            ("the saved request", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "the saved follow-up request "),
-            ("the answers file", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "could not read ")):
+def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
+    for label, file_name_format, change, error in (
+            ("the saved request emptied", program.SAVED_FINDINGS_FILE_NAME_FORMAT, ": > {}",
+             "the saved follow-up request {}"),
+            ("the saved request removed", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "rm {}",
+             "No follow-up request from merge-lane-2 is saved for pull request 1964: {} does not exist."),
+            ("the answers file emptied", program.FINDING_ANSWERS_FILE_NAME_FORMAT, ": > {}", "could not read {}"),
+            ("the answers file made read-only", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "chmod 400 {}",
+             "could not write {}")):
         case = Case()
         try:
             worktree = started(case)
             case.commit_change()
             description = case.write_description()
             path = case.states() / file_name_format.format(number=NUMBER)
-            code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_RUNS=f": > {shlex.quote(str(path))}")
-            check(f"{label} emptied while the ready-for-review program runs is FAILED with exit 2, naming the pull "
-                  "request and keeping the title and description file",
+            kept = path.read_text()
+            code, out, err = case.run(worktree, "open-pull-request",
+                                      FAKE_MARK_READY_RUNS=change.format(shlex.quote(str(path))))
+            check(f"{label} while the ready-for-review program runs is FAILED with exit 2, naming the pull request, "
+                  "keeping the title and description file and saying to run the command again once it is fixed",
                   code == 2 and err.startswith(f"FAILED: Opened {LINK}, but its link was not recorded and {description} "
-                                               f"is kept, because {error}{path}")
+                                               f"is kept, because {error.format(path)}")
                   and fails_line("open-pull-request") + f"Opened {LINK}, but" in err
-                  and description.exists() and path.read_text() == "", out + err)
+                  and err.endswith("Once the cause is fixed, run the same open-pull-request command again, which finds "
+                                   f"the pull request open, records its link and removes {description}.\n")
+                  and description.exists(), out + err)
+            path.unlink(missing_ok=True)
+            path.write_text(kept)
+            code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+            check(f"once it is fixed, after {label}, the same command run again records the link and removes the file",
+                  code == 0 and case.answers()["answers"] == {"1": {"link": OPEN_LINK, "branch": "topic-one"}}
+                  and not description.exists(), out + err)
         finally:
             case.close()
 
@@ -2276,7 +2294,7 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_gh_pr_create_second_try_and_gh_pr_list, test_open_finds_pull_request_already_open,
              test_open_records_nothing_when_the_ready_for_review_program_refuses,
              test_open_keeps_what_another_subcommand_wrote_while_the_ready_for_review_program_ran,
-             test_open_names_the_link_when_the_records_cannot_be_read_again,
+             test_open_names_the_link_when_the_records_cannot_be_read_again_or_written,
              test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output,
              test_open_when_the_ready_for_review_program_cannot_start_or_is_killed,
              test_open_records_nothing_when_a_new_follow_up_request_was_saved_meanwhile,

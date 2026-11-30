@@ -10,7 +10,8 @@ directory and HOME, under which user-alerts are written. `claude` is a fake plac
 it answers each call with the next scripted answer, as stream-json, and records the call's
 arguments and prompt. `gh` is never reached: the one case that gives a task prerequisites runs the
 program through GITHUB_BUDGET_SPENT_RUNNER, which starts the GitHub budget spent. Each invocation
-fixes the time with --now.
+fixes the time with --now. A run in a forked child reads the time it has taken from a clock that only
+a scripted answer's "clock_seconds" moves; a run in a process of its own reads the real clock.
 """
 
 import atexit
@@ -29,6 +30,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +56,11 @@ if answer.get("overwrite"):
     with open(answer["overwrite"][0], "w") as stream:
         stream.write(answer["overwrite"][1])
 time.sleep(answer.get("sleep", 0))
+if answer.get("clock_seconds"):
+    clock = os.environ["FAKE_CLOCK"]
+    seconds = float(open(clock).read()) + answer["clock_seconds"]
+    with open(clock, "w") as stream:
+        stream.write(str(seconds))
 def emit(event):
     print(json.dumps(event), flush=True)
 if "session_id" in answer:
@@ -298,6 +305,15 @@ def load_program_with_scratch_home(path, module_name):
 idle_sweep_program = load_program_with_scratch_home(PROGRAM, "idle_sweep_program")
 
 
+def fake_clock():
+    with open(os.environ["FAKE_CLOCK"]) as stream:
+        return float(stream.read())
+
+
+# How long a forked run really takes changes nothing it logs: only a "clock_seconds" moves its clock.
+idle_sweep_program.time = types.SimpleNamespace(**dict(vars(time), monotonic=fake_clock))
+
+
 def main_run_in_forked_child(main, argv, environment):
     """(exit code, output) of main() in a forked child, ended as the interpreter would end it, but for atexit
     handlers, threads and a KeyboardInterrupt's status (1, not SIGINT's), and read to the pipe's end as subprocess.run reads: starting an interpreter and
@@ -380,6 +396,8 @@ class Machine:
         self.calls = self.root / "claude-calls.jsonl"
         self.answers = self.root / "claude-answers.json"
         self.answers.write_text("[]")
+        self.clock = self.root / "clock-seconds"
+        self.clock.write_text("0")
         self.transcripts = {}
 
     def account(self, account):
@@ -468,6 +486,7 @@ class Machine:
         environment["FAKE_CLAUDE_CALLS"] = str(self.calls)
         environment["FAKE_CLAUDE_ANSWERS"] = str(self.answers)
         environment["FAKE_CLAUDE_PROJECTS"] = str(self.projects)
+        environment["FAKE_CLOCK"] = str(self.clock)
         arguments = ["--now", at(minutes), "--handoff-directory",
                      str(self.handoffs), "--agents-root", str(self.agents), "--projects-root",
                      str(self.projects), "--tasks-root", str(self.tasks), "--claude-json",
@@ -634,7 +653,7 @@ machine.seat("alpha", DONE_TURN)
 machine.task("alpha", "1")
 # The judge takes over a second, as under load, so its answer is logged after the invocation's time.
 machine.script(dict(judged(False, reason="a subagent started 3 minutes ago is still running"),
-                    sleep=1.2))
+                    clock_seconds=1.2))
 code, _ = machine.run(0)
 calls = machine.claude_calls()
 check("rule 5: the judge is handed the open task and the agent-seat's last message, and no tool",
@@ -974,6 +993,27 @@ check("rule 5: a message its sender reports failed that the transcript holds: fo
       and machine.owner_task_subjects() == [HEADLESS_FAILED_TASK_SUBJECT]
       and not machine.claude_calls(), (machine.events(), machine.claude_calls()))
 
+# The sender rewrites the message without naming the command, and reports a failure, but the rewrite
+# arrived.
+machine = Machine()
+machine.seat("alpha", [
+    user("go"),
+    *background_bash_launch("bk1", "python3 scripts/a.py", at(-30), "tb1", description="A"),
+    assistant("Waiting."), turn_end()])
+machine.script(judged(True, BK1_ASKED), {"sends": [send_to("alpha", "Are you still working?",
+                                                           is_error=True)],
+                                         "answer": {"sent": False, "reason": "r"}})
+machine.run(0)
+machine.append("alpha", cross_session("Are you still working?", at(0.5)))
+answered_with_a_tool_call_and_idle_again(machine, 1)
+machine.script(judged(False, reason="r"))
+machine.run(8)
+calls, judge_facts = rule_five_judge_facts(machine)
+check("rule 5: a command the text sent does not name, though code's text did, is handed to the judge "
+      "again", [event["found"] for event in machine.events("delivery_checked")] == [True]
+      and machine.events("judge_answer")[0]["running_work_asked_about"] == []
+      and ids_handed_to_judge(judge_facts) == ["bk1"], (calls, machine.events()))
+
 # The send succeeded, but to a stale agent-session of the same name, so the transcript the delivery
 # check reads never holds the message.
 machine = Machine()
@@ -1248,7 +1288,7 @@ check("rule 2: a task call for each promise, the failed message's included, ends
            [PROMISE, OTHER_PROMISE])], machine.events("wait_ended"))
 
 # The sender runs on after its SendMessage, and the agent-seat records the task before it ends.
-machine = promise_sent_on_rule_five_wait(dict(sent_ok(), sleep=2.5))
+machine = promise_sent_on_rule_five_wait(dict(sent_ok(), clock_seconds=2.5))
 machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"], at(7.01)),
                assistant(tool=("TaskCreate", {"subject": "report on PR 927", "metadata": {
                    "prerequisites": [{"pr_merged": 927}]}}), when=at(7.025), tool_id="t-early"),
@@ -2336,10 +2376,12 @@ machine.seat("alpha", [user("go"), usage_limit(RESET_PASSED + 86400)])
 machine.script()
 machine.run(0)
 machine.account("account-2")
-machine.script({"answer": {"sent": True, "reason": "r"}})
+machine.script({"answer": {"sent": True, "reason": "r"}}, sent_ok())
 machine.run(1)
-check("a notice the headless agent-session did not send: no second wake at the limit",
-      len(machine.claude_calls()) == 1 and len(machine.events("limit_wake")) == 1, machine.events())
+check("a notice the headless agent-session did not send: the limit wake itself follows in the same run",
+      len(machine.claude_calls()) == 2
+      and [event["why"] == "the account-change notice is its wake"
+           for event in machine.events("limit_wake")] == [False], machine.events())
 code, _ = machine.run(3)
 check("a notice missing from a listed agent-seat's transcript: a task for reboot-test, exit 1",
       code == 1 and not machine.alerts() and machine.owner_task_subjects() == [DELIVERY_TASK_SUBJECT]
@@ -2609,8 +2651,8 @@ def handoff_supervisor_running(machine, seat):
     program = machine.home / "handoff-supervisor.py"
     program.write_text("import time\ntime.sleep(600)\n")
     process = subprocess.Popen([sys.executable, str(program), "--agent", seat])
-    (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
     try:
+        (machine.handoffs / f"{seat}-supervisor.lock").write_text(f"{process.pid}\n")
         yield
     finally:
         process.kill()
@@ -2650,6 +2692,57 @@ for case, breaks in (
           and all(text in tasks[0]["description"]
                   for text in ("alpha", "s-1", str(machine.log), "launched_session_id")),
           (code, machine.claude_calls(), machine.events(), machine.alerts(), tasks))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.handoff_put_off()
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+(machine.handoffs / "alpha-supervisor.lock").write_text("garbled\n")
+code, _ = machine.run(0)
+check("no running agent-session, and a garbled lock, so whether the handoff-supervisor runs cannot be "
+      "told: a task for reboot-test, exit 1",
+      code == 1 and not machine.claude_calls() and not machine.alerts()
+      and ["cannot tell whether a supervisor is watching" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
+      (code, machine.events(), machine.owner_tasks(), machine.alerts()))
+
+# The supervisor state becomes unreadable after the verdicts read it.
+STATE_UNREADABLE_AFTER_VERDICT = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
+sweep = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sweep)
+read = sweep.verdicts_print.verdict_for_seat
+def read_then_make_unreadable(seat, *arguments):
+    verdict = read(seat, *arguments)
+    if seat == "alpha":
+        os.chmod(state, 0)
+    return verdict
+sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
+sys.exit(sweep.main(sys.argv[2:]))
+"""
+
+machine = Machine()
+for seat, session in (("alpha", "s-1"), ("beta", "s-beta")):
+    machine.seat(seat, DONE_TURN, session=session)
+    machine.handoff_put_off(session)
+(machine.home / ".claude" / "sessions" / "alpha.json").unlink()
+machine.script(sent_ok("beta"))
+state_path = machine.handoffs / "alpha-supervisor-state.json"
+with handoff_supervisor_running(machine, "alpha"):
+    code, output = machine.run(0, runner_source=(
+        f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
+state_path.chmod(0o600)
+check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
+      "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
+      code == 1 and "Traceback" not in output and not machine.alerts()
+      and ["supervisor alive" in event["handoff_supervisor"]
+           and "Permission denied" in event["handoff_supervisor"]
+           for event in machine.events("agent_seat_entry_not_found")] == [True]
+      and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT]
+      and [event["agent_seat"] for event in machine.events("message_sent")] == ["beta"],
+      (code, output, machine.events(), machine.owner_tasks(), machine.alerts()))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -3176,6 +3269,13 @@ check("an account notice whose sender failed: a send to every agent-seat is logg
       and not [event for event in machine.events("limit_wake")
                if event["why"] == "the account-change notice is its wake"], machine.events())
 
+machine = account_notice_whose_sender({"sends": [send_to("alpha", is_error=True), send_to("beta")],
+                                       "answer": {"sent": False, "reason": "r"}})
+check("an account notice whose send to an agent-seat idle at a limit failed is no limit wake for it, "
+      "though its sender ended without an error",
+      [event["why"] == "the account-change notice is its wake"
+       for event in machine.events("limit_wake")] == [False], machine.events())
+
 machine = account_notice_whose_sender({"exit": 1})
 check("an account notice whose sender called no SendMessage: no send for the delivery check",
       machine.events("headless_failed")[0]["purpose"] == "send the account-change notice"
@@ -3594,7 +3694,7 @@ machine.seat("alpha", DONE_TURN)
 machine.seat("beta", DONE_TURN, session="s-beta")
 machine.handoff_put_off()
 machine.handoff_put_off("s-beta")
-machine.script(dict(sent_ok(), sleep=2.5), sent_ok("beta"))
+machine.script(dict(sent_ok(), clock_seconds=2.5), sent_ok("beta"))
 machine.run(0)
 nudges = {event["agent_seat"]: event["at"] for event in machine.events("wait_step")}
 check("a nudge logged after an earlier headless agent-session carries the time it was logged",
@@ -3607,7 +3707,7 @@ machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
 machine.seat("beta", DONE_TURN, session="s-beta")
 (machine.handoffs / "beta-supervisor-state.json").write_text("{not json")
-machine.script(dict(sent_ok(), sleep=1.2))
+machine.script(dict(sent_ok(), clock_seconds=1.2))
 machine.run(0)
 machine.script()
 code, _ = machine.run(2)
@@ -3655,6 +3755,9 @@ check("a sender past its time whose child holds its output open: stopped in seco
       code == 1 and took < 15
       and any("stopped after" in event["problem"] for event in machine.events("headless_failed")),
       (code, took, machine.events("headless_failed")))
+check("an event logged a second or more into a run on the real clock carries a later time than the run's",
+      [event["at"] > at(0) for event in machine.events("headless_failed")] == [True],
+      machine.events("headless_failed"))
 
 # --- an older open task that waits on something reaches the judge ---------------------------------
 machine = Machine()
@@ -3680,7 +3783,7 @@ check("a promise with an older open task held by blockedBy: the judge is handed 
 machine = Machine()
 machine.seat("alpha", [user("go"), assistant(PROMISE), turn_end()])
 machine.seat("beta", [user("go"), assistant(PROMISE), turn_end()], session="s-2")
-machine.script(dict(sent_ok(), sleep=2), sent_ok("beta"))
+machine.script(dict(sent_ok(), clock_seconds=2), sent_ok("beta"))
 machine.run(0)
 beta_checks = [event for event in machine.events("checked") if event["agent_seat"] == "beta"]
 check("a check record keeps the time the transcript was read, apart from the time it was written",
@@ -3701,7 +3804,7 @@ check("a promise written between the transcript read and the check record is rea
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.handoff_put_off()
-machine.script(dict(sent_ok(), sleep=2))
+machine.script(dict(sent_ok(), clock_seconds=2))
 machine.run(0)
 sent = machine.events("message_sent")
 check("a send logs the time it started, apart from the time the record is written",
@@ -5267,10 +5370,11 @@ check("a batch judged again with one sentence already on the wait and one new: o
       (groups, machine.events("promise_message")))
 
 # A promise found in the run the escalation falls due in, which only the escalation names.
-def promise_named_only_by_escalation(escalation_sender, recheck_sleep=0):
+def promise_named_only_by_escalation(escalation_sender, recheck_clock_seconds=0):
     machine = rule_five_wait_with_promises(user("go on", at(8)), assistant(PROMISE, at(8.1)),
                                            turn_end(at(8.1)))
-    machine.script(dict(rechecked(False), sleep=recheck_sleep), escalation_sender, sent_ok())
+    machine.script(dict(rechecked(False), clock_seconds=recheck_clock_seconds), escalation_sender,
+                   sent_ok())
     machine.run(16)
     return machine
 
@@ -5287,7 +5391,7 @@ check("an escalation sender that drops the promise from the text it sends: the e
       == ["escalate"],
       (machine.events("message_sent"), machine.events("sent_text_differs_from_code_text")))
 
-machine = promise_named_only_by_escalation(sent_ok(), recheck_sleep=2)
+machine = promise_named_only_by_escalation(sent_ok(), recheck_clock_seconds=2)
 named = [event for event in machine.events("message_sent") if event.get("escalation_named_records")]
 check("an escalation that names a promise no message named: the sentence's time moves to the "
       "escalation's send, recorded in the escalation's own message_sent event",
@@ -5490,13 +5594,14 @@ def interrupted_after_reaping(*arguments):
 
 os.waitpid = interrupted_after_reaping
 try:
-    forked(lambda: 0)
+    with unittest.mock.patch.object(os, "kill") as kill:
+        forked(lambda: 0)
 except BaseException as error:
     raised = error
 finally:
     os.waitpid = real_waitpid
-check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite",
-      type(raised) is Interrupted, repr(raised))
+check("an interrupt as waitpid has reaped the child: the interrupt reaches the suite, and nothing is signalled",
+      type(raised) is Interrupted and not kill.called, (raised, kill.mock_calls))
 
 broken_program = SUITE_ROOT / "broken-program.py"
 broken_program.write_text("raise ImportError('missing module')\n")
@@ -5505,8 +5610,10 @@ try:
     load_program_with_scratch_home(broken_program, "broken_program")
 except ImportError as error:
     raised = str(error)
+# Names alone are printed: a value can be a token.
+variables_changed = {name for name, _ in environment_before.items() ^ os.environ.items()}
 check("a program that cannot be imported: the error reaches the suite, with the environment put back",
-      raised == "missing module" and dict(os.environ) == environment_before, (raised, dict(os.environ)))
+      raised == "missing module" and not variables_changed, (raised, variables_changed))
 seen_home = SUITE_ROOT / "seen-home.py"
 seen_home.write_text("import os\nSEEN = os.environ['HOME']\n")
 check("a program is loaded with a HOME of the suite's",

@@ -933,36 +933,10 @@ def test_the_waiting_item_read_step_refuses_a_mark_whose_text_would_not_be_read_
           in again.stdout, described(again))
 
 
-# marks_document's heading, `#case_against` line and recommendation: 7 + 5 + 3 words.
-MARKS_DOCUMENT_WORDS_OUTSIDE_BODY = 15
-
-
 def words_of_body(count):
     """A body of count words, ten to a line."""
     words = [f"word{number}" for number in range(count)]
     return "\n".join(" ".join(words[start:start + 10]) for start in range(0, count, 10)) + "\n"
-
-
-def test_the_waiting_item_read_step_refuses_an_item_over_500_words_and_reads_it_once_split_into_sub_steps():
-    # Two words of the body follow a `###` that is no sub-step heading: one in fenced code, one in a quotation.
-    body = (words_of_body(501 - MARKS_DOCUMENT_WORDS_OUTSIDE_BODY - 2) + "\n```\n### code\n```\n\n> ### quoted\n")
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    command = (f"python3 {shlex.quote(str(PROGRAM))} {WAITING_ITEM_READ_STEP_NAME} --after-fixes-reread-only-when-facts-change "
-               f"--cwd {shlex.quote(str(case.checkout.resolve()))}")
-    check("the read step refuses an item of 501 words, counting code and marker lines, before any read",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "`## Item 3 of 9: the opening sentence`, has 501 words, over the limit of 500 words" in result.stderr
-          and "\nSplit that text into `###` sub-steps, each within 500 words" in result.stderr
-          and "paragraph opening \"Limit each item to 500 words\" says" in result.stderr
-          and f"\nThen run `{command}` again.\n" in result.stderr
-          and case.calls.read_text() == "" and not case.reads().exists(), described(result))
-    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
-    document.write_text(document.read_text().replace(
-        "word250 ", "\n### The second half\n\nword250 ").replace("word0 ", "### The first half\n\nword0 "))
-    again = case.run(*shlex.split(command)[2:-2])
-    check("once the item is split into `###` sub-steps, each counted on its own, the command the refusal gave reads it",
-          "had to be run now" in again.stdout, described(again))
 
 
 def test_the_waiting_item_read_step_refuses_an_item_stating_a_system_status_until_the_agent_says_how_it_rechecked():
@@ -1525,13 +1499,15 @@ def test_the_waiting_item_read_step_offers_no_settling_while_an_earlier_items_se
 
 def test_the_waiting_item_read_step_names_and_reads_the_first_undecided_numbered_sub_step_of_the_item_named():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
         "word0 ", "### Item 3.1 of 9: the first half\n\nword0 "))
+    read_before = set(case.reads().glob("*-outcome.json"))
     result = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change")
-    items_read = [json.loads(outcome.read_text())["item"] for outcome in case.reads().glob("*-outcome.json")]
+    items_read = [json.loads(outcome.read_text())["item"] for outcome in case.reads().glob("*-outcome.json")
+                  if outcome not in read_before]
     check("with `#next_to_present item 3 of 9` left naming an item split into numbered sub-steps, the read step names "
           "sub-step 3.1 in the walk-minutes, reads it and says to present it, and gives item 3's heading no read",
           marker(case) == "#next_to_present item 3.1 of 9"
@@ -1644,24 +1620,8 @@ def test_an_answer_to_the_first_of_two_unnumbered_sub_steps_with_parts_decides_o
           described(closed) + minutes)
 
 
-def test_a_sub_step_its_new_running_count_takes_over_the_word_limit_is_refused_with_its_heading_numbered():
-    # 500 words unnumbered: `first` and 499 body words; `Item 2.1 of 2:` adds four.
-    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
-                "## Item 2 of 2: two\n\n### first\n\n" + words_of_body(499)
-                + "\n### second\n\n#case_against none.\n\nRecommendation: approve.\n")
-    case = Case(next_to_present="item 2 of 2", document=document)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
-    minutes = case.minutes.read_text()
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("a sub-step of 500 words that its new running count takes to 504 is refused, its heading numbered and the "
-          "walk-minutes as they were",
-          "has 504 words, over the limit of 500 words" in result.stderr
-          and "\n### Item 2.1 of 2: first\n" in walk_document(case) and case.minutes.read_text() == minutes
-          and case.calls.read_text() == "", described(result) + walk_document(case))
-
-
 def test_an_unnumbered_sub_step_beside_numbered_ones_is_refused_with_nothing_written():
-    # As after a running-count refusal: the agent splits sub-step 2.1 and adds an unnumbered sibling.
+    # The agent splits sub-step 2.1 and adds an unnumbered sibling.
     document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
                 "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\n#new \"First text.\"\n\n"
                 "### middle\n\n#new \"Middle text.\"\n\n"
@@ -1910,7 +1870,7 @@ def test_a_sub_step_count_another_heading_already_holds_is_refused_with_nothing_
 
 def test_the_waiting_item_read_step_leaves_the_walk_minutes_as_they_were_when_the_sub_step_it_moves_to_is_refused():
     case = Case(document=marks_document(words_of_body(500)))
-    case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
+    case.run(WAITING_ITEM_READ_STEP_NAME)
     document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
     document.write_text(document.read_text().replace(
         "word250 ", "\n### Item 3.2 of 9: the second half\n\nword250 ").replace(
@@ -2090,70 +2050,6 @@ def test_the_waiting_item_read_step_keeps_the_text_read_before_the_item_was_spli
     again = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("naming item 3 again keeps no second copy of the same earlier text",
           document.read_text().count("Withdrawn version") == 1, described(again))
-
-
-def test_the_waiting_item_read_step_reads_an_item_of_500_words_leaving_out_its_approval_walk_item_lines():
-    body = ("#approval_walk_item_first_entered 2026-11-12\n- #approval_walk_item_waits_on the opening paragraph\n\n"
-            + words_of_body(500 - MARKS_DOCUMENT_WORDS_OUTSIDE_BODY))
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("the read step reads an item of exactly 500 words, its `#approval_walk_item_` lines not counted",
-          "had to be run now" in result.stdout
-          and "word484" in case.calls.read_text(), described(result))
-
-
-def test_the_waiting_item_read_step_counts_each_numbered_sub_step_of_the_item_the_minutes_name():
-    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\n### Item 3.1 of 9: the first half\n\n"
-                + words_of_body(520) + "\n### Item 3.2 of 9: the second half\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("with `#next_to_present item 3 of 9`, the read step refuses the item's over-long numbered sub-step 3.1",
-          "the text from line 5 of the walk-document" in result.stderr
-          and "`### Item 3.1 of 9: the first half`, has 527 words" in result.stderr
-          and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_a_detail_heading_below_a_sub_step_as_part_of_its_text():
-    body = words_of_body(260) + "\n#### Details\n\n" + words_of_body(260)
-    case = Case(document=marks_document(body))
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("a `####` heading starts no sub-step, so 260 words, `#### Details` and 260 words are refused as one text",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "has 536 words" in result.stderr and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_each_item_of_a_shared_heading_on_its_own():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n**Item 6 of 9:** the first.\n\n"
-                + words_of_body(200) + "\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\n" + words_of_body(200)
-                + "\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("items 6 and 7 of 9 under one heading, of about 200 words each, are counted on their own and read",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_text_of_a_shared_heading_above_its_first_item():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n" + words_of_body(600)
-                + "\n**Item 6 of 9:** the first.\n\nShort.\n\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("600 words between a shared heading and its first item are counted as one more text, and refused",
-          "the text from line 3 of the walk-document" in result.stderr
-          and "has 609 words" in result.stderr and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_leaves_out_an_older_version_sub_step_of_the_same_number():
-    document = ("# A walk\n\n## Item 3 of 9: the older version\n\nOld.\n\n### Item 3.1 of 9: the older first half\n\n"
-                + words_of_body(520) + "\n## Item 3 of 10: the opening sentence\n\nNew.\n\n"
-                "### Item 3.1 of 10: the first half\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(next_to_present="item 3 of 10", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("with `#next_to_present item 3 of 10`, an older `3.1 of 9` of 520 words elsewhere is not counted",
-          "had to be run now" in result.stdout, described(result))
 
 
 def decided_item_numbers_of(name, document, approved):
@@ -2666,51 +2562,6 @@ def test_an_item_is_not_decided_through_a_sub_step_past_a_later_reuse_of_its_par
         items, {"3.1.1": "approved"}, program.approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(walk_finder, units, {}))
     check("approving a 3.1.1 that stands past a later `Item 3 of 12` decides neither 3.1 nor 3", inferred == {},
           repr(inferred))
-
-
-def test_the_waiting_item_read_step_leaves_out_an_older_sub_step_below_a_later_item():
-    document = ("# A walk\n\n## Item 3 of 10: the opening sentence\n\nNew.\n\n### Item 3.1 of 10: the first half\n\n"
-                "Short.\n\n#case_against weak: the page grows.\n\nRecommendation: change it.\n\n"
-                "## Item 4 of 10: the next item\n\nNext.\n\n### Item 3.1 of 9: the older first half\n\n"
-                + words_of_body(520))
-    case = Case(next_to_present="item 3 of 10", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("the sub-steps of item 3 end at item 4, so an older `3.1 of 9` of 520 words below item 4 is not counted",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_leaves_out_the_text_of_a_shared_heading_when_one_item_of_it_is_named():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n" + words_of_body(600)
-                + "\n**Item 6 of 9:** the first.\n\nShort.\n\n#case_against weak: one.\n\nRecommendation: do one.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n#case_against weak: two.\n\nRecommendation: do two.\n")
-    case = Case(next_to_present="item 6 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME)
-    check("with only item 6 named, the 600 words above its opening are not shown, so are not counted",
-          "had to be run now" in result.stdout, described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_sub_steps_of_each_item_of_a_shared_heading():
-    document = ("# A walk\n\n## Items 6 and 7 of 9: two short items\n\n**Item 6 of 9:** the first.\n\nShort.\n\n"
-                "**Item 7 of 9:** the second.\n\nShort.\n\n### Item 6.1 of 9: the first's detail\n\nShort.\n\n"
-                "### Item 7.1 of 9: the second's detail\n\n" + words_of_body(520)
-                + "\n#case_against weak: two.\n\nRecommendation: do both.\n")
-    case = Case(next_to_present="items 6 and 7 of 9", document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("with items 6 and 7 named, sub-step 7.1 after sub-step 6.1 is counted, and its 520 words refused",
-          "`### Item 7.1 of 9: the second's detail`, has 5" in result.stderr
-          and case.calls.read_text() == "", described(result))
-
-
-def test_the_waiting_item_read_step_counts_the_text_of_a_heading_shared_by_sub_steps_above_the_first():
-    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\nShort.\n\n### Items 3.1 and 3.2 of 9: both halves\n\n"
-                + words_of_body(600) + "\n**Item 3.1 of 9:** the first half.\n\nShort.\n\n"
-                "**Item 3.2 of 9:** the second half.\n\nShort.\n\n"
-                "#case_against weak: the page grows.\n\nRecommendation: change it.\n")
-    case = Case(document=document)
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("600 words between a heading shared by sub-steps 3.1 and 3.2 and the first of them are refused",
-          "`### Items 3.1 and 3.2 of 9: both halves`, has 60" in result.stderr
-          and case.calls.read_text() == "", described(result))
 
 
 def test_a_failed_fast_read_stops_the_check():
@@ -5854,6 +5705,68 @@ def test_a_not_asked_refusal_prints_a_retry_command_that_checks_the_walks_checko
           and "`#not_asked_touches` names docs/poems/index.md, which is not a system glossary" in retry.stderr
           and case.minutes.read_text() == before,
           f"printed {printed!r}; " + (described(retry) if retry else described(result)))
+
+
+BRANCH_ONLY_PATH = "docs/nodes-design.md"
+
+
+def branch_case(path=BRANCH_ONLY_PATH, branch="nodes-design", rating=WEAK_COST_ONLY):
+    """A rated_none_case whose item touches path and names branch, where origin's branch nodes-design alone holds
+    BRANCH_ONLY_PATH."""
+    case = rated_none_case(touches=f"#not_asked_touches {path}\n\n#not_asked_branch {branch}\n\n", rating=rating)
+    origin = case.root / "origin"
+    for command in (["init", "-q", "-b", "nodes-design", str(origin)],
+                    ["-C", str(case.checkout), "remote", "add", "origin", str(origin)]):
+        subprocess.run(["git", *command], check=True)
+    (origin / BRANCH_ONLY_PATH).parent.mkdir()
+    (origin / BRANCH_ONLY_PATH).write_text("The design.\n")
+    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "design"]):
+        subprocess.run(["git", "-C", str(origin), *command], check=True)
+    return case
+
+
+def test_a_touched_file_only_on_the_branch_the_item_names_settles_and_one_nowhere_is_refused():
+    read = branch_case().run(WAITING_ITEM_READ)
+    check("the read step offers the cost-only row for an item whose file is only on its named branch",
+          any(row.startswith("- case against weak, cost only:") and "Its evidence passes" in row
+              for row in no_answer_rows_printed(read)), described(read))
+    settled = branch_case().run("check", "--not-asked", "weak-cost-only")
+    check("an item whose file is only on its named branch settles",
+          settled.returncode == 0 and WEAK_COST_ONLY_SETTLED in settled.stdout, described(settled))
+    for value in ("none", "8"):
+        result = branch_case(rating="none.").run("check", "--not-asked", value)
+        check(f"an item whose file is only on its named branch settles as {value}", result.returncode == 0,
+              described(result))
+    case = branch_case(path="docs/nowhere.md", rating="none.")
+    check("a path neither in the checkout nor on the named branch is refused, writing nothing",
+          *refused_as_rated_none(case, "`#not_asked_touches` names docs/nowhere.md, which is not in the checkout "
+                                       f"{case.checkout}, nor on a branch a `#not_asked_branch` line names"))
+    case = branch_case(rating="none.")
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_text(document.read_text().replace("#not_asked_branch nodes-design\n\n", ""))
+    check("a path only on a branch no line names is refused, naming the line to add",
+          *refused_as_rated_none(case, "name that branch on a `#not_asked_branch` line"))
+
+
+def test_a_git_fetch_of_the_named_branch_that_fails_is_reported_and_writes_nothing():
+    for name, case, failing in (
+            ("fails", branch_case(rating="none."), "stub fetch failure"),
+            ("finds no such branch on origin", branch_case(branch="no-such-branch", rating="none."),
+             "couldn't find remote ref refs/heads/no-such-branch")):
+        environment = stubbed_git_failing_on(case, "fetch") if name == "fails" else None
+        before = case.minutes.read_text()
+        result, printed, retry = check_and_its_printed_retry_run_outside_the_checkout(
+            case, ["--not-asked", "none"], environment)
+        check(f"a `git fetch` that {name} fails the check and its printed retry, naming git's error, writing nothing",
+              result.returncode == 1 and failing in result.stderr and retry is not None and failing in retry.stderr
+              and "correct the `#not_asked_branch` line" in result.stderr
+              and case.minutes.read_text() == before and case.calls.read_text() == "",
+              f"printed {printed!r}; " + described(result))
+    case = branch_case(branch="no-such-branch", rating="none.")
+    read = case.run(WAITING_ITEM_READ)
+    check("the read step reads an item rated none whose branch cannot be fetched, and reports the fetch",
+          read.returncode == 0 and case.calls.read_text() != "" and "its evidence could not be checked" in read.stdout
+          and "couldn't find remote ref" in read.stdout, described(read))
 
 
 def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown():
@@ -9832,41 +9745,6 @@ def test_a_fresh_agent_rewrite_holding_a_bold_count_paragraph_is_refused_writing
     check("a rewrite holding a bold count paragraph, read as a newer version of item 3, is refused with the "
           "program's message and the walk-document left as it was",
           after == before and "would change which items" in refusal and "bold running count" in refusal, after + "\n---\n" + repr(refusal))
-
-
-def test_a_rerun_after_an_over_limit_rewrite_whose_count_write_failed_starts_the_count_again():
-    case, _, _ = revised_item_case_revised_three_times_across_a_split()
-    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
-    rewrite.write_text(f'#new "{REVISED_ITEM_TEXTS[4]}"\n\n' + "word " * 600 + "\n")
-    case.reads().chmod(0o500)
-    try:
-        failed = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    finally:
-        case.reads().chmod(0o700)
-    again = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    check("after an over-limit rewrite whose count could not be written, the command it names, run again, starts "
-          "the count again before refusing the item for its length",
-          "could not be written" in failed.stderr
-          and "over the limit" in again.stderr and revised_item_revisions(case) == 0,
-          described(failed) + described(again))
-
-
-def test_a_fresh_agent_rewrite_read_from_the_whole_item_is_refused_when_another_sub_step_is_over_the_limit():
-    case, _, _ = revised_item_case_revised_three_times_across_a_split()
-    document = revised_item_document(case)
-    document.write_text(document.read_text().rstrip("\n") + "\n\n### Item 3.2 of 9: the long half\n\n"
-                        + "word " * 600 + "\n")
-    case.minutes.write_text(case.minutes.read_text() + "#next_to_present item 3 of 9\n")
-    rewrite = case.reads() / "item-3.1-fresh-agent-rewrite.md"
-    rewrite.write_text(f'The page lists each job once.\n\n#new "{REVISED_ITEM_TEXTS[4]}"\n\n'
-                       "#case_against weak: the page grows.\n\nThe alternative: leave it.\n\nRecommendation: do it.\n")
-    before = document.read_text()
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, FRESH_AGENT_REWRITE_FLAG, str(rewrite), expected_exit=1)
-    check("a rewrite read from the whole item 3 is refused when its sibling sub-step 3.2 is over the word limit, as "
-          "the read without a rewrite is", "over the limit" in result.stderr
-          and "the long half" in result.stderr, described(result))
-    check("that refusal comes before the rewrite is written, so the walk-document is left as it was",
-          document.read_text() == before, document.read_text())
 
 
 def test_the_count_of_proposed_text_revisions_passes_over_an_unnumbered_item_between_sub_steps():

@@ -24,7 +24,7 @@ foreground command at its time limit. In order, it:
    machine's test lock where the runner takes one, and refuses when any fails, unless every
    failing test case is main's: main's failed suites record, which
    scripts/merge-lane-failed-after-merge-test-suites-on-main-record.py reads, holds it, and the
-   nn-head-commit holds the main commit whose after-merge test run first failed it, as the merge
+   nn-head-commit holds the earliest main commit known to fail it, as the merge
    program judges a merge into a branch other than main. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
    each failing suite exited with status 1 and left no process holding its output
@@ -49,7 +49,10 @@ line's #follow_up link, and it does not stop anyone from marking a pull request 
 review on GitHub's page. Every refusal comes before step 6, so a refusal changes nothing on
 GitHub. A failure of gh, git or python3 is printed with its cause, and exits 1, like a refusal.
 
-Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments.
+SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits.
+
+Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments;
+143 stopped by SIGTERM, 129 by SIGHUP.
 """
 
 import argparse
@@ -77,6 +80,12 @@ _failed_suites_record_spec = importlib.util.spec_from_file_location(
     SCRIPTS_DIRECTORY / "merge-lane-failed-after-merge-test-suites-on-main-record.py")
 failed_suites_record = importlib.util.module_from_spec(_failed_suites_record_spec)
 _failed_suites_record_spec.loader.exec_module(failed_suites_record)
+_stop_signals_spec = importlib.util.spec_from_file_location(
+    "stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs_common",
+    SCRIPTS_DIRECTORY.parent / "nn-systems" / "general-tools"
+    / "stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
+stop_signals = importlib.util.module_from_spec(_stop_signals_spec)
+_stop_signals_spec.loader.exec_module(stop_signals)
 
 EXIT_MARKED_READY = 0
 EXIT_MARK_READY_REFUSED_OR_FAILED = 1
@@ -88,6 +97,9 @@ TEST_RUNNER_MACHINE_LOCK_WAIT_ARGUMENTS = ["--wait-for-lock-seconds",
                                            f"{test_suite_runner.MACHINE_LOCK_WAIT_SECONDS_SUGGESTED:g}"]
 GH_PR_VIEW_NOT_JSON_OUTPUT_ERROR_EXCERPT_CHARACTERS = 300
 TEST_RUNNER_EXIT_SOME_SUITE_FAILED = 1
+# A Claude agent-session that ends sends its background commands SIGTERM, and SIGKILL about 1.4
+# seconds later, so the runner's stop and the worktree's removal must fit in that.
+TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
 GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 # --untracked-files=normal overrides a status.showUntrackedFiles=no setting, which would hide
 # untracked files from the check.
@@ -148,14 +160,19 @@ def run_command(argv, runner, timeout, what, instructions):
 
 def run_passing_on_each_output_line(command, cwd, line_received):
     """Run command in cwd, calling line_received with each line of its standard output as it
-    arrives; return its exit status."""
+    arrives; return its exit status. If anything stops this first, stop the command too: with
+    SIGTERM, on which the test runner kills its suites, then, if it is slow to end, SIGKILL."""
     with subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           text=True) as process:
         try:
             for line in process.stdout:
                 line_received(line)
         except BaseException:
-            process.kill()
+            process.terminate()
+            try:
+                process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
             raise
     return process.returncode
 
@@ -233,11 +250,11 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
         on_record = recorded.get(suite, {}).get("failed_tests", {})
         for test, log in sorted(verdict["failed"].items()):
             name = suite if test == suite else f"{suite}: {test}"
-            first_failed = on_record.get(test, {}).get("commit")
+            first_failed = on_record.get(test, {}).get("earliest_failed_commit")
             if first_failed and git_answers_yes(
                     ["git", "merge-base", "--is-ancestor", first_failed, head], runner,
-                    f"asking git whether {head[:12]} holds {first_failed[:12]}, the main commit "
-                    f"whose after-merge test run first failed {name}", git_failed):
+                    f"asking git whether {head[:12]} holds {first_failed[:12]}, the earliest "
+                    f"main commit known to fail {name}", git_failed):
                 mains.append(name)
             else:
                 not_mains.append(f"{name} (log {log})" if log else name)
@@ -547,7 +564,8 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
     parser.add_argument("pull_request_number", type=int)
     arguments = parser.parse_args(argv)
     try:
-        check_and_mark_ready(arguments.pull_request_number, runner, lines_runner, output)
+        with stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+            check_and_mark_ready(arguments.pull_request_number, runner, lines_runner, output)
     except StepFailed as refusal:
         errors.write(MESSAGE_PREFIX + str(refusal) + "\n")
         return EXIT_MARK_READY_REFUSED_OR_FAILED

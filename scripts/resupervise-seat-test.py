@@ -344,7 +344,8 @@ def run_missing_launcher_case(workspace: Path):
     # pattern module; the Stop hooks the supervisor loads from scripts/ load
     # from here the shared rule that Stop hooks stay silent while the agent
     # answers a Stop hook; and checkout-freshness-catch-up.py loads from here the
-    # rule for which changed files are reusable-prompts, and the lock it rebases under.
+    # rule for which changed files are reusable-prompts, the lock it rebases under,
+    # and the record of the frozen-heads fix-rounds were briefed on.
     for general_tools_module in (
             "git-machine-readable-output-runner-and-parser-common.py",
             "agent-seat-task-list-new-pending-task-write-common.py",
@@ -355,7 +356,8 @@ def run_missing_launcher_case(workspace: Path):
             "mac-reference-checkout-launcher-scripts-directory-path-constant-common.py",
             "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
             "reusable-prompt-file-recognized-by-name-ending-and-not-ghi-md-common.py",
-            "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py"):
+            "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py",
+            "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py"):
         (general_tools_home / general_tools_module).write_text(
             (SUPERVISOR_SCRIPT.parents[1] / "general-tools" / general_tools_module)
             .read_text(encoding="utf-8"), encoding="utf-8")

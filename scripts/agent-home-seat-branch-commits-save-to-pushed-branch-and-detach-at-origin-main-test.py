@@ -54,6 +54,7 @@ class Fleet:
         self.clone = root / "clone"
         self.git(root, "clone", "--quiet", str(self.origin), str(self.clone))
         self.commit(self.clone, "base.txt", "First commit")
+        self.commit(self.clone, "main-changes.txt", "A file main changes")
         self.git(self.clone, "push", "--quiet", "origin", "HEAD:refs/heads/main")
         self.git(self.clone, "fetch", "--quiet", "origin")
         self.agents_root = root / "agents"
@@ -84,6 +85,7 @@ class Fleet:
         self.git(self.clone, "switch", "--quiet", "main")
         self.git(self.clone, "pull", "--quiet", "--ff-only", "origin", "main")
         self.commit(self.clone, "main-moves.txt", "Main moves on")
+        self.commit(self.clone, "main-changes.txt", "Main changes this file")
         self.git(self.clone, "push", "--quiet", "origin", "main")
 
     def seat_home(self, name: str, own_commits: int, recorded: bool) -> Path:
@@ -141,6 +143,19 @@ def main() -> int:
                   fleet.git(iota, "rev-parse", "HEAD"))
         kappa = fleet.seat_home("kappa", own_commits=0, recorded=True)
         fleet.git(kappa, "bisect", "start")
+        # Already-detached agent-homes made before the launchers marked them, holding
+        # uncommitted work: git keeps lambda's change across the move, and refuses mu's move
+        # because main adds a file mu holds untracked; git restores nu's deletion of a file main
+        # changes.
+        lam = fleet.seat_home("lambda", own_commits=0, recorded=True)
+        fleet.git(lam, "checkout", "--quiet", "--detach")
+        (lam / "base.txt").write_text("changed, not committed\n")
+        mu = fleet.seat_home("mu", own_commits=0, recorded=True)
+        fleet.git(mu, "checkout", "--quiet", "--detach")
+        (mu / "main-moves.txt").write_text("mu's own copy\n")
+        nu = fleet.seat_home("nu", own_commits=0, recorded=True)
+        fleet.git(nu, "checkout", "--quiet", "--detach")
+        (nu / "main-changes.txt").unlink()
         topic = fleet.agents_root / "alpha-topic-worktree"
         fleet.git(fleet.clone, "worktree", "add", "--quiet", "-b", "some-topic", str(topic),
                   "origin/main")
@@ -185,6 +200,27 @@ def main() -> int:
         check("a detached HEAD holding commits on no branch is left",
               not fleet.is_moved_and_marked(epsilon)
               and "commit(s) no branch holds" in report, report)
+        check("a detached agent-home with an uncommitted change git keeps is marked and moved, "
+              "the change kept",
+              fleet.is_moved_and_marked(lam)
+              and (lam / "base.txt").read_text() == "changed, not committed\n"
+              and f"{lam}: now detached at origin/main and marked" in report, report)
+        mu_marker = Path(fleet.git(mu, "rev-parse", "--absolute-git-dir")) / "agent-home-marker"
+        check("a detached agent-home whose move git refuses is marked, not moved, its file kept, "
+              "and the line names git's error, not the Stop hook, which moves no checkout holding "
+              "a tracked change",
+              mu_marker.is_file() and not fleet.is_moved_and_marked(mu)
+              and (mu / "main-moves.txt").read_text() == "mu's own copy\n"
+              and f"{mu}: marked as an agent-home but not moved: " in report
+              and "main-moves.txt" in report
+              and "checkout-freshness-catch-up.py" not in report, report)
+        check("a detached agent-home whose uncommitted deletion the move undoes is moved, named "
+              "as having lost that change, and counted as not cleanly moved",
+              fleet.is_moved_and_marked(nu)
+              and f"{nu}: now detached at origin/main and marked as an agent-home, but the move "
+              "lost the uncommitted change to main-changes.txt" in report
+              and f"{nu}: now detached at origin/main and marked as an agent-home;" not in report,
+              report)
         check("a worktree under the agents root that is not an agent-home is not touched",
               fleet.git(topic, "symbolic-ref", "--short", "HEAD") == "some-topic"
               and str(topic) not in report, report)
@@ -197,6 +233,7 @@ def main() -> int:
         (hooks / "pre-receive").unlink()
         fleet.git(epsilon, "branch", "epsilon-kept-work")
         fleet.git(kappa, "bisect", "reset")
+        (mu / "main-moves.txt").unlink()
         second = fleet.run()
         branches_after = fleet.origin_branches()
         check("a second run pushes no seat-branch twice",
@@ -206,7 +243,8 @@ def main() -> int:
         check("a second run, with nothing left in the way, moves every agent-home and exits 0",
               second.returncode == 0
               and all(fleet.is_moved_and_marked(home)
-                      for home in (alpha, beta, gamma, delta, epsilon, theta, iota, kappa)),
+                      for home in (alpha, beta, gamma, delta, epsilon, theta, iota, kappa,
+                                   lam, mu, nu)),
               f"exit {second.returncode}: {second.stdout}{second.stderr}")
 
         empty_root = Path(temporary) / "no-agents"
@@ -272,7 +310,27 @@ def main() -> int:
                   "moves nothing and exits 2",
                   exit_status == 2 and not fleet.is_moved_and_marked(zeta), str(exit_status))
 
+        omicron = fleet.seat_home("omicron", own_commits=0, recorded=True)
+        fleet.git(omicron, "checkout", "--quiet", "--detach")
+        (omicron / "base.txt").write_text("changed, not committed\n")
         real_git = module.git
+        status_reads = []
+
+        def git_whose_status_fails_after_the_move(directory, *arguments, **options):
+            if arguments[:1] == ("status",):
+                status_reads.append(arguments)
+                if len(status_reads) > 1:
+                    raise module.GitStepFailed("git status failed in the test")
+            return real_git(directory, *arguments, **options)
+        module.git = git_whose_status_fails_after_the_move
+        try:
+            moved, line = module.move_agent_home(omicron, today)
+        finally:
+            module.git = real_git
+        check("when git status fails after the move, the agent-home counts as not cleanly moved "
+              "and its line says why",
+              not moved and "whether the move kept its uncommitted changes could not be read: "
+              "git status failed in the test" in line and fleet.is_moved_and_marked(omicron), line)
 
         def git_whose_checkout_fails(directory, *arguments, **options):
             if arguments[:1] == ("checkout",):
@@ -303,6 +361,52 @@ def main() -> int:
               "seat-branch",
               not moved and "not moved:" in line and "No such file" in line
               and fleet.git(eta, "symbolic-ref", "--short", "HEAD") == "eta", line)
+
+        # The move undoes each of these uncommitted deletions, and keeps a retargeted symlink.
+        fleet.git(fleet.clone, "switch", "--quiet", "main")
+        fleet.git(fleet.clone, "pull", "--quiet", "--ff-only", "origin", "main")
+        (fleet.clone / "target-directory").mkdir()
+        fleet.commit(fleet.clone, "target-directory/inside.txt", "A directory to link to")
+        fleet.commit(fleet.clone, "pointed-at.txt", "A file a retargeted link points at")
+        for name in ("to-dangling", "to-directory", "kept-retargeted"):
+            (fleet.clone / name).symlink_to("base.txt")
+        for name in (" leading-space.txt", "becomes-dangling-link"):
+            (fleet.clone / name).write_text("a regular file\n")
+        fleet.git(fleet.clone, "add", "--all")
+        fleet.git(fleet.clone, "commit", "--quiet", "-m", "Files and links to delete")
+        fleet.git(fleet.clone, "push", "--quiet", "origin", "main")
+        deletions = (
+            ("pi", " leading-space.txt", "a path that begins with a space"),
+            ("rho", "to-dangling", "a symlink main retargets to a dangling path"),
+            ("sigma", "to-directory", "a symlink main retargets to a directory"),
+            ("tau", "becomes-dangling-link", "a file main replaces with a dangling symlink"))
+        homes = {}
+        for seat, path, _ in deletions:
+            homes[seat] = fleet.seat_home(seat, own_commits=0, recorded=True)
+            fleet.git(homes[seat], "checkout", "--quiet", "--detach")
+            (homes[seat] / path).unlink()
+        upsilon = fleet.seat_home("upsilon", own_commits=0, recorded=True)
+        fleet.git(upsilon, "checkout", "--quiet", "--detach")
+        (upsilon / "kept-retargeted").unlink()
+        (upsilon / "kept-retargeted").symlink_to("pointed-at.txt")
+        for name, target in (("to-dangling", "nowhere"), ("to-directory", "target-directory"),
+                             ("becomes-dangling-link", "nowhere")):
+            (fleet.clone / name).unlink()
+            (fleet.clone / name).symlink_to(target)
+        (fleet.clone / " leading-space.txt").write_text("main changes it\n")
+        (fleet.clone / "pointed-at.txt").write_text("main changes it\n")
+        fleet.git(fleet.clone, "commit", "--quiet", "--all", "-m", "Main changes them")
+        fleet.git(fleet.clone, "push", "--quiet", "origin", "main")
+        for seat, path, kind in deletions:
+            moved, line = module.move_agent_home(homes[seat], today)
+            check(f"an uncommitted deletion the move undoes is named, and the agent-home counts as "
+                  f"not cleanly moved: {kind}",
+                  not moved and fleet.is_moved_and_marked(homes[seat])
+                  and f"lost the uncommitted change to {path};" in line, line)
+        moved, line = module.move_agent_home(upsilon, today)
+        check("a retargeted symlink the move keeps is not named as lost when main changes the file "
+              "it points to",
+              moved and os.readlink(upsilon / "kept-retargeted") == "pointed-at.txt", line)
 
         # An ignored directory at a path main newly tracks: without --no-overwrite-ignore,
         # git checkout replaces its file with main's, and the only copy is lost.

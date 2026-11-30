@@ -2,7 +2,8 @@
 """Post a pull request review, the Claude reviewer's as mac-claude or merge-lane-2's as ned-review-merge, then read it back from GitHub.
 
 Did the review get posted on the named nn-head-commit, as the review file
-says? Exits 0 if the review was posted and read back as expected, 2 otherwise.
+says? Exits 0 if the review was posted and read back as expected, and with it any
+review the same run posts as mac-claude, as below; 2 otherwise.
 
 Usage:
   scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py
@@ -40,7 +41,9 @@ Its event is the verdict, except on a pull request ned-review-merge opened,
 where GitHub refuses an approving or changes-requesting review from the
 author: there the event is COMMENT, the body still opens with the verdict line
 and carries every mark below, and the fix-round program reads such a review
-that opens with REQUEST_CHANGES as a round. For this file, this
+that opens with REQUEST_CHANGES as a round. When the review tier of that pull
+request's commit runs no Claude reviewer, the same run then posts that verdict
+as mac-claude, as the paragraph that starts "The verdict as mac-claude" says. For this file, this
 program alone writes what the fix-round program,
 pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py,
 reads blocking findings by, using that program's BLOCKING_MARKER_PATTERN,
@@ -152,6 +155,31 @@ file, takes no inline comments. A must-fix-now comment moved into the body
 still counts in N but carries no inline mark; the fix-round program refuses a
 round whose review's body holds one, instead of missing the finding.
 
+The verdict as mac-claude: merge-lane-2's verdict review on a pull request
+ned-review-merge opened is a COMMENT, so the verdict GitHub counts must come
+from mac-claude. Once the Codex checks above pass, the program reads the
+commit's review tier from pull-request-review-plan.py --json, the delta tier
+when a delta-only review applies. At a tier that runs a Claude reviewer, that
+reviewer posts the verdict. At any other, the program posts merge-lane-2's
+review and then, with mac-claude's token, the same verdict as an approval or a
+request for changes whose body is the verdict line and one line, which names
+the merge-lane GIT_AUTHOR_NAME names and the review it posted, and says no
+Claude reviewer ran; it has no inline comments, so the fix-round program reads
+each finding once. The plan, mac-claude's token and GIT_AUTHOR_NAME are checked
+before anything is posted. merge-lane-2's review there ends with the review
+file's SHA-256 in an HTML comment. When the latest ned-review-merge verdict
+review on the commit carries the review file's SHA-256, the run is a rerun: it
+posts no second copy, and posts as mac-claude only when no approval or request
+for changes by mac-claude there, whichever gives the same verdict, names that
+review. When posting as mac-claude fails, the message says that
+ned-review-merge's review stands, and the program exits 2. A case not handled:
+activity posted between ned-review-merge's review and a mac-claude approval that
+a rerun posts later. merge-gate.sh's activity count starts at the later approval
+and misses it, so a review with no verdict that answers it is refused. The merge
+batch, which gives merge-gate.sh ned-review-merge's latest review time, counts it
+and is refused too; a merge-gate.sh run given the later approval's time does not. The remedy is a fresh verdict review:
+change the review file, then run this program again, so that both are posted anew.
+
 The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
 even when the review is posted as a comment.
 
@@ -219,7 +247,8 @@ CODEX_FINDING_GRADES_KEY = "merge_lane_codex_review_finding_grades"
 EARLIER_MUST_FIX_NOW_ANSWERS_KEY = "merge_lane_codex_review_earlier_must_fix_now_finding_answers"
 SETTLED_ANSWER, STILL_OPEN_ANSWER = "settled", "still-open"
 NO_REVIEWER_TIER = "no-reviewer-tier"
-REVIEW_TIERS_THAT_RUN_CODEX = ("codex-review-and-head-tests-tier", "claude-and-codex-review-and-head-tests-tier")
+REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER = "claude-and-codex-review-and-head-tests-tier"
+REVIEW_TIERS_THAT_RUN_CODEX = ("codex-review-and-head-tests-tier", REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER)
 REVIEW_PLAN_PROGRAM = Path(__file__).resolve().with_name("pull-request-review-plan.py")
 # The plan prints its JSON and exits 3 when a message in it has no fast-read command; its tier still holds.
 REVIEW_PLAN_EXIT_CODES_WITH_A_PLAN = (0, 3)
@@ -260,6 +289,12 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # The state GitHub gives a review posted with each event.
 EVENT_STATES = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED",
                 "COMMENT": "COMMENTED"}
+# Ends merge-lane-2's review when a mac-claude review of its verdict follows, so that a rerun finds it.
+REVIEW_FILE_SHA256_BODY_LINE_FORMAT = "<!-- review file SHA-256: {sha256} -->"
+# The part of the mac-claude review's line that a rerun finds it by; the ";" ends the review id.
+MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT = "gave this verdict in ned-review-merge's review {review_id};"
+MAC_CLAUDE_REVIEW_BODY_LINE_NAMING_MERGE_LANE_FORMAT = (
+    "{merge_lane} {names_review} no Claude reviewer ran, because the review tier, {tier}, calls for none.")
 EXIT_POSTED = 0
 EXIT_NOT_POSTED = 2
 
@@ -283,14 +318,19 @@ NO_NEW_ACTIVITY = (
     "If the gate refused for new activity, run the gate again: what it counted may have been your own "
     "review.")
 NOT_A_MERGE_LANE = (
-    "review not posted: the review requests changes, so its body must name the merge-lane that posts it, "
-    "which this program takes from GIT_AUTHOR_NAME, but GIT_AUTHOR_NAME is {name!r}, not a merge-lane's name "
-    "such as merge-lane-1. The fix-round program sends the pull request author's messages to the merge-lane "
-    "that line names.\n"
+    "review not posted: {why}, so this program must name the merge-lane that posts the review, "
+    "which it takes from GIT_AUTHOR_NAME, but GIT_AUTHOR_NAME is {name!r}, not a merge-lane's name "
+    "such as merge-lane-1.\n"
     "Do not post the review any other way.\n"
     "If you are a merge-lane, run the same command again with your agent-seat's name before it, as in "
     "GIT_AUTHOR_NAME=merge-lane-1 python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py ...\n"
     "Otherwise tell the user this message.")
+CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE = (
+    "the review requests changes, and the fix-round program sends the pull request author's messages to the "
+    "merge-lane the review's body names")
+MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE = (
+    "ned-review-merge opened pull request {number} and the review tier runs no Claude reviewer, and the "
+    "review this program then posts as mac-claude says which merge-lane gave the verdict")
 NOT_POSTED = (
     "review not posted: {reason}.\n"
     "Do not post the review any other way.\n"
@@ -309,6 +349,16 @@ POST_FAILED = (
     "If it lists one or more reviews, do not post again: {account} already has a review on this "
     "commit, whether this command's post or an earlier one, and the list gives each one's id and "
     "link.")
+POST_FAILED_AND_RERUN_POSTS_ONLY_WHAT_IS_MISSING = (
+    "review may or may not be posted: posting the review as {account} failed: {reason}\n"
+    "GitHub may have made the review before the failure.\n"
+    "Do not post the review any other way.\n"
+    "Run the same command again, once, with the review file unchanged: it finds on GitHub what is already "
+    "posted and posts only what is missing.\n"
+    "If that run fails too, tell the user both messages.")
+MERGE_LANE_REVIEW_STANDS_THOUGH_MAC_CLAUDE_REVIEW_FAILED = (
+    "review {review_id} by ned-review-merge stands on pull request {number}; the failure below is only of "
+    "mac-claude's review with the same verdict.\n")
 CODEX_FINDINGS_NOT_GRADED = (
     "review not posted: {count} Codex finding(s) on commit {head} have no grade in the review file "
     "{path}:\n{findings}\n"
@@ -342,15 +392,18 @@ CODEX_GRADE_WITH_NO_COMMENT = (
 # compared without it, because a finding's id changes when its line range does.
 CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN = re.compile(r" ?\(?Codex finding ([0-9a-f]{12})\)?")
 REVIEW_TIER_UNREADABLE = (
-    "review not posted: no Codex run record names commit {head}, and its review tier could not be read "
-    "from {program}: {reason}\n"
-    "Without the tier, this program cannot tell whether a Codex run belongs to this review.\n"
+    "review not posted: the review tier of commit {head} could not be read from {program}: {reason}\n"
+    "Without the tier, this program cannot tell which reviewers' runs belong to this review.\n"
     "If the text above gives a step, do it, then run the same command again.\n"
     "Otherwise, tell the user this message.")
 READ_BACK_FAILED = (
     "review {review_id} was posted, but reading it back failed: {reason}\n"
     "Do not post the review again: it is on the pull request.\n"
     "Check review {review_id} on pull request {number} yourself.")
+READ_BACK_FAILED_AND_MAC_CLAUDE_REVIEW_MISSING = (
+    READ_BACK_FAILED
+    + "\nThen run the same command again with the review file unchanged: mac-claude's review with the same "
+      "verdict is not posted yet, and that run posts only it.")
 READ_BACK_DIFFERS = (
     "review {review_id} was posted on pull request {number}, but GitHub's copy differs from what "
     "was asked for: {differences}.\n"
@@ -416,13 +469,40 @@ def earlier_grade_reason(rest, heading):
     return EARLIER_GRADE_LINE_REVIEW_SUFFIX.sub("", rest.removesuffix(f": {heading}")).removeprefix(", ") or None
 
 
+def pull_request_reviews_read(token, number):
+    """The pull request's reviews, oldest first, as GitHub lists them."""
+    pages = gh_json(token, ["--paginate", "--slurp", f"repos/{REPOSITORY}/pulls/{number}/reviews?per_page=100"])
+    return [review for page in pages for review in page]
+
+
+def merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_line):
+    """The id of the review an earlier run posted as ned-review-merge on this commit from the same review file,
+    on a pull request that account opened; None when its latest verdict review there is not that one, since a
+    later review replaced its verdict."""
+    verdict_reviews = [
+        review for review in reviews
+        if review["commit_id"] == head and (review["user"] or {}).get("login") == MERGE_LANE_ACCOUNT
+        and fix_round.merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
+            review, MERGE_LANE_ACCOUNT, MERGE_LANE_ACCOUNT)]
+    if verdict_reviews and sha256_line in verdict_reviews[-1]["body"].splitlines():
+        return verdict_reviews[-1]["id"]
+    return None
+
+
+def mac_claude_verdict_review_of_merge_lane_review_id_or_none(reviews, head, merge_lane_review_id, verdict):
+    """The id of the review an earlier run posted as mac-claude for this ned-review-merge review, giving the
+    same verdict; a dismissed one no longer counts on GitHub, so it is missing."""
+    names_review = MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT.format(review_id=merge_lane_review_id)
+    return next((review["id"] for review in reviews
+                 if review["commit_id"] == head and (review["user"] or {}).get("login") == MAC_CLAUDE_ACCOUNT
+                 and review["state"] == EVENT_STATES[verdict] and names_review in (review["body"] or "")), None)
+
+
 def codex_grades_of_earlier_reviews_read(account, number, head):
     """Read the pull request's reviews and return codex_grades_of_earlier_reviews_on_commit's answer, or raise
     CodexRunRecordUnusable naming why they could not be read."""
     try:
-        pages = gh_json(read_token(account), ["--paginate", "--slurp",
-                                              f"repos/{REPOSITORY}/pulls/{number}/reviews?per_page=100"])
-        return codex_grades_of_earlier_reviews_on_commit([review for page in pages for review in page], head)
+        return codex_grades_of_earlier_reviews_on_commit(pull_request_reviews_read(read_token(account), number), head)
     except (GhFailed, KeyError, TypeError, AttributeError) as error:
         raise CodexRunRecordUnusable(
             f"reading pull request {number}'s reviews, to find the Codex findings an earlier review on commit "
@@ -430,20 +510,22 @@ def codex_grades_of_earlier_reviews_read(account, number, head):
 
 
 def read_review_file(path, account):
-    """Return (verdict, body, comments, Codex answers) from the account's review file, verdict None for
-    merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
+    """Return (verdict, body, comments, Codex answers, the SHA-256 of the bytes read) from the account's review
+    file, verdict None for merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
     grades of Codex findings and its answers on earlier must-fix-now ones, as a dict holding
     CODEX_FINDING_GRADES_KEY and EARLIER_MUST_FIX_NOW_ANSWERS_KEY when the file has them."""
     try:
-        review = json.loads(path.read_text(encoding="utf-8"))
+        content = path.read_bytes()
+        review = json.loads(content.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise ReviewFileUnusable(f"could not be read: {error}")
     except ValueError as error:
         raise ReviewFileUnusable(f"is not JSON: {error}")
+    sha256 = hashlib.sha256(content).hexdigest()
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict) and set(review) == {"body"}:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         if not isinstance(review["body"], str) or not review["body"].strip():
             raise ReviewFileUnusable("has no \"body\" text")
-        return None, review["body"], [], {}
+        return None, review["body"], [], {}, sha256
     codex_answers = {}
     if account == MERGE_LANE_ACCOUNT and isinstance(review, dict):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         review = dict(review)
@@ -474,7 +556,7 @@ def read_review_file(path, account):
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
             + " with no other keys" + (" but an optional \"nit\": true" if categorized else ""))
     if not categorized:
-        return verdict, body, comments, codex_answers
+        return verdict, body, comments, codex_answers, sha256
     for comment in comments:
         where = f"{comment['path']}:{comment['line']}"
         if comment["finding_category"] not in FINDING_CATEGORIES:
@@ -512,7 +594,7 @@ def read_review_file(path, account):
             f"comment, so it refuses the file rather than post it as an approval. Give the "
             f"category {BLOCKING_CATEGORY} to each comment that blocks the merge; if no comment "
             f"blocks it, make the verdict APPROVE")
-    return verdict, body, comments, codex_answers
+    return verdict, body, comments, codex_answers, sha256
 
 
 def one_line_text(value):
@@ -690,11 +772,16 @@ def review_tier_of_commit(plan_program, number, head):
     def unreadable(reason):
         return CodexRunRecordUnusable(REVIEW_TIER_UNREADABLE.format(head=head, program=plan_program, reason=reason))
     try:
+        token = read_token(MERGE_LANE_ACCOUNT)
+    except GhFailed as error:
+        raise unreadable(error)
+    # The plan reads the pull request with gh, which a session with no gh login of its own cannot do.
+    try:
         completed = subprocess.run(
             [sys.executable, str(plan_program), "--pull-request", str(number), "--json",
              "--repository", str(Path(__file__).resolve().parents[1])],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=REVIEW_PLAN_TIMEOUT_SECONDS,
-            env=common.run_all_test_suites.environment_without_git_redirecting_variables())
+            env={**common.run_all_test_suites.environment_without_git_redirecting_variables(), "GH_TOKEN": token})
     except (OSError, subprocess.TimeoutExpired) as error:
         raise unreadable(f"it could not be run: {error}")
     if completed.returncode not in REVIEW_PLAN_EXIT_CODES_WITH_A_PLAN:
@@ -1108,6 +1195,55 @@ def gh_json(token, arguments, input_text=None):
         raise GhFailed(f"gh printed no JSON: {error}")
 
 
+def is_merge_lane_name(name):
+    """Whether the fix-round program would read name back from a posted review as the merge-lane that posted it."""
+    line = fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT.format(merge_lane=name)
+    return bool(fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(
+        f"REQUEST_CHANGES\n\n{BLOCKING_COUNT_FORMAT.format(count=1)}\n\n{line}"))
+
+
+def review_post_and_read_back(token, account, number, head, event, body, comments,
+                              post_failed=POST_FAILED, read_back_failed=READ_BACK_FAILED):
+    """Post the review and read it back; return (its id, None when posting failed, and the message saying what
+    failed, None when nothing did)."""
+    review_id = None
+    try:
+        try:
+            posted = gh_json(token, ["-X", "POST", f"repos/{REPOSITORY}/pulls/{number}/reviews",
+                                     "--input", "-"],
+                             input_text=json.dumps({"commit_id": head, "event": event, "body": body,
+                                                    "comments": comments}))
+            review_id = posted["id"]
+        except (GhFailed, KeyError, TypeError) as error:
+            return None, post_failed.format(reason=reason_of(error), number=number, head=head,
+                                            repository=REPOSITORY, account=account)
+        try:
+            copy = gh_json(token, [f"repos/{REPOSITORY}/pulls/{number}/reviews/{review_id}"])
+            differences = [f"{field} is {copy.get(field)!r}, not {wanted!r}"
+                           for field, wanted in (("state", EVENT_STATES[event]),
+                                                 ("commit_id", head))
+                           if copy.get(field) != wanted]
+        except (GhFailed, AttributeError) as error:
+            return review_id, read_back_failed.format(review_id=review_id, reason=reason_of(error), number=number)
+        if differences:
+            return review_id, READ_BACK_DIFFERS.format(
+                review_id=review_id, differences="; ".join(differences), number=number, repository=REPOSITORY)
+        return review_id, None
+    except (KeyboardInterrupt, SystemExit):
+        # gh_json's subprocess.run has killed gh before this runs, so nothing more is sent.
+        reason = "this command was interrupted"
+        if review_id is None:
+            return None, post_failed.format(reason=reason, number=number, head=head, repository=REPOSITORY,
+                                            account=account)
+        return review_id, read_back_failed.format(review_id=review_id, reason=reason, number=number)
+
+
+def posted_review_line(review_id, number, account, event, verdict, head):
+    return (f"review {review_id} posted on pull request {number} by {account} as {event}, "
+            f"{f'verdict {verdict}' if verdict else 'no verdict'}, on commit {head}; "
+            f"GitHub's copy reads back as {EVENT_STATES[event]}")
+
+
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         description="Post a pull request review, the Claude reviewer's as mac-claude or "
@@ -1148,7 +1284,7 @@ def main(argv=None):
     arguments = parse_arguments(argv)
     number, head, account = arguments.pull_request, arguments.head_commit, arguments.github_account
     try:
-        verdict, body, comments, codex_answers = read_review_file(arguments.review_file, account)
+        verdict, body, comments, codex_answers, review_file_sha256 = read_review_file(arguments.review_file, account)
     except ReviewFileUnusable as error:
         # merge-lane-2 writes its own file, so no reviewer's run is to blame and it can fix the file.
         print(NOT_POSTED.format(reason=f"the review file {arguments.review_file} {error}")
@@ -1159,7 +1295,7 @@ def main(argv=None):
     # The reviewer's findings are its comments, or for merge-lane-2's verdict review, Codex's findings.
     fact_line_lacks = [(f"{comment['path']}:{comment['line']}", finding_fact_lines_lacking(comment["body"]))
                        for comment in comments]
-    matched, added = {}, {}
+    matched, added, plan = {}, {}, None
     if verdict is not None and account == MERGE_LANE_ACCOUNT:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         outputs_directory = arguments.merge_lane_worktrees_and_outputs_directory
         try:
@@ -1214,8 +1350,9 @@ def main(argv=None):
     elif account == MERGE_LANE_ACCOUNT:  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         merge_lane = os.environ.get("GIT_AUTHOR_NAME", "")
         verdict, body, comments = with_finding_category_marks(body, comments, merge_lane)
-        if verdict == "REQUEST_CHANGES" and not fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(f"{verdict}\n\n{body}"):
-            print(NOT_A_MERGE_LANE.format(name=merge_lane), file=sys.stderr)
+        if verdict == "REQUEST_CHANGES" and not is_merge_lane_name(merge_lane):
+            print(NOT_A_MERGE_LANE.format(why=CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE, name=merge_lane),
+                  file=sys.stderr)
             return EXIT_NOT_POSTED
     body, inline_comments = with_outside_comments_in_body(body, comments, lines)
     moved_count = len(comments) - len(inline_comments)
@@ -1227,36 +1364,47 @@ def main(argv=None):
         event = "COMMENT" if author == MERGE_LANE_ACCOUNT else verdict
     else:
         event = verdict if author == MERGE_LANE_ACCOUNT else "COMMENT"
-    review_id = None
-    try:
+    body = f"{verdict}\n\n{body}" if verdict else body
+    review_id, mac_claude_token, mac_claude_review_id = None, None, None
+    post_failed, read_back_failed = POST_FAILED, READ_BACK_FAILED
+    # A verdict ned-review-merge posts as a COMMENT, since it opened the pull request.
+    if (verdict and event == "COMMENT"
+            and account == MERGE_LANE_ACCOUNT):  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
         try:
-            posted = gh_json(token, ["-X", "POST", f"repos/{REPOSITORY}/pulls/{number}/reviews",
-                                     "--input", "-"],
-                             input_text=json.dumps({"commit_id": head, "event": event,
-                                                    "body": f"{verdict}\n\n{body}" if verdict else body,
-                                                    "comments": comments}))
-            review_id = posted["id"]
-        except (GhFailed, KeyError, TypeError) as error:
-            print(POST_FAILED.format(reason=reason_of(error), number=number, head=head,
-                                     repository=REPOSITORY, account=account),
-                  file=sys.stderr)
+            tier = (plan or review_tier_of_commit(arguments.pull_request_review_plan_program, number, head))[0]
+        except CodexRunRecordUnusable as error:
+            print(error, file=sys.stderr)
             return EXIT_NOT_POSTED
-        try:
-            copy = gh_json(token, [f"repos/{REPOSITORY}/pulls/{number}/reviews/{review_id}"])
-            differences = [f"{field} is {copy.get(field)!r}, not {wanted!r}"
-                           for field, wanted in (("state", EVENT_STATES[event]),
-                                                 ("commit_id", head))
-                           if copy.get(field) != wanted]
-        except (GhFailed, AttributeError) as error:
-            print(READ_BACK_FAILED.format(review_id=review_id, reason=reason_of(error),
-                                          number=number),
-                  file=sys.stderr)
-            return EXIT_NOT_POSTED
-        if differences:
-            print(READ_BACK_DIFFERS.format(review_id=review_id,
-                                           differences="; ".join(differences), number=number,
-                                           repository=REPOSITORY),
-                  file=sys.stderr)
+        if tier != REVIEW_TIER_THAT_RUNS_CLAUDE_REVIEWER:
+            if not is_merge_lane_name(merge_lane):
+                print(NOT_A_MERGE_LANE.format(
+                    why=MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE.format(number=number), name=merge_lane),
+                    file=sys.stderr)
+                return EXIT_NOT_POSTED
+            post_failed = POST_FAILED_AND_RERUN_POSTS_ONLY_WHAT_IS_MISSING
+            read_back_failed = READ_BACK_FAILED_AND_MAC_CLAUDE_REVIEW_MISSING
+            sha256_line = REVIEW_FILE_SHA256_BODY_LINE_FORMAT.format(sha256=review_file_sha256)
+            body += f"\n\n{sha256_line}"
+            try:
+                mac_claude_token = read_token(MAC_CLAUDE_ACCOUNT)
+            except GhFailed as error:
+                print(NOT_POSTED.format(reason=error), file=sys.stderr)
+                return EXIT_NOT_POSTED
+            try:
+                reviews = pull_request_reviews_read(token, number)
+                review_id = merge_lane_review_posted_from_review_file_id_or_none(reviews, head, sha256_line)
+                if review_id is not None:
+                    mac_claude_review_id = mac_claude_verdict_review_of_merge_lane_review_id_or_none(
+                        reviews, head, review_id, verdict)
+            except (GhFailed, fix_round.StepFailed, KeyError, TypeError, AttributeError) as error:
+                print(NOT_POSTED.format(reason=f"reading the reviews already posted failed: {reason_of(error)}"),
+                      file=sys.stderr)
+                return EXIT_NOT_POSTED
+    if review_id is None:
+        review_id, failure = review_post_and_read_back(
+            token, account, number, head, event, body, comments, post_failed, read_back_failed)
+        if failure:
+            print(failure, file=sys.stderr)
             return EXIT_NOT_POSTED
         moved = f"; {moved_count} comment(s) moved into the body" if moved_count else ""
         lacks = [f"{name} lacks {', '.join(repr(hashtag) for hashtag in hashtags)}"
@@ -1264,21 +1412,25 @@ def main(argv=None):
         lacking = (f"; {len(lacks)} of {len(fact_line_lacks)} "
                    f"{'Codex ' if account == MERGE_LANE_ACCOUNT else ''}finding(s) lack an answered fact line"
                    f"{': ' + ' | '.join(lacks) if lacks else ''}" if fact_line_lacks and verdict else "")
-        print(f"review {review_id} posted on pull request {number} by {account} as {event}, "
-              f"{f'verdict {verdict}' if verdict else 'no verdict'}, on commit {head}; GitHub's copy reads back as {EVENT_STATES[event]}"
-              f"{lacking}{moved}{findings_record_summary(matched, added)}")
+        print(f"{posted_review_line(review_id, number, account, event, verdict, head)}"
+              f"{lacking}{moved}{findings_record_summary(matched, added)}", flush=True)
+    else:
+        print(f"review {review_id}, which an earlier run posted on pull request {number} by {account} from this "
+              f"review file, stands and is not posted again", flush=True)
+    if mac_claude_token is None:
         return EXIT_POSTED
-    except (KeyboardInterrupt, SystemExit):
-        # gh_json's subprocess.run has killed gh before this runs, so nothing more is sent.
-        reason = "this command was interrupted"
-        if review_id is None:
-            print(POST_FAILED.format(reason=reason, number=number, head=head,
-                                     repository=REPOSITORY, account=account),
-                  file=sys.stderr)
-        else:
-            print(READ_BACK_FAILED.format(review_id=review_id, reason=reason, number=number),
-                  file=sys.stderr)
+    if mac_claude_review_id is not None:
+        print(f"review {mac_claude_review_id}, mac-claude's with the same verdict, stands and is not posted again")
+        return EXIT_POSTED
+    names_review = MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT.format(review_id=review_id)
+    line = MAC_CLAUDE_REVIEW_BODY_LINE_NAMING_MERGE_LANE_FORMAT.format(merge_lane=merge_lane, names_review=names_review, tier=tier)
+    mac_claude_review_id, failure = review_post_and_read_back(
+        mac_claude_token, MAC_CLAUDE_ACCOUNT, number, head, verdict, f"{verdict}\n\n{line}", [], post_failed)
+    if failure:
+        print(MERGE_LANE_REVIEW_STANDS_THOUGH_MAC_CLAUDE_REVIEW_FAILED.format(review_id=review_id, number=number) + failure, file=sys.stderr)
         return EXIT_NOT_POSTED
+    print(posted_review_line(mac_claude_review_id, number, MAC_CLAUDE_ACCOUNT, verdict, verdict, head))
+    return EXIT_POSTED
 
 
 if __name__ == "__main__":
