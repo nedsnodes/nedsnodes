@@ -108,6 +108,9 @@ def test_each_refusal_does_nothing_on_github():
               f"{code} {fake.calls} {out} {err}")
     code, out, err = run(FakeGh(OLDER), "5373")
     check("one pull request alone is refused as usage", code == 2 and "is not two pull requests" in err, err)
+    fake = FakeGh(OLDER)
+    code, out, err = run(fake, "--help")
+    check("--help prints the usage and calls no gh", code == 0 and "Usage:" in out and not fake.calls, f"{code} {out}")
 
 
 def test_a_failed_gh_call_is_reported_with_what_it_left_done():

@@ -142,6 +142,9 @@ def close_replaced(runner, older_word, newer_word):
 
 
 def main(argv, runner=run_gh):
+    if argv in (["--help"], ["-h"]):
+        print(__doc__)
+        return 0
     if len(argv) != 2:
         print(SHAPE_REFUSAL.format(words=" ".join(argv), usage=USAGE), file=sys.stderr)
         return 2
