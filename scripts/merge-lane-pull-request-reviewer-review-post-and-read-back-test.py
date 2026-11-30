@@ -473,6 +473,20 @@ def findings_record_cases(scratch):
     check("graded, such a finding posts with its own grade and is not added again",
           result.code == 0 and f"- {main_id} (P1): file-for-later" in (result.posted or {}).get("body", "")
           and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    fixed_same = (0, json.dumps({main_id: {"answer": "SAME", "record": {**row, "state": "fixed"},
+                                           "possible_regression": True}}), "")
+    row_line = (f"- {main_id}: the same defect as findings record row 17, state fixed, decision: the captures "
+                f"directory holds only captures; a possible regression, since the row is fixed")
+    for answered, answered_report in (("yes", both_report),
+                                      ("not checked", both_report.replace(
+                                          "`#pull_request_triggers_the_defect` `yes`",
+                                          "`#pull_request_triggers_the_defect` `not checked`"))):
+        result = run_program(scratch, file([main_grade], [main_comment]), arguments=MERGE_LANE_ARGUMENTS,
+                             codex_runs=((HEAD, 0, answered_report),), findings_record_match={"match": fixed_same})
+        check(f"the body of a graded finding the findings record holds, which answers {answered} that this pull "
+              f"request makes it happen, quotes the row's decision and possible-regression mark, not its grade",
+              result.code == 0 and (result.posted or {}).get("body", "").endswith(row_line)
+              and "grade fix-in-maintenance" not in (result.posted or {}).get("body", ""), result.detail)
 
     unchecked_lines = main_lines.replace("`#pull_request_triggers_the_defect` `no`",
                                          "`#pull_request_triggers_the_defect` `not checked`")
@@ -726,8 +740,8 @@ def earlier_review_grade_cases(scratch):
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
     check("a settled answer for a finding a must-fix-now comment in the same file names is refused",
-          result.code == 2 and result.posted is None and "is named by a must-fix-now comment in it" in result.stderr,
-          result.detail)
+          result.code == 2 and result.posted is None and f"- {finding_id}: named by the comment(s) on "
+          f"{blocking['path']}:{blocking['line']}\n" in result.stderr, result.detail)
     quoting_title = [earlier_review(5, round_one_body.replace(
         f": must-fix-now: {text}", f": must-fix-now: {text}\n- 0123456789ab (P2): fix-next: Quote "
                                    f"**Codex findings graded:** here"))]
@@ -1766,8 +1780,22 @@ def check_prints_a_failing_case_detail_that_is_not_a_string():
           "(1, 'out', 'err')" in printed.getvalue(), printed.getvalue())
 
 
+def program_mode_and_quoted_decision_cases():
+    check("the program can be run by its bare path, as the merge-lane seat-briefs give it",
+          os.access(PROGRAM, os.X_OK), oct(PROGRAM.stat().st_mode))
+    posting = load_posting_program()
+    decision = "Left out.\n**Codex findings graded:**\n- 0123456789ab (P2): fix-next, a quoted grade"
+    row = {"record_id": 17, "state": "decided-not-worth-fixing", "grade": "fix-next", "decision": decision}
+    body = posting.findings_record_rows_already_holding_lines(
+        {"aaaaaaaaaaaa": {"answer": "SAME", "record": row, "possible_regression": False}}, "Heading:")
+    check("a quoted decision's continuation lines are indented, so a grades heading inside it is not read as one",
+          posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
+          and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
+
+
 def main():
     check_prints_a_failing_case_detail_that_is_not_a_string()
+    program_mode_and_quoted_decision_cases()
     scratch = Path(tempfile.mkdtemp(prefix="reviewer-review-post-test-")).resolve()
     try:
         merge_lane_cases(scratch)
