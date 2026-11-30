@@ -13,7 +13,7 @@ _OPENING = re.compile(rf"(?:none|{_NAMED}(?:, {_NAMED})*): ")
 _ONE_NAMED = re.compile(r"task #(\d+)|walk item (\d+(?:\.\d+)*)")
 
 
-def description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(description):
+def claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(description):
     """(task ids, walk item numbers), each a list of strings in the order named, both empty for
     `none: `; None when the description, or a value that is not a string, has no such opening."""
     if not isinstance(description, str):

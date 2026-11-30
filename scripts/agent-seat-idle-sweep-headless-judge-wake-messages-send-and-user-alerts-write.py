@@ -30,7 +30,7 @@ Each invocation, under a lock that keeps two from overlapping:
    decide whether to message it, and write the message, except that an open
    pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
    task, except while a running subagent's or background command's description opening, as
-   nn-systems/general-tools/claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py
+   nn-systems/general-tools/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py
    reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
    command whose verdict gives a `timeout_ends_at` not yet reached, since such work ends by itself, nor of a background command, subagent or workflow a rule 5 message
    has already named, since the sweep asks once about each; when something runs and all of it is
@@ -174,9 +174,9 @@ headless_command_line = _load(
     _SCRIPTS.parent / "nn-systems" / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 description_opening = _load(
-    "claude_code_agent_or_background_bash_call_description_required_prefix_of_task_ids_and_approval_walk_item_numbers_parse_common",
+    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse_common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
-    / "claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py")
+    / "claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py")
 
 LOG_FILE = (Path.home() / "nedsnodes-logs" / "agent-seat-idle-sweep"
             / "agent-seat-idle-sweep-messages-sent-and-verdicts.jsonl")
@@ -2039,7 +2039,7 @@ def tasks_named_by_running_work(verdict):
     entries = [*running.get("subagents", []), *running.get("background_commands", [])]
     entries += [command for entry in running.get("subagents", []) for command in entry.get(own, [])]
     return {task for entry in entries for task in (
-        description_opening.description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
+        description_opening.claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
             entry.get("description")) or ([], []))[0]}
 
 

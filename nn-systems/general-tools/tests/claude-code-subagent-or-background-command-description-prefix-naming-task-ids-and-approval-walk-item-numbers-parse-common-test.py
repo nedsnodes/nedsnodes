@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for nn-systems/general-tools/claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py.
+"""Tests for nn-systems/general-tools/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py.
 
-Run: python3 nn-systems/general-tools/tests/claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common-test.py
+Run: python3 nn-systems/general-tools/tests/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common-test.py
 Prints one line per case and exits non-zero if any case fails.
 """
 
@@ -11,12 +11,12 @@ from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location(
-    "claude_code_agent_or_background_bash_call_description_required_prefix_of_task_ids_and_approval_walk_item_numbers_parse_common",
+    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py")
+    / "claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py")
 module = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(module)
-named = module.description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse
+named = module.claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse
 
 failures = 0
 CASES = [
