@@ -884,6 +884,18 @@ def run_cases(scratch: Path):
     check_failed_worktree_removal_is_printed(
         "a filing", lambda runner: tool.create(source, REPO, scratch, runner,
                                                quiet), first.answers)
+    first_lines = []
+    tool.create(source, REPO, scratch, Recorder(first.answers),
+                first_lines.append)
+    check("a create that stops at step 4 prints its result line, naming the "
+          "pull request gh pr create opened, before the rerun line, which "
+          "stays its last line",
+          "ghi-issue-write result: issue 570 pull request 9" in first_lines
+          and first_lines[-1].startswith(
+              "Once the pull request from step 4 merges, pull main and rerun: ")
+          and first_lines.index("ghi-issue-write result: issue 570 pull "
+                                "request 9") < len(first_lines) - 1,
+          first_lines)
 
     second = Recorder({
         OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
@@ -1281,7 +1293,7 @@ def run_cases(scratch: Path):
         GHI_MD_LISTING_CALL: Completed(land_destination + "\0"),
         f"git show {MAIN_COMMIT}:{land_destination}": Completed(land_old_name_copy),
     })
-    returned = tool.land_file(REPO, 570, land_title, source, scratch,
+    returned, _ = tool.land_file(REPO, 570, land_title, source, scratch,
                               landed_on_main_before_rename, land_lines.append)
     check("land_file finds step 4 done when main's copy names the repository's name before the project rename",
           land_old_name_copy != land_staged and returned == land_destination
@@ -1303,7 +1315,7 @@ def run_cases(scratch: Path):
     design_landed = Recorder({
         f"git show origin/main:{design_destination}": Completed(design_staged),
     })
-    design_returned = tool.land_file(REPO, 9001, design_title, design_source, scratch,
+    design_returned, _ = tool.land_file(REPO, 9001, design_title, design_source, scratch,
                                      design_landed, design_lines.append)
     check("create lands a design named <name>.tool.design.md under a name ending .tool.design.md",
           design_returned == design_destination
@@ -3533,6 +3545,17 @@ def run_edit_cases(scratch: Path):
     check_failed_worktree_removal_is_printed(
         "an edit", lambda runner: tool.edit(source, REPO, scratch, runner,
                                             quiet), landing.answers)
+    edit_lines = []
+    tool.edit(source, REPO, scratch, Recorder(landing.answers),
+              edit_lines.append)
+    check("an edit prints its result line, naming the pull request gh pr "
+          "create opened, before the line that says to rerun, which stays "
+          "its last line",
+          "ghi-issue-write result: issue 570 pull request 11" in edit_lines
+          and edit_lines[-1].endswith("rerun this command then")
+          and edit_lines.index("ghi-issue-write result: issue 570 pull "
+                               "request 11") < len(edit_lines) - 1,
+          edit_lines)
     check("the edit lands the file on a pull request of its own",
           edited_number == 570 and landing.ran("git worktree add")
           and landing.ran("gh pr create"), str(landing.commands()))
@@ -4930,6 +4953,7 @@ def run_main_dispatch_cases(scratch: Path):
     def operation_recorder(name):
         def recorded(path, repo, root, runner, report, **keywords):
             calls.append((name, path, repo, root, runner, keywords))
+            return 55, True
         return recorded
 
     def close_recorder(path, reason_words, repo, root, runner, report):
@@ -4985,8 +5009,10 @@ def run_main_dispatch_cases(scratch: Path):
                  ["edit", str(source), "--repo", "someone/elsewhere"],
                  "edit", "someone/elsewhere", {"why": None})]:
             calls.clear()
+            printed = io.StringIO()
             try:
-                code = tool.main(argv)
+                with contextlib.redirect_stdout(printed):
+                    code = tool.main(argv)
             except Exception as crash:  # the dispatch itself broke
                 check(case_name, False, f"{type(crash).__name__}: {crash}")
                 continue
@@ -4996,6 +5022,24 @@ def run_main_dispatch_cases(scratch: Path):
                   code == 0 and called == [(operation, source.resolve(), repo,
                                             scratch, tool.run, keywords)],
                   f"code {code}, {calls}")
+        check("the result line is found anywhere in stdout, and one naming "
+              "no pull request reads as none",
+              tool.issue_and_pull_request_from_result_line(
+                  "https://github.com/x/y/pull/88\n"
+                  + tool.ghi_issue_write_result_line(55, 77)
+                  + "\nruling question: see https://github.com/x/y/pull/99\n"
+                  "Once the pull request from step 4 merges, pull main and "
+                  "rerun: x") == (55, 77)
+              and tool.issue_and_pull_request_from_result_line(
+                  tool.ghi_issue_write_result_line(12, None)) == (12, None))
+        check("stdout with no result line reads as None",
+              tool.issue_and_pull_request_from_result_line(
+                  "https://github.com/x/y/pull/3\nmore") is None
+              and tool.issue_and_pull_request_from_result_line("") is None)
+        check("the pull request number is read from what gh pr create printed",
+              tool.pull_request_number_gh_printed(
+                  "https://github.com/x/y/pull/4242\n") == 4242
+              and tool.pull_request_number_gh_printed("") is None)
     finally:
         (tool.repository_root_of, tool.create, tool.edit,
          tool.close_ghi_after_its_outcome_edit_merges_to_main) = saved
@@ -5766,7 +5810,7 @@ def run_pushed_filing_branch_rerun_line_real_git_cases(scratch: Path):
                         cwd=cwd, check=check)
 
     lines = []
-    returned = tool.land_file(REPO, number, title, source, author, runner,
+    returned, _ = tool.land_file(REPO, number, title, source, author, runner,
                               lines.append)
     tool.link_body(REPO, number, author, runner, lines.append, returned)
     check("a create resumed on a pushed filing branch whose file has a name "
@@ -5777,7 +5821,7 @@ def run_pushed_filing_branch_rerun_line_real_git_cases(scratch: Path):
           (returned, lines))
 
     open_pull_requests[0] = "[]"
-    reopened = tool.land_file(REPO, number, title, source, author, runner,
+    reopened, _ = tool.land_file(REPO, number, title, source, author, runner,
                               quiet)
     check("and so does one pushed with no pull request open on it",
           reopened == pushed_name, reopened)
@@ -5838,7 +5882,7 @@ def run_pushed_filing_branch_rerun_line_real_git_cases(scratch: Path):
     git("push", "-q", "origin", "HEAD:refs/heads/ghi-4101-gadget",
         cwd=pusher)
     git("checkout", "-q", "main", cwd=pusher)
-    rerun = tool.land_file(REPO, 4101, "Gadget", source, author, runner,
+    rerun, _ = tool.land_file(REPO, 4101, "Gadget", source, author, runner,
                            quiet)
     check("and the rerun it gives continues once the branch holds one file",
           rerun == "docs/issues/4101-gadget.md", rerun)
@@ -5865,7 +5909,7 @@ def run_pushed_filing_branch_rerun_line_real_git_cases(scratch: Path):
                 cwd=pusher)
         return answer
 
-    renamed = tool.land_file(REPO, 4102, "Gizmo", source, author,
+    renamed, _ = tool.land_file(REPO, 4102, "Gizmo", source, author,
                              runner_pushed_to_after_ls_remote, quiet)
     check("a filing branch pushed to between the run's ls-remote and its "
           "fetch is read at the commit the fetch got",

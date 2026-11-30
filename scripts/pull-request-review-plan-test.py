@@ -556,6 +556,50 @@ def run_fix_round_cases(fixture):
     check("rewritten history also restricts the delta's files", plan["delta_files_restricted_to_pull_request_files"], plan)
 
 
+def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
+    dispatcher_path = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+    list_path = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+    dispatcher_settings = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": f'python3 "$CLAUDE_PROJECT_DIR"/{dispatcher_path}'}]}]}}) + "\n"
+
+    def dispatcher_base(guard_list):
+        fixture.reset_fixture_to_base()
+        fixture.write_fixture_file(".claude/settings.json", dispatcher_settings)
+        if guard_list is not None:
+            fixture.write_fixture_file(list_path, guard_list)
+        head = fixture.commit_fixture_changes("main runs the dispatcher")
+        fixture.git_command("update-ref", "refs/remotes/origin/main", head)
+        return head
+
+    main_head = dispatcher_base(json.dumps(
+        {"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n")
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    fixture.configure_github_answers(fixture.commit_fixture_changes("branch changes a listed guard"),
+                                     live_base=main_head)
+    plan = fixture.read_review_plan()
+    entry = next(entry for entry in plan["changed_files"] if entry["path"] == "scripts/sibling-program.py")
+    check("a guard named only in the Bash guard hooks dispatcher's guard list, outside .claude/guard-hooks/, is a "
+          "claude-and-codex-review-and-head-tests-tier hook",
+          entry["class"] == "hook" and entry["tier"] == "claude-and-codex-review-and-head-tests-tier", plan)
+
+    for name, guard_list, expected in (
+            ("missing", None, "that revision has no such file"),
+            ("not JSON", "not JSON\n", "cannot be read"),
+            ("without a timeout", '{"guards": [{"path": "scripts/sibling-program.py"}]}\n', "holds the entry")):
+        main_head = dispatcher_base(guard_list)
+        fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+        fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
+        result = fixture.run_review_plan()
+        check(f"settings run the dispatcher and its guard list is {name}: a refusal names the list and the revision",
+              result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
+              and expected in result.stderr and "Traceback" not in result.stderr
+              and f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, "
+                  "which owns the Bash guards, because then no Bash guard runs." in result.stderr.splitlines()
+              and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
+                  "request's branch; then run this again." in result.stderr.splitlines(),
+              (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+
 def run_hook_registration_and_delta_boundary_cases(fixture):
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file(".claude/settings.json", '{"hooks": {}}\n')
@@ -571,6 +615,8 @@ def run_hook_registration_and_delta_boundary_cases(fixture):
                                 if entry["path"] == "scripts/registered-example-hook.py")
     check("a registration present only at the merge base keeps the program a claude-and-codex-review-and-head-tests-tier hook",
           merge_base_hook_entry["class"] == "hook" and merge_base_hook_entry["tier"] == "claude-and-codex-review-and-head-tests-tier", plan)
+
+    run_bash_guard_hooks_dispatcher_guard_list_cases(fixture)
 
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')

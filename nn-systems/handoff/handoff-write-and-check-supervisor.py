@@ -61,6 +61,14 @@ it never stops the handoff, and the next handoff tries again. It runs before
 the handoff is written because the handoff-supervisor ends this session
 seconds after the file appears.
 
+Before the prune, the writer asks for a CLOSE, KEEP or MOVE answer for each
+open task that waits on nothing, and carries the answers out through
+handoff-task-list-close-keep-or-move-answers-check-and-apply.py, whose
+docstring says which tasks need one and what each answer does. Until every
+such task has an answer in --task-answers-file, the writer writes nothing and
+names the tasks. A review that cannot run is reported and does not stop the
+handoff.
+
 The liveness report is part of this script rather than a second command
 because the two are one decision: a handoff nobody is watching must not stop
 the agent working, and an agent that runs only the first half of a two-step
@@ -73,7 +81,8 @@ Exit codes, each with the verdict line it prints last on stdout:
      -- the supervisor lock is unreadable, or ps cannot identify the live
      process holding it. Do not rerun: the handoff is already on disk.
   2  VERDICT: nothing written -- a bad invocation, an empty or missing next
-     step, or a refused agent name; the cause is on stderr.
+     step, a refused agent name, or an open task with no answer; the cause
+     is on stderr.
 Exit 2 has two meanings, so a caller tells them apart by the verdict line.
 """
 
@@ -115,6 +124,12 @@ _threshold_hook_spec = importlib.util.spec_from_file_location(
 threshold_hook = importlib.util.module_from_spec(_threshold_hook_spec)
 _threshold_hook_spec.loader.exec_module(threshold_hook)
 deferred_marker_files = threshold_hook.handoff_deferred_marker_and_refused_commands_files_common
+
+_task_list_answers_spec = importlib.util.spec_from_file_location(
+    "handoff_task_list_close_keep_or_move_answers_check_and_apply",
+    Path(__file__).with_name("handoff-task-list-close-keep-or-move-answers-check-and-apply.py"))
+task_list_answers = importlib.util.module_from_spec(_task_list_answers_spec)
+_task_list_answers_spec.loader.exec_module(task_list_answers)
 
 _agent_seat_task_list_spec = importlib.util.spec_from_file_location(
     "agent_seat_task_list_new_pending_task_write_common",
@@ -889,6 +904,36 @@ def prune_completed_tasks_unguarded(next_step_text: str) -> str:
     return line
 
 
+TASK_LIST_ANSWERS_LABEL = "task list answers:"
+
+
+def task_list_answers_review(answers_file, agent: str) -> "tuple[int, str]":
+    """(exit code, line) from the task-list answers program; a review that cannot run is reported
+    and never stops the handoff, which then prunes as before."""
+    list_id = os.environ.get(TASK_LIST_ENVIRONMENT_VARIABLE, "").strip()
+    if not list_id:
+        return task_list_answers.EXIT_ANSWERS_CARRIED_OUT, (
+            f"not asked — {TASK_LIST_ENVIRONMENT_VARIABLE} is unset, so no task list is known")
+    relative, _store_directory = tasks_mirror_row()
+    list_directory = Path.home() / relative / task_list_directory_name(list_id)
+    if not list_directory.is_dir():
+        return task_list_answers.EXIT_ANSWERS_CARRIED_OUT, f"not asked — no task folder at {list_directory}"
+    try:
+        answers_text = (Path(answers_file).expanduser().read_text(encoding="utf-8")
+                        if answers_file else None)
+    except OSError as error:
+        return task_list_answers.EXIT_ANSWER_MISSING_OR_MALFORMED, (
+            f"the task answers file could not be read ({error}), so nothing was written. "
+            "Write the file again and rerun.")
+    try:
+        return task_list_answers.review(list_directory, answers_text, agent, datetime.now(timezone.utc),
+                                        REPOSITORY_ROOT)
+    except Exception as error:  # noqa: BLE001 - a broken review never blocks a handoff
+        return task_list_answers.EXIT_REVIEW_FAILED, (
+            f"not asked, because the review failed — {type(error).__name__}: {error}. "
+            "Tell the user this line in your last message before you wait.")
+
+
 def run_branch_protection_audit() -> str:
     """Return an audit status line without letting audit failures block handoff."""
     if os.environ.get("HANDOFF_SKIP_PROTECTION_AUDIT"):
@@ -932,6 +977,11 @@ def write_handoff_and_report_supervisor(argv) -> int:
     parser.add_argument(
         "--ask-user-before-restart", action="store_true",
         help="ask the supervisor to confirm before relaunching, instead of relaunching automatically",
+    )
+    parser.add_argument(
+        "--task-answers-file",
+        help="file of CLOSE, KEEP or MOVE answers, one per open task that waits on nothing; the "
+             "writer refuses, naming those tasks, when one has no answer",
     )
     parser.add_argument("--handoff-dir", default="~/.claude/handoffs", help="handoff directory on this machine only, not committed")
     arguments = parser.parse_args(argv)
@@ -1023,6 +1073,26 @@ def write_handoff_and_report_supervisor(argv) -> int:
         print(HANDOFF_NOTHING_WRITTEN_VERDICT_LINE)
         return 2
 
+    task_answers_code, task_answers_report = task_list_answers_review(arguments.task_answers_file, agent)
+    if task_answers_code == task_list_answers.EXIT_ANSWER_MISSING_OR_MALFORMED:
+        answers_path = (Path(arguments.task_answers_file).expanduser() if arguments.task_answers_file
+                        else handoff_directory / f"{agent}-session-handoff-task-list-answers.txt")
+        if not arguments.task_answers_file:
+            # The listing's lines are comments, so the agent writes each answer under its task.
+            listing = task_answers_report.split(task_list_answers.TASKS_NEEDING_AN_ANSWER_HEADING, 1)[-1]
+            answers_path.write_text(listing.lstrip("\n") + "\n", encoding="utf-8")
+        given = list(argv if argv is not None else sys.argv[1:])
+        if "--task-answers-file" in given:
+            index = given.index("--task-answers-file")
+            del given[index:index + 2]
+        rerun = shlex.join([sys.executable, str(Path(__file__).resolve()), *given,
+                            "--task-answers-file", str(answers_path)])
+        print(f"handoff-write-and-check-supervisor: {task_answers_report}\n\n"
+              f"Write the answers into {answers_path}, which lists the tasks. Then run:\n{rerun}",
+              file=sys.stderr)
+        print(HANDOFF_NOTHING_WRITTEN_VERDICT_LINE)
+        return 2
+
     counter = next_restart_counter(handoff_path, state_path)
     spawned_subagent_lines, roster_report = spawned_subagent_roster_for_this_session(seat_directory)
     background_task_lines, background_task_report = background_task_fields_for_this_session(
@@ -1043,6 +1113,7 @@ def write_handoff_and_report_supervisor(argv) -> int:
     print(f"handoff-write-and-check-supervisor: {background_task_report}")
     print(f"handoff-write-and-check-supervisor: {handoff_deferral_report}")
     print(f"handoff-write-and-check-supervisor: {past_wait_limit_report}")
+    print(f"handoff-write-and-check-supervisor: {TASK_LIST_ANSWERS_LABEL} {task_answers_report}")
     print(f"handoff-write-and-check-supervisor: {prune_report}")
     # Flushed before the audit, which can take 45 seconds: the supervisor may end this session soon after the handoff file appears.
     sys.stdout.flush()
