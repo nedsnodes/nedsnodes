@@ -364,6 +364,26 @@ def test_many_changed_outcomes_parse_the_walk_document_once():
           len(parses) == 1 and missing == [], f"{len(parses)} parses, {missing!r}")
 
 
+def test_many_changed_outcomes_on_items_sharing_a_heading_read_the_item_openings_once():
+    lines = ["#next_to_present item 3 of 9"]
+    for number in range(1, 41):
+        lines += [f"#user_message_copied {number} 2026-11-23T17:38:04Z item 3 of {100 + number} baseline "
+                  f"0123456789abcdef, in his words: `a`", f"#user_message_outcome {number} changed"]
+    text = ("# A walk\n\n## Items 3 and 4 of 9: the poem page and the hook\n\nItem 3. The page goes in the wiki.\n\n"
+            "Recommendation: put it there.\n\nItem 4. A hook checks pages.\n\nRecommendation: add it.\n")
+    document = SUITE_ROOT / "shared-heading-parse-once.md"
+    document.write_text(text)
+    parser = walk_finder.markdown_parser()
+    whole_document_parses = []
+    original = parser.parse
+    parser.parse = lambda source, *rest: (whole_document_parses.append(1) if source == text else None) or original(source, *rest)
+    missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+        "\n".join(lines) + "\n", document, parser)
+    # One parse for item_unit_spans, one for item_opening_lines.
+    check("40 `changed` outcomes on an item under a shared heading parse the whole walk-document twice",
+          len(whole_document_parses) == 2 and missing == [], f"{len(whole_document_parses)} parses, {missing!r}")
+
+
 def test_a_long_message_is_cut_and_a_message_that_is_no_answer_gets_no_answer_instructions():
     case = Case()
     case.minutes.write_text(case.minutes.read_text().replace("please reword the page", "please reword " + "x" * 300 + "END"))

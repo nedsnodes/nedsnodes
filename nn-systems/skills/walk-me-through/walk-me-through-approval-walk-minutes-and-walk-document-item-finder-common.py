@@ -840,16 +840,17 @@ def approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, uni
     return sorted(found, key=lambda each: each[3])
 
 
-def approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number):
+def approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, openings=None):
     """Return (the heading line of unit without its deferred note, the body lines) of item number of the walk-document
     text, whose unit of all_units, as item_unit_spans gives them, is unit, as the item page builder puts them on the
     item's page and its docstring says: a Withdrawn version left out, an item that shares a heading keeping only its
-    own lines, and the item's sub-steps after its own lines."""
+    own lines, and the item's sub-steps after its own lines. openings is own_lines_of_unit's list, which a caller
+    rendering many items of text passes to each call, so that text's item openings are read once."""
     lines = text.split("\n")
     heading = approval_walk_item_heading_with_deferred_note_removed(lines[unit[3]])
     # The skill links a sub-step's closing line to its item's page, so the item's page carries its sub-steps.
     sub_step = number + "."
-    openings = []
+    openings = [] if openings is None else openings
     body = own_lines_of_unit(text, parser, lines, unit, openings, [number, *(n for n in unit[0] if n.startswith(sub_step))]
                              if len(unit[0]) > 1 else None)
     # A sub-step under its own heading is a unit of its own, which item_unit_spans ends at its first Withdrawn heading.
@@ -927,11 +928,11 @@ def approval_walk_text_with_running_count_totals_removed(text):
     return RUNNING_COUNT_TOTAL.sub(r"\1", text)
 
 
-def approval_walk_item_text_as_shown_to_user(text, parser, all_units, unit, number):
+def approval_walk_item_text_as_shown_to_user(text, parser, all_units, unit, number, openings=None):
     """Return the Markdown the user is shown for item number of the walk-document text, from which the short-answer
     hook reads the heading it looks for in the agent's messages:
     approval_walk_item_heading_and_item_page_body_lines' heading and lines, without the `#approval_walk_item_` lines."""
-    heading, body = approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number)
+    heading, body = approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, openings)
     shown = heading + "\n" + "\n".join(body)
     # A tag line removed leaves the blank lines around it, so blank lines are squeezed to one.
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", approval_walk_text_with_approval_walk_item_hashtag_lines_removed(shown)).strip()
@@ -1054,11 +1055,12 @@ def waiting_item_units(document, value, numbers, total, parser, all_units=None):
 
 
 def walk_document_text_and_item_units_read(document, parser):
-    """(document's text, its item_unit_spans), or (None, None) when it is missing."""
+    """(document's text, its item_unit_spans, an empty list own_lines_of_unit fills with its item openings), or
+    (None, None, None) when it is missing."""
     if not document.is_file():
-        return None, None
+        return None, None, None
     text = document.read_text(encoding="utf-8")
-    return text, item_unit_spans(text, parser)
+    return text, item_unit_spans(text, parser), []
 
 
 def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parser, read=None):
@@ -1066,7 +1068,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item or is missing. read is
     walk_document_text_and_item_units_read's result for document, so that a caller digesting many items parses the
     walk-document once."""
-    text, units = read if read is not None else walk_document_text_and_item_units_read(document, parser)
+    text, units, openings = read if read is not None else walk_document_text_and_item_units_read(document, parser)
     if text is None:
         return USER_MESSAGE_NO_ITEM_BASELINE
     try:
@@ -1075,7 +1077,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     except UnusableRange:
         return USER_MESSAGE_NO_ITEM_BASELINE
     shown = [approval_walk_item_heading_with_deferred_note_removed(approval_walk_item_text_as_shown_to_user(
-                 text, parser, units, next(unit for unit in chosen if number in unit[0]), number))
+                 text, parser, units, next(unit for unit in chosen if number in unit[0]), number, openings))
              for number in numbers]
     squeezed = " ".join(approval_walk_text_with_running_count_totals_removed("\n".join(shown)).split())
     return hashlib.sha256(squeezed.encode("utf-8")).hexdigest()[:16]
