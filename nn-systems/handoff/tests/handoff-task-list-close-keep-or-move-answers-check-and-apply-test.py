@@ -28,6 +28,12 @@ _fixture = importlib.util.module_from_spec(_fixture_spec)
 _fixture_spec.loader.exec_module(_fixture)
 _fixture.remove_git_redirecting_environment_variables_from_this_process()
 
+_provisional_check_spec = importlib.util.spec_from_file_location(
+    "merge_lane_ghi_md_edit_provisional_additions_only_check",
+    REPOSITORY_ROOT / "scripts" / "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py")
+provisional_check = importlib.util.module_from_spec(_provisional_check_spec)
+_provisional_check_spec.loader.exec_module(provisional_check)
+
 _spec = importlib.util.spec_from_file_location("handoff_task_list_answers", PROGRAM_PATH)
 program = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program)
@@ -246,6 +252,10 @@ if "FAIL" in path.read_text(encoding="utf-8"):
     sys.exit(1)
 if "NOLINK" in path.read_text(encoding="utf-8"):
     sys.exit(0)
+if "STOPAFTERFILING" in path.read_text(encoding="utf-8"):
+    print("https://github.com/nedsnodes/nedsnodes/issues/321")
+    print("git push failed", file=sys.stderr)
+    sys.exit(1)
 number = 321 if operation == "create" else int(path.name.split("-")[0])
 if operation == "create":
     print("https://github.com/nedsnodes/nedsnodes/issues/321")
@@ -258,6 +268,11 @@ if "NORESULT" in path.read_text(encoding="utf-8"):
 print(f"ghi-issue-write result: issue {number} pull request 654")
 print("Once the pull request from step 4 merges, pull main and rerun: scripts/ghi-issue-write.py "
       f"{operation} {path}")
+if "RULING" in path.read_text(encoding="utf-8"):
+    print(f"{'Filed' if operation == 'create' else 'Edited'} GHI {number}. ghi-guide-agent thinks it repeats GHI 9.")
+    print("The question is entry E1 of nedlern@ned-box:/home/nedlern/nedsnodes-logs/ghi-guide-agent/x.md, "
+          "in the log-store, not in the pull request.")
+    print("Dispatch a forked subagent now to settle the entry in that file.")
 """
 
 
@@ -271,6 +286,9 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     git(origin.parent, "clone", "--quiet", str(origin), str(seed))
     (seed / "docs" / "issues").mkdir(parents=True)
     (seed / "docs" / "issues" / "42-an-open-ghi.md").write_text("# An open GHI\n\nBody.\n", encoding="utf-8")
+    (seed / "docs" / "issues" / "archived").mkdir()
+    (seed / "docs" / "issues" / "archived" / "42-an-old-draft.md").write_text("# Old\n", encoding="utf-8")
+    (seed / "docs" / "issues" / "archived" / "43-only-archived.md").write_text("# Old\n", encoding="utf-8")
     (seed / "scripts").mkdir()
     (seed / "scripts" / "ghi-issue-write.py").write_text(GHI_ISSUE_WRITE_STUB, encoding="utf-8")
     git(seed, "add", ".")
@@ -283,17 +301,25 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
              "5": {"id": "5", "subject": "FAIL this one", "description": "", "status": "pending"},
              "6": {"id": "6", "subject": "NOLINK", "description": "", "status": "pending"},
              "7": {"id": "7", "subject": "LINKAFTER", "description": "", "status": "pending"},
-             "8": {"id": "8", "subject": "NORESULT", "description": "", "status": "pending"}}
+             "8": {"id": "8", "subject": "NORESULT", "description": "", "status": "pending"},
+             "9": {"id": "9", "subject": "RULING", "description": "", "status": "pending"},
+             "10": {"id": "10", "subject": "STOPAFTERFILING", "description": "", "status": "pending"}}
 
     move = program.move_tasks_into_ghi(42, ["4"], tasks, "testseat", NOW, clone)
     recorded = calls.read_text(encoding="utf-8")
     check("an existing GHI's GHI-MD gets the task under the provisional additions heading, through edit",
           recorded.startswith("edit\n# An open GHI") and "## Provisional additions (not yet vetted by the user)" in recorded
-          and "### Task #4 of agent-seat testseat: Fix the thing" in recorded and "The whole story." in recorded,
-          recorded)
+          and "**Task #4 of agent-seat testseat: Fix the thing**" in recorded and "The whole story." in recorded
+          and "### Task" not in recorded, recorded)
+    edited = recorded[len("edit\n"):recorded.index("\n=====\n")]
+    problem = provisional_check.provisional_additions_only_problem(
+        provisional_check.markdown_parser(), "# An open GHI\n\nBody.\n", edited)
+    check("the merge-lane's provisional-additions check accepts an edit that moves a task into a GHI",
+          problem is None, problem)
     check("the move returns the GHI, its pull request and the rerun command",
           move == {"ghi": 42, "pull_request": 654,
-                   "rerun_command": "scripts/ghi-issue-write.py edit docs/issues/42-an-open-ghi.md"}, move)
+                   "rerun_command": "scripts/ghi-issue-write.py edit docs/issues/42-an-open-ghi.md",
+                   "ruling_question": ""}, move)
     check("the move leaves no worktree behind",
           len(git(clone, "worktree", "list").stdout.strip().splitlines()) == 1,
           git(clone, "worktree", "list").stdout)
@@ -336,9 +362,30 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
 
     try:
         program.move_tasks_into_ghi(43, ["4"], tasks, "testseat", NOW, clone)
-        check("a GHI with no GHI-MD on main fails the move", False)
+        check("a GHI whose only file named for it is archived fails the move", False)
     except program.MoveFailed as error:
-        check("a GHI with no GHI-MD on main fails the move", "0 GHI-MDs named for GHI 43" in str(error), error)
+        check("a GHI whose only file named for it is archived fails the move",
+              "0 GHI-MDs named for GHI 43" in str(error), error)
+
+    for target in (42, "A ruled GHI"):
+        calls.unlink()
+        move = program.move_tasks_into_ghi(target, ["9"], tasks, "testseat", NOW, clone)
+        check(f"ghi-guide-agent's ruling question, printed after the result line, is kept with the move ({target!r})",
+              "ghi-guide-agent thinks it repeats GHI 9" in move["ruling_question"]
+              and "Dispatch a forked subagent now" in move["ruling_question"], move)
+
+    calls.unlink()
+    later = datetime(2026, 12, 7, 3, 0, 0, tzinfo=timezone.utc)
+    for when in (NOW, later):
+        try:
+            program.move_tasks_into_ghi("A stopped GHI", ["10"], tasks, "testseat", when, clone)
+            check("a create that stops after filing fails the move", False)
+        except program.MoveFailed:
+            pass
+    drafts = [entry.split("\n", 1)[1] for entry in calls.read_text(encoding="utf-8").split("\n=====\n") if entry]
+    check("a create that stopped after filing is retried a week later with the same text, so "
+          "ghi-issue-write.py's pairing key resumes the filed issue",
+          len(drafts) == 2 and drafts[0] == drafts[1], drafts)
 
     try:
         program.move_tasks_into_ghi(42, ["4"], tasks, "testseat", NOW, workspace / "move")
@@ -348,6 +395,33 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     check("a failed move leaves no worktree behind",
           len(git(clone, "worktree", "list").stdout.strip().splitlines()) == 1,
           git(clone, "worktree", "list").stdout)
+
+
+def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path):
+    directory = new_list(workspace, "ruling-question")
+    write_task(directory, 1)
+    tasks = program.read_task_list(directory)
+    question = ("Edited GHI 12. ghi-guide-agent thinks it repeats GHI 9.\n"
+                "Dispatch a forked subagent now to settle the entry in that file.")
+
+    def mover(target, task_ids, tasks, agent_seat, now, repository_root):
+        return {"ghi": 12, "pull_request": 77, "rerun_command": "rerun 12", "ruling_question": question}
+
+    report = program.carry_out_answers({"1": program.Answer("MOVE", ghi_number=12)}, tasks, directory,
+                                       "testseat", NOW, workspace, mover=mover)
+    rerun = [task for task in program.read_task_list(directory).values()
+             if task.get("subject") == program.RERUN_TASK_SUBJECT_TEMPLATE.format(number=12)]
+    check("a ruling question ghi-issue-write.py raised at the move reaches the report and the rerun task",
+          any("Dispatch a forked subagent now" in line for line in report)
+          and len(rerun) == 1 and question in rerun[0].get("description", ""), (report, rerun))
+
+
+def run_ghi_issue_write_timeout_case():
+    module = program.ghi_issue_write_module()
+    check("ghi-issue-write.py's run is allowed its adjudication, its push and its other calls",
+          program.ghi_issue_write_timeout_seconds()
+          >= module.ADJUDICATION_TIMEOUT_SECONDS + module.push_time_limit_seconds(os.environ) + 1,
+          program.ghi_issue_write_timeout_seconds())
 
 
 def run_rerun_task_write_failure_case(workspace: Path):
@@ -376,6 +450,8 @@ with tempfile.TemporaryDirectory() as temporary_directory_name:
     run_review_cases(temporary_directory)
     run_ghi_md_text_cases()
     run_move_into_ghi_real_git_cases(temporary_directory)
+    run_ruling_question_carried_into_report_and_rerun_task_case(temporary_directory)
+    run_ghi_issue_write_timeout_case()
     if os.geteuid() != 0:
         run_rerun_task_write_failure_case(temporary_directory)
 
