@@ -211,8 +211,11 @@ stand_in_failed 97 "unarranged gh call:$call"
 def gh_stand_in(routes, case_dir):
     """The gh stand-in for one case: each route's stdout in a file of the case's own, sent
     with the real cat, its short stderr written by bash itself, then its exit status. A
-    route's "first_call_fails_after_printing", (stdout, stderr), replaces its first answer, with exit 1."""
+    route's "first_call_fails_after_printing", (stdout, stderr), replaces its first answer, with exit 1.
+    A route's "after_route_served", {"route": key, "stdout": text}, is its answer once the route
+    named has been served, for a case where something is posted between two of the gate's reads."""
     cat = shlex.quote(shutil.which("cat"))
+    numbers = {key: number for number, key in enumerate(routes)}
     arms = []
     for number, (key, route) in enumerate(routes.items()):
         stdout_file = case_dir / f"route-{number}-stdout"
@@ -226,7 +229,17 @@ def gh_stand_in(routes, case_dir):
             first_call = (f"if [ ! -e {called} ]; then : >{called}"
                           f" || stand_in_failed 95 {shlex.quote(f'could not record the first call of {key}')};"
                           f" printf %s {shlex.quote(first_stdout)}; printf %s {shlex.quote(first_stderr)} >&2; exit 1; fi; ")
-        arms.append(f"  {shlex.quote(key)}) {first_call}{cat} {sent}"
+        served = shlex.quote(str(case_dir / f"route-{number}-served"))
+        mark_served = (f": >{served}"
+                       f" || stand_in_failed 94 {shlex.quote(f'could not record that {key} was served')}; ")
+        if "after_route_served" in route:
+            later = route["after_route_served"]
+            later_file = case_dir / f"route-{number}-stdout-after-route-served"
+            later_file.write_bytes(later["stdout"].encode("utf-8", "surrogateescape"))
+            other_served = shlex.quote(str(case_dir / f"route-{numbers[later['route']]}-served"))
+            first_call += (f"if [ -e {other_served} ]; then {mark_served}{cat} {shlex.quote(str(later_file))}"
+                           f" || stand_in_failed 98 {shlex.quote(f'could not send {later_file}')}; exit 0; fi; ")
+        arms.append(f"  {shlex.quote(key)}) {mark_served}{first_call}{cat} {sent}"
                     + f" || stand_in_failed 98 {shlex.quote(f'could not send {stdout_file}')};"
                     + (f" printf %s {shlex.quote(stderr)} >&2;" if stderr else "")
                     + f" exit {int(route.get('exit', 0))} ;;")
@@ -474,8 +487,12 @@ def run_gate(gate, pr, expected, routes, token=TEST_TOKEN, path_override=None,
         (stand_in_dir / "python3").chmod(0o755)
     routes = dict(routes)
     routes.setdefault("body", {"stdout_file": str(captured(DESCRIPTION_WITH_ROOT_CAUSE))})
-    routes = {key: {**route, "stdout": Path(route["stdout_file"]).read_text(
-                  encoding="utf-8", errors="surrogateescape")}
+    def read_stdout_file(route):
+        return Path(route["stdout_file"]).read_text(encoding="utf-8", errors="surrogateescape")
+    routes = {key: {**route, "stdout": read_stdout_file(route),
+                    **({"after_route_served": {"route": route["after_route_served"]["route"],
+                                               "stdout": read_stdout_file(route["after_route_served"])}}
+                       if "after_route_served" in route else {})}
               for key, route in routes.items()}
     # The routes served, defaults included, for G4 to read beside the case's home.
     (case_dir / "routes.json").write_text(json.dumps(routes))
@@ -824,6 +841,30 @@ def case_live_chain_merge_account_only_approval(gate):
     routes.update(QUIET_ISSUE)
     run = run_gate(gate, "665", own["commit_id"], routes)
     return passed_pinned_to(run, "665", own["commit_id"]), run.summary()
+
+
+def case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refuses(gate):
+    """PR 667 with ned-review-merge's later review turned into a request for changes, posted once
+    the gate's first read of GitHub is answered. Read after the review channel, the state names it;
+    read before, the state said APPROVED while the review channel moved reviewed-since past the request."""
+    pin, own = BASE_APPROVAL, review(BASE_REVIEWS, 5286364766)
+    decision = captured_value("nedschorus-nedschorus-643-pr-view-state.json", "reviewDecision")
+    state_file = lambda **fields: str(arranged_state(
+        "nedschorus-nedschorus-667-pr-view-state.json", mergeStateStatus=CLEAN, **fields))
+    before = channel_prefix(BASE_REVIEWS, pin["id"])
+    after = channel_prefix(BASE_REVIEWS, own["id"],
+                           {own["id"]: {"state": decision, "body": POSTED_REQUEST_BODY}})
+    routes = {"state": {"stdout_file": state_file(),
+                        "after_route_served": {"route": "reviews:paginated", "stdout_file": state_file(reviewDecision=decision)}},
+              "reviews:paginated": {"stdout_file": str(before),
+                                    "after_route_served": {"route": "state", "stdout_file": str(after)}},
+              "reviews:first-page": {"stdout_file": str(before)}}
+    routes.update(review_comments_routes(POSTED_REQUEST_COMMENTS))
+    routes.update(QUIET_INLINE)
+    routes.update(QUIET_ISSUE)
+    run = run_gate(gate, "667", pin["commit_id"], routes)
+    return decision == "CHANGES_REQUESTED" and refused_with(
+        run, "667", f"reviewDecision is {decision}, not APPROVED"), run.summary()
 
 
 def case_live_chain_second_approval_by_merge_account(gate):
@@ -2103,6 +2144,8 @@ CASES = [
     ("E3 an approval of another commit refuses, naming both", case_e3_approval_covers_another_commit),
     ("E4 a draft refuses", case_e4_draft),
     ("E5 reviewDecision CHANGES_REQUESTED refuses", case_e5_review_decision_not_approved),
+    ("E5 a request for changes posted between the gate's reads refuses: the state is read after the review channel",
+     case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refuses),
     ("E5 reviewDecision REVIEW_REQUIRED refuses", case_e5_review_decision_review_required),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),

@@ -41,7 +41,6 @@ _spec.loader.exec_module(program)
 TOKEN = "ghi-md-edit-auto-merge-test-token-not-a-credential"
 HEAD = "b" * 40
 NEW_HEAD = "c" * 40
-SUBMITTED = "2026-11-07T22:00:00Z"
 HEADING = "## Provisional additions (not yet vetted by the user)"
 MERGE_BASE = "a" * 40
 FILE = [{"filename": "docs/issues/9-x.md", "status": "modified"}]
@@ -132,7 +131,7 @@ def routes_for(number=9, head=HEAD, files=FILE, base_text=BASE_TEXT, head_after_
                              else {"out": file_text} if contents_exit == 0
                              else {"exit": contents_exit, "err": "HTTP 404"}),
         f"view {number} headRefOid": {"out": json.dumps({"headRefOid": head_after_read or head})},
-        f"api {number}": ({"out": json.dumps({"submitted_at": SUBMITTED})}
+        f"api {number}": ({"out": json.dumps({})}
                           if review_exit == 0 else {"exit": review_exit, "err": "refused"}),
     }
 

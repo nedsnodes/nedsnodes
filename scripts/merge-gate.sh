@@ -271,7 +271,7 @@ issue_raw=$(gh_read api "repos/$REPO/issues/$PR/comments" --paginate)
 # The reviews whose inline comments are read at the review's own time, by id:
 # the pin and the merge account's submitted reviews. See the header, "WHY AN
 # INLINE COMMENT POSTED WITH THE PIN OR A MERGE-ACCOUNT REVIEW".
-reviews_read_by_caller=$(jq -s -c --arg merge_account "$MERGE_ACCOUNT" \
+review_submitted_time_by_id_for_inline_comments_read_at_review_time=$(jq -s -c --arg merge_account "$MERGE_ACCOUNT" \
     --argjson approval_id "$approval_id" \
   '[.[][] | select((.id == $approval_id or .user.login == $merge_account)
                    and .submitted_at != null)
@@ -279,9 +279,9 @@ reviews_read_by_caller=$(jq -s -c --arg merge_account "$MERGE_ACCOUNT" \
    | from_entries' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 
-inline=$(jq -s --arg since "$SINCE" --argjson reviews_read_by_caller "$reviews_read_by_caller" \
+inline=$(jq -s --arg since "$SINCE" --argjson review_submitted_time_by_id_for_inline_comments_read_at_review_time "$review_submitted_time_by_id_for_inline_comments_read_at_review_time" \
   '[.[][] | ([.created_at, .updated_at] | map(select(. != null)) | max | fromdateiso8601) as $latest
-          | $reviews_read_by_caller[.pull_request_review_id | tostring] as $review_at
+          | $review_submitted_time_by_id_for_inline_comments_read_at_review_time[.pull_request_review_id | tostring] as $review_at
           | (if $review_at != null and $latest <= $review_at + 1 then $review_at else $latest end) as $posted
           | select($posted
                    > ($since | fromdateiso8601))] | length' <<<"$inline_raw")
@@ -312,6 +312,15 @@ if [ "$1" = "$NEW_ACTIVITY_COUNT_OPTION" ]; then
   exit 0
 fi
 
+# The authoritative commit is the one the newest approving review was recorded
+# against -- never $head, and never $EXPECTED, both of which are what someone
+# BELIEVES was reviewed. Paginated, because an approval at index 32 was invisible
+# and refused as "no APPROVED review found". Not piped: the exit status must be
+# this call's.
+read_review_channel
+
+# Read after the review channel, so a review posted between the two reads is in reviewDecision:
+# read before it, that review could move reviewed-since past itself while the decision read still said APPROVED.
 state=$(gh_read pr view "$PR" --repo "$REPO" --json headRefOid,mergeStateStatus,reviewDecision,isDraft)
 [ $? -eq 0 ] || cannot "could not read pull request $PR's state; any error gh printed is just above this line." \
   "If gh's error says the pull request was not found, check the number you passed, then run the gate again." \
@@ -323,13 +332,6 @@ head=$(jq -r .headRefOid <<<"$state")             || cannot "$STATE_UNPARSABLE" 
 merge_state=$(jq -r .mergeStateStatus <<<"$state") || cannot "$STATE_UNPARSABLE" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 decision=$(jq -r .reviewDecision <<<"$state")      || cannot "$STATE_UNPARSABLE" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 draft=$(jq -r .isDraft <<<"$state")                || cannot "$STATE_UNPARSABLE" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
-
-# The authoritative commit is the one the newest approving review was recorded
-# against -- never $head, and never $EXPECTED, both of which are what someone
-# BELIEVES was reviewed. Paginated, because an approval at index 32 was invisible
-# and refused as "no APPROVED review found". Not piped: the exit status must be
-# this call's.
-read_review_channel
 
 read_latest_approval
 [ -n "$approval" ] || fail "no APPROVED review found; the gate prints a merge command only for a commit an approving review covers." \
