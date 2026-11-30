@@ -29,7 +29,9 @@ Each invocation, under a lock that keeps two from overlapping:
    handoff text; rule 4 ends a wait no rule 2 message was sent on; rule 5 has the judge
    decide whether to message it, and write the message, except that an open
    pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
-   task; after that wake, the judge decides as for any other open task. The judge is not told of a background
+   task, except while a running subagent's or background command's description opening, as
+   nn-systems/general-tools/claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py
+   reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
    command whose verdict gives a `timeout_ends_at` not yet reached, since such work ends by itself, nor of a background command, subagent or workflow a rule 5 message
    has already named, since the sweep asks once about each; when something runs and all of it is
    such work, the judge is not asked. Code adds to a rule 5 message a list of the open tasks
@@ -171,6 +173,10 @@ headless_command_line = _load(
     "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+description_opening = _load(
+    "claude_code_agent_or_background_bash_call_description_required_prefix_of_task_ids_and_approval_walk_item_numbers_parse_common",
+    _SCRIPTS.parent / "nn-systems" / "general-tools"
+    / "claude-code-agent-or-background-bash-call-description-required-prefix-of-task-ids-and-approval-walk-item-numbers-parse-common.py")
 
 LOG_FILE = (Path.home() / "nedsnodes-logs" / "agent-seat-idle-sweep"
             / "agent-seat-idle-sweep-messages-sent-and-verdicts.jsonl")
@@ -1691,7 +1697,8 @@ class Sweep:
         the task must be among them; while something runs the verdict asks GitHub nothing, so only
         the task's blockers are checked."""
         task = open_pull_request_events_task(seat, self.paths.tasks_root)
-        if not task or self.woken_for_pull_request_events_task(seat, task):
+        if (not task or self.woken_for_pull_request_events_task(seat, task)
+                or task["id"] in tasks_named_by_running_work(verdict)):
             return None
         free = verdict.get(fields.OPEN_TASKS_NOTHING_HOLDS)
         if free is not None and task["id"] not in {entry["id"] for entry in free}:
@@ -2022,6 +2029,18 @@ def sentence_answer_problem(answer, count):
         return f"the judge's answer does not give backed true or false and a reason once for each " \
                f"of {count} sentences: {json.dumps(answer)[:500]}"
     return None
+
+
+def tasks_named_by_running_work(verdict):
+    """The task ids the description openings of the verdict's running subagents and background
+    commands name, those a stopped subagent's commands name included: the work holds them."""
+    own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
+    running = verdict.get(fields.RUNNING) or {}
+    entries = [*running.get("subagents", []), *running.get("background_commands", [])]
+    entries += [command for entry in running.get("subagents", []) for command in entry.get(own, [])]
+    return {task for entry in entries for task in (
+        description_opening.description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
+            entry.get("description")) or ([], []))[0]}
 
 
 def running_work_named_in(facts, message):

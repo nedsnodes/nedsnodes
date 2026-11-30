@@ -4121,6 +4121,75 @@ def events_task(machine, task_id="1", **fields):
          "blockedBy": []}, **fields)))
 
 
+def events_seat_running_subagent(machine, description):
+    """merge-lane-2 idle beside a subagent started 30 minutes ago by an Agent call with this
+    description, with open events task 1."""
+    machine.seat(EVENTS_SEAT, [
+        user("go"),
+        assistant(tool=("Agent", {"description": description, "prompt": "p",
+                                  "run_in_background": True}), when=at(-30), tool_id="ta1"),
+        dict(task_result("ta1", "Async agent launched", at(-30)),
+             toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+        assistant("Waiting on the subagent."), turn_end()])
+    events_task(machine)
+
+
+SUBAGENT_RUNS_LONG = "Your subagent a1b2 started 30 minutes ago. Is it taking longer than expected?"
+for case, description in (("names it as `task #1`", "task #1: read the new events"),
+                          ("names it in a comma-joined pair", "walk item 21.2, task #1: read them")):
+    machine = Machine()
+    events_seat_running_subagent(machine, description)
+    machine.script(judged(True, SUBAGENT_RUNS_LONG), sent_ok(EVENTS_SEAT))
+    machine.run(0)
+    calls, judge_facts = rule_five_judge_facts(machine)
+    check(f"a running subagent whose description opening {case} holds the events task: no "
+          "code-written wake, and the judge's question about the long-running subagent still comes",
+          [entry["id"] for entry in judge_facts.get("running_subagents", [])] == ["a1b2"]
+          and [event["text"].startswith(SUBAGENT_RUNS_LONG)
+               for event in machine.events("message_sent")] == [True]
+          and not any(event.get("pull_request_events_task_id")
+                      for event in machine.events("judge_answer")),
+          (calls, machine.events("message_sent")))
+
+for case, description in (("names only a walk item", "walk item 1: present it"),
+                          ("is `none: `", "none: tidy the scratchpad"),
+                          ("is missing", "Read the new events"),
+                          ("names another task", "task #2: build it")):
+    machine = Machine()
+    events_seat_running_subagent(machine, description)
+    machine.script(sent_ok(EVENTS_SEAT))
+    machine.run(0)
+    check(f"a running subagent whose description opening {case} holds no events task: "
+          "merge-lane-2 is woken in code",
+          [event["text"].startswith("Task 1 on your task list")
+           for event in machine.events("message_sent")] == [True], machine.events("message_sent"))
+
+machine = Machine()
+transcript = machine.seat(EVENTS_SEAT, [
+    user("go"),
+    assistant(tool=("Agent", {"description": "Read the new events", "prompt": "p",
+                              "run_in_background": True}), when=at(-60), tool_id="ta1"),
+    dict(task_result("ta1", "Async agent launched", at(-60)),
+         toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+    user("<task-notification>\n<task-id>a1b2</task-id>\n<status>completed</status>\n<note>the "
+         "result below may be interim.</note>\n<result>Started it.</result>\n"
+         "</task-notification>", when=at(-40)),
+    assistant("Waiting on the subagent."), turn_end()])
+(transcript.with_suffix("") / "subagents").mkdir(parents=True)
+(transcript.with_suffix("") / "subagents" / "agent-a1b2.jsonl").write_text("".join(
+    json.dumps(record) + "\n" for record in [
+        *background_bash_launch("b3c4", "python3 scripts/x.py", at(-50), "tb1",
+                                description="task #1: read the new events"),
+        assistant("Started it.", when=at(-41))]))
+events_task(machine)
+machine.script(judged(False, reason="its command still runs"))
+machine.run(0)
+check("a stopped subagent's running command whose description opening names the events task "
+      "holds it: no code-written wake",
+      not machine.events("message_sent") and len(machine.claude_calls()) == 1,
+      machine.events())
+
+
 machine = Machine()
 machine.seat(EVENTS_SEAT, DONE_TURN)
 events_task(machine)
