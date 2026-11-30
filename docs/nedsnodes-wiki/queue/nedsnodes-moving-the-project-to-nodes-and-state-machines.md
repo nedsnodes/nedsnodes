@@ -59,7 +59,7 @@ Each program a state-node runs follows one contract (item 3), built by one share
 For example, `background-task-check` answers "Did the task finish?":
 
 ```json
-{"output_state": "task-timed-out", "pid": 4182, "minutes_run": 47}
+{"output_state": "failed", "pid": 4182, "minutes_run": 47}
 ```
 
 A model's answer that picks the next step gives one output state from a fixed list, so that a program can read it without interpreting prose. A missing or unlisted output state is a failure (item 6.3). A schema can check a value's form, such as that it is one of a fixed list, but not that it is true: a model can fill a required field with an invented value.
@@ -238,7 +238,6 @@ Proposed transitions for `background-task-check`:
 | `finished` | End: the successor reads the output |
 | `failed` | Rerun the task once under a loop limit, then bring it to the agent |
 | `running` | The state-runner holds the state; the detached task runs as a state-node with its own `timeout_seconds`, inside the wrapper that stops it at that limit and calls `next` when it ends (section 5) |
-| `task-timed-out` | Rerun the task once under a loop limit, then bring it to the agent |
 | `timed-out` | `background-task-check` itself was stopped at its own `timeout_seconds`: report to the agent, without a rerun |
 | `could-not-run` | Report to the agent |
 
