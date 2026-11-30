@@ -2501,11 +2501,17 @@ with tempfile.TemporaryDirectory() as scratch:
             raise _chain_common.ColdReadCellStructuredAnswerMissingOrRejectedError("the first model's answer is refused")
         return "STUB REPORT from the second model\n"
 
+    # Taken as run_cell takes it: a baseline of None crashes the stray-write check
+    # wherever git status works.
+    try:
+        chain_baseline = _chain_common.working_tree_state()
+    except _chain_common.WriteDetectorUnavailable as error:
+        chain_baseline = error
     chain_exit = _chain_common.run_model_chain(
         program="chain-test", runtime="claude", chain=("first-model", "second-model"),
         effort="high", build_invocation=lambda model, prompt: ([sys.executable, "-c", "pass"], ""),
         prompt="", report=chain_report, cell="terminology", tier="deep",
-        target_argument="target.md", baseline=None, cell_started_at=time.time(),
+        target_argument="target.md", baseline=chain_baseline, cell_started_at=time.time(),
         answer_to_report=answer_from_the_second_model_only)
     check("an invalid answer from the first model leaves the second model to write the report",
           chain_exit == 0 and answered_models == [1, 2] and chain_report.is_file()
