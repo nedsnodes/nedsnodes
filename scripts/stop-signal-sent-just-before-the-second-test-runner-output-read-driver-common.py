@@ -68,5 +68,14 @@ def run_program_with_signal_before_second_runner_read(signal_number, program, ar
     runpy.run_path(program, run_name="__main__")
 
 
+USAGE = ("Usage: stop-signal-sent-just-before-the-second-test-runner-output-read-driver-common.py "
+         "<signal number> <program path> [<program argument> ...]\n")
+
 if __name__ == "__main__":
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        sys.stdout.write(USAGE + "\n" + __doc__)
+        sys.exit(0)
+    if len(sys.argv) < 3:
+        sys.stderr.write(USAGE)
+        sys.exit(2)
     run_program_with_signal_before_second_runner_read(int(sys.argv[1]), sys.argv[2], sys.argv[3:])
