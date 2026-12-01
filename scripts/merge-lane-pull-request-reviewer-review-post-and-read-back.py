@@ -972,9 +972,12 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
               f"If it describes only defects that do not block the merge, change its \"finding_category\" to the first "
               f"of {', '.join(category for category in FINDING_CATEGORIES if category != BLOCKING_CATEGORY)} that one of "
               f"them has.\n"
-              f"If it names findings whose new grades differ, split it into one comment per grade, each naming only "
-              f"the findings of that grade and with that grade as its \"finding_category\", since one comment holds "
-              f"one category and each finding needs a comment with its own grade.\n"
+              f"If it names findings whose new grades differ, split it into one comment per grade of "
+              f"{', '.join(FINDING_CATEGORIES)}, each naming only the findings of that grade and with that grade as its "
+              f"\"finding_category\", since one comment holds one category and each such finding needs a comment with "
+              f"its own grade; a finding graded {DROPPED_CODEX_FINDING_GRADE} gets a comment of its own with "
+              f"\"dropped\": true in place of a \"finding_category\"; a finding graded {DOES_NOT_HOLD_GRADE} gets no "
+              f"comment, so remove its text and keep its grade and \"reason\" in \"{CODEX_FINDING_GRADES_KEY}\".\n"
               f"If any finding still blocks the merge, from Codex or not, make the file's \"verdict\" "
               f"REQUEST_CHANGES; otherwise make it APPROVE.\n"
               f"Then run the same command again.")
@@ -1021,11 +1024,21 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
                                                              listed_with_own_grade={*grades, *graded_before})
 
 
+def lines_split_as_the_review_body_readers_split(text):
+    """text's lines, split where str.splitlines() splits, with an empty last line when text ends with a line
+    break, so that indenting every line after the first leaves no line a reader could take for a heading or a
+    comment of its own, and text appended after the last line starts a line of its own."""
+    # codex_grades_of_earlier_reviews_on_commit() splits with str.splitlines(), so \r and U+2028 end a line too.
+    lines = text.splitlines()
+    if not lines or text.splitlines(keepends=True)[-1] != lines[-1]:
+        lines.append("")
+    return lines
+
+
 def indented_continuation_lines(text):
     """text with each line after the first indented two spaces, so that a quoted line such as
     CODEX_GRADES_BODY_HEADING is not read as the heading codex_grades_of_earlier_reviews_on_commit() looks for."""
-    # The reader splits with str.splitlines(), so indent on the same line boundaries, \r and U+2028 included.
-    return "\n  ".join(text.splitlines())
+    return "\n  ".join(lines_split_as_the_review_body_readers_split(text))
 
 
 def findings_record_rows_already_holding_lines(recorded, heading, listed_with_own_grade=()):
@@ -1248,7 +1261,7 @@ def outside_the_diff_line(comment):
     """A moved comment as written into the body: each line after its first indented, so no line of
     its text can start another comment when outside_the_diff_comments_read_back_from_review_body()
     reads it back."""
-    first, *rest = comment["body"].split("\n")
+    first, *rest = lines_split_as_the_review_body_readers_split(comment["body"])
     return "\n".join([OUTSIDE_THE_DIFF_LINE_FORMAT.format(path=comment["path"], line=comment["line"], body=first),
                       *(OUTSIDE_THE_DIFF_CONTINUATION_INDENT + line for line in rest)])
 
