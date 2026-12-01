@@ -982,9 +982,10 @@ def test_open_finds_pull_request_already_open():
     def run_after_create(case, worktree, **environment):
         before = len(case.gh_calls())
         code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN, **environment)
-        # Left out: gh pr create, and the title lookup a failure's sentence for the user makes.
+        # Left out: gh pr create, the title lookup a failure's sentence for the user makes, and the list of the
+        # branch's pull requests a run with recorded text makes.
         calls = [call for call in case.gh_calls()[before:]
-                 if not call.startswith(("pr create ", f"pr view {NUMBER} "))]
+                 if not call.startswith(("pr create ", f"pr view {NUMBER} ", "pr list "))]
         return code, out, err, calls
 
     case = Case()
@@ -1044,8 +1045,9 @@ def test_open_records_nothing_when_the_ready_for_review_program_refuses():
                                      f"exited 1, so it did not confirm that pull request {opened_link} is ready for "
                                      f"review. {description} is kept and no link was recorded. Its output, which says what it changed:\n"
                                      "pull request ready for review: REFUSED: suite x failed\n")
-                  and "committing the fix on topic-one, then, with topic-one checked out, run the same "
-                      "open-pull-request command again" in err
+                  and "committing the fix on topic-one. If the fix alters what the pull request does, correct its "
+                      f"title and description with gh pr edit {opened_link} --title <title> --body-file <file>" in err
+                  and "Then, with topic-one checked out, run the same open-pull-request command again" in err
                   and description.exists() and "answers" not in case.answers(), out + err)
             code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
             check(f"after the ready-for-review program refused {label}, the same command run again finds the pull "
@@ -1456,7 +1458,8 @@ def test_open_names_the_opened_link_when_the_branches_file_cannot_be_read_again(
         def second_read_of_the_branches_file_fails(path, empty):
             if Path(path) == branches_file:
                 reads.append(path)
-                if len(reads) == 2:
+                # The third read is the one after GitHub opened it: the second records the text before.
+                if len(reads) == 3:
                     raise program.StepFailed(f"could not read {path}: injected I/O error")
             return original_read_json(path, empty)
         program.read_json = second_read_of_the_branches_file_fails
@@ -1471,6 +1474,147 @@ def test_open_names_the_opened_link_when_the_branches_file_cannot_be_read_again(
         check("a reread of the branches file that fails after the pull request opened names the opened link",
               failed is not None and str(failed).startswith(f"Opened {LINK}, but its link was not recorded")
               and "injected I/O error" in str(failed), str(failed))
+    finally:
+        case.close()
+
+
+def branches_file_writes_failing_from(case, nth):
+    """Make the nth and later writes of the topic-branches file fail; return the function that undoes it."""
+    branches_file = case.states() / program.TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT.format(number=NUMBER)
+    original_write_json = program.write_json
+    writes = []
+
+    def failing_write_json(path, value):
+        if Path(path) == branches_file:
+            writes.append(path)
+            if len(writes) >= nth:
+                raise program.StepFailed(f"could not write {path}: injected I/O error")
+        return original_write_json(path, value)
+    program.write_json = failing_write_json
+
+    def undo():
+        program.write_json = original_write_json
+    return undo
+
+
+def open_in_process(case, worktree, **environment):
+    """open_pull_request run in worktree; its StepFailed, or None, and what it printed."""
+    printed = io.StringIO()
+    try:
+        with case.in_process(worktree, **environment), contextlib.redirect_stdout(printed):
+            program.open_pull_request(NUMBER, None, confirm_dispatching_agent_checked_new_shared_names=True)
+    except program.StepFailed as failure:
+        return failure, printed.getvalue()
+    return None, printed.getvalue()
+
+
+def test_open_records_the_text_before_changing_github_so_a_run_again_gives_no_other():
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        description = case.write_description()
+        undo = branches_file_writes_failing_from(case, 1)
+        try:
+            failed, _ = open_in_process(case, worktree)
+        finally:
+            undo()
+        check("a record of the text that fails before GitHub is changed stops open-pull-request with nothing pushed "
+              "or opened",
+              failed is not None and "could not be recorded, so open-pull-request pushed nothing and changed "
+              "nothing on GitHub" in str(failed)
+              and not [call for call in case.gh_calls() if call.startswith(("pr create ", "pr edit "))],
+              f"{failed}\n{case.gh_calls()}")
+        undo = branches_file_writes_failing_from(case, 2)
+        try:
+            failed, _ = open_in_process(case, worktree)
+        finally:
+            undo()
+        check("the link's record that fails after the pull request opened says the run again gives it the text it "
+              "recorded before opening it",
+              failed is not None and str(failed).startswith(f"Opened {LINK}, but its link was not recorded")
+              and "gives it no title and description other than the ones it recorded before opening it" in failed.instructions,
+              str(failed))
+        description.write_text("Next title\n\nNext description\n#no_defect_fixed\n")
+        before = len(case.gh_calls())
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN,
+                                  FAKE_GH_LIST_OUTPUT="OPEN\n")
+        calls = case.gh_calls()[before:]
+        edits = [call for call in calls if call.startswith("pr edit ")]
+        check("the run again, with the file now holding the next topic branch's text, gives the open pull request "
+              "the recorded text, records its link and keeps the file",
+              code == 0 and len(edits) == 1 and "--title Keep code span padding" in edits[0]
+              and all("Next title" not in call for call in calls)
+              and case.answers()["answers"]["1"] == {"link": OPEN_LINK, "branch": "topic-one"}
+              and description.read_text().startswith("Next title"), f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+
+def test_open_after_the_pull_request_closed_opens_its_replacement_with_the_file_s_text():
+    for label, writes_before_failure in (("its link recorded", None), ("its link not recorded", 2)):
+        case = Case()
+        try:
+            worktree = started(case, findings="1,2")
+            case.commit_change()
+            description = case.write_description()
+            if writes_before_failure is None:
+                code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "1")
+                opened = code == 0
+            else:
+                undo = branches_file_writes_failing_from(case, writes_before_failure)
+                try:
+                    failed, _ = open_in_process(case, worktree)
+                finally:
+                    undo()
+                opened = failed is not None and str(failed).startswith(f"Opened {LINK}")
+                out = err = str(failed)
+            check(f"the first pull request opens, {label}", opened, out + err)
+            description.write_text("Fresh title\n\nFresh description\n#no_defect_fixed\n")
+            before = len(case.gh_calls())
+            code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "2",
+                                      FAKE_GH_LIST_OUTPUT="CLOSED\n",
+                                      FAKE_GH_CREATE_OUTPUT="https://github.com/nedsnodes/nedsnodes/pull/2003")
+            creates = [call for call in case.gh_calls()[before:] if call.startswith("pr create ")]
+            check(f"after the first pull request, {label}, closed, its replacement opens with the file's text",
+                  code == 0 and len(creates) == 1 and "--title Fresh title" in creates[0]
+                  and "Keep code span padding" not in creates[0], f"{creates}\n{out}{err}")
+        finally:
+            case.close()
+
+
+def test_open_with_recorded_text_keeps_it_with_a_notice_when_the_branch_s_pull_requests_cannot_be_listed():
+    case = Case()
+    try:
+        worktree = started(case, findings="1,2")
+        case.commit_change()
+        description = case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "1")
+        description.write_text("Next title\n\nNext description\n#no_defect_fixed\n")
+        before = len(case.gh_calls())
+        code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "2",
+                                  FAKE_GH_CREATE_ERROR=ALREADY_OPEN, FAKE_GH_LIST_FAILS="1")
+        calls = case.gh_calls()[before:]
+        check("a run again whose gh pr list fails keeps the recorded text, says so in a notice, and records the link",
+              code == 0 and "Notice: the pull requests of topic-one could not be listed" in err
+              and all("Next title" not in call for call in calls)
+              and case.answers()["answers"]["2"] == {"link": OPEN_LINK, "branch": "topic-one"}, f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+
+def test_next_step_after_the_text_was_recorded_points_to_gh_pr_edit():
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_MARK_READY_REFUSES="1")
+        code, out, err = case.run(worktree, "next-step")
+        check("next-step, once the text is recorded and no link yet, says to correct the pull request with gh pr edit "
+              "and does not ask for the file",
+              code == 0 and "gh pr edit topic-one --title <title> --body-file <file>" in out
+              and f"Write {program.FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME}" not in out, out + err)
     finally:
         case.close()
 
@@ -1520,9 +1664,10 @@ def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
                   and err.endswith("Whoever that sentence reaches fixes the cause, or asks the user to; do not wait "
                                    "for the fix, but go on with other work.\n"
                                    "Once the cause is fixed, run the same open-pull-request command again with "
-                                   f"topic-one checked out. It finds {LINK} open, leaves its title and description as "
-                                   f"they are, records its link, and removes {description} if the file still holds "
-                                   f"{LINK}'s title and description.\n")
+                                   f"topic-one checked out. It finds {LINK} open, gives it no title and description "
+                                   "other than the ones it recorded before opening it, whatever "
+                                   f"{description} holds by then, records its link, and removes {description} if the "
+                                   "file still holds that text.\n")
                   and description.exists(), out + err)
             path.unlink(missing_ok=True)
             path.write_text(kept)
@@ -3074,7 +3219,11 @@ def test_tick_and_file():
           and "has no approving review" in err, f"{calls}\n{err}")
 
 
-for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
+for test in (test_open_records_the_text_before_changing_github_so_a_run_again_gives_no_other,
+             test_open_after_the_pull_request_closed_opens_its_replacement_with_the_file_s_text,
+             test_open_with_recorded_text_keeps_it_with_a_notice_when_the_branch_s_pull_requests_cannot_be_listed,
+             test_next_step_after_the_text_was_recorded_points_to_gh_pr_edit,
+             test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
              test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
              test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
              test_new_shared_names_wait_for_the_dispatching_agent,
