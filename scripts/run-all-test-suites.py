@@ -4701,9 +4701,8 @@ class CheckoutMatchedAgainstRecordings:
         return blob_hashes(self.top, sorted(read & self.files_now))
 
     def compared_by_hashes_of(self, suites_recordings):
-        """A copy whose hashes are only those of the files the recordings read, hashed now: git
-        hashes a batch of paths all or none, so a path one set cannot hash leaves the other
-        set's known."""
+        """A copy whose hashes are those of the files the recordings read, hashed now rather
+        than when this checkout was made, as a save after a suite's run needs."""
         other = copy.copy(self)
         other.hashes_now = self.blob_hashes_of_files_read(suites_recordings)
         return other
@@ -5070,10 +5069,11 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
     if everything:
         return [(suite, True, f"{everything[0]} differs, and every suite runs under it")
                 for suite in suites]
-    checkout = CheckoutComparedWithCommit(top, commit, differ,
-                                          [recordings.get(suite) for suite in suites])
-    read_only_checkout = checkout.compared_by_hashes_of(
-        [read_only_recordings.get(suite) for suite in suites]) if read_only_recordings else None
+    checkout = CheckoutComparedWithCommit(
+        top, commit, differ,
+        [recordings.get(suite) for suite in suites]
+        + [(read_only_recordings or {}).get(suite) for suite in suites])
+    read_only_checkout = checkout if read_only_recordings else None
     selection = []
     for suite in suites:
         suite_recordings = recordings.get(suite)
