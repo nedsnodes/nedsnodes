@@ -36,7 +36,6 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#follow_up#` — on a `#root_cause_not_fixed#` line of a pull request's description, marks the link to the GHI or pull request that will fix the root cause.
 - `#follow_up_request#` — the line `#follow_up_request pull request <number>` that opens merge-lane-2's list of non-blocking findings for the author to follow up after a merge.
 - `#frozen_copy_changed_during_run#` — the line a cold-read program prints when the frozen-copy the reviewers read changed during the run.
-- `#held_on_ruling#` — the pull request review line `#held_on_ruling <walk name> item <number>` that holds the pull request until the user rules on that approval-walk item.
 - `#item_page#` — the walk-minutes line `#item_page item N of M <link>`, or `#item_page item N of M publish failed: <reason>`, that records the published page of an approval-walk item or that its publish failed.
 - `#kept_text#` — a cold-read-fast-read finding tag: the finding is about sentences the edit did not change and did not cause.
 - `#nc_test_suite_could_not_run#` — the hashtag that ends the verdict line a test suite prints last, with exit 2, when it could not run.
@@ -69,7 +68,6 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#revisit_before#` — on a design's Deferred-decisions line, names the event after which the deferred decision becomes expensive to change.
 - `#root_cause#` — the pull request description line that names the root cause of a defect that the change removes.
 - `#root_cause_not_fixed#` — the pull request description line that names the root cause that stays, or says none was found, and why, with a `#follow_up#` link.
-- `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved or disapproved>` the walk check program posts on a pull request held on that ruling once the user rules.
 - `#scheduled_job_differs_from_table#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints for each way a job of the table is installed on this machine other than as the table says.
 - `#scheduled_job_not_in_table#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints for a crontab line or launchd plist that runs a program of the clone and that no job of the table names for this machine.
 - `#scheduled_job_state_could_not_be_checked#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints, with exit 2, for a job or a crontab line whose state it could not tell, with the cause.

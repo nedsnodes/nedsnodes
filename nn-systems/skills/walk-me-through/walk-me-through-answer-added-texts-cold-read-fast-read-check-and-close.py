@@ -341,28 +341,6 @@ walk-minutes' absolute path and the unit's heading line as the walk-document
 holds it then. It comes after the lines the agent must pass on to the user,
 so that it is not passed on.
 
-RULING GIVEN. Once CLOSE has written the minutes for an answer that is not
-held, it lists the open pull requests with `gh pr list`, run in the checkout,
-and, for each answered item and each item whose held answer it decides with
-it, posts on every pull request with a review holding the line
-`#held_on_ruling <walk name> item <number>` the comment `#ruling_given <walk
-name> item <number> <word>`, naming the same walk and item, so that a pull
-request held on two items gets a comment for each that tells them apart. An
-item the answer decides through its last sub-step gets a comment too, its word
-its sub-steps' one word, moved_on ones left out, or part_answers when they
-differ.
-The walk name is the walk-minutes' file name without `-minutes.md`; a
-review line matches only when, whitespace at its ends aside, it is that line
-exactly. The word is `approved` for an answer recorded `<accepted>`, an
-option, an item already decided as it recommends and an item settled without asking included;
-`disapproved` for one recorded `<rejected>`; `deferred` for a deferral, a
-second one included; `moved_on` for either move on; and `part_answers` for
-answers to parts. merge-lane-2's pull request intake reads the comment. Each gh
-call is stopped after GH_TIMEOUT_SECONDS. When the list cannot be had, or a
-comment cannot be posted, the minutes stay as written: CLOSE prints, after the
-rest, what failed and the gh command to run by hand, and exits 2. A held answer
-gets no comment, since it records no ruling yet.
-
 WALK ORDER. The unnumbered items, the summary item left out, are the items
 not yet shown, and only they are sorted; a numbered item keeps its number and
 its place. They come together, where the first of them comes in the round
@@ -1406,7 +1384,7 @@ def after_the_items_pattern(template):
 DECIDING_LINES = tuple(after_the_items_pattern(template) for template in (
     CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES,
     CLOSE_MOVED_ON_NO_DECISION_MINUTES))
-# The `#ruling_given` word of each of DECIDING_LINES; None where the line's outcome tag gives it.
+# The ruling word of each of DECIDING_LINES; None where the line's outcome tag gives it.
 DECIDING_LINE_WORDS = (None, "part_answers", None, "moved_on", "moved_on")
 DEFERRING_LINES = tuple(after_the_items_pattern(template)
                         for template in (CLOSE_DEFERRED_MINUTES, CLOSE_DEFERRED_AGAIN_MINUTES))
@@ -1767,36 +1745,8 @@ CLOSE_NOT_SHOWN_LINES = (
 CLOSE_ALREADY_DECIDED_CHANGE = "Its change may now be made."
 CLOSE_ALREADY_DECIDED_AGAINST_CHANGE = ("It is recorded as disapproved: the change its alternative describes may now "
                                         "be made, and the change its recommendation describes may not.")
-# Both line formats are agreed with merge-lane-2, whose hold command writes the first into its review and whose
-# pull request intake reads the second; change neither without changing those programs.
-HELD_ON_RULING_LINE = "#held_on_ruling {walk} item {number}"
-RULING_GIVEN_LINE = "#ruling_given {walk} item {number} {word}"
 RULING_GIVEN_WORDS = {OUTCOMES[APPROVED]: APPROVED, OUTCOMES[DISAPPROVED]: DISAPPROVED}
-RULING_GIVEN_DEFERRED, RULING_GIVEN_MOVED_ON, RULING_GIVEN_PART_ANSWERS = "deferred", "moved_on", "part_answers"
-GH_PROGRAM = "gh"
-GH_TIMEOUT_SECONDS = 60  # pragma: no mutate, a limit a second longer or shorter behaves the same
-HELD_PULL_REQUESTS_LIST = ("pr", "list", "--state", "open", "--limit", "1000", "--json", "number,reviews")
-# Reads a review line as pull_requests_held_on does. `gh --jq` runs gojq, whose regular expressions lack some of
-# jq's, such as lookahead.
-HELD_PULL_REQUESTS_BY_HAND_JQ = ('.[] | select(any(.reviews[].body | split("\\n")[] | gsub("^\\\\s+|\\\\s+$"; ""); '
-                                 '. == {line} or . == {closed_form_line})) | .number')
-RULING_GIVEN_POSTED = "The ruling on item {number} is posted as `{ruling}` on pull request {pull_request}, held on it."
-RULING_GIVEN_LOOKUP_FAILED = (
-    "The minutes record the answer to item {number}, but the open pull requests merge-lane-2 holds until that item "
-    "is answered could not be looked up, so none of them carries the ruling: `gh pr list` {error}.",
-    "Run `{list_command}` once; for each pull request number it prints, run `{comment_command}` with that number in "
-    "place of <number>, because merge-lane-2 releases or answers a hold only when it reads that comment.",
-    "If that fails too, tell the user: \"merge-lane-2 was not told that item {number} of {walk} is {word}, so the "
-    "pull requests held until that ruling stay held; gh failed.\" A subagent passes this to the agent that "
-    "dispatched it.",
-)
-RULING_GIVEN_POST_FAILED = (
-    "The minutes record the answer to item {number}, but pull request {pull_request}, which merge-lane-2 holds until "
-    "that item is answered, did not get the ruling's comment: `gh pr comment` {error}.",
-    "Run `{comment_command}` once, because merge-lane-2 releases or answers the hold only when it reads that comment.",
-    "If that fails too, tell the user: \"merge-lane-2 was not told that item {number} of {walk} is {word}, so pull "
-    "request {pull_request} stays held; gh failed.\" A subagent passes this to the agent that dispatched it.",
-)
+RULING_GIVEN_MOVED_ON, RULING_GIVEN_PART_ANSWERS = "moved_on", "part_answers"
 
 WAITING_ITEM_READ_STEP = "approval-walk-waiting-item-cold-read-fast-read"
 READ_AHEAD_WORKER_STEP = "approval-walk-item-cold-read-fast-read-review-background-worker"
@@ -5139,7 +5089,7 @@ def minutes_record(walk_finder, minutes_text, parser):
 
 
 def minutes_ruling_words(walk_finder, minutes_text, parser):
-    """Return ({each item number a line this program wrote decides: the `#ruling_given` word of the last such
+    """Return ({each item number a line this program wrote decides: the ruling word of the last such
     line}, a Counter of how many lines this program wrote defer each item), read as minutes_record reads."""
     words, deferrals = {}, collections.Counter()
     for line in walk_finder.prose_lines(minutes_text, parser):
@@ -5284,7 +5234,7 @@ def approval_walk_item_number_unit_within_presented_hierarchy(walk_finder, units
 
 
 def items_decided_through_sub_steps(items, words, sub_steps_of, unresolved=frozenset()):
-    """Return {item: its `#ruling_given` word} for each item of items, such as 3, not in words, the decided items
+    """Return {item: its ruling word} for each item of items, such as 3, not in words, the decided items
     with their words, nor in unresolved, the items whose held answer is unresolved, that has direct sub-steps in
     sub_steps_of, as
     approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder
@@ -5432,78 +5382,6 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
             lines.append((CLOSE_ALREADY_DECIDED_MINUTES.format(
                 item=held_text, ruling=HELD_RULING.format(new_item=ruled_by), outcome=held_outcome), source))
     return lines
-
-
-def gh_failure(command, top, gh_program, timeout):
-    """Run gh with command in top; return (its stdout, None), or (None, what went wrong) when it cannot be run,
-    exits nonzero or outlasts timeout."""
-    try:
-        result = subprocess.run([gh_program, *command], cwd=top, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return None, f"did not end within {timeout} seconds"
-    except OSError as error:
-        return None, f"could not be run: {error}"
-    if result.returncode != 0:
-        return None, f"exited {result.returncode}: {squeezed(result.stderr.strip()) or 'it printed nothing on stderr'}"
-    return result.stdout, None
-
-
-def pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag(line):
-    """line, a HELD_ON_RULING_LINE, with its hashtag in the closed form, as in `#held_on_ruling# w item 3`."""
-    return line.replace(" ", "# ", 1)
-
-
-def pull_requests_held_on(lines, top, gh_program, timeout):
-    """Return ({held line: [the open pull requests whose review holds that line on a line of its own]}, None), or
-    (None, what went wrong) when the open pull requests cannot be listed."""
-    output, error = gh_failure(HELD_PULL_REQUESTS_LIST, top, gh_program, timeout)
-    if error:
-        return None, error
-    try:
-        pull_requests = json.loads(output)
-        held = {line: [] for line in lines}
-        closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag
-        for pull_request in pull_requests:
-            found = {line.strip() for review in pull_request["reviews"] for line in (review["body"] or "").split("\n")}
-            for line in lines:
-                if line in found or closed_form(line) in found:
-                    held[line].append(pull_request["number"])
-    except (ValueError, TypeError, KeyError) as error:
-        return None, f"printed what is not a list of pull requests with their reviews: {error!r}"
-    return held, None
-
-
-def ruling_given_comments_posted(walk_name, rulings, top, gh_program, timeout):
-    """Post a `#ruling_given` comment on every open pull request held on the ruling of each item of rulings,
-    [(item number, the word)]; return the lines to print, and whether any comment
-    could not be posted."""
-    lines = {HELD_ON_RULING_LINE.format(walk=walk_name, number=number): (number, word) for number, word in rulings}
-    held, error = pull_requests_held_on(list(lines), top, gh_program, timeout)
-    in_top = f"cd {shlex.quote(str(top))} && gh "
-    closed_form = pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag
-    output, failed = [], bool(error)
-    for line, (number, word) in lines.items():
-        body = RULING_GIVEN_LINE.format(walk=walk_name, number=number, word=word)
-        values = {"number": number, "walk": walk_name, "word": word}
-        if error:
-            jq = HELD_PULL_REQUESTS_BY_HAND_JQ.format(line=json.dumps(line),
-                                                      closed_form_line=json.dumps(closed_form(line)))
-            list_command = in_top + shlex.join(HELD_PULL_REQUESTS_LIST) + " --jq " + shlex.quote(jq)
-            output += [text.format(error=error, list_command=list_command, **values,
-                                   comment_command=in_top + "pr comment <number> --body " + shlex.quote(body))
-                       for text in RULING_GIVEN_LOOKUP_FAILED]
-            continue
-        for pull_request in held[line]:
-            command = ("pr", "comment", str(pull_request), "--body", body)
-            _, post_error = gh_failure(command, top, gh_program, timeout)
-            if post_error:
-                failed = True
-                output += [text.format(error=post_error, pull_request=pull_request, **values,
-                                       comment_command=in_top + shlex.join(command))
-                           for text in RULING_GIVEN_POST_FAILED]
-            else:
-                output.append(RULING_GIVEN_POSTED.format(number=number, pull_request=pull_request, ruling=body))
-    return output, failed
 
 
 def item_units_titled(walk_finder, lines, units, title_words):
@@ -5724,7 +5602,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         held_outcome = None
         some_part_approved = False
         if answered == MOVED_ON:
-            recorded, word = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item), RULING_GIVEN_MOVED_ON
+            recorded = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item)
             output = [line.format(item=item) for line in CLOSE_MOVED_ON_LINES]
         elif answered == DEFERRED:
             _, deferrals = minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser)
@@ -5736,7 +5614,6 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             else:
                 recorded, lines = CLOSE_DEFERRED_MINUTES, CLOSE_DEFERRED_LINES
             recorded = recorded.format(item=item)
-            word = RULING_GIVEN_DEFERRED
             # A walk with no summary item puts a deferred item last, where it needs no note; an item that leaves the
             # walk takes out the note that says where it went.
             noted = lines is CLOSE_DEFERRED_LINES and summary is not None
@@ -5745,7 +5622,6 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                       + statuses)
         elif answered.startswith(MOVED_ON_PREFIX):
             recorded = CLOSE_MOVED_ON_MINUTES.format(item=item, reason=answered[len(MOVED_ON_PREFIX):])
-            word = RULING_GIVEN_MOVED_ON
             output = [line.format(item=item) for line in (CLOSE_MOVED_ON_SHOWN_LINES
                                                           if settled == CHECK_MOVED_ON_SHOWN_PREFIX
                                                           else CLOSE_NOT_SHOWN_LINES)]
@@ -5764,7 +5640,6 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                 some_part_approved = any(part_word == APPROVED for _, part_word in parts)
                 recorded = CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=item, parts=", ".join(
                     f"part {number} {word} {OUTCOMES[word]}" for number, word in parts))
-                word = RULING_GIVEN_PART_ANSWERS
             else:
                 held_outcome = OUTCOMES[DISAPPROVED if answered == DISAPPROVED else APPROVED]
                 recorded = CLOSE_TOOK_EFFECT_MINUTES.format(item=item, answered=answered, outcome=held_outcome)
@@ -5782,8 +5657,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     inferred_before = items_decided_through_sub_steps(order, minutes_ruling_words(walk_finder, before, parser)[0],
                                                       sub_steps_of, held_answers_unresolved(walk_finder, before, parser))
     append_to_minutes(minutes, [recorded])
-    word = RULING_GIVEN_WORDS[held_outcome] if held_outcome else word
-    rulings = [(number, word) for number in answered_numbers]
+    decided_now = set(answered_numbers)
     accepted = [item] if held_outcome == OUTCOMES[APPROVED] or some_part_approved else []
     # A held answer is released by its new item's own answer, or by the last of its sub-steps, at this close or,
     # for one an earlier close missed, at any close after it.
@@ -5800,22 +5674,20 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                                     parser, noted=False)
         output.append(CLOSE_HELD_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
         accepted += [line.split(": ")[0]] if line.endswith(OUTCOMES[APPROVED]) else []
-        rulings += [(number, RULING_GIVEN_WORDS[line.rsplit(" ", 1)[-1]])
-                    for number in walk_finder.parse_items(line.split(": ")[0])[0]]
+        decided_now.update(walk_finder.parse_items(line.split(": ")[0])[0])
     after = minutes.read_text(encoding="utf-8")
     words, _ = minutes_ruling_words(walk_finder, after, parser)
     unresolved = held_answers_unresolved(walk_finder, after, parser)
-    # An item this close decides through its last sub-step gets its ruling too, so a pull request held on it moves.
-    inferred = [(number, inferred_word) for number, inferred_word
+    inferred = {number: inferred_word for number, inferred_word
                 in items_decided_through_sub_steps(order, words, sub_steps_of, unresolved).items()
-                if number not in inferred_before]
-    rulings += inferred
-    accepted += [items_named([number], count) for number, inferred_word in inferred
+                if number not in inferred_before}
+    decided_now.update(inferred)
+    accepted += [items_named([number], count) for number, inferred_word in inferred.items()
                  if inferred_word in (APPROVED, RULING_GIVEN_PART_ANSWERS)]
     # The walk order alone can put another unshown item before the item a bump suspended, as when that item was
     # deferred once, so the bump's own record names the item that comes back.
     numbers = (item_a_bump_suspended(walk_finder, minutes, parser,
-                                     set(answered_numbers) | {number for number, _ in rulings}, order, summary)
+                                     decided_now, order, summary)
                or next_item(walk_finder, minutes, parser, order, summary, answered_numbers, waiting_numbers, placing))
     if numbers and isinstance(numbers[0], int):
         first = numbers[0]
@@ -5844,11 +5716,8 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                   if numbers else CLOSE_NO_NEXT_ITEM)
     # After the lines the agent must pass on to the user, so it is not passed on.
     output += waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, count, parser) if numbers else []
-    # Last, so a gh that fails or hangs cannot keep the answer or the next item out of the minutes.
-    ruling_lines, ruling_failed = ruling_given_comments_posted(
-        minutes.name[:-len(walk_finder.MINUTES_SUFFIX)], rulings, top, arguments.gh_program, arguments.gh_timeout)
-    print("\n".join(output + ruling_lines))
-    return 2 if ruling_failed else 0
+    print("\n".join(output))
+    return 0
 
 
 def main(argv=None):
@@ -5916,8 +5785,6 @@ def main(argv=None):
     parser.add_argument("--fast-read-program", type=Path, default=FAST_READ_PROGRAM)
     parser.add_argument("--counts-log", type=Path)
     parser.add_argument("--walk-document-copies-directory", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--gh-program", default=GH_PROGRAM, help=argparse.SUPPRESS)
-    parser.add_argument("--gh-timeout", type=float, default=GH_TIMEOUT_SECONDS, help=argparse.SUPPRESS)
     arguments = parser.parse_args(argv)
     if len(arguments.already_decided or []) > 1:
         parser.error(ALREADY_DECIDED_REPEATED)

@@ -19,7 +19,6 @@ import argparse
 import contextlib
 import datetime
 import errno
-import http.server
 import importlib.util
 import io
 import json
@@ -31,7 +30,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import traceback
 import types
@@ -128,30 +126,6 @@ if mode in ("record-not-shipped", "record-not-shipped-then-exit-4", "record-not-
     sys.exit(4 if mode == "record-not-shipped-then-exit-4" else 1)
 if mode == "record-refused":
     sys.stderr.write("cold-read-fast-read: record: REFUSED: already in the store with different content.\n")
-    sys.exit(1)
-'''
-
-# Behaves as gh does for the close step's two calls: `pr list` prints GH_STAND_IN_PULL_REQUESTS, `[]` by default;
-# `pr comment` succeeds unless its number is in GH_STAND_IN_COMMENT_FAILS. Each call is appended to GH_STAND_IN_CALLS.
-GH_STAND_IN = r'''
-import json, os, sys, time
-with open(os.environ["GH_STAND_IN_CALLS"], "a") as calls:
-    calls.write(json.dumps(sys.argv[1:]) + "\n")
-mode = os.environ.get("GH_STAND_IN_MODE", "")
-if sys.argv[1:3] == ["pr", "list"]:
-    if mode == "list-fails":
-        sys.stderr.write("HTTP 502: Bad Gateway\n")
-        sys.exit(1)
-    if mode == "list-fails-silently":
-        sys.exit(1)
-    if mode == "list-killed":
-        import signal
-        os.kill(os.getpid(), signal.SIGTERM)
-    if mode == "list-hangs":
-        time.sleep(5)
-    print("not json" if mode == "list-not-json" else os.environ.get("GH_STAND_IN_PULL_REQUESTS", "[]"))
-elif sys.argv[1:3] == ["pr", "comment"] and sys.argv[3] in os.environ.get("GH_STAND_IN_COMMENT_FAILS", "").split():
-    sys.stderr.write("GraphQL: Could not add comment\n")
     sys.exit(1)
 '''
 
@@ -264,11 +238,6 @@ class Case:
         self.stand_in.write_text(STAND_IN)
         self.temporary_directory = self.root / temporary_directory_name
         self.temporary_directory.mkdir()
-        self.gh = self.root / "gh-stand-in.py"
-        self.gh.write_text(f"#!{sys.executable}\n" + GH_STAND_IN)
-        self.gh.chmod(0o755)
-        self.gh_calls = self.root / "gh-stand-in-calls.jsonl"
-        self.gh_calls.write_text("")
         # The read step searches the log-store and the agent-homes for the user's words; an empty one each, unless a
         # case fills them, keeps the real ones out of every case.
         self.log_store = self.root / "log-store"
@@ -276,11 +245,6 @@ class Case:
         (self.log_store / "walk").mkdir()
         self.agent_homes = self.root / "agent-homes"
         self.agent_homes.mkdir()
-
-    def gh_comments(self):
-        """[(pull request number, body)] of each comment the gh stand-in was asked to post, in order."""
-        calls = [json.loads(line) for line in self.gh_calls.read_text().splitlines()]
-        return [(call[2], call[4]) for call in calls if call[:2] == ["pr", "comment"]]
 
     def reads(self):
         """The walk's directory of item cold-read-fast-read outcomes, keyed by a hash of each text read."""
@@ -345,8 +309,7 @@ class Case:
             flags = (*flags, "--user-reply-as-typed", reply)
         environment = dict(environment or os.environ, STAND_IN_MODE=mode, STAND_IN_CALLS=str(self.calls),
                            STAND_IN_ARGUMENTS=str(self.fast_read_arguments),
-                           STAND_IN_RECORDS=str(self.records), TMPDIR=str(self.temporary_directory),
-                           GH_STAND_IN_CALLS=str(self.gh_calls))
+                           STAND_IN_RECORDS=str(self.records), TMPDIR=str(self.temporary_directory))
         environment.setdefault(LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE, str(self.log_store))
         environment.setdefault(AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE, str(self.agent_homes))
         # Set, never inherited: the agent-session running this suite would otherwise name the title search cache files.
@@ -362,7 +325,7 @@ class Case:
         command = [sys.executable, str(PROGRAM), step, *flags, "--cwd", str(self.checkout),
                    "--cold-read-records", str(self.records),
                    "--fast-read-program", str(fast_read_program or self.stand_in),
-                   "--counts-log", str(counts_log or self.counts_log), "--gh-program", str(self.gh)]
+                   "--counts-log", str(counts_log or self.counts_log)]
         # A variable such as PYTHONPATH acts only when an interpreter starts.
         interpreter_settings_changed = any(environment.get(name) != os.environ.get(name)
                                            for name in {*environment, *os.environ} if name.startswith("PYTHON"))
@@ -1433,10 +1396,6 @@ def test_every_walk_hashtag_is_read_in_its_closed_form_as_in_its_open_form():
                                        "(2026-11-26 01:00Z) in his words \"AO\", which makes its change. Fast reads:")
     check("an answer line with closed hashtags gives the answer word alone",
           answer is not None and answer.group("answered") == "approved", repr(answer and answer.groupdict()))
-    closed = program.pull_request_review_held_on_ruling_hashtag_line_rewritten_with_closing_hash_after_the_hashtag(
-        "#held_on_ruling w item 3")
-    check("a held-on-ruling line's closed form closes its hashtag alone",
-          closed == "#held_on_ruling# w item 3", repr(closed))
 
 
 def test_an_items_title_is_the_same_from_every_form_of_its_heading_or_opening():
@@ -2552,8 +2511,6 @@ REUSED_ITEM_NUMBER_WITH_SUB_STEPS_DOCUMENT = (
 
 
 def test_close_does_not_decide_a_reused_number_through_an_older_unit_the_read_step_descended_past():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 3.1"]),
-                                       (502, [f"#held_on_ruling {WALK_NAME} item 3"]))
     # The older `3.1 of 9` has a 3.1.1 of its own, so approving 3.1.1 would complete it.
     document = REUSED_ITEM_NUMBER_WITH_SUB_STEPS_DOCUMENT.replace(
         "## Item 3 of 12:", "#### Item 3.1.1 of 9: its only part\n\nB1.\n\n## Item 3 of 12:", 1)
@@ -2561,26 +2518,24 @@ def test_close_does_not_decide_a_reused_number_through_an_older_unit_the_read_st
     case.minutes.write_text("# Minutes\n\n#next_to_present item 3.1 of 9\n\n#next_to_present item 3 of 12\n\n"
                             "#next_to_present item 3.1.1 of 12\n")
     case.run("check")
-    closed = case.run("close", environment=gh_environment(pull_requests))
+    closed = case.run("close")
     check("with the minutes presenting `3.1 of 9`, then `3 of 12`, whose read descends to `3.1.1 of 12`, approving "
           "3.1.1 decides neither 3.1 nor 3 while `3.1 of 12`'s 3.1.2 is unanswered, and close names 3.1.2",
-          closed.returncode == 0 and case.gh_comments() == []
+          closed.returncode == 0 and not {"3.1", "3"} & decided_items(case)
           and marker(case).rsplit(" of ", 1)[0] == "#next_to_present item 3.1.2",
-          described(closed) + case.minutes.read_text() + repr(case.gh_comments()))
+          described(closed) + case.minutes.read_text())
 
 
-def test_close_posts_the_ruling_on_a_reused_number_decided_through_the_sub_steps_of_the_unit_presented():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 3.1"]))
+def test_close_decides_a_reused_number_through_the_sub_steps_of_the_unit_presented():
     case = Case(next_to_present="item 3.1.2 of 12", document=REUSED_ITEM_NUMBER_WITH_SUB_STEPS_DOCUMENT)
     case.minutes.write_text("# Minutes\n\n#next_to_present item 3.1 of 9\n\n#next_to_present item 3 of 12\n\n"
                             "#next_to_present item 3.1.1 of 12\n" + approved_line("item 3.1.1 of 12")
                             + "#next_to_present item 3.1.2 of 12\n")
     case.run("check")
-    closed = case.run("close", environment=gh_environment(pull_requests))
+    closed = case.run("close")
     check("approving 3.1.2 of 12 after 3.1.1 of 12 decides the reused 3.1 through `3.1 of 12`, the unit the read step "
-          "descended through, and close posts its ruling",
-          closed.returncode == 0 and case.gh_comments() == [("501", f"#ruling_given {WALK_NAME} item 3.1 approved")],
-          described(closed) + case.minutes.read_text() + repr(case.gh_comments()))
+          "descended through",
+          closed.returncode == 0 and "3.1" in decided_items(case), described(closed) + case.minutes.read_text())
 
 
 def test_close_names_a_reused_number_with_the_total_of_the_heading_the_presented_items_sit_under():
@@ -2623,17 +2578,16 @@ SHARED_PARENT_HEADING_REUSED_NUMBER_DOCUMENT = (
 
 
 def test_close_decides_a_reused_number_that_shares_its_parent_s_heading_through_its_own_sub_steps():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 3"]))
     case = Case(next_to_present="item 3.2 of 12", document=SHARED_PARENT_HEADING_REUSED_NUMBER_DOCUMENT)
     case.minutes.write_text("# Minutes\n\n#next_to_present item 3.1 of 9\n\n#next_to_present item 3.1.1 of 12\n"
                             + approved_line("item 3.1.1 of 12") + "#next_to_present item 3.2 of 12\n")
     case.run("check")
-    closed = case.run("close", environment=gh_environment(pull_requests))
+    closed = case.run("close")
     check("with 3.1 sharing the heading `Items 3 and 3.1 of 12` with its parent, presenting 3.2 of 12 keeps 3.1 in "
-          "that unit, so approving 3.2 after 3.1.1 decides 3.1 and 3, and close posts 3's ruling and names item 4",
-          closed.returncode == 0 and case.gh_comments() == [("501", f"#ruling_given {WALK_NAME} item 3 approved")]
+          "that unit, so approving 3.2 after 3.1.1 decides 3.1 and 3, and close names item 4",
+          closed.returncode == 0 and {"3.1", "3"} <= decided_items(case)
           and marker(case).rsplit(" of ", 1)[0] == "#next_to_present item 4",
-          described(closed) + case.minutes.read_text() + repr(case.gh_comments()))
+          described(closed) + case.minutes.read_text())
 
 
 def test_close_resolves_a_reused_number_to_its_parent_s_shared_heading_after_an_older_version_was_presented():
@@ -2641,16 +2595,15 @@ def test_close_resolves_a_reused_number_to_its_parent_s_shared_heading_after_an_
             ("#next_to_present item 3.1.1 of 12\n" + approved_line("item 3.1.1 of 12")
              + "#next_to_present item 3.1 of 9\n\n#next_to_present item 3.2 of 12\n", "3.1.1 of 12, 3.1 of 9, 3.2 of 12"),
             (approved_line("item 3.1.1 of 12") + "#next_to_present item 3.2 of 12\n", "only 3.2 of 12")]:
-        pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 3"]))
         case = Case(next_to_present="item 3.2 of 12", document=SHARED_PARENT_HEADING_REUSED_NUMBER_DOCUMENT)
         case.minutes.write_text("# Minutes\n\n" + minutes)
         case.run("check")
-        closed = case.run("close", environment=gh_environment(pull_requests))
+        closed = case.run("close")
         check(f"with minutes presenting {presented}, 3.1 resolves to the presented `Items 3 and 3.1 of 12` itself, so "
-              "approving 3.2 after 3.1.1 decides 3.1 and 3, and close posts 3's ruling and names item 4",
-              closed.returncode == 0 and case.gh_comments() == [("501", f"#ruling_given {WALK_NAME} item 3 approved")]
+              "approving 3.2 after 3.1.1 decides 3.1 and 3, and close names item 4",
+              closed.returncode == 0 and {"3.1", "3"} <= decided_items(case)
               and marker(case).rsplit(" of ", 1)[0] == "#next_to_present item 4",
-              described(closed) + case.minutes.read_text() + repr(case.gh_comments()))
+              described(closed) + case.minutes.read_text())
 
 
 def test_the_decided_set_takes_the_shared_heading_presented_for_a_reused_sub_step_as_its_parent_s_unit_too():
@@ -2670,7 +2623,6 @@ def test_the_decided_set_takes_the_shared_heading_presented_for_a_reused_sub_ste
 
 
 def test_close_drops_a_reused_number_s_older_unit_once_its_parent_is_presented_again():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 3.1"]))
     document = ("# A walk\n\n## Item 3 of 9: three\n\nA.\n\n### Item 3.1 of 9: the first half\n\nB.\n\n"
                 "#### Item 3.1.1 of 9: its only part\n\nB1.\n\n#case_against weak: b.\n\nRecommendation: b.\n\n"
                 "## Item 3 of 12: a later item reusing 3\n\nC.\n\n"
@@ -2680,13 +2632,13 @@ def test_close_drops_a_reused_number_s_older_unit_once_its_parent_is_presented_a
     case.minutes.write_text("# Minutes\n\n#next_to_present item 3.1.1 of 9\n" + approved_line("item 3.1.1 of 9")
                             + "#next_to_present item 3 of 12\n\n#next_to_present item 3.2 of 12\n")
     case.run("check")
-    closed = case.run("close", environment=gh_environment(pull_requests))
+    closed = case.run("close")
     read = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("once `3 of 12` is presented, the 3.1 last presented under `3 of 9` is dropped, so approving 3.2 of 12 does "
           "not decide 3.1 through `3.1 of 9`'s approved 3.1.1, and the read step then presents the unanswered 3.1 of 12",
-          closed.returncode == 0 and case.gh_comments() == []
+          closed.returncode == 0 and "3.1" not in decided_items(case)
           and marker(case) == "#next_to_present item 3.1 of 12",
-          described(closed) + described(read) + case.minutes.read_text() + repr(case.gh_comments()))
+          described(closed) + described(read) + case.minutes.read_text())
 
 
 def test_close_names_a_reused_number_never_presented_by_the_total_of_its_presented_parent():
@@ -3937,6 +3889,14 @@ def summary_case(next_to_present="item 2 of 5", recorded="", rating="none."):
     return case
 
 
+def decided_items(case):
+    """The item numbers the program finds decided in case's walk-minutes, those decided through sub-steps included."""
+    program = load_program()
+    walk_finder = program.load_walk_finder()
+    return program.approval_walk_minutes_read_returning_decided_item_numbers(walk_finder, case.minutes,
+                                                                             walk_finder.markdown_parser())
+
+
 def marker(case):
     return case.minutes.read_text().rstrip("\n").split("\n")[-1]
 
@@ -4576,39 +4536,17 @@ def test_an_answer_held_for_an_item_an_earlier_close_decided_through_sub_steps_i
           in closed.stdout, described(closed) + case.minutes.read_text())
 
 
-def test_close_posts_the_ruling_on_an_item_its_answer_decides_through_the_last_sub_step():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 2"]),
-                                       (502, [f"#held_on_ruling {WALK_NAME} item 2.2"]))
-    for flags, word in (((), "approved"), (("--disapproved",), "disapproved"),
-                        (("--moved-on-no-decision",), "moved_on")):
+def test_close_decides_an_item_through_the_answer_to_its_last_sub_step():
+    for flags in ((), ("--disapproved",), ("--moved-on-no-decision",)):
         case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
         case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
                                 + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
                                 + "#next_to_present item 2.2 of 2\n")
         case.run("check", *flags, reply="next" if flags == ("--moved-on-no-decision",) else "a")
-        closed = case.run("close", environment=gh_environment(pull_requests))
-        check(f"close after check {' '.join(flags) or '(approved)'} on item 2's last sub-step posts the ruling "
-              f"`{word}` on the pull request held on item 2, as on the one held on the sub-step",
-              closed.returncode == 0
-              and sorted(case.gh_comments()) == [("501", f"#ruling_given {WALK_NAME} item 2 {word}"),
-                                                 ("502", f"#ruling_given {WALK_NAME} item 2.2 {word}")],
-              described(closed) + repr(case.gh_comments()))
-
-
-def test_a_later_close_does_not_post_again_the_ruling_on_an_item_decided_through_its_last_sub_step():
-    pull_requests = held_pull_requests((501, [f"#held_on_ruling {WALK_NAME} item 2"]))
-    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
-                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
-                            + "#next_to_present item 2.2 of 2\n")
-    case.run("check")
-    case.run("close", environment=gh_environment(pull_requests))
-    case.run("check")
-    closed = case.run("close", environment=gh_environment(pull_requests))
-    check("the close after the one that decided item 2 through its last sub-step does not post item 2's ruling again",
-          closed.returncode == 0 and marker(case) == "#next_to_present item 4 of 4"
-          and case.gh_comments() == [("501", f"#ruling_given {WALK_NAME} item 2 approved")],
-          described(closed) + case.minutes.read_text() + repr(case.gh_comments()))
+        closed = case.run("close")
+        check(f"close after check {' '.join(flags) or '(approved)'} on item 2's last sub-step decides item 2",
+              closed.returncode == 0 and {"2", "2.2"} <= decided_items(case),
+              described(closed) + case.minutes.read_text())
 
 
 def test_an_item_is_decided_through_a_sub_step_that_is_itself_decided_through_its_sub_steps():
@@ -8648,216 +8586,6 @@ def test_the_read_step_refuses_an_unshown_item_it_cannot_place_and_close_goes_on
           closed.returncode == 0 and marker(case) == "#next_to_present item 2 of 3", described(closed))
 
 
-def held_pull_requests(*held):
-    """A `gh pr list --json number,reviews` output: one pull request per (number, [review bodies])."""
-    return json.dumps([{"number": number, "reviews": [{"body": body} for body in bodies]} for number, bodies in held])
-
-
-def gh_jq_run_on(jq, response):
-    """Run `gh api --jq jq` on response, served by a local stand-in for GitHub, since `gh --jq` runs gojq, whose
-    regular expressions differ from standalone jq's."""
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = response.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *arguments):
-            pass
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    proxy = f"http://127.0.0.1:{server.server_address[1]}"
-    try:
-        with tempfile.TemporaryDirectory() as configuration:
-            # gh sends a request for the host github.localhost over plain http, so it goes through HTTP_PROXY.
-            return subprocess.run(["gh", "api", "pulls", "--jq", jq], capture_output=True, text=True, timeout=60,
-                                  env=dict(os.environ, HTTP_PROXY=proxy, http_proxy=proxy, NO_PROXY="", no_proxy="",
-                                           GH_HOST="github.localhost", GH_TOKEN="stand-in",
-                                           GH_CONFIG_DIR=configuration))
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def gh_environment(pull_requests="[]", mode="", comment_fails=""):
-    return dict(os.environ, GH_STAND_IN_PULL_REQUESTS=pull_requests, GH_STAND_IN_MODE=mode,
-                GH_STAND_IN_COMMENT_FAILS=comment_fails)
-
-
-HELD_ON_ITEM_4 = f"#held_on_ruling {WALK_NAME} item 4"
-
-
-def test_close_posts_the_ruling_on_each_open_pull_request_held_on_the_answered_item_and_on_no_other():
-    pull_requests = held_pull_requests(
-        (101, [f"Held.\n\n  {HELD_ON_ITEM_4}  \n\nIf he approves that item, this pull request merges."]),
-        (102, ["Looks fine.", None, HELD_ON_ITEM_4]),
-        (103, [f"#held_on_ruling {WALK_NAME} item 44"]),
-        (104, ["#held_on_ruling another-walk-2026-10-30 item 4"]),
-        (105, [f"Merge-lane-2 writes `{HELD_ON_ITEM_4}` in its review."]),
-        (106, []))
-    for flags, word in (((), "approved"), (("--option", "2"), "approved"), (("--disapproved",), "disapproved"),
-                        (("--deferred",), "deferred"), (("--moved-on-no-decision",), "moved_on"),
-                        (("--part-answer", "1=A", "--part-answer", "2=D"), "part_answers"),
-                        (("--already-decided", f"walk x, item 3 ({RECENT_RULING_DATE})"), "approved"),
-                        (("--already-decided", f"walk x, item 3 ({RECENT_RULING_DATE})", "A"), "approved"),
-                        (("--already-decided", f"walk x, item 3 ({RECENT_RULING_DATE})", "D"), "disapproved"),
-                        (("--moved-on", "it went to walk y"), "moved_on")):
-        # check refuses --moved-on-no-decision for an item that holds a recommendation.
-        document = (WALK_DOCUMENT.replace(" Recommendation: leave it.", "") if "--moved-on-no-decision" in flags
-                    else WALK_DOCUMENT)
-        case = Case(next_to_present="item 4 of 9", document=document)
-        case.run("check", *flags)
-        closed = case.run("close", environment=gh_environment(pull_requests))
-        body = f"#ruling_given {WALK_NAME} item 4 {word}"
-        check(f"close after check {' '.join(flags) or '(approved)'} posts `{body}` on the two pull "
-              "requests whose review holds item 4's line on a line of its own, and on none held on another item or "
-              "walk, or quoting the line inside a sentence",
-              closed.returncode == 0 and case.gh_comments() == [("101", body), ("102", body)]
-              and closed.stdout.rstrip("\n").split("\n")[-2:] == [
-                  f"The ruling on item 4 is posted as `{body}` on pull request {number}, held on it."
-                  for number in (101, 102)],
-              described(closed) + repr(case.gh_comments()))
-
-
-def test_close_posts_the_ruling_for_each_item_an_answer_names():
-    # check refuses an answer to two items at once, so the answer line one close reads for both is written here.
-    case = Case(next_to_present="items 6 and 7 of 9")
-    with open(case.minutes, "a") as minutes:
-        minutes.write("items 6 and 7 of 9: the user answered approved #case_against_none (2026-11-05 10:00) in his "
-                      "words \"a\", which makes its change. Fast reads:\n- no proposed text marked\n")
-    closed = case.run("close", environment=gh_environment(held_pull_requests(
-        (201, [f"#held_on_ruling {WALK_NAME} item 7"]), (202, [f"#held_on_ruling {WALK_NAME} item 6"]))))
-    check("an answer to items 6 and 7 posts on the pull request held on each the ruling naming that item, so the "
-          "two comments tell the items apart",
-          closed.returncode == 0
-          and case.gh_comments() == [("202", f"#ruling_given {WALK_NAME} item 6 approved"),
-                                     ("201", f"#ruling_given {WALK_NAME} item 7 approved")],
-          described(closed) + repr(case.gh_comments()))
-
-
-def test_a_held_answer_posts_no_ruling_until_the_new_item_decides_it():
-    pull_requests = held_pull_requests((301, [f"#held_on_ruling {WALK_NAME} item 3"]),
-                                       (302, [f"#held_on_ruling {WALK_NAME} item 5"]))
-    case = Case()
-    case.run("check")
-    with open(case.minutes, "a") as minutes:
-        minutes.write("#next_to_present item 5 of 9\n")
-    held = case.run("close", environment=gh_environment(pull_requests))
-    check("a close that holds the answer for a new item asks gh nothing, since no ruling is given yet",
-          held.returncode == 0 and case.gh_calls.read_text() == "", described(held))
-    case.run("check", "--disapproved")
-    closed = case.run("close", environment=gh_environment(pull_requests))
-    comments = case.gh_comments()
-    check("closing the new item posts its ruling on the pull request held on it and on the one held on the item "
-          "whose answer was held for it",
-          closed.returncode == 0
-          and comments == [("302", f"#ruling_given {WALK_NAME} item 5 disapproved"),
-                           ("301", f"#ruling_given {WALK_NAME} item 3 disapproved")],
-          described(closed) + repr(comments))
-
-
-def test_a_lookup_that_fails_leaves_the_answer_recorded_and_prints_the_commands_to_post_it_by_hand():
-    for flags, mode, error in (
-            ((), "list-fails", "exited 1: HTTP 502: Bad Gateway."),
-            ((), "list-not-json", "printed what is not a list of pull requests with their reviews: "),
-            (("--gh-timeout", "0.5"), "list-hangs", "did not end within 0.5 seconds.")):
-        case = Case(next_to_present="item 4 of 9")
-        case.run("check")
-        closed = case.run("close", *flags, environment=gh_environment(mode=mode))
-        lines = closed.stdout.rstrip("\n").split("\n")
-        top = shlex.quote(str(case.checkout.resolve()))
-        check(f"a `gh pr list` that {mode.split('-', 1)[1].replace('-', ' ')} leaves the answer and the next item "
-              "in the minutes, prints what failed with the commands that list the held pull requests and post the "
-              "ruling, posts nothing, and exits 2",
-              closed.returncode == 2
-              and "item 4 of 9: approved; every text the change adds has had a fast read. <accepted>"
-              in case.minutes.read_text()
-              and marker(case) == f"#next_to_present item 6 of {WALK_DOCUMENT_COUNTED_M}"
-              and lines[-3].startswith("The minutes record the answer to item 4, but the open pull requests "
-                                       "merge-lane-2 holds until that item is answered could not be looked up, so none "
-                                       f"of them carries the ruling: `gh pr list` {error}")
-              and lines[-2].startswith(f"Run `cd {top} && gh pr list --state open --limit 1000 --json number,reviews "
-                                       "--jq ")
-              and f'. == "{HELD_ON_ITEM_4}"' in lines[-2]
-              and f"run `cd {top} && gh pr comment <number> --body '#ruling_given {WALK_NAME} item 4 approved'`"
-              in lines[-2]
-              and lines[-1].startswith("If that fails too, tell the user: \"merge-lane-2 was not told that item 4 of "
-                                       f"{WALK_NAME} is approved,")
-              and case.gh_comments() == [],
-              described(closed))
-
-
-def test_the_by_hand_lookup_command_lists_exactly_the_pull_requests_held_on_the_item():
-    case = Case(next_to_present="item 4 of 9")
-    case.run("check")
-    closed = case.run("close", environment=gh_environment(mode="list-fails"))
-    command = re.search(r"--jq ('[^']*')", closed.stdout)
-    jq = shlex.split(command.group(1))[0] if command else ""
-    if not shutil.which("gh"):
-        print("SKIP  the by-hand lookup's filter is run only where gh is installed, since it runs gh's own jq")
-        return
-    listed = gh_jq_run_on(jq, held_pull_requests(
-        (101, [f"x\n  {HELD_ON_ITEM_4} \ny"]), (103, [f"#held_on_ruling {WALK_NAME} item 44"]), (106, []),
-        (108, [HELD_ON_ITEM_4.replace("#held_on_ruling ", "#held_on_ruling# ")]),
-        (109, [f"#held_on_ruling# {WALK_NAME} item 44"])))
-    check("the --jq filter the lookup failure prints picks the pull requests whose review holds item 4's line, "
-          "with or without the hashtag's closing #, and not one held on item 44",
-          listed.returncode == 0 and listed.stdout.split() == ["101", "108"], described(listed) + jq)
-
-
-def test_a_lookup_that_prints_json_of_another_shape_or_fails_silently_is_reported():
-    for pull_requests, mode, error in (
-            ('{"number": 1}', "", "printed what is not a list of pull requests with their reviews: TypeError("),
-            ('[{"number": 1}]', "", "printed what is not a list of pull requests with their reviews: KeyError("),
-            ("[]", "list-fails-silently", "exited 1: it printed nothing on stderr."),
-            ("[]", "list-killed", "exited -15: it printed nothing on stderr.")):
-        case = Case(next_to_present="item 4 of 9")
-        case.run("check")
-        closed = case.run("close", environment=gh_environment(pull_requests, mode=mode))
-        check(f"a `gh pr list` that prints {pull_requests} in mode {mode or 'none'} is reported as the lookup failing",
-              closed.returncode == 2 and f"`gh pr list` {error}" in closed.stdout, described(closed))
-
-
-def test_a_gh_that_cannot_be_run_leaves_the_answer_recorded_and_exits_2():
-    case = Case(next_to_present="item 4 of 9")
-    case.run("check")
-    case.gh.unlink()
-    closed = case.run("close")
-    check("a gh program that cannot be run is reported as the lookup failing, and the answer stays recorded",
-          closed.returncode == 2 and "`gh pr list` could not be run: " in closed.stdout
-          and "item 4 of 9: approved; every text the change adds" in case.minutes.read_text(), described(closed))
-
-
-def test_a_comment_that_fails_is_reported_with_its_command_and_the_others_are_still_posted():
-    case = Case(next_to_present="item 4 of 9")
-    case.run("check")
-    closed = case.run("close", environment=gh_environment(
-        held_pull_requests((401, [HELD_ON_ITEM_4]), (402, [HELD_ON_ITEM_4])), comment_fails="401"))
-    lines = closed.stdout.rstrip("\n").split("\n")
-    top = shlex.quote(str(case.checkout.resolve()))
-    body = case.gh_comments()[0][1] if case.gh_comments() else ""
-    check("a comment gh fails to post is reported with the command that posts it, the next pull request still "
-          "gets its comment, the answer stays recorded, and close exits 2",
-          closed.returncode == 2 and [number for number, _ in case.gh_comments()] == ["401", "402"]
-          and lines[-4:] == [
-              "The minutes record the answer to item 4, but pull request 401, which merge-lane-2 holds until that "
-              "item is answered, did not get the ruling's comment: `gh pr comment` exited 1: GraphQL: Could not add "
-              "comment.",
-              f"Run `cd {top} && gh pr comment 401 --body {shlex.quote(body)}` once, because merge-lane-2 releases or "
-              "answers the hold only when it reads that comment.",
-              f"If that fails too, tell the user: \"merge-lane-2 was not told that item 4 of {WALK_NAME} is approved, "
-              "so pull request 401 stays held; gh failed.\" A subagent passes this to the agent that dispatched it.",
-              f"The ruling on item 4 is posted as `#ruling_given {WALK_NAME} item 4 approved` on pull request 402, "
-              "held on it."]
-          and "item 4 of 9: approved; every text the change adds" in case.minutes.read_text(),
-          described(closed))
-
-
-
 def test_check_writes_the_time_of_the_answer_in_utc_marked_z_whatever_the_local_time_zone():
     environment = dict(os.environ, TZ="Pacific/Kiritimati")
     for flags, written in ((("check",), "which makes its change"), (("check", "--deferred"), "which makes no change")):
@@ -9266,11 +8994,11 @@ def each_printed_command_names_a_file(result):
 def run_printed_command(case, command):
     """Run a command the program printed through a shell, as an agent does, with the case's test doubles added."""
     return subprocess.run(
-        ["bash", "-c", command + " " + shlex.join(case_paths(case)[2:] + ["--gh-program", str(case.gh)])],
+        ["bash", "-c", command + " " + shlex.join(case_paths(case)[2:])],
         capture_output=True, text=True, cwd=case.root,
         env=dict(os.environ, STAND_IN_MODE="", STAND_IN_CALLS=str(case.calls),
                  STAND_IN_ARGUMENTS=str(case.fast_read_arguments), STAND_IN_RECORDS=str(case.records),
-                 TMPDIR=str(case.temporary_directory), GH_STAND_IN_CALLS=str(case.gh_calls),
+                 TMPDIR=str(case.temporary_directory),
                  **{LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE: str(case.log_store),
                     AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE: str(case.agent_homes)}))
 
@@ -9670,7 +9398,6 @@ def test_close_that_would_end_the_walk_refuses_a_copied_message_with_no_outcome_
           and close_command in refused.stderr, described(refused))
     check("a refused close changes neither the walk-minutes nor the walk-document",
           case.minutes.read_text() == minutes and walk_document(case) == document)
-    check("the refused close posts no ruling comment", case.gh_comments() == [], str(case.gh_comments()))
     recorded = run_printed_outcome_command(refused, "no change")
     closed = case.run("close")
     check("after the printed command records the outcome, the same close ends the walk",
@@ -10001,9 +9728,8 @@ def test_close_refuses_an_approval_whose_message_became_open_after_check_and_pas
               and "  open: printf" not in refused.stderr
               and "leave the outcome as it is, do not run close, and ask him" in refused.stderr
               and close_command in refused.stderr, described(refused))
-        check(f"the refused close of {name} writes nothing and posts no ruling comment",
-              case.minutes.read_text() == minutes and walk_document(case) == document and case.gh_comments() == [],
-              str(case.gh_comments()))
+        check(f"the refused close of {name} writes nothing",
+              case.minutes.read_text() == minutes and walk_document(case) == document)
         recorded = run_printed_outcome_command(refused, "no change")
         closed = case.run("close")
         check(f"close of {name} records the answer after the printed command",
@@ -10111,7 +9837,7 @@ def test_close_refuses_to_accept_a_held_answer_while_a_message_about_the_held_it
               and "nothing written: the answer the check step recorded for item 1 of 2 does not take effect yet"
               in refused.stderr and "- id 1, item 1 of 2, at 2026-11-23T17:38:04Z" in refused.stderr, described(refused))
         check(f"the refused close writes nothing (message after hold: {message_after_hold})",
-              case.minutes.read_text() == minutes and walk_document(case) == document and case.gh_comments() == [])
+              case.minutes.read_text() == minutes and walk_document(case) == document)
         recorded = run_printed_outcome_command(refused, "no change")
         closed = case.run("close")
         check(f"close accepts the held item after the printed command (message after hold: {message_after_hold})",
