@@ -533,8 +533,14 @@ else:
             check("and says why",
                   "has no runner, but 1 of its suite processes still run; its files are kept"
                   in result_c.stdout, result_c.stdout)
-            check("the orphaned suite ends once told to",
-                  wait_until(lambda: module.process_start_ticks(suite_pid) is None))
+            # The record names the first process the runner started, such as the shell that
+            # reads the suite's cgroup counters, which ends only after the suite has ended.
+            check("the orphaned suite, and every suite process the killed run recorded, end "
+                  "once told to",
+                  wait_until(lambda: module.process_start_ticks(suite_pid) is None
+                             and not any(module.process_alive(process["pid"],
+                                                              process["start_ticks"])
+                                         for process in suite_processes)), suite_processes)
             reap_ended_children()
             result_d = finish_run(root, quick_repo, "d-after-the-suite-ended")
             check("a run after the suite ended removes the killed run's traces",
