@@ -45,8 +45,10 @@ Usage:
                 kernel's queue as `flock -w` waits, before exiting 3; default 0,
                 no wait. Accepted and without effect where no lock is taken
   --only-suites-whose-recorded-inputs-changed-since COMMIT
-                run only the suites whose recorded inputs differ between
-                COMMIT and the checkout's files; see SELECTION below.
+                run only the suites SELECTION below picks: it leaves out
+                a suite when a passing recording of it matches the
+                checkout, and uses the files that differ between COMMIT
+                and the checkout for the rest of its rules.
                 Given more than once, a suite runs only when the
                 comparison with every COMMIT selects it, except that
                 every suite runs when this program differs from the
@@ -1041,7 +1043,9 @@ FILES_ONLY_STRACE_SAW_LIST_MAXIMUM_AGE_HOURS_BEFORE_NOTICE = 36
 EVERY_SUITE_RUNS_WHEN_THESE_CHANGE = (
     "scripts/run-all-test-suites.py", ".claude/guard-hooks/", ".claude/settings.json")
 # Object-store content reads evade recorders; only metadata-only commands belong here.
-# status is excluded because stale timestamps can make it read working files.
+# status is excluded because stale timestamps can make it read working files. A log call given
+# any option but those GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS allows reads file contents, as
+# -p does.
 GIT_COMMANDS_THAT_ONLY_LIST = frozenset((
     "ls-files", "ls-tree", "rev-parse", "rev-list", "log", "branch", "config",
     "remote", "worktree", "for-each-ref", "symbolic-ref", "merge-base",
@@ -1074,6 +1078,25 @@ GIT_OPTION_PREFIXES_NOT_TYING_A_CALL_TO_THE_FILE_LIST = {
     "log": ("--format=", "--pretty=", "--max-count=", "--date="),
 }
 GIT_LOG_COUNT_OPTION = re.compile(r"^-\d+$")
+# git log options that choose and format commits without comparing files, so what a call given
+# only these prints does not depend on file contents. Any other option, such as -p, --stat,
+# --name-only or -S, can. An option that does not tie a call to the file list is one of them.
+GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS = (
+    GIT_OPTIONS_NOT_TYING_A_CALL_TO_THE_FILE_LIST["log"] | frozenset((
+        "--author-date-order", "--decorate", "--abbrev-commit", "--no-abbrev-commit", "--all",
+        "--branches", "--tags", "--remotes", "--graph", "--no-walk", "--boundary", "--left-right",
+        "--cherry-pick", "--cherry-mark", "--ancestry-path", "--parents", "--children",
+        "--regexp-ignore-case", "-i", "--extended-regexp", "-E", "--fixed-strings", "-F",
+        "--all-match", "--invert-grep", "--no-patch", "-s", "--pretty", "--format", "--grep",
+        "--author", "--committer", "--since", "--after", "--until", "--before", "--max-count",
+        "--skip", "--date", "-n")))
+# The same, written with their value attached, such as --format=%H or -n5; GIT_LOG_COUNT_OPTION
+# matches -3.
+GIT_LOG_OPTION_PREFIXES_READING_NO_FILE_CONTENTS = (
+    GIT_OPTION_PREFIXES_NOT_TYING_A_CALL_TO_THE_FILE_LIST["log"] + (
+        "--grep=", "--author=", "--committer=", "--since=", "--after=", "--until=", "--before=",
+        "--skip=", "--decorate=", "--abbrev=", "--encoding=", "--branches=", "--tags=",
+        "--remotes=", "--glob=", "--exclude=", "-n"))
 GIT_GLOB_CHARACTERS = re.compile(r"[*?\[\\]")
 # Recording keys; a recording without them ties every git command it ran to the whole list.
 RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY = (
@@ -4860,11 +4883,37 @@ def changed_input_reason_or_none(suite, recording, checkout, files_only_strace_s
             verb = "added" if differ[listed[0]] == "A" else "deleted"
             return (f"it runs {named} on the checkout, which lists {listed[0]}, "
                     f"and {listed[0]} was {verb}")
-    reading = sorted(set(git_commands) - GIT_COMMANDS_THAT_ONLY_LIST)
+    reading = git_commands_on_the_checkout_reading_file_contents(recording)
     if reading and differ:
         return (f"it runs git {', '.join(reading)} on the checkout, which reads "
                 f"files no recorder here saw, and {sorted(differ)[0]} differs")
     return None
+
+
+def git_commands_on_the_checkout_reading_file_contents(recording):
+    """The recording's git commands on the checkout that read file contents, sorted: each one
+    GIT_COMMANDS_THAT_ONLY_LIST does not name, and each git log call given an option that
+    GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS does not allow, named as log and its first such
+    option."""
+    reading = set(recording["git_commands_on_the_checkout"]) - GIT_COMMANDS_THAT_ONLY_LIST
+    for call in recording.get("git_calls_run_from_the_checkout", []):
+        arguments = call.get("arguments")
+        if call.get("reads") != GIT_CALL_READS_THE_CHECKOUT or not isinstance(arguments, list) \
+                or not all(isinstance(argument, str) for argument in arguments):
+            continue
+        parsed = git_call_global_options_command_and_arguments(arguments)
+        if parsed is None or parsed[1] != "log":
+            continue
+        for argument in parsed[2]:
+            if argument == "--":
+                break
+            if argument.startswith("-") \
+                    and argument not in GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS \
+                    and not argument.startswith(GIT_LOG_OPTION_PREFIXES_READING_NO_FILE_CONTENTS) \
+                    and not GIT_LOG_COUNT_OPTION.match(argument):
+                reading.add(f"log {argument}")
+                break
+    return sorted(reading)
 
 
 def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
@@ -4971,7 +5020,7 @@ def selection_reason_and_deciding_recording(suite, recordings, checkout, commit,
                           f"newest of {recorded_at}: {did_not_pass}"), None
     for recording in matching:
         # git reads committed content from the object store, where no recorder sees it.
-        if set(recording["git_commands_on_the_checkout"]) - GIT_COMMANDS_THAT_ONLY_LIST \
+        if git_commands_on_the_checkout_reading_file_contents(recording) \
                 and changed_input_reason_or_none(suite, recording, checkout, None) is not None:
             continue
         return False, passing_recording_leaves_the_suite_out_reason(recording), recording
@@ -5666,8 +5715,8 @@ def main(argv=None, platform=None):
         report = Report(log_dir / REPORT_FILE_NAME)
         named_note = (f"; {len(suites)} named by --only-suites-named"
                       if arguments.only_suites_named is not None else "")
-        selected_note = (f"; {len(chosen)} selected by inputs changed since "
-                         f"{' and since '.join(commit[:12] for commit in changed_since)}"
+        selected_note = (f"; {len(chosen)} selected, compared with "
+                         f"{' and with '.join(commit[:12] for commit in changed_since)}"
                          if changed_since is not None else "")
         report.line(f"{PROGRAM}: {top} at {commit} ({state}); {len(listed)} suites "
                     f"listed by git{named_note}{selected_note}; {version} ({interpreter}); "
@@ -6052,8 +6101,7 @@ def main(argv=None, platform=None):
         skip_count = sum(len(result["skips"]) for result in results)
         left_out_count = len(left_out) + len(left_out_running_the_real_claude)
         not_selected = (f"; {len(suites) - len(chosen) - left_out_count} suites not selected, "
-                        f"their recorded inputs unchanged since "
-                        f"{' or since '.join(commit[:12] for commit in changed_since)}"
+                        f"each left out by a passing recording that matches the checkout"
                         if changed_since is not None else "")
         left_out_note = ((f"; {len(left_out)} no-sandbox suites left out" if left_out else "")
                          + (f"; {len(left_out_running_the_real_claude)} suites that run the real "
