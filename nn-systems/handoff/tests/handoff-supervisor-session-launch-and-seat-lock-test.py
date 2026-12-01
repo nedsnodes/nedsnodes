@@ -612,17 +612,17 @@ def run_liveness_or_cannot_tell_cases(workspace: Path):
               and explanation.startswith("supervisor alive — "), explanation)
 
         # Injected, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
-        read_supervisor_state = supervisor.read_supervisor_state
+        # The denial is put at the state file's read itself, so it reaches every reader of it.
+        read_text = Path.read_text
 
-        def read_denied(path):
-            raise PermissionError(13, "Permission denied", str(path))
+        def read_denied(path, *args, **kwargs):
+            if path == state_path:
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_text(path, *args, **kwargs)
 
-        supervisor.read_supervisor_state = read_denied
-        try:
+        with mock.patch.object(Path, "read_text", read_denied):
             answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(
                 state_path, read_command_line=lambda _p: ("python3 /x/handoff-supervisor.py --agent threeway", True))
-        finally:
-            supervisor.read_supervisor_state = read_supervisor_state
         check("an identified supervisor whose state file cannot be read is watching, and the "
               "explanation reports the read's failure",
               answer == supervisor.SUPERVISOR_LIVENESS_WATCHING
@@ -638,8 +638,6 @@ def run_liveness_or_cannot_tell_cases(workspace: Path):
                 ("empty-stamp", json.dumps({"last_poll_at": ""}), "carries no last_poll_at"),
                 ("garbage", json.dumps({"last_poll_at": "yesterday"}), "does not parse"),
                 ("a-number", json.dumps({"last_poll_at": 12345}), "does not parse"),
-                ("naive", json.dumps({"last_poll_at": "2026-10-13T11:00:00"}),
-                 "carries no timezone"),
                 ("future", json.dumps({"last_poll_at": future}), "is in the future")):
             state_path.write_text(text, encoding="utf-8")
             answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(

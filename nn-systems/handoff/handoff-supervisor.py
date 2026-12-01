@@ -1045,7 +1045,7 @@ def supervisor_liveness(state_path: Path):
 def heartbeat_age_sentence(state_path: Path) -> str:
     """Return a suffix giving the heartbeat's age, or saying why there is none."""
     now = datetime.now(timezone.utc)
-    last_poll, problem = read_supervisor_heartbeat(state_path, now)
+    last_poll, problem = read_supervisor_heartbeat(state_path, now, naive_stamp_is_utc=True)
     if last_poll is None:
         return f", heartbeat not read: {problem}"
     age_seconds = max(0.0, (now - last_poll).total_seconds())
@@ -1054,7 +1054,7 @@ def heartbeat_age_sentence(state_path: Path) -> str:
     return f", last heartbeat {age_seconds:.0f}s ago"
 
 
-def read_supervisor_heartbeat(state_path: Path, now: datetime):
+def read_supervisor_heartbeat(state_path: Path, now: datetime, naive_stamp_is_utc: bool = False):
     """Return (stamp, empty string), or (None, failure reason)."""
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1068,7 +1068,10 @@ def read_supervisor_heartbeat(state_path: Path, now: datetime):
     except (TypeError, ValueError):
         return None, f"last_poll_at {stamped!r} does not parse"
     if stamp.tzinfo is None:
-        return None, f"last_poll_at {stamped!r} carries no timezone"
+        if not naive_stamp_is_utc:
+            return None, f"last_poll_at {stamped!r} carries no timezone"
+        # The user's ruling of 2026-09-16: the only writer stamps UTC.
+        stamp = stamp.replace(tzinfo=timezone.utc)
     # A running supervisor may stamp just after now was sampled.
     if (stamp - now).total_seconds() > LIVE_SET_WINDOW_SECONDS:
         return None, f"last_poll_at {stamped} is in the future"
