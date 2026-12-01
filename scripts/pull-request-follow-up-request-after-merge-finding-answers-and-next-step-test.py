@@ -1326,16 +1326,40 @@ def test_open_run_again_on_the_next_topic_branch_after_a_switch_opens_that_branc
         case.close()
 
 
-def test_open_forgets_the_given_text_once_the_link_is_recorded_so_a_reused_branch_name_gets_its_own():
+def test_open_recording_a_second_finding_after_the_file_was_rewritten_leaves_the_pull_request_and_the_file():
+    case = Case()
+    try:
+        worktree = started(case, findings="1,2")
+        case.commit_change()
+        description = case.write_description()
+        code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "1")
+        check("the first finding's record opens the pull request and records its link",
+              code == 0 and case.answers()["answers"]["1"] == {"link": LINK, "branch": "topic-one"}, out + err)
+        next_text = "Next title\n\nNext description\n#no_defect_fixed\n"
+        description.write_text(next_text)
+        before = len(case.gh_calls())
+        code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "2",
+                                  FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
+        calls = case.gh_calls()[before:]
+        check("recording a second finding against the same open pull request, with the file now holding the next "
+              "topic branch's text, edits nothing, records the link and keeps the file",
+              code == 0 and not [call for call in calls if call.startswith("pr edit ")]
+              and all("Next title" not in call for call in calls)
+              and case.answers()["answers"]["2"] == {"link": OPEN_LINK, "branch": "topic-one"}
+              and description.read_text() == next_text,
+              f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+
+def test_open_on_a_branch_name_used_again_after_a_recorded_link_gets_the_file_s_text():
     case = Case()
     try:
         worktree = started(case, findings="1")
         case.commit_change()
         case.write_description()
         code, out, err = case.run(worktree, "open-pull-request")
-        check("once open-pull-request records the link, the branch's entry no longer holds the text it gave",
-              code == 0 and case.topic_branches() == [{"branch": "topic-one", "worktree": str(worktree)}],
-              f"{case.topic_branches()}\n{out}{err}")
+        check("the first pull request of the branch name opens and its link is recorded", code == 0, out + err)
         git(worktree, "switch", "-q", "--detach", "origin/main")
         git(worktree, "branch", "-q", "-D", "topic-one")
         git(worktree, "push", "-q", "origin", "--delete", "topic-one")
@@ -2478,7 +2502,8 @@ for test in (test_help, test_block_parsing, test_print_block, test_print_block_e
              test_open_run_again_gives_the_pull_request_no_other_text_than_it_was_given,
              test_open_names_the_opened_link_when_the_title_and_description_file_cannot_be_read_after_a_record_failed,
              test_open_run_again_on_the_next_topic_branch_after_a_switch_opens_that_branch_with_its_own_text,
-             test_open_forgets_the_given_text_once_the_link_is_recorded_so_a_reused_branch_name_gets_its_own,
+             test_open_recording_a_second_finding_after_the_file_was_rewritten_leaves_the_pull_request_and_the_file,
+             test_open_on_a_branch_name_used_again_after_a_recorded_link_gets_the_file_s_text,
              test_start_replaces_the_entry_of_a_branch_name_used_again_so_its_given_text_goes,
              test_open_names_the_opened_link_when_the_branches_file_cannot_be_read_again,
              test_open_prints_the_ready_for_review_program_messages_without_its_test_runner_output,

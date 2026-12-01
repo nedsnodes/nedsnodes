@@ -732,7 +732,6 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
             raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure) from None
         print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
               "request, and recorded it.")
-        forget_title_and_description_given_once_link_recorded(branches_file, branch, worktree)
     if answered_meanwhile:
         print(f"{opened} {link}, but {findings_text(answered_meanwhile)} of pull request {number}'s follow-up request "
               "got another answer while open-pull-request ran, so that answer was kept and the link was not recorded:\n"
@@ -756,22 +755,6 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
               "and once that succeeds remove the file.")
     print(still_unanswered_text(number, request, answers))
     return 1 if answered_meanwhile else 0
-
-
-def forget_title_and_description_given_once_link_recorded(branches_file, branch, worktree):
-    """Remove the text open-pull-request gave branch's pull request from its entry: once the link is recorded no run
-    again needs it, and a later pull request of the same branch name must not get it."""
-    try:
-        records = read_json(branches_file, [])
-        for entry in records:
-            if (entry["branch"], entry["worktree"]) == (branch, worktree):
-                entry.pop("title_and_description_given", None)
-        write_json(branches_file, records)
-    except StepFailed as failure:
-        # The link is recorded, and start-topic-branch replaces the entry before the branch name is used again.
-        print(f"The recorded title and description of {branch} were not cleared, because "
-              f"{str(failure).splitlines()[0]}; start-topic-branch clears them before {branch} is used again.",
-              file=sys.stderr)
 
 
 def opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure):
