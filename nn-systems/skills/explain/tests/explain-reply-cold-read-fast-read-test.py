@@ -47,6 +47,7 @@ Prints one line per case and exits non-zero if any case fails.
 
 import datetime
 import importlib.util
+import inspect
 import json
 import os
 import pathlib
@@ -705,6 +706,19 @@ def main() -> int:
               f"exit code {exit_code}, child pid {session_child_pid}, stopped {session_child_stopped}")
         if session_child_pid is not None and not session_child_stopped:
             os.kill(session_child_pid, 9)
+
+        # Oracle: stop_process_tree's own default grace, which the read waits out
+        # for each of the two launchers it stops in turn.
+        # Red: a grace of 10 s, which SIGKILL ends during the second launcher's stop.
+        cell_common = load_module(
+            "cold_read_cell_common", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+        launcher_stop_grace = inspect.signature(
+            cell_common.stop_process_tree).parameters["grace_seconds"].default
+        check("the stop's grace outlasts the fast read's stops of two launchers in turn",
+              module.EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL
+              > 2 * launcher_stop_grace,
+              f"grace {module.EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL} s, "
+              f"each launcher's {launcher_stop_grace} s")
 
         # Oracle: the return value, the elapsed time and the stand-in's process.
         # Red: a program that waits on a read ignoring SIGTERM until the read

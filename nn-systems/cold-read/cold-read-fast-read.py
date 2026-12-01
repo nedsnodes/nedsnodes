@@ -586,11 +586,14 @@ claude_cell = importlib.util.module_from_spec(_claude_cell_spec)
 _claude_cell_spec.loader.exec_module(claude_cell)
 SONNET_BACKUP_MODEL = claude_cell.TIER_TO_CLAUDE_MODEL_CHAIN[FAST_READ_TIER][0]
 # Loaded for stop_process_tree, which stops a cell's process group, the model
-# it started included, and for exit_on_sigterm.
+# it started included, for exit_on_sigterm, and for StopSignalsHeldWhileProcessStarts.
 _cell_common_spec = importlib.util.spec_from_file_location(
     "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
+# A session-handoff stops a read with SIGTERM, and a closing terminal stops a
+# read run in it with SIGHUP.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # The claude launcher sets no time limit of its own, so this is only the
 # Sonnet backup's share of the ssh time limit below; it takes under 3 minutes
 # at p99.
@@ -1559,11 +1562,17 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
-    process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
-    )
+    stop_signals_held = cell_common.StopSignalsHeldWhileProcessStarts(STOP_SIGNALS)
     try:
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
+        )
+    except BaseException:
+        stop_signals_held.release()
+        raise
+    try:
+        stop_signals_held.release()
         stdout, stderr = process.communicate()
     except BaseException:
         # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
@@ -1948,8 +1957,8 @@ def main() -> int:
                      f"{finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION}")
     # Raising SystemExit runs the finally below that stops the Question 4 cell,
     # and the temporary directory's cleanup; the default action runs neither.
-    signal.signal(signal.SIGTERM, cell_common.exit_on_sigterm)
-    signal.signal(signal.SIGHUP, cell_common.exit_on_sigterm)
+    for stop_signal in STOP_SIGNALS:
+        signal.signal(stop_signal, cell_common.exit_on_sigterm)
     shared_options = cold_read_fast_read_options_every_target_is_read_with(args)
     return many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
         "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
@@ -2052,8 +2061,14 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
         report.unlink(missing_ok=True)
         # Started after every write this program makes in the checkout before
         # its report, so the claude launcher's stray-write check sees none of them.
-        question_4_cell = (None if args.without_question_4
-                           else what_should_be_code_cell_start(target, pathlib.Path(scratch)))
+        # Held until the finally below that stops the Question 4 cell can see it.
+        stop_signals_held = cell_common.StopSignalsHeldWhileProcessStarts(STOP_SIGNALS)
+        try:
+            question_4_cell = (None if args.without_question_4
+                               else what_should_be_code_cell_start(target, pathlib.Path(scratch)))
+        except BaseException:
+            stop_signals_held.release()
+            raise
         finish = dict(
             report=report, cell_report=cell_report, target=target, sentences=sentences,
             marked_copy_kept=marked_copy if on_records_route else None,
@@ -2064,6 +2079,7 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
             text_intended_reader_category=text_intended_reader_category,
             scratch=pathlib.Path(scratch))
         try:
+            stop_signals_held.release()
             quota_error_line = ""
             for attempt in range(1, FAST_READ_ATTEMPTS + 1):  # pragma: no mutate, FAST_READ_ATTEMPTS is even, so | 1 gives + 1
                 exit_code, output = run_one_fast_clarify_cell(
