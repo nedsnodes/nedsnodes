@@ -1859,6 +1859,17 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     check("check: run again after an answer changed, it posts a corrected record naming the findings now settled",
           code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
           and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
+    reads = [call for call in gh_calls(root) if call[:3] == ["api", "--paginate",
+                                                              f"repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments"]]
+    check("check: a run reads the pull request's issue comments once", len(reads) == 1, json.dumps(reads))
+    dismissed = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [19, 20, 21],
+                                                                                  settled_comment_ids=[1, 3])])}})
+    code, out, err = run(root, repository, dismissed, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: run again after one of the recorded reviews dropped out of the round, it posts a corrected record "
+          "naming the fewer reviews, which supersedes the earlier record",
+          code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
     failing = dict(one_round, **{ROUND_RECORD_POST + "*": {"exit": 1, "stderr": "HTTP 403"}})
     code, out, err = run(root, repository, failing, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: when the record cannot be posted, it fails with exit 2 and prints no message for merge-lane-2",

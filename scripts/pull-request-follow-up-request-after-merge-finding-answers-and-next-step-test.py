@@ -2270,6 +2270,11 @@ def test_print_block_leaves_out_findings_a_fix_round_settled():
     check(f"{PRINT_BLOCK} reads a review from its latest round record, so a corrected record that leaves a finding "
           "for the follow-up keeps it in the block",
           code == 0 and "595d817ba829" not in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
+    fewer = [round_record_comment([1, 2], [10, 11, 12]), round_record_comment([2], [])]
+    code, out, err = print_block(reviews, comments, issue_comments={NUMBER: fewer})
+    check(f"{PRINT_BLOCK} lets a corrected record that names fewer reviews supersede the record it corrects, so the "
+          "findings it no longer settles stay in the block",
+          code == 0 and "595d817ba829" in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
     code, out, err = print_block(reviews, comments,
                                  issue_comments={NUMBER: [round_record_comment([1], wording="without a commit")]})
     check(f"{PRINT_BLOCK} keeps every finding for a record in the older wording, which names none settled",

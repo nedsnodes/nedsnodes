@@ -21,7 +21,7 @@ reviews, because nothing else on GitHub tells that round's reviews apart from th
 the same head. A record matching ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN also names the review comment ids
 of the findings the round settled, those whose answer opens with one of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING;
 pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py leaves exactly those comments out of
-its #follow_up_request block, reading each review from the latest record naming it; a rerun of --check whose answers settle other findings than that record lists posts a corrected one. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
+its #follow_up_request block, by the records round_records_in_force() keeps, where a record supersedes every earlier record naming any of its reviews; a rerun of --check whose answers settle other findings than the record in force lists posts a corrected one. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
 stays in the block, and a finding moved into a review's body has no comment id, so it stays too. A record in
 the older wording, "answered without a commit", names no findings. The round's number counts merge-lane-2's changes-requested
 reviews, taking as one those of the same commit that no round record tells apart. The blocking
@@ -165,6 +165,7 @@ while git worktree remove ran: git is then stopped with no message, and git work
 
 import argparse
 import datetime
+import functools
 import importlib.util
 import json
 import os
@@ -446,36 +447,49 @@ def pull_request(number):
             (facts.get("author") or {}).get("login"))
 
 
-def round_records(number):
-    """(frozen-head, set of review ids) for each round record on the pull request, oldest first."""
-    comments = gh_json_lines(["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
-                              "--jq", ".[]"])
+def round_records_read_from_issue_comments(comments):
+    """(frozen-head, set of review ids, set of settled comment ids or None) for each round record among the pull
+    request's issue comments, oldest first; a record in the older wording names no settled ids, so None."""
     records = []
     for comment in comments:
-        match = ROUND_RECORD_PATTERN.match(comment.get("body") or "")
+        body = comment.get("body") or ""
+        match = ROUND_RECORD_PATTERN.match(body)
         if match:
-            records.append((match.group(1), {int(review_id) for review_id in match.group(2).split()}))
+            settled = ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN.match(body)
+            records.append((match.group(1), {int(review_id) for review_id in match.group(2).split()},
+                            None if not settled else set() if settled.group(3) == "none"
+                            else {int(comment_id) for comment_id in settled.group(3).split()}))
     return records
 
 
-def latest_recorded_settled_comment_ids(number, review_ids):
-    """The settled comment ids of the latest round record matching ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN
-    that names any of review_ids, or None when no such record does."""
-    comments = gh_json_lines(["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
-                              "--jq", ".[]"])
-    settled = None
-    for comment in comments:
-        match = ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN.match(comment.get("body") or "")
-        if match and {int(review_id) for review_id in match.group(2).split()} & set(review_ids):
-            settled = set() if match.group(3) == "none" else {int(comment_id) for comment_id in match.group(3).split()}
-    return settled
+def round_records_in_force(records):
+    """The records naming settled ids that no later such record supersedes: a record replaces every earlier one
+    that names any of its reviews, whatever else either names, so a corrected record wins even when it names
+    fewer reviews than the record it corrects."""
+    in_force = []
+    for head, review_ids, settled in records:
+        if settled is not None:
+            in_force = [record for record in in_force if not record[1] & review_ids] + [(head, review_ids, settled)]
+    return in_force
+
+
+def finding_comment_ids_settled_by_round_records(records):
+    """The review comment ids the round records in force name as settled."""
+    return set().union(*(settled for _head, _review_ids, settled in round_records_in_force(records)))
+
+
+@functools.lru_cache(maxsize=None)
+def round_records(number):
+    """round_records_read_from_issue_comments for the pull request, read once a run."""
+    return round_records_read_from_issue_comments(gh_json_lines(
+        ["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "--jq", ".[]"]))
 
 
 def round_count(requested_reviews, records):
     """Changes-requested reviews of one commit are one round, until a round record names some of them."""
     def round_key(review):
         commit = review.get("commit_id")
-        naming = [index for index, (head, review_ids) in enumerate(records)
+        naming = [index for index, (head, review_ids, _settled) in enumerate(records)
                   if head == commit and review.get("id") in review_ids]
         return commit, naming[0] if naming else None
     return len({round_key(review) for review in requested_reviews})
@@ -535,7 +549,7 @@ def round_reviews(number, pull_request_author_login, reviewer_login):
                and merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
                    review, pull_request_author_login, reviewer_login) != "APPROVE"
                for _, review in own[requested[-1] + 1:]):
-            on_head = [review_ids for head, review_ids in records if head == frozen_head]
+            on_head = [review_ids for head, review_ids, _settled in records if head == frozen_head]
             recorded = any(anchor.get("id") in review_ids for review_ids in on_head)
             earlier_rounds = set().union(*(review_ids for review_ids in on_head
                                            if anchor.get("id") not in review_ids))
@@ -1822,8 +1836,8 @@ def check_round(number, reviewer_login, answers_path, commit_name,
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
     settled = settled_finding_comment_ids(answers, findings)
-    # A rerun after an answer changed posts a corrected record; the follow-up program reads the latest one.
-    if latest_recorded_settled_comment_ids(number, round_review_ids) != set(settled):
+    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects.
+    if (frozen_head, set(round_review_ids), set(settled)) not in round_records_in_force(round_records(number)):
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
             frozen_head=frozen_head, review_ids=" ".join(map(str, round_review_ids)),
             settled_comment_ids=" ".join(map(str, settled)) or "none",
