@@ -1509,21 +1509,36 @@ def earlier_ruling_question(prefix: str, text: str, runner, report):
     return earlier
 
 
-def report_ruling_question(number: int, operation_done: str, recorded,
-                           report):
+def ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+        number, operation_done: str, finished: bool) -> str:
+    """The first words of a ruling question's block. `number` is None only
+    when a create stopped on an error before GitHub gave the issue one."""
+    if finished:
+        return f"{operation_done.capitalize()} GHI {number}."
+    if number is None:
+        return (f"No GHI was {operation_done}: this run stopped early; the "
+                "error it ends with says why.")
+    return (f"GHI {number} was not fully {operation_done}: this run stopped "
+            "early; the error it ends with says why.")
+
+
+def report_ruling_question(number, operation_done: str, recorded,
+                           report, finished: bool = True):
     """The run's last lines when a file from ghi-guide about this GHI-MD
     text holds an open entry: what ghi-guide thinks, its question, where the
     entry is, and to dispatch the subagent that settles it now.
     `operation_done` is "filed" or "edited"; `recorded` is the file's
-    (name, text), or None when there is no file."""
+    (name, text), or None when there is no file; `finished` is False on a
+    run that is stopping on an error."""
     if recorded is None:
         return
     name, text = recorded
     if GHI_GUIDE_OPEN_STATE_LINE not in text.splitlines():
         return
     problem, question = ruling_question_lines(text)
-    lines = [f"{operation_done.capitalize()} GHI {number}. "
-             f"{RULING_QUESTION_BLOCK_GUIDE_THINKS}"
+    opening = ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+        number, operation_done, finished)
+    lines = [f"{opening} {RULING_QUESTION_BLOCK_GUIDE_THINKS}"
              f"{problem or 'the GHI-MD may go against a user-ruling'}."]
     if question:
         lines.append(f"{GHI_GUIDE_QUESTION_LINE_OPENING}{question}")
@@ -1550,12 +1565,13 @@ def ghi_guide_prefixes(file_name: str, number: int) -> list:
             else [stem])
 
 
-def report_open_ruling_questions(number: int, operation_done: str, prefixes,
-                                 runner, report):
+def report_open_ruling_questions(number, operation_done: str, prefixes,
+                                 runner, report, finished: bool = True):
     """The run's last lines: one block for each file from ghi-guide in the
     log-store about this GHI-MD that holds an open entry, read at the end of
-    every run, so a question saved by a run that stopped partway is shown by
-    whichever run comes next. `operation_done` is "filed" or "edited"."""
+    every run, one stopping on an error included, so a question is shown by
+    the run that saved it. `operation_done` is "filed" or "edited"; `finished` is
+    False on a run that is stopping on an error."""
     found = {}
     for prefix in prefixes:
         try:
@@ -1572,7 +1588,7 @@ def report_open_ruling_questions(number: int, operation_done: str, prefixes,
                 f"in {PROPOSED_IMPROVEMENTS_OR_CHANGES_SETTLING_RULES_GHI_MD}.")
     for name in sorted(found):
         report_ruling_question(number, operation_done, (name, found[name]),
-                               report)
+                               report, finished)
 
 
 def ghi_guide_files_beside_on_main(relative: str, revision: str,
@@ -2340,11 +2356,17 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
                "issue's body still carries a pairing key, so an earlier run "
                "stopped before step 5")
         report(ghi_issue_write_result_line(filed_number, None))
-        finished = link_body(repo, filed_number, repository_root, runner,
-                             report, str(path))
-        report_open_ruling_questions(
-            filed_number, "filed", ghi_guide_prefixes(path.name, filed_number),
-            runner, report)
+        resumed_prefixes = ghi_guide_prefixes(path.name, filed_number)
+        try:
+            finished = link_body(repo, filed_number, repository_root, runner,
+                                 report, str(path))
+        except Exception:
+            report_open_ruling_questions(filed_number, "filed",
+                                         resumed_prefixes, runner, report,
+                                         finished=False)
+            raise
+        report_open_ruling_questions(filed_number, "filed", resumed_prefixes,
+                                     runner, report)
         return filed_number, finished
 
     text, title = validate(path)
@@ -2352,8 +2374,8 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
 
     issues = open_issues_with_bodies(repo, runner)
     existing = find_existing_pairing(issues, key)
+    number = existing["number"] if existing else None
     if existing:
-        number = existing["number"]
         report(f"resuming issue {number}: its body still carries this file's "
                "pairing key, so an earlier run stopped partway")
     else:
@@ -2367,30 +2389,47 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         refuse_if_already_landed_on_main(repo, text, title, repository_root,
                                          runner)
         refuse_heading_with_date(title)
-        refuse_malformed_decisions_lines(str(path), text, "filed")
         question_name = _landed_name_without_number(title, path.name)
+        try:
+            refuse_malformed_decisions_lines(str(path), text, "filed")
+        except Refused:
+            # An earlier run on this text may have saved a question before
+            # it stopped; this refusal is reached again on every rerun.
+            report_open_ruling_questions(None, "filed", [question_name],
+                                         runner, report, finished=False)
+            raise
         if earlier_ruling_question(question_name, text, runner, report) is None:
             conflict = adjudicate(repo, title, text, repository_root, runner,
                                   report)
             if conflict is not None:
                 record_ruling_question(question_name, repo, conflict, title,
                                        key, runner, report, "filed")
-        number = file_issue(repo, title, key, runner, report)
 
-    destination, opened = land_file(repo, number, title, path,
-                                    repository_root, runner, report,
-                                    resumed=bool(existing))
-    report(ghi_issue_write_result_line(number, opened))
-    finished = destination is not None and link_body(
-        repo, number, repository_root, runner, report, destination)
-    # Named from this run's source, not from `destination`, which on a
-    # resumed filing is whichever of main's files for the issue is listed
-    # first.
-    landed_name = Path(create_ghi_landing_path_for_ghi_md(
-        number, title, path.name)).name
-    report_open_ruling_questions(
-        number, "filed", ghi_guide_prefixes(landed_name, number),
-        runner, report)
+    def prefixes(number):
+        # Named from this run's source, not from `destination`, which on a
+        # resumed filing is whichever of main's files for the issue is
+        # listed first.
+        if number is None:
+            return [_landed_name_without_number(title, path.name)]
+        landed_name = Path(create_ghi_landing_path_for_ghi_md(
+            number, title, path.name)).name
+        return ghi_guide_prefixes(landed_name, number)
+
+    try:
+        if number is None:
+            number = file_issue(repo, title, key, runner, report)
+        destination, opened = land_file(repo, number, title, path,
+                                        repository_root, runner, report,
+                                        resumed=bool(existing))
+        report(ghi_issue_write_result_line(number, opened))
+        finished = destination is not None and link_body(
+            repo, number, repository_root, runner, report, destination)
+    except Exception:
+        report_open_ruling_questions(number, "filed", prefixes(number),
+                                     runner, report, finished=False)
+        raise
+    report_open_ruling_questions(number, "filed", prefixes(number), runner,
+                                 report)
     return number, finished
 
 
@@ -3308,43 +3347,48 @@ def edit_saying_whether_this_run_opened_its_pull_request(
                                     issue))
     state, branch = edit_landing_state(number, staged, on_main,
                                        repository_root, runner)
-    if state == EDIT_LANDING_NEW_CONTENT:
-        # Nothing new to land is nothing new to adjudicate, so a rerun that
-        # only finishes steps 4 and 5 costs no model call — the same reason
-        # create skips the question when it resumes onto its own issue. Two
-        # states mean that, and testing main's copy alone saw one of them:
-        # see `edit_landing_state`. A question ghi-guide already raised
-        # about this same text is the third: an earlier run asked.
-        refuse_malformed_decisions_lines(relative, text, "landed",
-                                         document_before_this_edit)
-        prefix = Path(relative).name[:-len(".md")]
-        conflict = None
-        if earlier_ruling_question(prefix, text, runner, report) is None:
-            conflict = adjudicate(repo, title, text, repository_root, runner,
-                                  report, exclude_issue=number)
-        refuse_to_land_edit(repo, number, relative, on_main, moved_from,
-                            moved_from_on_main, branch, main_commit,
-                            repository_root, runner, report)
-        if conflict is not None:
-            record_ruling_question(prefix, repo, conflict, title,
-                                   pairing_key(text), runner, report,
-                                   "edited")
-    waiting, opened = land_edit(
-        repo, number, title, relative, staged, on_main, moved_from,
-        moved_from_on_main, state, branch, main_commit, repository_root, runner,
-        report, why=why)
-    report(ghi_issue_write_result_line(number, opened))
+    prefixes = ghi_guide_prefixes(Path(relative).name, number)
+    try:
+        if state == EDIT_LANDING_NEW_CONTENT:
+            # Nothing new to land is nothing new to adjudicate, so a rerun
+            # that only finishes steps 4 and 5 costs no model call — the same
+            # reason create skips the question when it resumes onto its own
+            # issue. Two states mean that, and testing main's copy alone saw
+            # one of them: see `edit_landing_state`. A question
+            # ghi-guide already raised about this same text is the
+            # third: an earlier run asked.
+            refuse_malformed_decisions_lines(relative, text, "landed",
+                                             document_before_this_edit)
+            prefix = Path(relative).name[:-len(".md")]
+            conflict = None
+            if earlier_ruling_question(prefix, text, runner, report) is None:
+                conflict = adjudicate(repo, title, text, repository_root,
+                                      runner, report, exclude_issue=number)
+            refuse_to_land_edit(repo, number, relative, on_main, moved_from,
+                                moved_from_on_main, branch, main_commit,
+                                repository_root, runner, report)
+            if conflict is not None:
+                record_ruling_question(prefix, repo, conflict, title,
+                                       pairing_key(text), runner, report,
+                                       "edited")
+        waiting, opened = land_edit(
+            repo, number, title, relative, staged, on_main, moved_from,
+            moved_from_on_main, state, branch, main_commit, repository_root,
+            runner, report, why=why)
+        report(ghi_issue_write_result_line(number, opened))
 
-    sync_title_on_heading_change(repo, number, document_before_this_edit,
-                                 title, paths, issue, runner, report)
-    finished = relink_body_from_main(repo, number, relative, on_main, paths,
-                                     issue, runner, report)
+        sync_title_on_heading_change(repo, number, document_before_this_edit,
+                                     title, paths, issue, runner, report)
+        finished = relink_body_from_main(repo, number, relative, on_main,
+                                         paths, issue, runner, report)
+    except Exception:
+        report_open_ruling_questions(number, "edited", prefixes, runner,
+                                     report, finished=False)
+        raise
     if waiting:
         report("the body follows main's copy of the files, so it changes "
                "when that pull request merges; rerun this command then")
-    report_open_ruling_questions(
-        number, "edited", ghi_guide_prefixes(Path(relative).name, number),
-        runner, report)
+    report_open_ruling_questions(number, "edited", prefixes, runner, report)
     if waiting:
         return number, False, opened
     return number, finished, opened
