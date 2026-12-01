@@ -2259,6 +2259,46 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
                   and "write the block by hand" in err, out + err)
 
 
+def test_print_block_drop_of_an_earlier_finding_of_another_category():
+    request_changes = merge_lane_review(1, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\nRound 1.")
+    drop = "**fix-in-maintenance, dropped** Rename it (Codex finding aaaaaaaaaaaa)."
+    for category in ("fix-next", "file-for-later"):
+        code, out, err = print_block([request_changes, merge_lane_review(2)],
+                                     [merge_lane_comment(10, 1, f"**{category}** Rename it (Codex finding aaaaaaaaaaaa).",
+                                                         line=3),
+                                      merge_lane_comment(11, 2, drop, line=3)])
+        check(f"{PRINT_BLOCK} leaves out a {category} finding a later review drops under its Codex finding id",
+              code == 0 and out == "" and err == "", out + err)
+        code, out, err = print_block([request_changes, merge_lane_review(2)],
+                                     [merge_lane_comment(10, 1, f"**{category}** Rename it.", line=3),
+                                      merge_lane_comment(11, 2, "**fix-in-maintenance, dropped** Rename it.", line=8)])
+        check(f"{PRINT_BLOCK} leaves out a {category} finding a later review drops in its words on another line",
+              code == 0 and out == "" and err == "", out + err)
+    code, out, err = print_block([request_changes, merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).", line=3),
+                                  merge_lane_comment(11, 1, "**file-for-later** Delete it (Codex finding bbbbbbbbbbbb).",
+                                                     line=9),
+                                  merge_lane_comment(12, 2, drop, line=3)])
+    check(f"{PRINT_BLOCK} prints a finding of another category that a later drop does not name",
+          code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                               "1. file-for-later: `scripts/thing.py:9`: Delete it (Codex finding "
+                                               "bbbbbbbbbbbb).\n"), out + err)
+    code, out, err = print_block([request_changes, merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).", line=3),
+                                  merge_lane_comment(11, 1, "**file-for-later** Rename it.", line=9),
+                                  merge_lane_comment(12, 2, drop, line=3)])
+    check(f"{PRINT_BLOCK} refuses a drop that names earlier findings of two categories, rather than guess which "
+          "it drops",
+          code == 1 and out == "" and "more than one category (fix-next on line 3; file-for-later on line 9)" in err
+          and "write the block by hand" in err, out + err)
+    code, out, err = print_block([request_changes, merge_lane_review(2)],
+                                 [merge_lane_comment(10, 1, "**fix-next** Rename it (Codex finding aaaaaaaaaaaa).", line=3),
+                                  merge_lane_comment(11, 2, "**fix-in-maintenance, dropped** Rename the helper (Codex "
+                                                     "finding aaaaaaaaaaaa).", line=3)])
+    check(f"{PRINT_BLOCK} refuses a drop worded differently under a fix-next finding's Codex finding id",
+          code == 1 and out == "" and "worded differently" in err, out + err)
+
+
 def test_print_block_with_replaced_pull_requests():
     link = "https://github.com/nedsnodes/nedsnodes/pull/"
     replaced = {1900: (f"#replaces {link}1800", [merge_lane_review(5, state="CHANGES_REQUESTED")],
@@ -2286,6 +2326,7 @@ def test_print_block_with_replaced_pull_requests():
 
 
 for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
+             test_print_block_drop_of_an_earlier_finding_of_another_category,
              test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
              test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
              test_new_shared_names_wait_for_the_dispatching_agent,

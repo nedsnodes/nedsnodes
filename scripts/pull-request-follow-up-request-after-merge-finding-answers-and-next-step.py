@@ -113,7 +113,7 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with; then print the request line and one numbered line for each fix-next,
 fix-in-maintenance or file-for-later finding, "<n>. <category>: `<path>:<line>`: <text>", its text joined onto one
-line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed, and nor is the earlier finding of any category it names on the same path by its text or a Codex finding id. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -1211,6 +1211,30 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                              " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
                 "codex_finding_ids": frozenset(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(text))})
         earlier = [found for found in findings if found["review"] != review]
+        # A drop's mark always says fix-in-maintenance, whatever the category of the finding it drops, so it
+        # takes the category of the earlier finding it names, by its text or a Codex finding id on the same
+        # path; the pairing below then treats it as any restatement.
+        for comment in parsed:
+            if not comment["dropped"]:
+                continue
+            named = [found for found in earlier
+                     if found["compared"][1] == comment["compared"][1]
+                     and (found["compared"][2] == comment["compared"][2]
+                          or found["codex_finding_ids"] & comment["codex_finding_ids"])]
+            categories = {found["compared"][0] for found in named}
+            if len(categories) > 1:
+                raise Refused(
+                    f"{account}'s review {review[1]} of pull request {review[0]} holds a comment on "
+                    f"{comment['compared'][1]}, line {comment['line']}, that withdraws an earlier finding, but its "
+                    "text or Codex finding id matches earlier findings of more than one category ("
+                    + "; ".join(f"{found['compared'][0]} on line {found['line']}" for found in named)
+                    + "), so which finding it withdraws cannot be told, and no "
+                    f"{FOLLOW_UP_REQUEST_LINE_START} block was printed.\nThe withdrawing comment's text: "
+                    f"{comment['finding'][2]}\n" + write_block_by_hand)
+            if categories:
+                (category,) = categories
+                comment["finding"] = (category,) + comment["finding"][1:]
+                comment["compared"] = (category,) + comment["compared"][1:]
         restates = [None] * len(parsed)
 
         def same_finding(one, other):
