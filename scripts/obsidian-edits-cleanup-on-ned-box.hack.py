@@ -251,7 +251,7 @@ def answers_read(repository, stamp):
 
 def edit_pages(repository, stamp):
     edit = repository.text("rev-parse", f"refs/remotes/{REMOTE}/{EDIT_PREFIX}{stamp}")
-    changed = repository.text("diff", "--name-only", "--no-renames", f"{edit}^", edit).splitlines()
+    changed = [f for f in repository.git("diff", "--name-only", "--no-renames", "-z", f"{edit}^", edit).stdout.split("\0") if f]
     renamed = [path for path, _ in RENAME_LINE.findall(repository.text("log", "-1", "--format=%B", edit))]
     return sorted(set(changed) | set(renamed))
 
@@ -280,8 +280,8 @@ def handle_new(repository, stamp, claude_program, report, warnings):
     base = repository.text("rev-parse", f"{edit}^")
     main = repository.text("rev-parse", f"refs/remotes/{REMOTE}/{MAIN}")
     renames = dict(RENAME_LINE.findall(repository.text("log", "-1", "--format=%B", edit)))
-    changes = dict(reversed(line.split("\t", 1)) for line in
-                   repository.text("diff", "--name-status", "--no-renames", base, edit).splitlines() if line)
+    fields = [f for f in repository.git("diff", "--name-status", "--no-renames", "-z", base, edit).stdout.split("\0") if f]
+    changes = {fields[i + 1]: fields[i] for i in range(0, len(fields) - 1, 2)}
     for path in renames:
         changes.setdefault(path, "R")
     topic = TOPIC_TEMPLATE.format(stamp=stamp)
@@ -342,7 +342,7 @@ def handle_new(repository, stamp, claude_program, report, warnings):
                                             "it must be a free plain .md name.").strip()
                 if status == "R":
                     answers[path]["state"] = "DECLINED"
-    staged = repository.git("diff", "--cached", "--name-only", "--no-renames").stdout.split()
+    staged = [path for path in repository.git("diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0") if path]
     for path, entry in answers.items():
         renamed_to = str(Path(path).parent / renames[path].strip()) if renames.get(path, "").strip() else None
         if entry["state"] == "CLEANED" and path not in staged and renamed_to not in staged:

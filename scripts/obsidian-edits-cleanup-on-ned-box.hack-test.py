@@ -345,6 +345,19 @@ def test_rename_only_suggestion_is_handled():
           and w.show(prs[0]["head"], "docs/b.md") is None, prs)
 
 
+def test_page_name_with_spaces_is_handled():
+    w = World()
+    w.write_upstream({"docs/My Notes.md": "line 1\n"}, "a page with spaces")
+    w.sync()
+    w.edit("docs/My Notes.md", "line 1\nrough words #publish\n")
+    w.sync()
+    w.cleanup()
+    prs = w.gh_state()["prs"]
+    check("a page whose name has spaces is cleaned into the pull request and named in its title",
+          len(prs) == 1 and w.show(prs[0]["head"], "docs/My Notes.md") == "line 1\nCleaned words \n"
+          and "My Notes.md" in prs[0]["body"], prs)
+
+
 def main():
     for name, function in list(globals().items()):
         if name.startswith("test_"):
