@@ -538,6 +538,47 @@ def main():
         check("the test run is stopped with SIGTERM, on which the runner kills its suites",
               stopped_by.exists() and stopped_by.read_text() == "SIGTERM", "SIGTERM not received")
 
+        def run_capturing_stderr(command, line_received):
+            errors = io.StringIO()
+            saved, sys.stderr = sys.stderr, errors
+            try:
+                program.run_passing_on_each_output_line(command, scratch, line_received)
+            except RuntimeError:
+                pass
+            finally:
+                sys.stderr = saved
+            return errors.getvalue()
+
+        errors = run_capturing_stderr(
+            [sys.executable, "-c", "import os, signal, time; "
+                                   "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                                   "print(os.getpid(), flush=True); time.sleep(60)"],
+            stop_at_first_line)
+        check("a test run killed after the grace is said on stderr, naming how to find a suite's "
+              "process group it left stopped",
+              "did not end within 1 s of SIGTERM and was killed" in errors
+              and f"is under {scratch}." in errors and "kill -KILL -<its pgid>" in errors, errors)
+
+        ended_on_its_own = Path(scratch, "ended_on_its_own")
+        errors = run_capturing_stderr(
+            [sys.executable, "-c",
+             # os.write, not print: a SIGTERM landing while print still holds stdout's
+             # buffer makes the handler's write a reentrant call that raises.
+             "import os, pathlib, signal\n"
+             "def stop(number, frame):\n"
+             "    left = memoryview(b'x' * 1000000)\n"
+             "    while left:\n"
+             "        left = left[os.write(1, left):]\n"
+             f"    pathlib.Path({str(ended_on_its_own)!r}).touch()\n"
+             "    os._exit(1)\n"
+             "signal.signal(signal.SIGTERM, stop)\n"
+             "os.write(1, f'{os.getpid()}\\n'.encode())\n"
+             "while True:\n"
+             "    signal.pause()\n"], stop_at_first_line)
+        check("a test run that writes more than a pipe holds as it stops is read until it ends, "
+              "not killed, and nothing is said on stderr",
+              ended_on_its_own.exists() and errors == "", errors)
+
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
         def write(self, text):
@@ -555,6 +596,28 @@ def main():
               "so the test run was stopped before its end. " in errors.getvalue()
           and RETRY_LINE in errors.getvalue() and "could not be run" not in errors.getvalue(),
           (status, runner.calls, errors.getvalue()))
+
+    # The same failure on a real pipe: the bytes left in standard output's buffer must not make
+    # the interpreter's flush at exit fail again and change the exit status to 120.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        ended = subprocess.run(
+            [sys.executable, "-c",
+             "import importlib.util, sys\n"
+             f"spec = importlib.util.spec_from_file_location('program', {str(PROGRAM_PATH)!r})\n"
+             "program = importlib.util.module_from_spec(spec)\n"
+             "spec.loader.exec_module(program)\n"
+             "sys.stdout.write('test run line\\n')\n"
+             "sys.exit(program.exit_status_with_standard_output_flushed("
+             "program.EXIT_MARK_READY_REFUSED_OR_FAILED))\n"],
+            stdout=write_end, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
+    finally:
+        os.close(write_end)
+    check("when this command's standard output is a pipe closed before the end, it exits with its "
+          "own status, 1, and the interpreter prints no second flush failure",
+          ended.returncode == program.EXIT_MARK_READY_REFUSED_OR_FAILED
+          and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
 
     # The log directory outlives a refusal or failure after the run, up to gh pr ready.
     for label, runner in [

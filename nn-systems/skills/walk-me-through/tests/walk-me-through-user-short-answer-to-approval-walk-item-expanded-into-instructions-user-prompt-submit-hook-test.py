@@ -64,7 +64,7 @@ HOOK_MODULE = load_module_by_path("walk_me_through_short_answer_hook_under_test"
 ATTENDANCE_CHECK = load_module_by_path(
     "agent_session_unattended_by_user_check_common",
     CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
-SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE", "<the hook has no such line>")
+SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE", "<the hook has no such line>")
 
 # The hook must call no model, so the fake records each call and fails.
 FAKE_CLAUDE = """#!/usr/bin/env python3
@@ -2607,7 +2607,7 @@ def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_
           result.returncode == 0 and result.stdout == "", f"exit {result.returncode}, stdout {result.stdout!r}")
 
 
-OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
 APPROVED_SENTENCE = (
     "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
     "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
@@ -2832,6 +2832,37 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
           result.returncode == 0 and len(lines) == 7 and "could not tell who wrote this prompt" in lines[5]
           and "AttributeError" in lines[5] and lines[6] == SETTLED_LINE,
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_task_notice_whose_newest_record_has_a_null_text_block_is_not_copied_as_his_words():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.transcript((case.walk / f"{WALK_NAME}.md").read_text())
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": "task-notification",
+                                  "message": {"role": "user", "content": [{"type": "text", "text": None}]}}) + "\n")
+    minutes = (case.walk / f"{WALK_NAME}-minutes.md").read_text()
+    result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
+    check("a task notice whose newest record holds a null text block prints nothing and copies nothing",
+          result.returncode == 0 and result.stdout == "" and (case.walk / f"{WALK_NAME}-minutes.md").read_text() == minutes,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_failure_before_the_prompts_author_is_known_gives_no_copy_instructions():
+    case = Case(next_to_present="item 4 of 9")
+    saved = HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended
+
+    def author_read_fails(payload):
+        raise RuntimeError("author read broke")
+    HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error = author_read_fails
+    HOOK_MODULE.agent_session_unattended = lambda: False
+    try:
+        lines = HOOK_MODULE.user_message_copied_to_walk_minutes({"prompt": "take the other option",
+                                                                 "cwd": str(case.checkout)})
+    finally:
+        HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended = saved
+    check("a failure before the prompt's author is known says so and tells the agent to add nothing",
+          len(lines) == 1 and "failed while finding out whether the user typed it" in lines[0]
+          and "author read broke" in lines[0] and "Add nothing to the walk-minutes" in lines[0], repr(lines))
 
 
 def test_settled_line_a_newest_turn_origin_record_with_no_message_is_no_match_not_a_failed_read():
@@ -3192,14 +3223,16 @@ def test_every_typed_message_that_is_not_only_an_answer_is_copied_with_the_time_
     check("a question is copied, and the hook reports no failure",
           result.returncode == 0 and copy_failed_context(result) == [] and len(lines) == 1, f"{result!r} {lines}")
     check("the copied line holds its id, UTC time, item, baseline and words in a code span",
-          bool(lines) and re.fullmatch(r"#user_message_copied 1 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9 baseline "
+          bool(lines) and re.fullmatch(r"#user_message_copied \d{20} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9 baseline "
                                        r"[0-9a-f]{16}, in his words: `why does the page go in the wiki\?`",
                                        lines[0]) is not None, lines)
     case.run("a second\nmessage on two lines")
     lines = case.copied_lines()
-    check("the next copied line takes the next id and is one line",
-          len(lines) == 2 and lines[1].startswith("#user_message_copied 2 ")
-          and lines[1].endswith("`a second message on two lines`"), lines)
+    ids = [line.split()[1] for line in lines]
+    times = [line.split()[2].replace("-", "").replace("T", "").replace(":", "").rstrip("Z") for line in lines]
+    check("each copied line's id is the moment it was copied, the next one later, and the line is one line",
+          len(lines) == 2 and all(copied_id.startswith(time) for copied_id, time in zip(ids, times))
+          and int(ids[1]) > int(ids[0]) and lines[1].endswith("`a second message on two lines`"), lines)
 
 
 def test_every_typed_message_with_other_words_needs_an_outcome_and_a_bare_answer_or_navigation_word_does_not():
@@ -3267,8 +3300,6 @@ def test_every_typed_message_copies_a_bare_answer_with_the_walk_document_missing
 def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_check_programs_close_step():
     rulings_store = load_module_by_path("standing_user_rulings_store_for_copy_test", CHECKOUT / "scripts" / (
         "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"))
-    conversion = load_module_by_path("walk_minutes_conversion_hack_for_copy_test", HOOK_SCRIPT.parent / (
-        "walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py"))
     check_program = load_module_by_path("walk_check_program_for_bare_answer_copy_test", CHECK_PROGRAM_FILE)
     parser = COPY_WALK_FINDER.markdown_parser()
     for prompt in ("a", "approved", "I approve", "d", "disapproved", "z", "next"):
@@ -3284,8 +3315,6 @@ def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_c
         check(f"the copied {prompt!r} is no answer line", check_program.ANSWER_LINE.match(line) is None, line)
         check(f"the copied {prompt!r} is no user-ruling in the standing store",
               rulings_store.walk_minutes_said_at(line) is None, line)
-        check(f"the copied {prompt!r} is no line the one-time conversion reads as an item",
-              conversion.RECORDED_ITEMS.match(line) is None, line)
     case = CopyCase()
     (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + "\n#case_against weak: nothing argues against it.\n")
     case.run("a")
@@ -3349,7 +3378,7 @@ def test_every_typed_message_copied_neither_moves_the_walk_nor_decides_an_item()
           COPY_WALK_FINDER.next_to_present(text, parser) == ("item 3 of 9", False, False), text)
     check_program = load_module_by_path("walk_check_program_for_copy_test", CHECK_PROGRAM_FILE)
     for outcome in ("changed", "no change", "open"):
-        with_outcome = text + f"#user_message_outcome 1 {outcome}\n"
+        with_outcome = text + f"#user_message_outcome {case.copied_lines()[0].split()[1]} {outcome}\n"
         decided, deferred = check_program.minutes_record(COPY_WALK_FINDER, with_outcome, parser)
         check(f"a copied line with outcome {outcome} neither decides nor defers an item", not decided and not deferred,
               f"{decided} {deferred}")

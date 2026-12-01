@@ -2708,17 +2708,23 @@ check("no running agent-session, and a garbled lock, so whether the handoff-supe
       and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
       (code, machine.events(), machine.owner_tasks(), machine.alerts()))
 
-# The supervisor state becomes unreadable after the verdicts read it.
+# The supervisor state becomes unreadable after the verdicts read it. The read fails by
+# injection, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
 STATE_UNREADABLE_AFTER_VERDICT = """
-import importlib.util, os, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)
 read = sweep.verdicts_print.verdict_for_seat
+read_text = pathlib.Path.read_text
+def read_text_denied_for_state(path, *arguments, **keywords):
+    if str(path) == state:
+        raise PermissionError(13, "Permission denied", state)
+    return read_text(path, *arguments, **keywords)
 def read_then_make_unreadable(seat, *arguments):
     verdict = read(seat, *arguments)
     if seat == "alpha":
-        os.chmod(state, 0)
+        pathlib.Path.read_text = read_text_denied_for_state
     return verdict
 sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
 sys.exit(sweep.main(sys.argv[2:]))
@@ -2734,7 +2740,6 @@ state_path = machine.handoffs / "alpha-supervisor-state.json"
 with handoff_supervisor_running(machine, "alpha"):
     code, output = machine.run(0, runner_source=(
         f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
-state_path.chmod(0o600)
 check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
       "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
       code == 1 and "Traceback" not in output and not machine.alerts()
@@ -4741,8 +4746,10 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a text in which the sender left out a listed task records no task as reminded",
-      len(machine.events("message_sent")) == 1 and not machine.events("reminder_sent"),
+check("rule 5: a text in which the sender left out a listed task records only the tasks it kept as "
+      "reminded",
+      len(machine.events("message_sent")) == 1
+      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
       machine.events("reminder_sent"))
 
 for name, sent_message in (
@@ -4773,9 +4780,10 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: of two successful sends, the last, the one the delivery check looks for, records no "
-      "task as reminded when the sender changed its text",
-      len(machine.events("message_sent")) == 1 and not machine.events("reminder_sent"),
+check("rule 5: of two successful sends, the last, the one the delivery check looks for, records "
+      "only the tasks its changed text kept as reminded",
+      len(machine.events("message_sent")) == 1
+      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
       machine.events("reminder_sent"))
 
 machine = Machine()
@@ -4881,7 +4889,67 @@ check("rule 5: an escalation quoting the nudge's listing records every task of a
       "the sender changed",
       [step["step"] for step in machine.events("wait_step")] == ["nudge", "escalate"]
       and [event["subjects"] for event in machine.events("reminder_sent")]
-      == [["open task: 1", "open task: 2"]],
+      == [["open task: 1"], ["open task: 1", "open task: 2"]],
+      (machine.events("wait_step"), machine.events("reminder_sent")))
+
+
+def escalation_reminders(machine):
+    """The subjects of each reminder_sent event of the last message sent, the escalation."""
+    escalation = machine.events("message_sent")[-1]
+    return [event["subjects"] for event in machine.events("reminder_sent")
+            if event["message_id"] == escalation["message_id"]]
+
+
+def rule_5_nudge_waiting_for_escalation(subjects=("task 1", "task 2"), drop_listing_field=False):
+    """A rule 5 nudge of tasks 1 and 2 whose send was reported failed, left open until its
+    escalation is due; drop_listing_field makes its wait_step event one logged before nudges logged
+    their listing."""
+    machine = Machine()
+    machine.seat("alpha", DONE_TURN)
+    for task_id, subject in zip(("1", "2"), subjects):
+        machine.task("alpha", task_id, subject=subject)
+    machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+                   {"sends": [send_to("alpha", is_error=True)],
+                    "answer": {"sent": False, "reason": "r"}})
+    machine.run(0)
+    if drop_listing_field:
+        events = machine.events()
+        for event in events:
+            event.pop("nudge_open_tasks_raised_listing_sentence", None)
+        machine.log.write_text("".join(json.dumps(event) + "\n" for event in events))
+    return machine
+
+
+for name, drop_listing_field in (("", False),
+                                 (", on a wait logged before nudges logged their listing,", True)):
+    machine = rule_5_nudge_waiting_for_escalation(drop_listing_field=drop_listing_field)
+    machine.script({"sends": [send_to("alpha", 'Checking in on this. > You have open tasks. Open '
+                                      'tasks nothing holds: #1 "task 1"; #2 "task 2".')],
+                    "answer": {"sent": True, "reason": "sent"}})
+    machine.run(16)
+    check(f"rule 5: an escalation{name} whose sender rewords it but keeps the quoted listing records "
+          "every listed task as reminded",
+          [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+          and escalation_reminders(machine) == [["open task: 1", "open task: 2"]],
+          (machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = rule_5_nudge_waiting_for_escalation()
+machine.script({"sends": [send_to("alpha", "Checking in on this; you have open tasks.")],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(16)
+check("rule 5: an escalation whose sender drops the quoted listing records no task as reminded",
+      [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+      and not escalation_reminders(machine),
+      (machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = rule_5_nudge_waiting_for_escalation(subjects=("task 1\nsecond line", "task 2"))
+machine.script(sent_ok())
+machine.run(16)
+check("rule 5: a subject of two lines is listed on one, so an escalation sent as code wrote it "
+      "records every listed task as reminded",
+      'Open tasks nothing holds: #1 "task 1 second line"; #2 "task 2".'
+      in machine.events("wait_step")[0]["text"]
+      and escalation_reminders(machine) == [["open task: 1", "open task: 2"]],
       (machine.events("wait_step"), machine.events("reminder_sent")))
 
 for name, bad_raised in (("an id it was not given", ["9"]), ("no list", None)):

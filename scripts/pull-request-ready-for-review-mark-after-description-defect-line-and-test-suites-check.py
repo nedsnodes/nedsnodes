@@ -51,7 +51,9 @@ line's #follow_up link, and it does not stop anyone from marking a pull request 
 review on GitHub's page. Every refusal comes before step 6, so a refusal changes nothing on
 GitHub. A failure of gh, git or python3 is printed with its cause, and exits 1, like a refusal.
 
-SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits.
+SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits. Not handled: a
+signal that arrives while git worktree remove runs stops git with no message, and git worktree
+list may then still name the removed worktree; git worktree prune removes that entry.
 
 Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments;
 143 stopped by SIGTERM, 129 by SIGHUP.
@@ -61,6 +63,7 @@ import argparse
 import collections
 import importlib.util
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -162,28 +165,48 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
+def test_runner_stopped_and_whether_it_had_to_be_killed(process):
+    """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
+    TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
+    process.terminate()
+    # A runner whose report fills the pipe would block writing it, and be killed.
+    reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
+    reader.start()
+    try:
+        process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+        killed = False
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        killed = True
+    reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+    return killed
+
+
 def run_passing_on_each_output_line(command, cwd, line_received):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
-    that it can write its report, then, if it is slow to end, SIGKILL."""
-    with subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          text=True) as process:
-        try:
-            for line in process.stdout:
-                line_received(line)
-        except BaseException:
-            process.terminate()
-            # A runner whose report fills the pipe would block writing it, and be killed.
-            reader = threading.Thread(target=collections.deque, args=(process.stdout, 0),
-                                      daemon=True)
-            reader.start()
-            try:
-                process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-            reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-            raise
+    that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
+    runner may then have left a suite's process group stopped."""
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               text=True)
+    try:
+        for line in process.stdout:
+            line_received(line)
+        process.wait()
+    except BaseException:
+        if test_runner_stopped_and_whether_it_had_to_be_killed(process):
+            sys.stderr.write(
+                MESSAGE_PREFIX + f"the test runner did not end within "
+                f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "
+                "process group it was stopping may be left stopped.\n"
+                "To find one: run ps -eo pid,pgid,stat,args and look for a process whose STAT "
+                f"begins with T and whose ls -l /proc/<pid>/cwd is under {cwd}.\n"
+                "For each one found: run kill -KILL -<its pgid>.\n")
+        raise
+    finally:
+        process.stdout.close()
     return process.returncode
 
 
@@ -589,5 +612,16 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
     return EXIT_MARKED_READY
 
 
+def exit_status_with_standard_output_flushed(status):
+    """status, once standard output is flushed. When the flush fails, standard output is pointed
+    at /dev/null, because the interpreter flushes it again at exit and, on a second failure,
+    exits 120 in place of status."""
+    try:
+        sys.stdout.flush()
+    except OSError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return status
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(exit_status_with_standard_output_flushed(main()))

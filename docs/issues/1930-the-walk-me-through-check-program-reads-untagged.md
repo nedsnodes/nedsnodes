@@ -29,3 +29,11 @@ The renumbering weakness goes in the same choice: whether a walk-minutes line mu
 ## Next action
 
 agent-instructions-editor puts the choice to the user as an approval-walk item: which minutes lines may decide an item, and what happens to existing minutes. It then builds the fix in the check program, with a test for the note quoted under "What it has broken" and for each of the six forms the reviewers found. Once untagged lines can no longer decide an item, the program's the/a/an exclusion has no job: remove it in the same pull request. A test then shows that "the approved definition" still records no decision.
+
+## Outcome
+
+Fixed by PR [walk-me-through close: only the walk-minutes lines the check program writes decide or defer an item](https://github.com/nedsnodes/nedsnodes/pull/2341), merged 2026-11-02. The user chose the rule in walk `ned-box-helper-open-items-2026-10-27`, item 5.3.2.1, approved 2026-10-29 15:06 (minutes lines 280 to 284 of nedlern@ned-box:/home/nedlern/nedschorus-logs/walk/ned-box-helper-open-items-2026-10-27-minutes.md): only a line the check program writes decides or defers an item, and a one-time script converted the older open walks.
+
+`minutes_record()` in `nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py` now counts only lines that match the close step's own templates; every other line, an agent's note included, records nothing. The keyword reading and the the/a/an exclusion are gone. The per-form tests the Next action asked for are covered by `test_only_a_line_the_program_writes_records_a_decision_or_a_deferral`, since only lines matching the close step's templates count; the quoted note and the six forms the reviewers found each record nothing on main. `test_a_note_naming_later_items_with_approved_as_a_modifier_does_not_skip_them` shows that "the approved definition" records no decision.
+
+The renumbering weakness no longer applies: an item gets its number only when it is shown, adding an item changes no other heading, and a deferred item keeps its number (`.claude/skills/walk-me-through/SKILL.md`, section "Each item"), so a number the user has answered never comes to name another item.
