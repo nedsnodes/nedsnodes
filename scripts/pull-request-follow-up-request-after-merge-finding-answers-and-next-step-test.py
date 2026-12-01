@@ -2629,6 +2629,9 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
         ("refuses a drop reworded under a dropped finding's Codex finding id when a later review regrades that "
          "finding fix-later and a fourth drops the reworded comment again, which may withdraw it",
          [[(3, dropped_rename)], [(3, dropped_helper)], [(3, rename)], [(3, dropped_helper)]], reworded),
+        ("prints no block when a third review drops a finding a second review rewords fix-later under a dropped "
+         "finding's Codex finding id, since the third drops it whichever finding it is",
+         [[(3, dropped_rename)], [(3, "Rename the helper (Codex finding aaaaaaaaaaaa).")], [(3, dropped_helper)]], ""),
     ]
     for name, reviews, expected in cases:
         code, out, err = run(*reviews)
@@ -2647,6 +2650,19 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
     finally:
         program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = saved_limit
     check(f"{PRINT_BLOCK} refuses, as for readings that differ, when there are more readings than it may build",
+          code == 1 and out == "" and lookalike in err and "write the block by hand" in err, out + err)
+    # Three dropped pairs that agree give 8 readings, while the readings left to build never pass 4 at once.
+    warnings = ("The handler prints a read warning", "The reader skips a blank line", "The writer leaves a temp file")
+    program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = 4
+    try:
+        code, out, err = run([(10 * number, f"**dropped** {text} (Codex finding {'abc'[number] * 12}).")
+                              for number, text in enumerate(warnings)],
+                             [(10 * number + 5, f"**dropped** {text} (Codex finding {'def'[number] * 12}).")
+                              for number, text in enumerate(warnings)])
+    finally:
+        program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = saved_limit
+    check(f"{PRINT_BLOCK} refuses once it has built as many readings as the limit with more left, though every "
+          "reading so far printed the same block",
           code == 1 and out == "" and lookalike in err and "write the block by hand" in err, out + err)
 
 
