@@ -44,8 +44,8 @@ NEEDS_THE_USER_FIELDS = ("needs_the_user_because_neither_answer_satisfies_or_sou
                          "no_side_c_answer_because")
 FIELDS_BY_VERDICT = {"side-c": SIDE_C_FIELDS, "needs-the-user": NEEDS_THE_USER_FIELDS}
 
-# The same stand-in under both names. Started as codex, it finds the prompt and the final-message path among its
-# arguments; as claude, it reads the prompt from stdin and wraps the answer as --output-format json does.
+# The same stand-in under both names. It reads the prompt from stdin under either name; started as codex, it finds
+# the final-message path among its arguments; as claude, it wraps the answer as --output-format json does.
 # A verdict planned as a word gets the fields its verdict requires, each "<field> of <point id>"; one planned as an
 # object is given as it stands.
 STAND_IN = f"""#!{sys.executable}
@@ -53,7 +53,7 @@ import json, os, pathlib, re, sys, time
 control = pathlib.Path(os.environ[{CONTROL_VARIABLE!r}])
 plan = json.loads((control / "plan.json").read_text(encoding="utf-8"))
 name = pathlib.Path(sys.argv[0]).name
-prompt = sys.argv[-1] if name == "codex" else sys.stdin.read()
+prompt = sys.stdin.read()
 points_file = re.search(r"points: (\\S+)", prompt).group(1)
 points = json.loads(pathlib.Path(points_file).read_text(encoding="utf-8"))
 with (control / "calls.jsonl").open("a", encoding="utf-8") as log:
