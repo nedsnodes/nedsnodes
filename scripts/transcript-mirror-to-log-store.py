@@ -27,7 +27,7 @@ the Remote Control reconnect watcher's log directory on the Mac,
 such directory, because there the watcher writes into the log-store itself;
 and the reminder-cooldown's events on the Mac,
 `~/.local/state/claude/reminder-cooldown-events/`, which
-nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py
+nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common.py
 writes there on the Mac only, writing ned-box's straight into the store's
 ned-box/reminder-cooldown-events/.
 Git tracks none of these; for the Mac, the store's copy is the only one off
@@ -191,7 +191,7 @@ _agent_seat_terminal_captures_spec.loader.exec_module(agent_seat_terminal_captur
 _reminder_cooldown_spec = importlib.util.spec_from_file_location(
     "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
     pathlib.Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py")
+    / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common.py")
 reminder_cooldown = importlib.util.module_from_spec(_reminder_cooldown_spec)
 _reminder_cooldown_spec.loader.exec_module(reminder_cooldown)
 

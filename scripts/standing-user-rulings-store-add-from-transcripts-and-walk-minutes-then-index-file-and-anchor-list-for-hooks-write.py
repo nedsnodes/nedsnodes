@@ -403,11 +403,14 @@ class Repository:
                                           + r")(?![\w-])") if top_level else None)
 
     def path_now(self, path):
-        """The path a path written before the project rename has on origin/main: as written when origin/main holds
-        it, as a file the rename kept under its old name; otherwise under the names the rename gave."""
+        """The path a path written before the project rename, or before the shared modules' snake_case rename, has
+        on origin/main: as written when origin/main holds it, as a file a rename kept under its old name; otherwise
+        under the names the renames gave."""
         if path in self.files:
             return path
-        return convert_file_path_before_project_rename_to_path_after(path)
+        path = convert_file_path_before_project_rename_to_path_after(path)
+        snake_case = shared_module_path_after_snake_case_rename(path)
+        return snake_case if snake_case in self.files else path
 
     def files_named(self, text):
         """The repository files a text names, each as its path on origin/main."""
@@ -441,6 +444,17 @@ _path_names_spec = importlib.util.spec_from_file_location(
 _path_names = importlib.util.module_from_spec(_path_names_spec)
 _path_names_spec.loader.exec_module(_path_names)
 convert_file_path_before_project_rename_to_path_after = _path_names.convert_file_path_before_project_rename_to_path_after
+
+
+def shared_module_path_after_snake_case_rename(path):
+    """The path a shared module, or its test, got when every <words>-common.py became <words>_common.py and its
+    test <words>-common-test.py became <words>_common-test.py; any other path comes back as it is."""
+    directory, _, name = path.rpartition("/")
+    match = re.fullmatch(r"([a-z0-9][a-z0-9-]*-common)(-test)?\.py", name)
+    if not match:
+        return path
+    name = match.group(1).replace("-", "_") + (match.group(2) or "") + ".py"
+    return f"{directory}/{name}" if directory else name
 
 
 def system_of_path(path):

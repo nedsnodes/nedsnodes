@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 GENERAL_TOOLS = Path(__file__).resolve().parents[1]
-MODULE_PATH = GENERAL_TOOLS / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py"
+MODULE_PATH = GENERAL_TOOLS / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common.py"
 REPLY_PROGRAM = GENERAL_TOOLS / "reminder-cooldown-knew-or-useless-reply-stops-reminder-for-agent-session.py"
 WEEKLY_COUNT = GENERAL_TOOLS / "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py"
 RULE_ID = "absence-claim-run-locator-before-saying-missing"

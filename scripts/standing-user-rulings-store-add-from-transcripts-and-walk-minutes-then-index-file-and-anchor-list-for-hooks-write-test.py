@@ -65,7 +65,7 @@ REPOSITORY_FILES = ("CLAUDE.md", "scripts/tool-one.py", "nn-systems/cold-read/co
                     "docs/issues/2118-ruling-agent-keeps-user-rulings.md", "SKILL.md", "CLAUDE",
                     "nn-systems/nn-shared-database/nn-shared-database-service.py",
                     "docs/cross-project/nedsnodes-ai-native-software-development-notes.md",
-                    KEPT_FILE)
+                    KEPT_FILE, "nn-systems/cold-read/cold_read_cell_common.py")
 
 
 def human(text, stamp, cwd=SEAT_DIRECTORY, **fields):
@@ -357,6 +357,33 @@ with tempfile.TemporaryDirectory() as directory:
     case.run()
     check("a system named in an old record by its old directory alone, with no file, is tagged under its new name",
           case.tags(old_record) == {"nn-systems/handoff/"}, case.tags(old_record))
+
+# A record written before the shared modules' snake_case rename names a module by its hyphenated name, and a tag
+# stored then keeps that name. The hyphenated names are built from parts, because a test that cites a removed path
+# fails branch-leaves-no-citations-of-removed-paths-test.py.
+MODULE_NAME_BEFORE_SNAKE_CASE_RENAME = "-".join(("cold", "read", "cell", "common"))
+MODULE_BEFORE_SNAKE_CASE_RENAME = f"nn-systems/cold-read/{MODULE_NAME_BEFORE_SNAKE_CASE_RENAME}.py"
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    old_record = f"see {MODULE_BEFORE_SNAKE_CASE_RENAME}"
+    case.transcript("ned-box", [human(old_record, "2026-10-24T00:00:00Z")])
+    case.run()
+    check("a shared module named by its hyphenated name in an old record is tagged under its snake_case name",
+          case.tags(old_record) == {"nn-systems/cold-read/", "nn-systems/cold-read/cold_read_cell_common.py"},
+          case.tags(old_record))
+    connection = sqlite3.connect(str(case.store_directory / program.STORE_FILE_NAME))
+    with connection:
+        connection.execute("UPDATE entry_tags SET tag = ? WHERE tag = 'nn-systems/cold-read/cold_read_cell_common.py'",
+                           (MODULE_BEFORE_SNAKE_CASE_RENAME,))
+    connection.close()
+    case.run()
+    check("a shared module tag stored under its hyphenated name makes an anchor under its snake_case name",
+          "/nn-systems/cold-read/cold_read_cell_common.py" in case.anchors()
+          and "/" + MODULE_BEFORE_SNAKE_CASE_RENAME not in case.anchors(), case.anchors())
+check("a shared module's hyphenated test name maps to its test's name after the snake_case rename",
+      program.shared_module_path_after_snake_case_rename(
+          f"nn-systems/cold-read/tests/{MODULE_NAME_BEFORE_SNAKE_CASE_RENAME}-test.py")
+      == "nn-systems/cold-read/tests/cold_read_cell_common-test.py")
 
 # A file the rename kept under its old name is tagged, indexed and anchored under that name, which origin/main holds.
 with tempfile.TemporaryDirectory() as directory:

@@ -28,7 +28,7 @@ THE HOOK STAYS SILENT when any of these holds:
     find-info, or ran a Bash command naming one of find-info's search
     programs, SEARCH_PROGRAM_NAMES;
   - the reminder-cooldown holds the reminder back, as
-    nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py
+    nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common.py
     decides for this agent-session, or for a subagent this subagent, under the
     hook rule ID absence-claim-run-locator-before-saying-missing: it was shown
     fewer tokens ago than the reminder-cooldown, or the agent answered it with
@@ -118,7 +118,7 @@ _claude_code_session_transcript_records_read_backward_common_specification.loade
 _reminder_cooldown_specification = importlib.util.spec_from_file_location(
     "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py")
+    / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common.py")
 reminder_cooldown = importlib.util.module_from_spec(_reminder_cooldown_specification)
 _reminder_cooldown_specification.loader.exec_module(reminder_cooldown)
 
