@@ -2814,6 +2814,29 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           calls_after_the_hold == 0 and calls(machine) == 1,
           f"{calls_after_the_hold} {machine.merge_queue_program_call_lines()}")
 
+    machine = machine_for("merge-queue-hold-cleared-during-event-delivery", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
+        queue.write(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n")
+
+    def append_while_the_hold_clears(path, lines, now):
+        with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
+            queue.write(WAITING_MERGE_QUEUE_LINE + "\n")
+        saved_append(path, lines, now)
+
+    watcher_module.event_lines_append = append_while_the_hold_clears
+    try:
+        machine.run()
+    finally:
+        watcher_module.event_lines_append = saved_append
+    calls_once_cleared = calls(machine)
+    machine.run()
+    check("a hold no poll saw, cleared while the poll delivers its events by appending the same "
+          "approval again, starts one merge batch, and the poll after it starts none",
+          calls_once_cleared == 2 and calls(machine) == 2,
+          f"{calls_once_cleared} {machine.merge_queue_program_call_lines()}")
+
     for option in ("--merge-batches-directory", "--merge-program-outputs-directory"):
         machine = machine_for(f"merge-batch-only{option}", f"MERGED 7 {'b' * 40}\n")
         machine.merge_batches.mkdir()

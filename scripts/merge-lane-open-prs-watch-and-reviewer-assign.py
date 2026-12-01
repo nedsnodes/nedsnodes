@@ -1203,16 +1203,19 @@ def merge_queue_program_module():
     return module
 
 
-def merge_batch_start_inputs(queue_file, waiting, pull_requests):
-    """What the merge queue program decides each waiting line by: the line, and its pull
-    request's nn-head-commit and base branch while it is open, with the count of open pull
-    requests whose branch is that base, which makes the line stacked when it is one."""
+def merge_batch_start_inputs(queue_file, waiting, places, pull_requests):
+    """What the merge queue program decides each waiting line by: the line and its place in
+    the queue file, and its pull request's nn-head-commit and base branch while it is open,
+    with the count of open pull requests whose branch is that base, which makes the line
+    stacked when it is one. The place changes when a hold clears, since the lanes clear one by
+    appending the approved line again, so the release starts a batch even when no poll saw the
+    hold."""
     by_number = pull_requests_by_number(pull_requests)
     inputs = []
-    for line in waiting:
+    for line, place in zip(waiting, places):
         pull_request = by_number.get(int(line["pr"]))
         base = pull_request["base_branch"] if pull_request else None
-        inputs.append([line.string, pull_request and pull_request["head_sha"], base,
+        inputs.append([line.string, place, pull_request and pull_request["head_sha"], base,
                        sum(other["head_branch"] == base for other in pull_requests)])
     return [str(queue_file), inputs]
 
@@ -1221,8 +1224,8 @@ def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
     """Return (failure, queue, waiting, inputs, forgotten): failure is the subject and detail
     to report, or None. Inputs other than those the last merge batch started for take that
     start out of state, and forgotten says so, so that inputs that come back after a poll saw
-    others, as when a hold clears, start a batch again. Not handled: a line held and released
-    between two polls, which no poll sees held."""
+    others, as when a hold clears, start a batch again. Not handled: a HOLD- mark taken off a
+    line in place between two polls, which the lanes never do."""
     try:
         queue = merge_queue_program_module()
     except Exception as error:
@@ -1235,12 +1238,14 @@ def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
     try:
         runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
-        waiting = runner.waiting(runner.queue_lines())
+        lines = runner.queue_lines()
+        waiting = runner.waiting(lines)
     except (queue.Stop, OSError, ValueError) as error:
         return (("the merge queue file cannot be read",
                  f"{arguments.merge_queue_file}: {error}. No merge batch starts "
                  f"until it can be read; repair it, and the next run starts one."), None, None, None, False)
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, pull_requests)
+    places = [runner.last_line(lines, int(line["pr"]))[0] for line in waiting]
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, places, pull_requests)
     forgotten = state.get("merge_batch_started_for", inputs) != inputs
     if forgotten:
         del state["merge_batch_started_for"]
