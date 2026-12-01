@@ -19,8 +19,9 @@ Usage:
       block between the ```mermaid fence and its closing fence, and nothing
       else in the design.
   python3 scripts/design-to-main/design-to-main-state-diagram-generator.py --check
-      writes nothing; exits 1, printing the difference, when any view's
-      block is not what it would write, and 0 when none differs.
+      writes nothing; exits 2 when the design cannot be read, 1, printing
+      the difference, when any view's block is not what it would write, and
+      0 when none differs.
   --design-file PATH   another copy of the design (default: this checkout's).
 
 The views. Each row of TRANSITION_TABLE names the view that draws it in its
@@ -405,10 +406,16 @@ def main(argv=None):
     parser.add_argument("--design-file", type=pathlib.Path, default=DESIGN_PATH)
     arguments = parser.parse_args(argv)
 
+    # surrogateescape: a path holding bytes the locale cannot decode prints as those bytes.
+    sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
     try:
         current = arguments.design_file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        print(f"could not read {arguments.design_file}: {error}", file=sys.stderr)
+        print(f"""could not read the design {arguments.design_file}: {error}
+Nothing was checked or written.
+If that is not the design you meant, run the same command again with --design-file set to the path of the design.
+Otherwise, report the error to the agent that dispatched you, or to the user if none did, and wait for the answer.""",
+              file=sys.stderr)
         return 2
     generated = design_text_with_generated_diagrams(current)
     if arguments.check:
