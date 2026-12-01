@@ -153,10 +153,12 @@ def lines_run_by(runner):
     return lines_runner
 
 
-def run(runner, argv=("77",)):
+def run(runner, argv=("77",), platform="linux"):
+    """main's (status, output, errors); on Linux unless platform is given, because off Linux a
+    failing run is refused before its failing test cases are judged."""
     output, errors = io.StringIO(), io.StringIO()
     try:
-        status = program.main(list(argv), runner, output, errors, lines_run_by(runner))
+        status = program.main(list(argv), runner, output, errors, lines_run_by(runner), platform)
     except Exception as error:  # A crash is this case's failure, not the suite's.
         status = repr(error)
     return status, output.getvalue(), errors.getvalue()
@@ -809,6 +811,36 @@ def main():
               and f"the run's logs are in {LOG_DIRECTORIES_MADE[-1]}, which a later test run on Linux removes two days after this one" in errors
               and LOG_DIRECTORIES_MADE[-1].is_dir(),
               (status, runner.calls, errors))
+
+    # A Mac run writes no junit.xml, and would be refused for that, hiding why.
+    record_written(home, [(SUITE, RECORDED_CASE, RECORDED_COMMIT)])
+    runner = FakeRunner(suites=suites_failing([(SUITE, RECORDED_CASE)], write_junit=False),
+                        ancestor=ancestors((RECORDED_COMMIT, HEAD)))
+    status, output, errors = run(runner, platform="darwin")
+    check("a failing run off Linux, whose failing case main's record holds, is refused before gh "
+          "pr ready, saying only a run on ned-box tells main's failures apart and how to run one",
+          status == program.EXIT_MARK_READY_REFUSED_OR_FAILED and "ready" not in runner.calls
+          and all(line in errors for line in [
+              "the test suites exited with status 1, so #77",
+              "this run is on darwin, where scripts/run-all-test-suites.py names each failing suite "
+              "but no failing test case. So main's failures can be told from this pull request's "
+              "own only in a run on ned-box.\n",
+              "\nIf each failing suite looks like one that fails on main too, as a suite that tests "
+              "nothing this pull request changes: run this command on ned-box instead. Log in with "
+              "ssh nedlern@ned-box; in its clone, /home/nedlern/Projects/nedsnodes, run python3 "
+              f"scripts/agent-seat-worktree-create-with-owner-file.py {BRANCH}, which prints the "
+              "path of a checkout of the pull request's branch; in that checkout, run python3 "
+              f"scripts/{PROGRAM_PATH.name} 77.\n",
+              "\nIf any failing suite tests what this pull request changes: fix the cause of its "
+              "failure and commit the fix; then push, and run this again: it runs the test suites "
+              "on the pushed fix",
+              "\nIf git or a pre-push hook refuses the push: "])
+          and "junit.xml" not in errors and LOG_DIRECTORIES_MADE[-1].is_dir(),
+          (status, runner.calls, errors))
+    runner = FakeRunner()
+    status, output, errors = run(runner, platform="darwin")
+    check("a passing run off Linux is marked ready for review",
+          status == program.EXIT_MARKED_READY and runner.calls[-1] == "ready", (status, errors))
     record_written(home, [])
 
     # Already ready: nothing to do, nothing run.
