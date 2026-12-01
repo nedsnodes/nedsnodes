@@ -912,7 +912,34 @@ def codex_finding_grade_cases(scratch):
         check(f"a dropped comment naming a Codex finding whose report says {hashtag_line.split()[0]} "
               f"{hashtag_line.split()[1].strip('`,')} is refused before GitHub, naming the finding",
               result.code == 2 and not result.calls and "cannot be dropped" in result.stderr
-              and f"- {happened_id}: {hashtag_line.split()[0]}" in result.stderr, result.detail)
+              and f"- {happened_id}: {hashtag_line.split()[0]}" in result.stderr
+              and "add \"harm\": \"negligible\" to its dropped comment" in result.stderr, result.detail)
+    for name, hashtag_lines, refused_by in (
+            ("whose report says #defect_evidence record", ("#defect_evidence `record`, transcript abc.jsonl line 40",),
+             None),
+            ("whose report says #false_report_of_success_on_failure yes", ("#false_report_of_success_on_failure yes",),
+             "#false_report_of_success_on_failure"),
+            ("whose report says both #false_report_of_success_on_failure yes and #defect_evidence record",
+             ("#false_report_of_success_on_failure yes", "#defect_evidence record, transcript abc.jsonl line 40"),
+             "#false_report_of_success_on_failure")):
+        negligible_report = (f"<!-- provenance -->\n- [P2] {happened}\n  The write fails.\n"
+                             + "".join(f"  {line}\n" for line in hashtag_lines))
+        happened_id = codex_finding_id("P2", happened)
+        result = run_program(scratch, graded(
+            comments=[{**dropped(2, f"The write fails (Codex finding {happened_id})."), "harm": "negligible"}],
+            merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}]),
+            arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, negligible_report),))
+        if refused_by is None:
+            check(f"a dropped comment rating the harm negligible, naming a Codex finding {name}, posts with the "
+                  "dropped mark",
+                  result.code == 0 and result.posted["comments"][0]["body"].startswith(
+                      "**fix-in-maintenance, dropped** ") and "harm" not in result.posted["comments"][0],
+                  result.detail)
+        else:
+            check(f"a dropped comment rating the harm negligible, naming a Codex finding {name}, is still refused "
+                  "before GitHub, naming the false report of success",
+                  result.code == 2 and not result.calls and "cannot be dropped" in result.stderr
+                  and f"- {happened_id}: {refused_by} yes" in result.stderr, result.detail)
     judged_report = (f"<!-- provenance -->\n- [P2] {happened}\n  The write fails.\n"
                      f"  #false_report_of_success_on_failure no\n  #defect_evidence judged from the code only\n")
     happened_id = codex_finding_id("P2", happened)
@@ -1681,6 +1708,14 @@ def merge_lane_cases(scratch):
             ("a dropped finding whose category is must-fix-now", [dropped(2, category="must-fix-now")],
              "REQUEST_CHANGES",
              "whose \"finding_category\" is 'must-fix-now'; only a fix-in-maintenance finding can be dropped"),
+            ("a \"harm\" other than negligible on a dropped comment", [{**dropped(2), "harm": "repairable"}],
+             "APPROVE", "comment on scripts/thing.py:2 whose \"harm\" is 'repairable'; give \"harm\" only as "
+             "\"negligible\", on a dropped comment whose finding's harm your seat-brief's question 3 rates "
+             "negligible, and delete the \"harm\" key from any other comment"),
+            ("a \"harm\" on a comment that is not dropped",
+             [{**finding(2, "fix-in-maintenance"), "harm": "negligible"}], "APPROVE",
+             "comment on scripts/thing.py:2 whose \"harm\" is 'negligible' and that has no \"dropped\": true; "
+             "give \"harm\" only as \"negligible\""),
             ("a comment both a nit and dropped", [{**nit(2), "dropped": True}], "APPROVE",
              "comment on scripts/thing.py:2 with both \"nit\": true and \"dropped\": true; the fix-round fixes a "
              "nit, and no one is asked to fix a dropped finding, so delete whichever of the two keys does not hold"),

@@ -37,10 +37,13 @@ fix-in-maintenance finding as a nit for the fix-round program to carry; "nit" wi
 value, or on a comment of any other category, is refused. A comment may instead carry
 "dropped": true, which marks a fix-in-maintenance finding that merge-lane-2's seat-brief drops:
 no one is asked to fix it, so the follow-up program leaves it out of what it sends. "dropped" with
-any other value, on a comment of any other category, or beside "nit" is refused, and so is a
-dropped comment naming a Codex finding whose hashtag lines in Codex's report answer
-`#false_report_of_success_on_failure` yes or `#defect_evidence` record, since such a finding has
-happened or reports a failure as success. It is posted with the merge
+any other value, on a comment of any other category, or beside "nit" is refused. A dropped comment
+may also carry "harm": "negligible", saying question 3 of merge-lane-2's seat-brief rates the finding's
+harm negligible; "harm" with any other value, or on a comment that is not dropped, is refused. A dropped
+comment naming a Codex finding whose hashtag lines in Codex's report answer
+`#false_report_of_success_on_failure` yes is refused, since such a failure is never dropped, and so is
+one naming a finding whose lines answer `#defect_evidence` record, since its failure has happened,
+unless the comment carries "harm": "negligible". It is posted with the merge
 account's token, read as
 merge-lane-pull-request-helpers-common-options-paths-and-token.py reads it.
 Its event is the verdict, except on a pull request ned-review-merge opened,
@@ -254,11 +257,15 @@ DROPPED_MARK = "**fix-in-maintenance, dropped** "
 # The findings record row state a dropped finding's row is decided as, one of the findings record program's
 # FINDINGS_RECORD_ROW_STATES.
 DROPPED_FINDINGS_RECORD_ROW_STATE = "decided-not-worth-fixing"
-# A Codex finding whose fact lines give one of these answers is not dropped: it has happened, or a failure
-# reports success. Answers are read as codex_finding_fact_line_answers() normalizes them, by their start,
+# A Codex finding whose fact lines give one of these answers is not dropped: a failure reports success, or it
+# has happened. Answers are read as codex_finding_fact_line_answers() normalizes them, by their start,
 # since a record answer goes on to cite the record.
 DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS = (("#false_report_of_success_on_failure", "yes"),
                                               ("#defect_evidence", "record"))
+# The refusing answers a dropped comment's "harm": NEGLIGIBLE_HARM lifts: a failure that has happened may still
+# be dropped when its harm is negligible.
+NEGLIGIBLE_HARM = "negligible"
+DROPPED_FINDING_FACT_LINE_ANSWERS_NEGLIGIBLE_HARM_ALLOWS = (("#defect_evidence", "record"),)
 BLOCKING_MARK = "**Blocks** "
 NON_BLOCKING_CATEGORY_MARK_FORMAT = "**{category}** "
 BLOCKING_COUNT_FORMAT = "**Blocking: {count}**"
@@ -581,8 +588,8 @@ def read_review_file(path, account):
     categorized = account == MERGE_LANE_ACCOUNT  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
     keys = {"path", "line", "body", "finding_category"} if categorized else {"path", "line", "body"}
     if not isinstance(comments, list) or not all(
-            isinstance(comment, dict) and (set(comment) == keys or categorized and set(comment) in (
-                keys | {"nit"}, keys | {"dropped"}, keys | {"nit", "dropped"}))
+            isinstance(comment, dict) and (set(comment) == keys or categorized
+                                           and keys < set(comment) <= keys | {"nit", "dropped", "harm"})
             and isinstance(comment["path"], str)
             and isinstance(comment["line"], int) and not isinstance(comment["line"], bool)
             and isinstance(comment["body"], str)
@@ -590,7 +597,8 @@ def read_review_file(path, account):
         raise ReviewFileUnusable(
             "has a \"comments\" entry that is not exactly a text \"path\", a number \"line\" and "
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
-            + " with no other keys" + (" but an optional \"nit\": true or \"dropped\": true" if categorized else ""))
+            + " with no other keys" + (" but an optional \"nit\": true, \"dropped\": true or \"harm\": "
+                                       f"\"{NEGLIGIBLE_HARM}\"" if categorized else ""))
     if not categorized:
         return verdict, body, comments, codex_answers, sha256
     for comment in comments:
@@ -619,6 +627,13 @@ def read_review_file(path, account):
                 f"has a comment on {where} with \"dropped\": true whose \"finding_category\" is "
                 f"{comment['finding_category']!r}; only a {DROPPED_CATEGORY} finding can be dropped, so make its "
                 f"category {DROPPED_CATEGORY} or delete the \"dropped\" key")
+        if "harm" in comment and (comment["harm"] != NEGLIGIBLE_HARM or "dropped" not in comment):
+            raise ReviewFileUnusable(
+                f"has a comment on {where} whose \"harm\" is {comment['harm']!r}"
+                + ("" if "dropped" in comment else " and that has no \"dropped\": true")
+                + f"; give \"harm\" only as \"{NEGLIGIBLE_HARM}\", on a dropped comment whose finding's harm "
+                  f"your seat-brief's question 3 rates negligible, and delete the \"harm\" key from any other "
+                  f"comment")
         if "dropped" in comment and "nit" in comment:
             raise ReviewFileUnusable(
                 f"has a comment on {where} with both \"nit\": true and \"dropped\": true; the fix-round fixes a "
@@ -893,8 +908,13 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
             f"finding(s) that cannot be dropped, since Codex's report gives, for each, the answer below:\n"
             + "\n".join(f"- {finding}: {hashtag} {answer}: {findings[finding][1]}"
                         for finding, (hashtag, answer) in not_droppable.items())
-            + "\nA finding whose failure has happened, or that reports a failure as success, is not dropped. "
-              "Delete the \"dropped\" key from each such comment, then run the same command again.")
+            + "\nFor a finding whose #false_report_of_success_on_failure answer is yes: delete the \"dropped\" key "
+              "from its comment, since a failure reported as success is never dropped.\n"
+              "For a finding whose #defect_evidence answer is record: when your seat-brief's question 3 rates its "
+              f"harm negligible, add \"harm\": \"{NEGLIGIBLE_HARM}\" to its dropped comment; otherwise delete the "
+              "\"dropped\" key from its comment, since a failure that has happened is dropped only for negligible "
+              "harm.\n"
+              "Then run the same command again.")
     ungraded = [finding for finding in findings if finding not in grades]
     earlier = earlier_grades_read() if (ungraded or settled_or_open) and earlier_grades_read else {}
     graded_before = {finding: earlier[finding] for finding in ungraded if finding in earlier
@@ -1042,13 +1062,18 @@ def codex_findings_named_by_dropped_comments(comments, findings):
 
 def codex_findings_named_by_dropped_comments_that_cannot_be_dropped(comments, findings):
     """{finding id: (hashtag, refusing answer)} for each Codex finding a dropped comment names whose entries answer a
-    line of DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS with its refusing answer."""
+    line of DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS with its refusing answer, other than an answer of
+    DROPPED_FINDING_FACT_LINE_ANSWERS_NEGLIGIBLE_HARM_ALLOWS on a comment rating the harm NEGLIGIBLE_HARM."""
     refused = {}
-    for finding in codex_findings_named_by_dropped_comments(comments, findings):
-        for hashtag, refusing in DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS:
-            if finding not in refused and any(answer.startswith(refusing) for answer in
-                                              codex_finding_fact_line_answers(findings[finding][3], hashtag)):
-                refused[finding] = (hashtag, refusing)
+    for comment in comments:
+        negligible = comment.get("harm") == NEGLIGIBLE_HARM
+        for finding in codex_findings_named_by_dropped_comments([comment], findings):
+            for hashtag, refusing in DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS:
+                if negligible and (hashtag, refusing) in DROPPED_FINDING_FACT_LINE_ANSWERS_NEGLIGIBLE_HARM_ALLOWS:
+                    continue
+                if finding not in refused and any(answer.startswith(refusing) for answer in
+                                                  codex_finding_fact_line_answers(findings[finding][3], hashtag)):
+                    refused[finding] = (hashtag, refusing)
     return refused
 
 
