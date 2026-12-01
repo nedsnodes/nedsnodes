@@ -7,7 +7,9 @@ the launcher call is run against a stub launcher script, so no case reaches a mo
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-new-words-fresh-reader-meaning-check-test.py
 """
 import importlib.util
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -21,6 +23,14 @@ def load(name, file_name):
     spec.loader.exec_module(module)
     return module
 
+
+# Before anything runs git, so the scratch repository is built where this suite says.
+_git_environment_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    SYSTEM_DIRECTORY.parent.parent / "scripts" / "git-redirecting-environment-removal-test-fixture.py")
+_git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
+_git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
+_git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 
 new_words = load("new_words_under_test", "cold-read-fast-read-new-words-fresh-reader-meaning-check.py")
 findings_common = load("findings_common",
@@ -178,9 +188,52 @@ section, stderr_lines = new_words.new_words_fresh_reader_meaning_checks_run_into
     new_words.fast_clarify_cell_report_new_words_section_split_off_and_parse("## Words with a meaning of their own\n\n- `rider`: m\n"), whole_document=False,
     ask=ask_by_word({"rider": (("g", ""), ("DIFFERS", ""))}), known_words=glossaries_unlistable)
 check("when git cannot list the glossaries, the section and stderr say so, and every word is still checked",
-      "the glossaries could not be listed" in section and "not a git repository" in section
+      "the glossaries could not be listed or read" in section and "not a git repository" in section
       and "- `rider`: the text means" in section
-      and any("glossaries could not be listed" in line for line in stderr_lines), section)
+      and any("glossaries could not be listed or read" in line for line in stderr_lines), section)
+
+
+def section_for_rider_with_glossary_in_scratch_repository(glossary_bytes, glossary_mode):
+    """Run the section builder with the real glossary lookup on a scratch repository whose one glossary
+    holds glossary_bytes at glossary_mode. Returns None when the mode does not stop this user reading the
+    file, as for root."""
+    with tempfile.TemporaryDirectory() as directory:
+        repository = pathlib.Path(directory)
+        subprocess.run(["git", "init", "-q", str(repository)], check=True, capture_output=True)
+        glossary = repository / "docs" / "project-glossary.md"
+        glossary.parent.mkdir()
+        glossary.write_bytes(glossary_bytes)
+        subprocess.run(["git", "add", "-A"], cwd=repository, check=True, capture_output=True)
+        glossary.chmod(glossary_mode)
+        try:
+            if glossary_mode == 0 and os.access(glossary, os.R_OK):
+                print("SKIP  a file at mode 000 is still readable here, as it is for root")
+                return None
+            return new_words.new_words_fresh_reader_meaning_checks_run_into_report_section_and_stderr_lines(
+                new_words.fast_clarify_cell_report_new_words_section_split_off_and_parse(
+                    "## Words with a meaning of their own\n\n- `rider`: m\n"), whole_document=False,
+                ask=ask_by_word({"rider": (("g", ""), ("DIFFERS", ""))}),
+                known_words=lambda: new_words.known_words_in_glossaries_and_ordinary_hyphenated_words_list(repository))
+        finally:
+            glossary.chmod(0o644)
+
+
+result = section_for_rider_with_glossary_in_scratch_repository(b"- **rider**: words after the letter\n", 0o644)
+check("a glossary that can be read drops the word it lists", result is not None
+      and "already has these words: `rider`." in result[0] and "could not be listed or read" not in result[0],
+      repr(result))
+for case_name, glossary_bytes, glossary_mode, cause in (
+        ("cannot be opened", b"- **rider**: words after the letter\n", 0, "Permission denied"),
+        ("is not UTF-8", bytes([255]), 0o644, "can't decode byte 0xff")):
+    result = section_for_rider_with_glossary_in_scratch_repository(glossary_bytes, glossary_mode)
+    if result is None:
+        continue
+    section, stderr_lines = result
+    check(f"when a glossary {case_name}, the section and stderr say the glossaries could not be read, with the "
+          f"cause, and every word is still checked",
+          "the glossaries could not be listed or read" in section and cause in section
+          and "- `rider`: the text means" in section
+          and any("glossaries could not be listed or read" in line for line in stderr_lines), section)
 
 
 # --- One call through a cold-read-cell launcher, against a stub launcher -------------------------------------
