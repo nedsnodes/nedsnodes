@@ -166,7 +166,8 @@ check("an agent-session key with characters a file name cannot hold is made safe
 lines = reminder_cooldown.reminder_cooldown_knew_or_useless_reply_command_lines_build(RULE_ID, "session one", False)
 check("the reply lines give the absolute reply program, the hook rule ID and the quoted key, and the cooldown",
       f"python3 {REPLY_PROGRAM} knew --rule-id {RULE_ID} --agent-session 'session one'\n" in lines
-      and "useless in place of knew" in lines and "100,000 more tokens" in lines
+      and f"run: python3 {REPLY_PROGRAM} useless --rule-id {RULE_ID} --agent-session 'session one'\n" in lines
+      and "100,000 more tokens" in lines
       and "this agent-session" in lines and "whole report" not in lines, lines)
 subagent_lines = reminder_cooldown.reminder_cooldown_knew_or_useless_reply_command_lines_build(RULE_ID, "s-a", True)
 check("a subagent's reply lines name the subagent and keep its whole report last",
@@ -188,6 +189,30 @@ for answer in ("knew", "useless"):
           [(line["event"], line.get("answer"), line.get("held_back_by")) for line in case.event_lines()]
           == [("shown", None, None), ("reply", answer, None), ("held_back", None, "reply")], case.event_lines())
     check(f"after {answer}: another agent-session key is still shown", case.decide("session-two").outcome == "shown")
+
+case = Case().context(1_000)
+case.decide()
+case.context(200_000)
+original_state_write = reminder_cooldown._state_write
+
+
+def state_write_after_a_reply_lands(path, state):
+    # The reply lands after the decision has read the state and before it writes the new showing.
+    if not path.name.endswith(".reply.json"):
+        reminder_cooldown._state_write = original_state_write
+        reminder_cooldown.reminder_cooldown_knew_or_useless_reply_save_for_agent_session_and_log(
+            RULE_ID, "session-one", "knew", environment=case.environment, home=case.home)
+    original_state_write(path, state)
+
+
+reminder_cooldown._state_write = state_write_after_a_reply_lands
+try:
+    raced = case.decide().outcome
+finally:
+    reminder_cooldown._state_write = original_state_write
+case.context(900_000)
+check("a reply saved while a decision runs survives the decision's write: shown then, held back by the reply after",
+      raced == "shown" and case.decide().outcome == "held_back_by_reply", raced)
 
 case = Case().context(1)
 result = case.reply("knew", "--rule-id", RULE_ID, "--agent-session", "never-shown")
@@ -238,7 +263,7 @@ check("a reply whose event cannot be written: exit 0, recorded, and stderr says 
 NOW = datetime(2026, 11, 30, 6, 0, tzinfo=timezone.utc)
 
 
-def event(kind, days_ago=1, **fields):
+def event(kind, days_ago=2, **fields):
     return dict({"time": (NOW - timedelta(days=days_ago)).isoformat(), "rule_id": RULE_ID,
                  "agent_session_key": "s", "event": kind}, **fields)
 
@@ -258,9 +283,11 @@ def weekly_case(events, extra_lines=()):
 shown_ten = [event("shown") for _ in range(10)]
 for case_name, events, advice in (
         ("5 knew of 10 showings: a longer reminder-cooldown",
-         shown_ten + [event("reply", answer="knew")] * 5, "a longer reminder-cooldown"),
+         shown_ten + [event("reply", answer="knew", agent_session_key=f"s{n}") for n in range(5)],
+         "a longer reminder-cooldown"),
         ("5 useless of 10 showings: rewording or removing",
-         shown_ten + [event("reply", answer="useless")] * 5, "rewording or removing"),
+         shown_ten + [event("reply", answer="useless", agent_session_key=f"s{n}") for n in range(5)],
+         "rewording or removing"),
         ("5 held back under 50,000 tokens after 10 showings: a shorter reminder-cooldown",
          shown_ten + [held_back(49_999)] * 5, "a shorter reminder-cooldown")):
     case, result = weekly_case(events)
@@ -272,17 +299,30 @@ for case_name, events, advice in (
           (result.returncode, result.stdout, result.stderr, alerts))
 
 for case_name, events in (
-        ("4 knew of 4 showings, under the minimum of 5", [event("shown")] * 4 + [event("reply", answer="knew")] * 4),
-        ("5 knew of 11 showings, under half", [event("shown")] * 11 + [event("reply", answer="knew")] * 5),
+        ("4 knew of 4 showings, under the minimum of 5",
+         [event("shown")] * 4 + [event("reply", answer="knew", agent_session_key=f"s{n}") for n in range(4)]),
+        ("5 knew of 11 showings, under half",
+         [event("shown")] * 11 + [event("reply", answer="knew", agent_session_key=f"s{n}") for n in range(5)]),
+        ("5 knew replies from one agent-session key count once",
+         shown_ten + [event("reply", answer="knew")] * 5),
         ("held back at 50,000 tokens or more is not soon after", shown_ten + [held_back(50_000)] * 10),
         ("held back by a reply is not soon after", shown_ten + [held_back(1, by="reply")] * 10),
-        ("events older than 7 days are not counted",
-         shown_ten + [event("reply", days_ago=8, answer="knew")] * 10),
+        ("events more than 8 days before the run are not counted",
+         shown_ten + [event("reply", days_ago=8.01, answer="knew", agent_session_key=f"s{n}") for n in range(10)]),
+        ("events of the day before the run are left to the next run",
+         shown_ten + [event("reply", days_ago=0.99, answer="knew", agent_session_key=f"s{n}") for n in range(10)]),
         ("no events at all", [])):
     case, result = weekly_case(events)
     check(f"weekly: {case_name}: exit 0, no user-alert",
           result.returncode == 0 and case.pending_alerts() == [] and "no user-alert was written" in result.stdout,
           (result.returncode, result.stdout, result.stderr))
+
+late = shown_ten + [event("reply", days_ago=1 / 1440, answer="knew", agent_session_key=f"s{n}") for n in range(5)]
+case, result = weekly_case(late)
+next_run = case.weekly("--events-file", str(case.events), "--now", (NOW + timedelta(days=7)).isoformat())
+check("weekly: replies of the minute before a run are counted by the next run",
+      result.returncode == 0 and f"- {RULE_ID}: 10 shown, 0 knew" in result.stdout
+      and next_run.returncode == 0 and "5 knew" in next_run.stdout, (result.stdout, next_run.stdout))
 
 case, result = weekly_case(shown_ten, extra_lines=["not json\n", "[1]\n", json.dumps({"event": "shown"}) + "\n"])
 check("weekly: lines that are not JSON objects, and an event lacking fields, are skipped and counted",
@@ -294,7 +334,8 @@ case.events.mkdir()
 result = case.weekly("--events-file", str(case.events), "--now", NOW.isoformat())
 alerts = case.pending_alerts()
 check("weekly: an events file that cannot be read: exit 1, and a user-alert saying no count was made",
-      result.returncode == 1 and "IsADirectoryError" in result.stderr and len(alerts) == 1
+      result.returncode == 1 and "IsADirectoryError" in result.stderr and str(case.events) in result.stderr
+      and len(alerts) == 1
       and alerts[0]["title"] == "The reminder-cooldown's weekly count could not be made",
       (result.returncode, result.stderr, alerts))
 
@@ -307,7 +348,8 @@ check("weekly: an unreadable events file whose user-alert cannot be written eith
       result.returncode == 1 and "could not be written either" in result.stderr, result.stderr)
 
 case = Case()
-case.events.write_text("".join(json.dumps(item) + "\n" for item in shown_ten + [event("reply", answer="knew")] * 5))
+case.events.write_text("".join(json.dumps(item) + "\n" for item in shown_ten
+                               + [event("reply", answer="knew", agent_session_key=f"s{n}") for n in range(5)]))
 (case.home / ".local" / "state" / "nedsnodes").mkdir(parents=True)
 (case.home / ".local" / "state" / "nedsnodes" / "user-alerts").write_text("not a directory")
 result = case.weekly("--events-file", str(case.events), "--now", NOW.isoformat())
