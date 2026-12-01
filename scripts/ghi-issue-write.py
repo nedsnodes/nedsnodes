@@ -1324,6 +1324,12 @@ GHI_GUIDE_ENTRY_HEADING_OPENING = "## E1 — possible problem: "
 GHI_GUIDE_QUESTION_LINE_OPENING = "ghi-guide-agent's question: "
 GHI_GUIDE_REVIEWED_TEXT_KEY_LINE_OPENING = "Key of the GHI-MD text ghi-guide-agent reviewed: "
 GHI_GUIDE_OPEN_STATE_LINE = "State: open"
+# The openings of the ruling-question block this tool prints last keep
+# ghi-guide's former name: handoff-task-list-close-keep-or-move-answers-check-and-apply.py
+# matches them, and a deployed copy of it on an older checkout runs this tool
+# from origin/main.
+RULING_QUESTION_BLOCK_GUIDE_THINKS = "ghi-guide-agent thinks "
+RULING_QUESTIONS_UNREADABLE_OPENING = "could not read ghi-guide-agent's questions"
 
 
 def proposed_improvements_or_changes_file_text(
@@ -1516,7 +1522,8 @@ def report_ruling_question(number: int, operation_done: str, recorded,
     if GHI_GUIDE_OPEN_STATE_LINE not in text.splitlines():
         return
     problem, question = ruling_question_lines(text)
-    lines = [f"{operation_done.capitalize()} GHI {number}. ghi-guide thinks "
+    lines = [f"{operation_done.capitalize()} GHI {number}. "
+             f"{RULING_QUESTION_BLOCK_GUIDE_THINKS}"
              f"{problem or 'the GHI-MD may go against a user-ruling'}."]
     if question:
         lines.append(f"{GHI_GUIDE_QUESTION_LINE_OPENING}{question}")
@@ -1556,7 +1563,7 @@ def report_open_ruling_questions(number: int, operation_done: str, prefixes,
         except (Refused, subprocess.TimeoutExpired, OSError,
                 ValueError) as failure:
             report(
-                "could not read ghi-guide's questions in the log-store, so an "
+                f"{RULING_QUESTIONS_UNREADABLE_OPENING} in the log-store, so an "
                 f"open one may be missing here: {failure}\n"
                 "Read the files named "
                 f"{ghi_guide_log_store_citation(ghi_guide_file_name_head(prefix))}"

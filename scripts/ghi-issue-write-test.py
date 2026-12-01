@@ -153,6 +153,28 @@ def check(case_name, condition, detail=""):
     failures.append(case_name)
 
 
+def run_ruling_question_block_read_by_handoff_task_list_close_cases(_directory: Path):
+    """The handoff's task-list close program finds this tool's ruling-question
+    block by its first line; a deployed copy of it runs this tool from
+    origin/main, so the openings it matches must be the ones printed."""
+    caller_path = (Path(__file__).resolve().parent.parent / "nn-systems" / "handoff"
+                   / "handoff-task-list-close-keep-or-move-answers-check-and-apply.py")
+    caller_spec = TOOL.spec_from_file_location("handoff_task_list_close_for_contract", caller_path)
+    caller = TOOL.module_from_spec(caller_spec)
+    caller_spec.loader.exec_module(caller)
+    printed = []
+    tool.report_ruling_question(
+        12, "edited", ("x.md", f"{tool.GHI_GUIDE_ENTRY_HEADING_OPENING}it repeats GHI 9\n"
+                                f"{tool.GHI_GUIDE_OPEN_STATE_LINE}\n"),
+        printed.append)
+    first_line = "\n".join(printed).splitlines()[0] if printed else ""
+    check("the handoff's task-list close program finds the ruling-question block's first line",
+          bool(caller.RULING_QUESTION_BLOCK_FIRST_LINE.match(first_line)), first_line)
+    check("the handoff's task-list close program finds the unreadable-questions line",
+          bool(caller.RULING_QUESTION_BLOCK_FIRST_LINE.match(
+              f"{tool.RULING_QUESTIONS_UNREADABLE_OPENING} in the log-store, so an open one")))
+
+
 def run_group(group, directory: Path):
     """An exception a case does not catch fails its group by name, with the
     traceback that leads to the case, and the next group still runs."""
@@ -2112,7 +2134,7 @@ def run_cases(scratch: Path):
                   and ("wrote ghi-guide's ruling question to "
                        f"{clean_store / proposed_name}") in create_lines
                   and create_lines[-1] == (
-                      "Filed GHI 571. ghi-guide thinks the GHI-MD's proposal "
+                      "Filed GHI 571. ghi-guide-agent thinks the GHI-MD's proposal "
                       "may go against a user-ruling held in GHI [Closed "
                       "issues are frozen](https://github.com/nedsnodes/"
                       "nedsnodes/issues/46).\n"
@@ -2963,7 +2985,7 @@ def run_saved_question_on_resume_cases(scratch: Path):
         (unreadable / f"{GHI_GUIDE_HEAD}2026-10-19.md").chmod(0o600)
     check("a log-store that cannot be read at the end of a run is reported, "
           "with where to look and what to dispatch",
-          any(line.startswith("could not read ghi-guide's questions in the "
+          any(line.startswith("could not read ghi-guide-agent's questions in the "
                               "log-store, so an open one may be missing")
               and GHI_GUIDE_HEAD in line
               and "dispatch a forked subagent" in line for line in lines),
@@ -3666,7 +3688,7 @@ def run_edit_cases(scratch: Path):
                   and rerun.count("git commit") == 1
                   and bool(rerun_lines)
                   and rerun_lines[-1].startswith(
-                      "Edited GHI 570. ghi-guide thinks the GHI-MD's proposal "
+                      "Edited GHI 570. ghi-guide-agent thinks the GHI-MD's proposal "
                       "may go against a user-ruling held in GHI [Closed "
                       "issues are frozen](")
                   and f"The question is entry E1 of {proposed_in_store}, "
@@ -6414,6 +6436,8 @@ def main():
             with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-store-") as store:
                 log_store_at(Path(store) / "store")
                 run_group(run_source_compiles_before_python_3_12_cases, Path(run_directory))
+                run_group(run_ruling_question_block_read_by_handoff_task_list_close_cases,
+                          Path(run_directory))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-pull-request-description-test-") as name:
                     run_group(run_pull_request_description_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-") as name:
