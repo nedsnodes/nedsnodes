@@ -568,11 +568,16 @@ def main() -> int:
               and result.stderr == "Another claude update is running; this launch uses the claude already installed.\n",
               (result.returncode, result.stdout, result.stderr))
 
+        # The skipped launch above left its session marker and tmux argv; with
+        # them, this launch would stop at "session already exists" and the
+        # check would read the first launch's argv.
+        (sandbox.captures / "tmux-session-created").unlink()
+        (sandbox.captures / "tmux-argv.txt").unlink()
         result = sandbox.run(str(root / "update-lock-bound-agents"),
                              update_timeout_seconds=30)
         check("update lock: a free lock runs the update and completes the launch",
               sandbox.claude_updates() == ["update"]
-              and result.returncode == 0 and sandbox.tmux_argv(),
+              and result.returncode == 0 and "new-session" in sandbox.tmux_argv(),
               (sandbox.claude_updates(), result.returncode, result.stderr))
 
         result = subprocess.run(
