@@ -2076,8 +2076,8 @@ TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE = (
     "a linked GHI-MD above could not be read, and a saved copy would make the next run skip its section.\n"
     "For each GHI-MD above that could not be read: if you can read it, read its \"What is decided\" section "
     "yourself, then go on with the item.\n"
-    "If your read fails too, as it will for a permission error, ask the user to make the file readable, then rerun "
-    "this step.")
+    "If your read fails too, show the user the error printed on that GHI-MD's line above and ask him to fix its "
+    "cause, then rerun this step.")
 TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT = (
     "the search that ran, such as ned-box's copy run over ssh from the Mac, did not say \"{line}\", so it may be an "
     "older copy whose search finds less, and a saved copy would keep its result after that copy is updated.")
