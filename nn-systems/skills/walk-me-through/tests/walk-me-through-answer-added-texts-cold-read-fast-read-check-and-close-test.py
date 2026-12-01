@@ -50,6 +50,8 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 EXTRACTOR_PATH = Path(__file__).resolve().parents[4] / "scripts" / "handoff-extract-conversation.py"
 PROGRAM = (Path(__file__).resolve().parents[1]
            / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+TITLE_SEARCH_PROGRAM_PATH = (PROGRAM.parent / "walk-me-through-approval-walk-item-title-search-user-messages-in-"
+                             "session-dialogs-and-lines-in-walk-minutes-print.py")
 _cold_read_scratch_fixture_spec = importlib.util.spec_from_file_location(
     "cold_read_scratch_repository_test_fixture",
     Path(__file__).resolve().parents[3] / "cold-read" / "tests"
@@ -1474,8 +1476,8 @@ def test_the_waiting_item_read_step_refuses_when_the_search_program_cannot_be_lo
     result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONPATH=str(planted)), expected_exit=1)
     check("a search program that cannot be loaded is refused as a failed search, with what loading it raised",
           "the search for what the user said in earlier agent-sessions that named its title failed" in result.stderr
-          and "\nFAILED: loading the title search here raised ImportError('planted base64')." in result.stderr
-          and "Traceback (most recent call last)" not in result.stderr.split("loading the title search here raised")[1]
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr
+          and "Traceback (most recent call last)" not in result.stderr.split(" here raised ImportError")[1]
           and case.calls.read_text() == "", described(result))
 
 
@@ -1533,7 +1535,7 @@ def test_the_waiting_item_read_step_keeps_the_load_error_beside_the_search_own_f
     result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
     check("when the search fails with its own FAILED line and loading it here raises too, both FAILED lines are said",
           result.returncode == 1 and "FAILED: the planted search failed." in result.stderr
-          and "\nFAILED: loading the title search here raised ImportError('planted base64')." in result.stderr,
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr,
           described(result))
 
 
@@ -1545,6 +1547,22 @@ def test_the_waiting_item_read_step_refuses_with_the_search_failed_line_when_its
     check("a failed search whose stderr is not UTF-8 is refused with its FAILED line, not a decoding traceback",
           result.returncode == 1 and "FAILED: no dialog at /home/caf\ufffd." in result.stderr
           and "UnicodeDecodeError" not in result.stderr, described(result))
+
+
+def test_the_waiting_item_read_step_refuses_and_saves_nothing_when_a_successful_search_prints_words_not_utf_8():
+    case, _ = case_with_a_session_dialog_naming_the_item_title()
+    environment = title_search_planted_with(case, (
+        "class Latin:\n"
+        "    def write(self, text):\n"
+        "        return sys.__stdout__.buffer.write(text.replace('poem', 'caf\\xe9').encode('latin-1'))\n"
+        "    def flush(self):\n"
+        "        sys.__stdout__.buffer.flush()\n"
+        "sys.stdout = Latin()"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
+    check("a successful search whose output is not UTF-8 is refused with a FAILED line, and nothing is saved",
+          result.returncode == 1 and "FAILED: the title search's output is not UTF-8" in result.stderr
+          and "\ufffd" not in result.stdout + result.stderr and "Traceback" not in result.stderr
+          and not title_search_cache_file(case).exists(), described(result))
 
 
 def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_settled_without_being_shown():
