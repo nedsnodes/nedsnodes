@@ -154,7 +154,7 @@ a rule, said on stderr; 2 gh, git or the answers file could not be read, the ans
 kept copies of the answers file could not be listed, the conflict check could not answer,
 the new shared names could not be listed, the worktree creator failed, or the suite runner stopped before
 judging every suite, said on stderr; 143 or 129 a --check stopped by SIGTERM or SIGHUP, its scratch worktree removed, unless the signal arrived
-while git worktree remove ran: git is then stopped with no message, and git worktree prune removes the entry it leaves.
+while git worktree add or git worktree remove ran: git is then stopped with no message, and git worktree prune removes the entry it leaves.
 """
 
 import argparse

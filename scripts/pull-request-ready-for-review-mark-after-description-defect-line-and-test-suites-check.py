@@ -52,8 +52,9 @@ review on GitHub's page. Every refusal comes before step 6, so a refusal changes
 GitHub. A failure of gh, git or python3 is printed with its cause, and exits 1, like a refusal.
 
 SIGTERM or SIGHUP stops the test run, removes the scratch worktree and exits. Not handled: a
-signal that arrives while git worktree remove runs stops git with no message, and git worktree
-list may then still name the removed worktree; git worktree prune removes that entry.
+signal that arrives while git worktree add or git worktree remove runs stops git with no message,
+and git worktree list may then still name a worktree whose directory is gone; git worktree prune
+removes that entry.
 
 Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 bad arguments;
 143 stopped by SIGTERM, 129 by SIGHUP.
@@ -66,10 +67,12 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 SCRIPTS_DIRECTORY = Path(__file__).resolve().parent
@@ -107,6 +110,9 @@ TEST_RUNNER_EXIT_SOME_SUITE_FAILED = 1
 # A Claude agent-session that ends sends its background commands SIGTERM, and SIGKILL about 1.4
 # seconds later, so the runner's stop and the worktree's removal must fit in that.
 TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
+TEST_RUNNER_ENDED = "ended"
+TEST_RUNNER_KILLED = "killed"
+TEST_RUNNER_NOT_CONFIRMED_ENDED = "not confirmed ended"
 GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 # --untracked-files=normal overrides a status.showUntrackedFiles=no setting, which would hide
 # untracked files from the check.
@@ -143,8 +149,7 @@ def run_or_failure_cause(argv, runner, timeout, ok_codes):
     """Run argv; return (completed, None) when it exits with one of ok_codes, else (None, the
     cause of the failure in words)."""
     try:
-        completed = runner(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                           timeout=timeout, check=False)
+        completed = runner(argv, timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, f"{' '.join(argv[:3])} did not answer within {timeout:.0f} seconds"
     except OSError as error:
@@ -165,22 +170,94 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
-def test_runner_stopped_and_whether_it_had_to_be_killed(process):
+def process_ended_within(process, seconds):
+    """Whether process has ended, reaped here, within seconds. A stop signal can land while
+    Popen.wait holds its waitpid lock and leave the lock held, so this never waits through
+    Popen: a second Popen.wait would then block for ever."""
+    deadline = time.monotonic() + seconds
+    while process.returncode is None:
+        try:
+            pid, status = os.waitpid(process.pid, os.WNOHANG)
+        except ChildProcessError:
+            # The interrupted Popen.wait reaped it before it could record the exit status.
+            return True
+        if pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            break
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def command_run_reaped_without_popen_wait(argv, timeout):
+    """subprocess.run for this program's git and gh steps, which reaps the process itself, as
+    process_ended_within says why: subprocess.run, unwinding from a stop signal, waits on its
+    Popen again. Output goes to files, not pipes, so no thread reads it and a failed decode
+    reaches the caller."""
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = None
+        try:
+            # First in the try, so that a stop signal landing after the child starts kills it.
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout,
+                                       stderr=stderr)
+            if not process_ended_within(process, timeout):
+                raise subprocess.TimeoutExpired(argv, timeout)
+        except BaseException:
+            if process is not None and process.returncode is None:
+                process.kill()
+                process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS)
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(),
+                                           stderr.read().decode())
+
+
+def test_runner_stop_outcome(process):
     """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
-    TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
+    TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out and its
+    exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace running
+    out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
+    TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
+    for a process stuck in an uninterruptible disk wait."""
     process.terminate()
     # A runner whose report fills the pipe would block writing it, and be killed.
     reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
     reader.start()
-    try:
-        process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-        killed = False
-    except subprocess.TimeoutExpired:
+    outcome = TEST_RUNNER_ENDED
+    if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
         process.kill()
-        process.wait()
-        killed = True
+        if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
+            outcome = TEST_RUNNER_NOT_CONFIRMED_ENDED
+        elif process.returncode == -signal.SIGKILL:
+            outcome = TEST_RUNNER_KILLED
     reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
-    return killed
+    return outcome
+
+
+def test_runner_stop_report(outcome, pid, cwd):
+    """The stderr report of a test runner's stop that did not end of its SIGTERM, or ''."""
+    stopped = (MESSAGE_PREFIX + "the test run was stopped, so the pull request was not marked "
+               f"ready. The test runner, pid {pid}, did not end within "
+               f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM ")
+    find = ("run ps -eo pid,pgid,stat,args and look for a process {} whose current directory, "
+            f"which lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
+    if outcome == TEST_RUNNER_KILLED:
+        return (stopped + "and was killed, so one of its suites' process groups may be left "
+                "suspended.\n"
+                "To find one: " + find.format("whose STAT begins with T and")
+                + "For each process group found: run kill -KILL -<its pgid> once.\n")
+    if outcome == TEST_RUNNER_NOT_CONFIRMED_ENDED:
+        return (stopped + f"and was not seen to end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s "
+                "of the SIGKILL that followed, so it and its suites' process groups may still be "
+                "running.\n"
+                f"To find them: look for pid {pid} with ps -p {pid}, then "
+                + find.format("of another process group")
+                + f"If pid {pid} is still there: run kill -KILL {pid}; kill it by its pid, since "
+                "its process group is this command's own.\n"
+                "For each other process group found: run kill -KILL -<its pgid> once.\n")
+    return ""
 
 
 def run_passing_on_each_output_line(command, cwd, line_received):
@@ -188,7 +265,7 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
     that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
-    runner may then have left a suite's process group stopped."""
+    runner may then have left a suite's process group stopped, or may not have ended at all."""
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                text=True)
     try:
@@ -196,14 +273,8 @@ def run_passing_on_each_output_line(command, cwd, line_received):
             line_received(line)
         process.wait()
     except BaseException:
-        if test_runner_stopped_and_whether_it_had_to_be_killed(process):
-            sys.stderr.write(
-                MESSAGE_PREFIX + f"the test runner did not end within "
-                f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "
-                "process group it was stopping may be left stopped.\n"
-                "To find one: run ps -eo pid,pgid,stat,args and look for a process whose STAT "
-                f"begins with T and whose ls -l /proc/<pid>/cwd is under {cwd}.\n"
-                "For each one found: run kill -KILL -<its pgid>.\n")
+        sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process), process.pid,
+                                                 cwd))
         raise
     finally:
         process.stdout.close()
@@ -595,7 +666,7 @@ def check_and_mark_ready(number, runner, lines_runner, output):
                          "test run on Linux removes it two days after this one.\n")
 
 
-def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
+def main(argv=None, runner=command_run_reaped_without_popen_wait, output=sys.stdout, errors=sys.stderr,
          lines_runner=run_passing_on_each_output_line):
     parser = argparse.ArgumentParser(
         description="Mark one draft pull request ready for review, after checking that this "
