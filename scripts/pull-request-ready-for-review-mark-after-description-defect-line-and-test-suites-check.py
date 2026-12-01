@@ -60,10 +60,10 @@ Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 ba
 """
 
 import argparse
-import collections
 import importlib.util
 import json
 import os
+import queue
 import shlex
 import shutil
 import subprocess
@@ -107,6 +107,10 @@ TEST_RUNNER_EXIT_SOME_SUITE_FAILED = 1
 # A Claude agent-session that ends sends its background commands SIGTERM, and SIGKILL about 1.4
 # seconds later, so the runner's stop and the worktree's removal must fit in that.
 TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
+# CPython runs a signal handler only in the main thread, between bytecodes: a stop signal that
+# lands just before a blocking wait starts is acted on when the wait ends, so the main thread
+# waits for the runner's lines in waits this short, and a reader thread does the blocking read.
+STOP_SIGNAL_LONGEST_WAIT_SECONDS = 0.2
 GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 # --untracked-files=normal overrides a status.showUntrackedFiles=no setting, which would hide
 # untracked files from the check.
@@ -165,13 +169,10 @@ def run_command(argv, runner, timeout, what, instructions):
     return completed.stdout or ""
 
 
-def test_runner_stopped_and_whether_it_had_to_be_killed(process):
-    """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
-    TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
+def test_runner_stopped_and_whether_it_had_to_be_killed(process, reader):
+    """SIGTERM the test runner, while reader goes on reading and dropping its output; SIGKILL it
+    after TEST_RUNNER_STOP_GRACE_SECONDS. Return whether it was killed."""
     process.terminate()
-    # A runner whose report fills the pipe would block writing it, and be killed.
-    reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
-    reader.start()
     try:
         process.wait(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
         killed = False
@@ -183,20 +184,48 @@ def test_runner_stopped_and_whether_it_had_to_be_killed(process):
     return killed
 
 
+END_OF_OUTPUT = object()
+
+
+def output_lines_put_on_queue_then_end(stream, lines):
+    """Put each line read from stream on lines, then END_OF_OUTPUT, or the exception reading raised."""
+    try:
+        for line in stream:
+            lines.put(line)
+    except Exception as error:
+        lines.put(error)
+    else:
+        lines.put(END_OF_OUTPUT)
+
+
 def run_passing_on_each_output_line(command, cwd, line_received):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
     that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
-    runner may then have left a suite's process group stopped."""
+    runner may then have left a suite's process group stopped. A stop signal is acted on within
+    STOP_SIGNAL_LONGEST_WAIT_SECONDS, while the runner prints nothing."""
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                text=True)
+    lines = queue.SimpleQueue()
+    # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
+    reader = threading.Thread(target=output_lines_put_on_queue_then_end,
+                              args=(process.stdout, lines), daemon=True)
     try:
-        for line in process.stdout:
+        reader.start()
+        while True:
+            try:
+                line = lines.get(timeout=STOP_SIGNAL_LONGEST_WAIT_SECONDS)
+            except queue.Empty:
+                continue
+            if line is END_OF_OUTPUT:
+                break
+            if isinstance(line, Exception):
+                raise line
             line_received(line)
         process.wait()
     except BaseException:
-        if test_runner_stopped_and_whether_it_had_to_be_killed(process):
+        if test_runner_stopped_and_whether_it_had_to_be_killed(process, reader):
             sys.stderr.write(
                 MESSAGE_PREFIX + f"the test runner did not end within "
                 f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM and was killed, so a suite's "

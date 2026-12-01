@@ -8,8 +8,9 @@ main() is called with a fake runner standing in for gh, git and the test suite r
 answer and each failure is injected and nothing reaches GitHub. A fake test suite run writes its
 report and junit.xml into a log directory it names on its report's first line, as the runner does,
 and HOME points at a scratch directory, so
-main's failed suites record is one each case writes. Three cases run the program as a command: one
-shows it starts and reads its argument, and two send it a stop signal while its test run runs.
+main's failed suites record is one each case writes. Five cases run the program as a command: one
+shows it starts and reads its argument, and four send it a stop signal while its test run runs, two
+of them just before it blocks reading the runner's output.
 """
 
 import importlib.util
@@ -45,8 +46,26 @@ _specification = importlib.util.spec_from_file_location("pull_request_ready_for_
 program = importlib.util.module_from_spec(_specification)
 _specification.loader.exec_module(program)
 
+_stop_signal_driver_spec = importlib.util.spec_from_file_location(
+    "stop_signal_sent_just_before_the_second_test_runner_output_read_driver_common",
+    Path(__file__).with_name("stop-signal-sent-just-before-the-second-test-runner-output-read-driver-common.py"))
+stop_signal_driver = importlib.util.module_from_spec(_stop_signal_driver_spec)
+_stop_signal_driver_spec.loader.exec_module(stop_signal_driver)
+
+# Long enough that a program acting on the signal only when the runner ends is told apart from one
+# acting at once, even on a loaded machine.
+SILENT_RUNNER_SECONDS = 60
+
 failures = []
 passes = []
+
+
+def process_is_running(process_id):
+    try:
+        os.kill(process_id, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def check(case_name, condition, detail=""):
@@ -1191,42 +1210,76 @@ def main():
               and len(worktrees) == 1, (status, output, errors, worktrees))
 
     # With real git and the program as a command: a stop signal during the test run.
-    for stop_signal in (signal.SIGTERM, signal.SIGHUP):
-        with tempfile.TemporaryDirectory() as parent:
-            clone, bin_directory, temporary_directory = (
-                Path(parent, name) for name in ("clone", "bin", "program-temporary-directory"))
-            (clone / "scripts").mkdir(parents=True)
-            bin_directory.mkdir()
-            temporary_directory.mkdir()
-            (clone / "scripts" / "run-all-test-suites.py").write_text(
-                "import os, time\n"
-                f"os.kill(os.getppid(), {int(stop_signal)})\n"
-                "time.sleep(20)\n")
-            for setup in (["git", "init", "-q", "-b", BRANCH], ["git", "add", "."],
-                          ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
-                           "commit.gpgsign=false", "commit", "-q", "-m", "base"],
-                          ["git", "update-ref", "refs/remotes/origin/main", "HEAD"]):
-                subprocess.run(setup, cwd=clone, check=True, timeout=60, capture_output=True)
-            real_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, text=True, check=True,
-                                       timeout=60, stdout=subprocess.PIPE).stdout.strip()
-            (bin_directory / "gh").write_text(
-                f"#!{sys.executable}\nprint({view_answer(headRefOid=real_head)!r})\n")
-            (bin_directory / "gh").chmod(0o755)
-            started_at = time.monotonic()
+    def run_as_command_with_fake_runner(parent, fake_runner_source, wrap_command=lambda command: command):
+        """(the completed command, the seconds it took, the clone's git worktree list, what is left in
+        the program's temporary directory), the program run on a real clone whose test runner is
+        fake_runner_source."""
+        clone, bin_directory, temporary_directory = (
+            Path(parent, name) for name in ("clone", "bin", "program-temporary-directory"))
+        (clone / "scripts").mkdir(parents=True)
+        bin_directory.mkdir()
+        temporary_directory.mkdir()
+        (clone / "scripts" / "run-all-test-suites.py").write_text(fake_runner_source)
+        for setup in (["git", "init", "-q", "-b", BRANCH], ["git", "add", "."],
+                      ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
+                       "commit.gpgsign=false", "commit", "-q", "-m", "base"],
+                      ["git", "update-ref", "refs/remotes/origin/main", "HEAD"]):
+            subprocess.run(setup, cwd=clone, check=True, timeout=60, capture_output=True)
+        real_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, text=True, check=True,
+                                   timeout=60, stdout=subprocess.PIPE).stdout.strip()
+        (bin_directory / "gh").write_text(
+            f"#!{sys.executable}\nprint({view_answer(headRefOid=real_head)!r})\n")
+        (bin_directory / "gh").chmod(0o755)
+        started_at = time.monotonic()
+        try:
             command = subprocess.run(
-                [sys.executable, str(PROGRAM_PATH), "77"], cwd=clone, text=True, timeout=60,
-                check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                wrap_command([sys.executable, str(PROGRAM_PATH), "77"]), cwd=clone, text=True,
+                timeout=120, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env=dict(os.environ, TMPDIR=str(temporary_directory),
                          PATH=f"{bin_directory}{os.pathsep}{os.environ['PATH']}"))
-            seconds = time.monotonic() - started_at
-            worktrees = subprocess.run(["git", "worktree", "list"], cwd=clone, text=True, check=True,
-                                       timeout=60, stdout=subprocess.PIPE).stdout.splitlines()
+        except subprocess.TimeoutExpired as error:
+            command = subprocess.CompletedProcess(error.cmd, None, error.stdout or "",
+                                                  error.stderr or "")
+        seconds = time.monotonic() - started_at
+        worktrees = subprocess.run(["git", "worktree", "list"], cwd=clone, text=True, check=True,
+                                   timeout=60, stdout=subprocess.PIPE).stdout.splitlines()
+        return command, seconds, worktrees, list(temporary_directory.iterdir())
+
+    for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+        with tempfile.TemporaryDirectory() as parent:
+            command, seconds, worktrees, left = run_as_command_with_fake_runner(
+                parent, "import os, time\n"
+                        f"os.kill(os.getppid(), {int(stop_signal)})\n"
+                        "time.sleep(20)\n")
             check(f"run as a command, {stop_signal.name} during the test run stops the runner, removes "
                   f"the scratch worktree and its directory, and exits {128 + stop_signal}",
                   command.returncode == 128 + stop_signal and "running, in a scratch worktree" in command.stdout
-                  and len(worktrees) == 1 and list(temporary_directory.iterdir()) == [] and seconds < 15,
-                  (command.returncode, seconds, worktrees, list(temporary_directory.iterdir()),
-                   command.stdout, command.stderr))
+                  and len(worktrees) == 1 and left == [] and seconds < 15,
+                  (command.returncode, seconds, worktrees, left, command.stdout, command.stderr))
+
+    # A stop signal that lands just before the program blocks reading the runner's output, while
+    # the runner prints nothing, is acted on at once, not when the runner next writes or ends.
+    for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+        with tempfile.TemporaryDirectory() as parent:
+            runner_started = Path(parent, "runner-started")
+            command, seconds, worktrees, left = run_as_command_with_fake_runner(
+                parent, "import os, pathlib, time\n"
+                        f"pathlib.Path({str(runner_started)!r}).write_text(f'{{os.getpid()}} {{time.time()}}')\n"
+                        "print(os.getpid(), flush=True)\n"
+                        f"time.sleep({SILENT_RUNNER_SECONDS})\n",
+                lambda program_command: stop_signal_driver.command(stop_signal, program_command))
+            ended_at = time.time()
+            runner, started_at = (runner_started.read_text().split() if runner_started.exists()
+                                  else ("0", "0"))
+            seconds_after_runner_start = ended_at - float(started_at)
+            check(f"run as a command, {stop_signal.name} landing just before a blocking read of the "
+                  "silent test runner's output stops the runner at once, removes the scratch worktree, "
+                  f"and exits {128 + stop_signal}",
+                  command.returncode == 128 + stop_signal and runner_started.exists()
+                  and seconds_after_runner_start < SILENT_RUNNER_SECONDS / 3
+                  and not process_is_running(int(runner)) and len(worktrees) == 1 and left == [],
+                  (command.returncode, seconds_after_runner_start, worktrees, left, command.stdout,
+                   command.stderr))
 
     # The uncommitted-changes command with real git: an untracked file is listed even when the
     # clone's settings hide untracked files from git status.

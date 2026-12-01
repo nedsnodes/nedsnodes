@@ -20,7 +20,7 @@ How long the delay lasts depends on what the runner is doing:
 
 ## Reproduction
 
-A stand-alone script was run on ned-box on 2026-12-01. It has the same handler and the same read loop. Its child prints one line and then sleeps without output, and SIGHUP is sent once that line has been read. In 1 run of 3,000 the script did not end within 8 s; the stuck parent was asleep in `anon_pipe_read` with no signal pending at the kernel. With a child that prints every 0.1 s, none of 3,000 runs stuck. The scripts and the result are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/test-systems-master/fix-round-check-stop-signal-case-stress-2026-12-01/signal-before-blocking-read-toy/`. The defect has not been reproduced with the real programs (unverified).
+A stand-alone script was run on ned-box on 2026-12-01. It has the same handler and the same read loop. Its child prints one line and then sleeps without output, and SIGHUP is sent once that line has been read. In 1 run of 3,000 the script did not end within 8 s; the stuck parent was asleep in `anon_pipe_read` with no signal pending at the kernel. With a child that prints every 0.1 s, none of 3,000 runs stuck. The scripts and the result are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/test-systems-master/fix-round-check-stop-signal-case-stress-2026-12-01/signal-before-blocking-read-toy/`. Step 1 reproduced it with the ready command itself; see "Step 1 results" below.
 
 ## How the signals arrive, and what is not measured
 
@@ -29,11 +29,23 @@ Both programs are run as background commands. A Claude agent-session that ends s
 What the delay costs is not measured:
 
 - Under SIGTERM or SIGHUP alone, the program and its runner go on for the whole delay, and may run suites nobody will read.
-- Under SIGTERM followed by SIGKILL, the program dies without removing its scratch worktree, which stays listed in `git worktree list` (unverified). The runner then dies on its next write to the closed pipe, as GHI [The ready command and the fix-round check leave the test runner running in a removed scratch worktree when SIGTERM or SIGHUP arrives inside Popen](https://github.com/nedsnodes/nedsnodes/issues/5843) measured after a signal inside `Popen()`.
+- Under SIGTERM followed by SIGKILL, the program dies without removing its scratch worktree, which stays listed in `git worktree list`, as step 1 measured. The runner then dies on its next write to the closed pipe, as GHI [The ready command and the fix-round check leave the test runner running in a removed scratch worktree when SIGTERM or SIGHUP arrives inside Popen](https://github.com/nedsnodes/nedsnodes/issues/5843) measured after a signal inside `Popen()`.
 
 No case has been found in a real test run; the 1 in 3,000 is from the stand-alone script.
 
 GHI 5843 is the neighbouring defect in the same function: a signal that lands inside `Popen()`. It was closed as not planned on 2026-11-29, because its measured harm was a runner that lived about a second and held the lock for at most 0.1 s. The delay here can last until the runner's next line, up to an hour.
+
+## Step 1 results
+
+Measured on ned-box on 2026-12-01, against main at 5f6d2513f, by running the ready command as a command on a real git clone, with a fake `gh` and a fake runner that prints one line, stays silent for 30 s, then prints its last line. A wrapper blocked SIGTERM and SIGHUP in the reading thread just before the program's second blocking read, so a signal sent then was held until that read returned: the window above, made certain. The evidence is in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/test-systems-master/ghi-6237-step-1-2026-12-01/`.
+
+| Case | Exit | Seconds from the signal to the end | Runner went on running | `git worktree list` entries | Threshold |
+|---|---|---|---|---|---|
+| SIGTERM alone | 143 | 29.83 | yes | 1 | over 10 s: met |
+| SIGHUP alone | 129 | 29.83 | yes | 1 | over 10 s: met |
+| SIGTERM, then SIGKILL 1.4 s later | killed | 29.93 | yes | 2: the scratch worktree is left behind | worktree left: met |
+
+Both thresholds are met, so the defect is fixed. The fix-round check was not measured on its own, since it reads the runner through the same function, and the Mac was not measured, since ned-box alone meets both thresholds.
 
 ## What to do
 
