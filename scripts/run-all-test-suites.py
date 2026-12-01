@@ -4842,7 +4842,7 @@ def changed_input_reason_or_none(suite, recording, checkout, files_only_strace_s
     if suite in differ:
         return "the suite itself differs"
     reads, looked_for = recording["reads"], recording["looked_for"]
-    lists, git_commands = recording["lists"], recording["git_commands_on_the_checkout"]
+    lists = recording["lists"]
     tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
 
     changed_reads = [path for path in reads if path in differ]
