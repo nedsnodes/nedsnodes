@@ -1223,8 +1223,11 @@ def main() -> int:
         # The options are global, so on a tmux server another session keeps
         # alive they all succeed after the seat's session has closed.
         harness = LaunchHarness(root / "detached-session-gone-every-option-set")
+        # Only the seat's own target answers "no session": a probe that lost
+        # its target would find the other session and pass.
         write_stub(harness.stubs, "tmux",
-                   'case " $* " in *" has-session "*) exit 1;; esac\n'
+                   'case " $* " in *" has-session -t =seat-o3 "*) exit 1;; '
+                   '*" has-session "*) exit 0;; esac\n'
                    'printf \'%s\\n\' "$@" >> "$LCU_TEST_DIR/tmux-argv.txt"\n')
         result = harness.run(["seat-o3", "--no-attach"])
         check("detached, the session closes while every option is set: exit 1, "
@@ -1237,7 +1240,7 @@ def main() -> int:
                result["tmux_argv"][-300:]))
 
         # A launcher that stopped at the first failed option would pass the
-        # case above, whose failed option is the last one.
+        # case "detached-tmux-option-fails", whose failed option is the last one.
         harness = LaunchHarness(root / "detached-first-tmux-option-fails")
         created = harness.captures / "session-created"
         write_stub(harness.stubs, "tmux",
