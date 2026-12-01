@@ -139,7 +139,8 @@ searched, after `places:`, as in `#not_asked_search YYYY-MM-DD to YYYY-MM-DD, 0 
 places: the log-store's session dialogs and user messages and the commits on main`;
 `#not_asked_prerequisite` names what deferred work waits for: a pull request, as
 `PR <number>`, `pull request <number>` or a link to it, a task, as `task #<id>`, a GHI, as
-`GHI <number>` or a link to it, or an approval-walk item, as `item` and its heading. An unused or old name is searched for as written and,
+`GHI <number>` or a link to it, or an item of the same walk, as `item` and its heading's title, each line
+naming one of them and nothing else. An unused or old name is searched for as written and,
 when it has two or more words, with its words joined by hyphens, by underscores
 and by nothing, a run of digits both kept with the letters before it and
 split off as a word of its own; every
@@ -721,7 +722,7 @@ TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARK
     f"#not_asked_{name}" for name in ("touches", "branch", "test", "source", "unused", "rename", "glossary_term",
                                       "hashtag_marker", "search", "prerequisite"))
 NotAskedEvidence = collections.namedtuple("NotAskedEvidence",
-                                          "value rating found touched tests lines marks top item")
+                                          "value rating found touched tests lines marks top item parts document")
 # unchecked: what the agent judges after settling by the row, when it differs from NOT_ASKED_UNCHECKED.
 NoAnswerCase = collections.namedtuple("NoAnswerCase",
                                       "value label meaning ratings needed checks evidence ground flag unchecked",
@@ -907,17 +908,30 @@ def dropped_proposal_search_problems(found):
 def deferral_problems(found):
     """Return why an item that defers work cannot settle: its recommendation adds no `#new` text, it holds no other
     choice, a `Part N.` paragraph or an `Option N` line, and each `#not_asked_prerequisite` line names a pull request,
-    task, GHI or approval-walk item."""
+    task, GHI or item of its walk, and nothing else."""
     problems = [NOT_ASKED_DEFERRAL_NEW_TEXT_PROBLEM] if proposed_texts(found.marks, {NEW_MARK}) else []
-    part_start = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE).PART_START
-    problems += [NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM.format(line=line.strip()) for line in found.lines
-                 if OPTION_LINE.match(line) or part_start.match(line)]
+    problems += [NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM.format(line=line.strip())
+                 for line in [*found.parts, *filter(OPTION_LINE.match, found.lines)]]
     values = found.found[PREREQUISITE]
     if not values:
         problems.append(MissingEvidenceLine(NOT_ASKED_NO_LINE_PROBLEM.format(marker=PREREQUISITE,
                                                                              why=NOT_ASKED_WHY[PREREQUISITE])))
-    problems += [MalformedEvidenceLine(NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM.format(marker=PREREQUISITE, value=value))
-                 for value in values if not PREREQUISITE_NAMED.search(value)]
+    titles = None
+    for value in values:
+        named = PREREQUISITE_NAMED.fullmatch(value.strip())
+        if not named:
+            problems.append(MalformedEvidenceLine(NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM.format(marker=PREREQUISITE,
+                                                                                              value=value)))
+        elif named["title"]:
+            if titles is None:
+                walk_finder = load_walk_finder()
+                text = found.document.read_text(encoding="utf-8")
+                lines = text.split("\n")
+                titles = {heading_title(walk_finder, lines[unit[3]])
+                          for unit in walk_finder.item_unit_spans(text, walk_finder.markdown_parser())}
+            if heading_title(load_walk_finder(), "## " + named["title"].strip().lstrip("# ")) not in titles:
+                problems.append(MalformedEvidenceLine(NOT_ASKED_PREREQUISITE_ITEM_UNKNOWN_PROBLEM.format(
+                    marker=PREREQUISITE, value=value, document=found.document)))
     return problems
 
 
@@ -1679,12 +1693,19 @@ NOT_ASKED_DEFERRAL_NEW_TEXT_PROBLEM = ("- it has a `#new` line, which A would ad
                                        "no text, so it decides more than when the work is done and is shown.")
 NOT_ASKED_DEFERRAL_OTHER_CHOICE_PROBLEM = ("- its line `{line}` opens a `Part N.` paragraph or an `Option N` line, a "
                                            "choice besides waiting, which the user makes, so it is shown.")
-NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM = ("- its `{marker}` line `{value}` names no pull request, task, GHI or "
-                                        "approval-walk item, written as `PR <number>`, `pull request <number>`, `task #<id>`, "
-                                        "`GHI <number>`, a link to the pull request or GHI, or `item` and its heading.")
-# A pull request or GHI cited as a link, `PR [title](url)`, is named by its URL.
-PREREQUISITE_NAMED = re.compile(r"\b(?:PR|pull request|task|GHI)\s+#?\d+|\bitem\s+\S"
-                                r"|github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/\d+", re.I)
+NOT_ASKED_PREREQUISITE_SHAPE_PROBLEM = ("- its `{marker}` line `{value}` is not one pull request, task, GHI or "
+                                        "approval-walk item and nothing else, written as `PR <number>`, `pull request "
+                                        "<number>`, `task #<id>`, `GHI <number>`, a link to the pull request or GHI, or "
+                                        "`item` and its heading.")
+NOT_ASKED_PREREQUISITE_ITEM_UNKNOWN_PROBLEM = ("- its `{marker}` line `{value}` names an item by a title no item "
+                                               "heading in {document} has; give the title as that item's heading "
+                                               "gives it, or name the task that waits for the item, as `task #<id>`.")
+# Matched whole, so a line such as `when the item is ready` or `the task 3 times` names nothing. A pull request or GHI
+# cited as a link, `PR [title](url)`, is named by its URL.
+PREREQUISITE_NAMED = re.compile(r"(?:(?:PR|pull request|task|GHI)\s+#?\d+"
+                                r"|(?:(?:PR|pull request|GHI)\s+)?(?:\[[^\]]*\]\()?<?https://github\.com/[^/\s]+/"
+                                r"[^/\s]+/(?:pull|issues)/\d+>?\)?"
+                                r"|item\s+(?P<title>\S.*?))\.?", re.I)
 # Fixed fields, not prose: a tally phrase such as `0 cases in total; will look in ...` holds an `in` that names no
 # place searched, so the places are only what follows `places:`.
 SEARCH_LINE = re.compile(r"(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2}), (\d+) cases?, places: *(.*[A-Za-z].*)",
@@ -2271,14 +2292,19 @@ def comment_openings_in_tags_escaped(text):
 def item_lines(walk_finder, minutes, value, numbers, total, parser):
     """Return (walk-document path, the lines of the items numbered, outside fenced code, the items' marks as
     new_marks returns them, the problem line of each mark whose text would not be read whole, the same lines
-    as the first read with no `<!--` inside an HTML open tag opening a comment)."""
+    as the first read with no `<!--` inside an HTML open tag opening a comment, the first line of each top-level
+    paragraph in the items that opens a `Part N.` line, as the short-answer hook's part_starts reads them)."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     lines = walk_finder.prose_lines(text, parser, tokens)
     marks = new_marks(text, tokens, ranges, lines)
     tag_comments_kept = walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser)
+    hook = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE)
+    source = text.split("\n")
+    parts = [source[line] for line in sorted({line for line, _ in hook.part_starts(tokens)})
+             if any(first <= line < end for first, end in ranges)]
     return (document, [line for first, end in ranges for line in lines[first:end]], marks,
             unreadable_new_marks(marks),
-            [line for first, end in ranges for line in tag_comments_kept[first:end]])
+            [line for first, end in ranges for line in tag_comments_kept[first:end]], parts)
 
 
 def item_text(walk_finder, minutes, value, numbers, total, parser, named_by=None, refused_unless_marks_read=None):
@@ -2906,12 +2932,13 @@ def glossary_entry_files(top, name, item, kind):
     return files_matching(top, ["-i", "-E"], rf"^- \*\*{escaped}( \(aka [^)]*\))?\*\*", item, kind, GLOSSARY_FILES)
 
 
-def not_asked_problems(kind, rating, lines, marks, top, item):
-    """Return the lines saying why the item cannot be settled as the row given, from what code can check."""
+def not_asked_problems(kind, rating, lines, marks, top, item, parts, document):
+    """Return the lines saying why the item cannot be settled as the row given, from what code can check; parts are
+    the item's lines that open a `Part N.` paragraph, and document its walk-document."""
     found = evidence(lines)
     # .get, because a read of the defaultdict would make a missing touches line look present.
     facts = NotAskedEvidence(kind, rating, found, words(found.get(TOUCHES, [])), words(found.get(TEST, [])), lines,
-                             marks, top, item)
+                             marks, top, item, parts, document)
     return [problem for check in no_answer_case(kind).checks for problem in check(facts)]
 
 
@@ -3086,8 +3113,8 @@ def check(arguments):
         if problems:
             raise Failure(NOW_OVER_LATER_REFUSED.format(item=item, document=document, problems="\n".join(problems)))
     in_his_words = USER_WORDS.format(words=walk_finder.text_wrapped_as_markdown_code_span(words)) if words else ""
-    document, lines, marks, unreadable, tag_comments_kept = item_lines(walk_finder, minutes, value, numbers, total,
-                                                                       parser)
+    document, lines, marks, unreadable, tag_comments_kept, parts = item_lines(walk_finder, minutes, value, numbers,
+                                                                              total, parser)
     rating = case_against_rating(lines, item, document, arguments, top)
     rated = CASE_AGAINST_HASHTAG.format(rating=rating.replace(" ", "_")) if rating else ""
     recommendation = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(lines)
@@ -3122,7 +3149,7 @@ def check(arguments):
             raise Failure(NOT_ASKED_WEAK_GROUND_FOR_RATED_NONE.format(
                 item=item, kind=arguments.not_asked,
                 command=check_command_with_cwd(top, "--not-asked", NOT_ASKED_RATED_NONE)))
-        problems = not_asked_problems(arguments.not_asked, rating, lines, marks, top, item)
+        problems = not_asked_problems(arguments.not_asked, rating, lines, marks, top, item, parts, document)
         if problems:
             raise Failure(NOT_ASKED_REFUSED.format(item=item, kind=arguments.not_asked,
                                                    label=not_asked_label(arguments.not_asked),
@@ -4025,7 +4052,7 @@ def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, t
     showing it, as the step's docstring says, or None. named is the item as check names it."""
     if numbers[1:]:
         return None
-    document, lines, marks, _, _ = item_lines(walk_finder, minutes, value, numbers, total, parser)
+    document, lines, marks, _, _, parts = item_lines(walk_finder, minutes, value, numbers, total, parser)
     ratings = [CASE_AGAINST_RATING.match(match[1]) for match in map(CASE_AGAINST_LINE.match, lines) if match]
     if not (ratings and ratings[0] and ratings[0][1].lower() == NOT_ASKED_RATED_NONE
             and any(FACT_LABELS[0] in line for line in lines)):
@@ -4034,7 +4061,7 @@ def rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, t
     # of the settling command means the item is shown. A check that fails is reported in the table's rows.
     try:
         if TOUCHES in evidence(lines) and not_asked_problems(NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_NONE, lines, marks,
-                                                             top, named):
+                                                             top, named, parts, document):
             return None
     except EvidenceCheckFailed:
         return None
@@ -4062,7 +4089,7 @@ def no_answer_rows_for_waiting_item_lines(walk_finder, top, minutes, value, numb
     """The no-answer table's rows the waiting item could settle by, as the docstring's read-step paragraph says."""
     if numbers[1:] or unclosed_last_answer(walk_finder, minutes, parser):
         return []
-    document, lines, marks, _, _ = item_lines(walk_finder, minutes, value, numbers, total, parser)
+    document, lines, marks, _, _, parts = item_lines(walk_finder, minutes, value, numbers, total, parser)
     ratings = [CASE_AGAINST_RATING.match(match[1]) for match in map(CASE_AGAINST_LINE.match, lines) if match]
     if not (ratings and ratings[0] and any(FACT_LABELS[0] in line for line in lines)):
         return []
@@ -4077,7 +4104,7 @@ def no_answer_rows_for_waiting_item_lines(walk_finder, top, minutes, value, numb
                 rows.append(NO_ANSWER_ROW_PASSES.format(label=case.label, meaning=case.meaning, command=command))
             continue
         try:
-            problems = not_asked_problems(case.value, rating, lines, marks, top, named)
+            problems = not_asked_problems(case.value, rating, lines, marks, top, named, parts, document)
         except Failure as failure:
             rows.append(NO_ANSWER_ROW_NOT_CHECKED.format(label=case.label, item=item,
                                                          error=getattr(failure, "reason", failure)))
