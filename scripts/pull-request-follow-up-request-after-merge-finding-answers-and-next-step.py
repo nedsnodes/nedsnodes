@@ -488,9 +488,32 @@ def save_follow_up_request_and_clear_answers_when_its_findings_changed(request, 
     saved = state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, request.number)
     if read_text_if_present(saved) == request.text:
         return saved
-    # Answers first: a removal that fails after the new block is saved would leave the old answers on it for good.
-    remove_file(state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, request.number))
-    write_text(saved, request.text)
+    answers = state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, request.number)
+    # Set aside, not removed, before the save: answers left in place on a new block would stay on it for good,
+    # and answers removed before a save that fails would be lost while the old block stays.
+    set_aside = answers.with_name(answers.name + ".set-aside-while-a-new-request-is-saved")
+    try:
+        os.replace(answers, set_aside)
+    except FileNotFoundError:
+        set_aside = None
+    except OSError as error:
+        raise StepFailed(f"could not set aside {answers} before saving the new request: {error}") from None
+    try:
+        write_text(saved, request.text)
+    except StepFailed as error:
+        if set_aside is not None:
+            try:
+                os.replace(set_aside, answers)
+            except OSError as put_back_error:
+                raise StepFailed(f"{error}; the old request is still saved, but its answers are now in {set_aside} "
+                                 f"and could not be put back: {put_back_error}. Move {set_aside} back to {answers} "
+                                 "before the next step, or the step asks again for findings already answered.") from None
+        raise StepFailed(f"{error}; the old request and its answers are left as they were.") from None
+    if set_aside is not None:
+        try:
+            set_aside.unlink()
+        except OSError:
+            pass  # Nothing reads the set-aside file, and the next new request's set-aside replaces it.
     return saved
 
 
