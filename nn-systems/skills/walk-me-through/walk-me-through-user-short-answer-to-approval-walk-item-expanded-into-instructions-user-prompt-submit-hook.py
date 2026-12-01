@@ -11,7 +11,9 @@ letters of AO, O2 and O3 (`A-O`, `a - o`, `O-2`):
 
   SINGLE      one answer: A, AO, Aa, D, Z, R, E, O, O2, O3 or M, or a word
               approve, approved, approve as obvious, disapprove, disapproved,
-              defer, later, repeat or more responses.
+              defer, later, repeat or more responses; or, only as the whole
+              prompt, I approve, I approve your recommendation, I disapprove
+              or more.
   ALL         `all a`, `a to all`, `all ao`, `ao to all`.
   NUMBERED    one or more pairs of a number and A, AO, D, Z or R:
               `8a`, `6 - a`, `1 a 2 d`, `5 d, 6 z`, `item 3 ao`, `37.4 r`; or a
@@ -33,6 +35,16 @@ letters of AO, O2 and O3 (`A-O`, `a - o`, `O-2`):
 Every other prompt is a reply in the user's own words: Y and C are not answers,
 and N, like next, is a navigation word the agent reads.
 
+ONLY A PROMPT THE USER TYPED IS AN ANSWER. Before it expands a short answer or
+a bump, the hook asks who wrote the prompt, as the pending-user-alerts hook's
+typed_by_user and agent-session-unattended-by-user-check-common.py decide. In
+an agent-session he does not attend, or for a prompt that is not his, such as
+another agent-session's message, a background-task notice or a program's
+prompt to a headless agent-session, it prints nothing. When the transcript
+cannot be read, so the author is unknown, it gives
+WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES,
+which records nothing.
+
 A REPLY THAT MAY FOLLOW A SETTLED DISCUSSION. While an item waits, the text
 carries WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE, which holds the
 walk-me-through skill's sentence on a discussion that settles on another
@@ -42,7 +54,7 @@ after the opening line, a refused answer's included, because it can override
 the lines after it. A numbered answer naming a number no item has, which
 the hook does not expand, counts as a reply in his own words. A reply in his own
 words gets WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE and that line, and nothing else
-but the lines A REPLY IN HIS OWN WORDS IS RECORDED, below, adds when recording it fails.
+but the lines EVERY MESSAGE HE TYPES IS COPIED, below, adds when copying it fails.
 Both get the line only when he typed the prompt in an agent-session he attends,
 as the pending-user-alerts hook's typed_by_user and
 agent-session-unattended-by-user-check-common.py decide. With no item waiting,
@@ -54,14 +66,26 @@ or another agent-seat's message, the reply gets
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE
 before that line, and its opening does not say the user wrote it.
 
-A REPLY IN HIS OWN WORDS IS RECORDED. When the user typed a reply in his own
-words while an item waits, and the transcript was read, the hook appends
-APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_WALK_MINUTES_LINE, naming the
-waiting item, to the walk-minutes, his words squeezed into one code span, so
-that the check program's fresh-agent brief for rewriting the item finds his
-words on it, which the check step records only for a reply that answers the
-item. When the append fails, the text says why and gives the line for the
-agent to add.
+EVERY MESSAGE HE TYPES IS COPIED. While an approval-walk is open, before
+anything else, the hook appends each prompt the user typed, as
+prompt_typed_by_user_and_transcript_read_error decides, in an agent-session
+he attends, to the walk-minutes, in the forms WALK_FINDER_FILE's docstring
+gives under COPIED USER MESSAGES, as a paragraph of its own. A prompt whose
+author an unreadable transcript hides is not copied; unless it is a short
+answer or a bump, the text says so and gives the line to add if he typed it. A bare answer
+needs no outcome from the agent: a single, all or numbered answer,
+though it may name a number no item has, a `bump`
+naming an item not yet shown, or a navigation word alone. An answer with a
+condition or a rider holds other words, so it needs an outcome, as does every
+other message, a reply in his own words included. The check program's
+fresh-agent brief for rewriting the item finds his words on it in these lines.
+A checkout with no walk-minutes never loads WALK_FINDER_FILE for the copy,
+because the Mac's Python 3.9 cannot compile its patterns. When the append
+fails, the text adds APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES,
+which say why and give the line for the agent to add; when the copy fails
+before its line is built, it adds WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES.
+When the copy failed and expanding the answer then fails too, those lines still reach the agent, followed by
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.
 
 A, AO, Aa and D answer the item's recommendation: A, AO and Aa approve it,
 Aa only after an advisor check, which the agent makes as AA_SKILL_TEXT, the
@@ -71,8 +95,9 @@ CHECK_PROGRAM's check step, with --obvious for AO and --after-advisor for Aa.
 O asks the agent to show the item again with an "Option 2" and an "Option 3"
 paragraph; O2 and O3 approve one of them, through the check step with
 --option. M asks the agent to show MORE_RESPONSES_TEXT, the responses the
-closing line leaves out, or, with no approval-walk open, every response but
-M; it records nothing, so it takes no item number and gets no
+closing line leaves out, with each waiting item's closing line, or, with no
+approval-walk open, the entries of RESPONSE_LABELS but M, though the hook
+also accepts R, O2 and O3; it records nothing, so it takes no item number and gets no
 --user-reply-as-typed line.
 
 THE OPEN APPROVAL-WALK is found with WALK_FINDER_FILE, the module the
@@ -185,6 +210,7 @@ which Claude Code records as a non-blocking error.
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 """
+import collections
 import datetime
 import functools
 import importlib.util
@@ -198,6 +224,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
 WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_MINUTES_CHECKOUT_LOOKUP_FILE = HERE / "walk-me-through-top-directory-of-git-checkout-holding-walk-minutes-file-lookup-common.py"
 CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
 EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
@@ -205,6 +232,8 @@ EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 # Longer forms first, so `ao` is not read as `a` and `approve as obvious` not as `approve`.
 WORDS = {"approve as obvious": "AO", "approved": "A", "approve": "A", "disapproved": "D",
          "disapprove": "D", "defer": "Z", "later": "Z", "repeat": "R", "more responses": "M"}
+# Kept out of WORDS, whose words also open a condition, a rider or a numbered answer: "more detail please" is no answer.
+WHOLE_PROMPT_ONLY_WORDS = {"i approve your recommendation": "A", "i approve": "A", "i disapprove": "D", "more": "M"}
 NUMBER = r"\d+(?:\.\d+)*"
 JOINER = r"(?:\s*-\s*)?"
 AO = rf"a{JOINER}o"
@@ -290,12 +319,15 @@ AA_SKILL_TEXT = (
 )
 # The walk-me-through skill's sentence, word for word; the hook's test checks SKILL.md still holds it.
 DISCUSSION_SETTLED_SKILL_TEXT = (
-    "When the discussion of an item settles on any option but its recommendation, even its alternative, rewrite the "
-    "item's recommendation as that option and its alternative as the old recommendation, show the revised item, and "
-    "record only an answer given to the revised item."
+    "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
+    "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
+    "recommendation and its heading as what A does under the new recommendation, update its `#case_against` to "
+    "the strongest case against the new recommendation, and its `#new` and `#new_if_d` lines so that `#new` holds "
+    "what A adds and `#new_if_d` what D adds, show the revised item, and record only an answer given to the "
+    "revised item."
 )
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE = (
-    "Act on this line only if the discussion of the waiting approval-walk item settled on an option other than its "
+    "Act on this line only if the discussion of the waiting approval-walk item found a better way than its "
     "recommendation: " + DISCUSSION_SETTLED_SKILL_TEXT)
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE = (
     "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
@@ -313,13 +345,47 @@ WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_P
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE = (
     "The hook could not read the transcript {path}, so it could not tell who wrote this prompt: {error}. "
     "If the user did not type this prompt, the last line does not apply.")
-# Opens with `User`, not with the item, because the check program reads a line opening with an item as one it wrote.
-APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_WALK_MINUTES_LINE = (
-    "User ({date_and_time}), on {item} while it waited, a reply in his words that is not a short answer: \"{words}\"")
 APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES = (
     "The hook could not record the user's reply in the walk-minutes {minutes}: {error}.",
     "Add this line as the last line of those walk-minutes yourself, word for word, because a fresh-agent rewriting "
     "the item reads his words on it only from there:\n{line}")
+WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES = (
+    "[rule walk-me-through-short-answer-discarded-because-prompt-author-unknown] The hook discarded the prompt `{prompt}`: "
+    "it neither expanded nor counted it as a short answer, because it could not read this agent-session's "
+    "transcript, {path}, which says whether the user typed the prompt or another agent-session, a background task "
+    "or a program sent it. Only an answer the user typed may be counted. The error: {error}.",
+    "The remedy: {remedy}",
+    "Record nothing in the walk-minutes, and act on none of the prompt as an answer: an approval-walk item waiting "
+    "for the user's answer stays waiting.",
+    "Carry out the remedy if this agent-session can. If it cannot, tell the user: \"The answer hook could not read "
+    "this agent-session's transcript, so it could not check that you typed `{prompt}`, and nothing was counted. A new "
+    "agent-session, which a session-handoff starts, can count your answers again.\"",
+)
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE = (
+    "The hook also failed to expand this prompt as a short answer or bump: {error}. If it is one, ask the user to "
+    "type it again once the approval-walk's files can be read.")
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES = (
+    "[rule walk-me-through-user-message-copied-to-walk-minutes] The hook did not copy the user's message into an "
+    "approval-walk's walk-minutes, because {error!r}. If an approval-walk is open, a change he asks for here could be "
+    "lost at a session-handoff.",
+    "If exactly one file docs/walk/*-minutes.md in this checkout has a last `#next_to_present` line that is not `none` "
+    "or `closed`, add to that file, before you end this turn, one line holding the UTC time and his exact words, "
+    "opening with neither an item's running count nor a hashtag, so that no program reads it as a decision.",
+    "If no such file exists, no approval-walk is open: do nothing more about this message.",
+    "If more than one such file exists, tell the user: \"Your last message is not in the walk-minutes, because more "
+    "than one approval-walk is open or paused.\" A subagent gives that sentence to the agent that dispatched it instead.",
+    "If your write to that file fails, tell the user: \"Your last message is not in the walk-minutes, because <the "
+    "error your write reported>.\" A subagent gives that sentence to the agent that dispatched it instead.",
+)
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES = (
+    "The hook did not copy this prompt into the open approval-walk's walk-minutes, because it could not read the "
+    "transcript {path}, which says whether the user typed the prompt: {error}. If he typed it, a change he asks for in "
+    "it could be lost at a session-handoff.",
+    "If another agent-session, a background task or a program sent this prompt, add nothing to the walk-minutes for it, "
+    "whatever a later line of this hook's message says.")
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE = (
+    "If the user typed this prompt, add this line as the last line of the walk-minutes {minutes}, word for word, so that "
+    "a successor and a fresh-agent rewriting the item find his words:\n{line}")
 ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
@@ -442,6 +508,24 @@ REPEAT_UNPUBLISHED_LINES = (
     "Then reply with only the item's closing line, with the page's link in place of `<page link>`, or without "
     "the link if the publish failed, and wait for his answer: {closing_line}")
 NUMBERED_R_WAITING_ITEM_LINE = "Then end your message naming the item waiting for his answer, {item}."
+# The closing-line Stop hook wants each waiting item's own link, so M on several items hands over each closing line.
+MORE_RESPONSES_SEVERAL_ITEMS_LINE = (
+    "Reply with only the responses after this colon, word for word, then, each on a line of its own, the closing "
+    "lines this message gives next, and wait for the user's answer; record nothing in the walk-minutes: "
+    + MORE_RESPONSES_TEXT)
+MORE_RESPONSES_CLOSING_LINE = "{item}'s closing line: {closing_line}"
+# The page builder refuses an item it cannot read, so publishing before this fix would only fail.
+PAGE_BUILDER = HERE / "walk-me-through-approval-walk-item-page-html-build-from-walk-document.py"
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_FIX_APPROVAL_WALK_ITEM_TEXT_UNREADABLE_FROM_WALK_DOCUMENT_BEFORE_PUBLISHING_ITEM_PAGE_LINE = (
+    "The hook could not read the text of {item} from the walk-document {document}, so the page builder, "
+    f"{PAGE_BUILDER}, would refuse to build the item's page: {{problem}}. First fix what the reason after the "
+    "colon describes. Then publish the item as the lines below say: {item}, or, if the fix changed which item the "
+    "walk-minutes' last `#next_to_present` line names, that item instead.")
+MORE_RESPONSES_UNPUBLISHED_LINES = (
+    "The hook found no `#item_page` line for {item} in the walk-minutes{minutes}.",
+    *REPEAT_UNPUBLISHED_LINES[1:3],
+    "Then give this closing line for {item} in your reply, with the page's link in place of `<page link>`, or, if "
+    "the publish failed, with the link left out as the line above says: {closing_line}")
 # Check records one answer for every item the `#next_to_present` line names, and close moves that line on.
 ONE_ITEM_AT_A_TIME_LINE = (
     "Before each check run, if the minutes' last `#next_to_present` line does not name that item alone, add "
@@ -596,6 +680,8 @@ TRANSCRIPT_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (PermissionError, "make the file readable with `chmod u+r {path}`, then ask the user to type his answer again."),
     (ValueError, "a record in the file is not valid UTF-8 or JSON, which this agent-session cannot repair; "
                  + NEW_SESSION_REMEDY),
+    (AttributeError, "a record in the file is not shaped as Claude Code writes it, such as a message that is not an "
+                     "object, which this agent-session cannot repair; " + NEW_SESSION_REMEDY),
     (OSError, "check the file and its disk with `ls -l {path}`; if the file cannot be read, " + NEW_SESSION_REMEDY),
 )
 NO_TRANSCRIPT_PATH_REMEDY = "Claude Code named no transcript, which this agent-session cannot change; " + NEW_SESSION_REMEDY
@@ -625,7 +711,7 @@ def answer_code(answer):
     """The answer's code, A, AO, AA for Aa, D, Z, R, E, O, O2, O3 or M, from a letter or a word in any case and
     spacing, with any hyphen between the letters dropped."""
     lowered = " ".join(answer.lower().split())
-    return WORDS.get(lowered) or re.sub(r"[\s-]", "", lowered).upper()
+    return WORDS.get(lowered) or WHOLE_PROMPT_ONLY_WORDS.get(lowered) or re.sub(r"[\s-]", "", lowered).upper()
 
 
 def parsed_answer(prompt):
@@ -633,7 +719,7 @@ def parsed_answer(prompt):
     raw = prompt.strip()
     text = raw[:-1].rstrip() if raw.endswith(".") else raw
     lowered = " ".join(text.lower().split())
-    if SINGLE_LETTER.match(text) or lowered in WORDS:
+    if SINGLE_LETTER.match(text) or lowered in WORDS or lowered in WHOLE_PROMPT_ONLY_WORDS:
         return {"form": "single", "answer": text, "code": answer_code(text)}
     match = ALL.match(text)
     if match:
@@ -716,10 +802,7 @@ def read_walk(cwd):
     references = {}
     shown_text_parser(walk_finder).parse(text, references)
     spans = walk_finder.item_unit_spans(text, parser)
-    recommendations, problems, parts = recommendations_in(
-        walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser, tokens),
-        spans, walk_finder, part_starts(tokens))
-    shown_texts, shown_text_problem, no_decision_numbers = {}, None, set()
+    units, shown_texts, shown_text_problem, no_decision_numbers = [], {}, None, set()
     try:
         _, units = walk_finder.waiting_item_units(document, value, numbers, total, parser, spans)
         for number in numbers:
@@ -729,11 +812,24 @@ def read_walk(cwd):
             text, parser, units, numbers, spans)
     except walk_finder.UnusableRange as problem:
         shown_text_problem = f"the `#next_to_present` line, `{value}`, {problem}"
+    stated = item_numbers_each_unit_states(spans, units, numbers)
+    recommendations, problems, parts = recommendations_in(
+        walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser, tokens),
+        spans, walk_finder, part_starts(tokens), stated)
     if total is None:
         total = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(spans)
     return WalkState(name, count[0], numbers, total, recommendations, None, problems, parts, pages,
-                     heading_points(text.split("\n"), spans, parser), minutes, shown_texts, shown_text_problem,
+                     heading_points(text.split("\n"), [(own, *unit[1:]) for own, unit in zip(stated, spans)], parser),
+                     minutes, shown_texts, shown_text_problem,
                      document, references, no_decision_numbers)
+
+
+def item_numbers_each_unit_states(spans, waiting_units, waiting_numbers):
+    """For each of spans, the item numbers whose text it holds: those no other unit names, and a waiting item's number
+    in the unit waiting_item_units chose for it. A number two units name and none was chosen for is in neither list."""
+    naming = collections.Counter(number for unit in spans for number in unit[0])
+    return [[number for number in unit[0]
+             if naming[number] == 1 or (number in waiting_numbers and unit in waiting_units)] for unit in spans]
 
 
 def heading_points(lines, spans, parser):
@@ -766,15 +862,20 @@ def without_links(markdown, parser):
             # markup or an entity is escaped again, or the closing line would show something the heading does not.
             pieces.append(re.sub(r"([\\`*_\[\]<>!&])", r"\\\1", token.content))
         elif token.type == "code_inline":
-            # The parser drops the padding space that lets a code span's content start or end with a backtick
-            # or a space; without it the rebuilt fence takes in an edge backtick, or the parser strips an edge space.
-            content = token.content
-            if content.strip(" ") and {content[0], content[-1]} & {"`", " "}:
-                content = f" {content} "
-            pieces.append(token.markup + content + token.markup)
+            pieces.append(markdown_it_code_inline_token_to_code_span_markdown_with_padding_restored(token))
         else:
             pieces.append(token.markup or token.content)
     return "".join(pieces)
+
+
+def markdown_it_code_inline_token_to_code_span_markdown_with_padding_restored(token):
+    """The Markdown of the parser's code_inline token, as the source wrote it: the parser drops the padding space that
+    lets a code span's content start or end with a backtick or a space; without it the rebuilt fence takes in an
+    edge backtick, or the parser strips an edge space."""
+    content = token.content
+    if content.strip(" ") and {content[0], content[-1]} & {"`", " "}:
+        content = f" {content} "
+    return token.markup + content + token.markup
 
 
 def closing_line(number, walk, link=None):
@@ -819,17 +920,18 @@ def part_numbers(starts, first, end):
     return sorted(found) if 1 < len(found) <= MOST_PARTS and found == set(range(1, len(found) + 1)) else []
 
 
-def recommendations_in(lines, openings, spans, walk_finder, starts):
+def recommendations_in(lines, openings, spans, walk_finder, starts, stated):
     """Return ({item number: recommendation text or None} for every item of the walk-document, {item number:
     why its recommendation is None} for the items whose reason is not NO_RECOMMENDATION_PROBLEM, {item number:
     its part numbers} for the items that hold parts), from its prose_lines, item_opening_lines and
-    part_starts.
+    part_starts. stated is item_numbers_each_unit_states' list for spans: a unit gives only the items it states, so a
+    number two headings name gets one heading's recommendation or, when neither is chosen, None.
 
     Under a heading that names several items, every item's recommendation is None when any of them has no
     opening and either the heading holds more than one recommendation or that item's lines run over another
     item's opening, since an opening missed leaves the part before it running on into the next item's text."""
     found, problems, parts = {}, {}, {}
-    for numbers, unit_total, _, first, end in spans:
+    for (numbers, unit_total, _, first, end), own_numbers in zip(spans, stated):
         ranges = {number: walk_finder.approval_walk_item_line_range_within_heading_shared_by_several_items(
             openings, first, end, number, numbers, unit_total) for number in numbers}
         if len(numbers) > 1:
@@ -844,15 +946,17 @@ def recommendations_in(lines, openings, spans, walk_finder, starts):
             if missing and (overrun or len(walk_finder.RECOMMENDATION.findall(held_text)) > 1):
                 problem = PARTS_NOT_TOLD_APART_PROBLEM.format(
                     heading=lines[first].strip(), missing=", ".join(f"item {number}" for number in missing))
-                for number in numbers:
+                for number in own_numbers:
                     found[number], problems[number] = None, problem
                 continue
-        for number in numbers:
+        for number in own_numbers:
             part = lines[ranges[number][0]:ranges[number][1]]
             found[number] = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(part)
             numbered = part_numbers(starts, *ranges[number])
             if numbered:
                 parts[number] = numbered
+    # A waiting item with such a number never reaches its answer's lines: unseen_item_lines refuses the answer.
+    found.update({number: None for unit in spans for number in unit[0] if number not in found})
     return found, problems, parts
 
 
@@ -985,6 +1089,9 @@ def meaning_lines(answer, walk, in_walk):
                   recommended=f" ({recommendation})" if recommendation else "")
     if code == "R" and walk and numbers:
         return [repeat_line(values["word"], number, walk) for number in numbers]
+    if code == "M" and walk and len(numbers) > 1:
+        return [MEANINGS["M"][0][0].format(**values), MORE_RESPONSES_SEVERAL_ITEMS_LINE,
+                *(more_responses_closing_line(number, walk) for number in numbers)]
     lines = [line.format(**values) for line in MEANINGS[code][branch]]
     return lines + recommendation_unknown_lines(code, numbers, walk)
 
@@ -994,11 +1101,31 @@ def repeat_line(answer, number, walk):
     no page for it, to publish the item and record its page first."""
     line = closing_line(number, walk)
     if line is None:
-        return "\n".join(REPEAT_UNPUBLISHED_LINES).format(
+        return unpublished_item_unreadable_lines(number, walk) + "\n".join(REPEAT_UNPUBLISHED_LINES).format(
             answer=answer, item=item_name(number, walk), item_count=item_count(number, walk),
             minutes=f" {walk.minutes}" if walk.minutes else "",
             closing_line=closing_line(number, walk, "<page link>"))
     return REPEAT_PAGE_LINE.format(answer=answer, item=item_name(number, walk), closing_line=line)
+
+
+def more_responses_closing_line(number, walk):
+    """The line giving an M answer the waiting item's closing line, or how to publish its page first."""
+    line = closing_line(number, walk)
+    if line is not None:
+        return MORE_RESPONSES_CLOSING_LINE.format(item=item_name(number, walk), closing_line=line)
+    return unpublished_item_unreadable_lines(number, walk) + "\n".join(MORE_RESPONSES_UNPUBLISHED_LINES).format(
+        item=item_name(number, walk), item_count=item_count(number, walk),
+        minutes=f" {walk.minutes}" if walk.minutes else "",
+        closing_line=closing_line(number, walk, "<page link>"))
+
+
+def unpublished_item_unreadable_lines(number, walk):
+    """WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_FIX_APPROVAL_WALK_ITEM_TEXT_UNREADABLE_FROM_WALK_DOCUMENT_BEFORE_PUBLISHING_ITEM_PAGE_LINE and a line break, for an item with no page whose text the hook could not
+    read from the walk-document; "" otherwise."""
+    if number in walk.shown_texts or not walk.shown_text_problem:
+        return ""
+    return WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_FIX_APPROVAL_WALK_ITEM_TEXT_UNREADABLE_FROM_WALK_DOCUMENT_BEFORE_PUBLISHING_ITEM_PAGE_LINE.format(item=item_name(number, walk), document=walk.document,
+                                                   problem=walk.shown_text_problem.rstrip(".")) + "\n"
 
 
 def checked_item_numbers(answer, walk):
@@ -1170,13 +1297,100 @@ def bump_output(payload, bump):
 
 
 def output_for(payload):
+    """Return the hook's output for the payload as a dict, or None, once the prompt is copied into the walk-minutes."""
+    not_copied = user_message_copied_to_walk_minutes(payload)
+    try:
+        output = answer_output_for(payload)
+    except Exception as error:
+        if not not_copied:
+            raise
+        # main's stderr line alone would drop the copy-failure lines and the line they give the agent to add.
+        output = {"hookSpecificOutput": {"additionalContext": WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.format(
+            error=repr(error))}}
+    if not not_copied:
+        return output
+    # First, so the answer's own message keeps the order its lines depend on, such as the settled line coming last.
+    context = (output or {}).get("hookSpecificOutput", {}).get("additionalContext")
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                   "additionalContext": "\n".join([*not_copied, *([context] if context else [])])}}
+
+
+def user_message_copied_to_walk_minutes(payload):
+    """Copy the prompt into the open approval-walk's walk-minutes, as the docstring's EVERY MESSAGE HE TYPES IS COPIED
+    says; return the lines the context adds: none, or, when the copy fails, what to do."""
+    prompt = payload.get("prompt") or ""
+    minutes = line = None
+    author_unknown_lines = []
+    try:
+        if not prompt.strip() or agent_session_unattended():
+            return []
+        typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+        # A short answer or bump gets the unknown-author message, which says nothing is recorded in the walk-minutes.
+        if not typed or (transcript_error is not None
+                         and (parsed_answer(prompt) is not None or BUMP.match(prompt.strip()))):
+            return []
+        if transcript_error is not None:
+            author_unknown_lines = [
+                text.format(path=payload.get("transcript_path"), error=repr(transcript_error))
+                for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES]
+        top = load_module_by_path(
+            "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common",
+            WALK_MINUTES_CHECKOUT_LOOKUP_FILE).top_directory_of_git_checkout_holding_walk_minutes_file_or_none(
+                Path(payload.get("cwd") or os.getcwd()))
+        if top is None:
+            return []
+        walk_finder = load_walk_finder()
+        parser = walk_finder.markdown_parser()
+        walk = walk_finder.open_walk(top / walk_finder.WALK_DIRECTORY, parser)
+        if walk is None:
+            return []
+        minutes, value, _ = walk
+        document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+        line = walk_finder.approval_walk_minutes_user_message_copied_line_build(
+            value, document, prompt, datetime.datetime.now(datetime.timezone.utc),
+            parser, needs_no_outcome=bare_answer_or_navigation_word(prompt, walk_finder, top, minutes, value, parser))
+        if author_unknown_lines:
+            return [*author_unknown_lines,
+                    WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE.format(
+                        minutes=minutes, line=line)]
+        walk_finder.append_to_minutes(minutes, [line], paragraph_of_its_own=True)
+    except Exception as error:  # noqa: BLE001 - every failure to copy is reported to the agent
+        if line is not None:
+            return [text.format(minutes=minutes, error=repr(error), line=line)
+                    for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES]
+        return author_unknown_lines + [text.format(error=error) for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES]
+    return []
+
+
+def bare_answer_or_navigation_word(prompt, walk_finder, top, minutes, value, parser):
+    """Whether prompt is a bare answer, as the docstring's EVERY MESSAGE HE TYPES IS COPIED defines it."""
+    text = prompt.strip()
+    bump = BUMP.match(text)
+    if bump:
+        return load_module_by_path("walk_me_through_answer_added_texts_cold_read_fast_read_check_and_close",
+                                   CHECK_PROGRAM).whether_user_bump_message_title_names_approval_walk_item_not_yet_shown(
+                                       walk_finder, top, minutes, value, parser, bump["title"])
+    if walk_finder.NAVIGATION_WORD_ALONE.match(text):
+        return True
+    answer = parsed_answer(text)
+    return answer is not None and answer["form"] not in ("condition", "rider")
+
+
+def answer_output_for(payload):
     """Return the hook's output for the payload as a dict, or None."""
     bump = BUMP.match((payload.get("prompt") or "").strip())
+    answer = None if bump else parsed_answer(payload.get("prompt") or "")
+    if not bump and answer is None:
+        return own_words_output(payload)
+    if agent_session_unattended():
+        return None
+    typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+    if not typed:
+        return None
+    if transcript_error is not None:
+        return prompt_author_unknown_output(payload, transcript_error)
     if bump:
         return bump_output(payload, bump)
-    answer = parsed_answer(payload.get("prompt") or "")
-    if answer is None:
-        return own_words_output(payload)
     try:
         walk, walk_error = read_walk(payload.get("cwd") or os.getcwd()), None
     except Exception as error:
@@ -1188,8 +1402,7 @@ def output_for(payload):
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": no_decision_context}}
     # Right after the opening line, because it can override what the answer's own lines tell the agent to do.
     settled_line = [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE] if (
-        (walk is not None or walk_error is not None) and answer_approves(answer)
-        and not agent_session_unattended() and prompt_typed_by_user_and_transcript_read_error(payload)[0]) else []
+        (walk is not None or walk_error is not None) and answer_approves(answer)) else []
     refusal = unseen_item_lines(answer, walk, payload.get("transcript_path"))
     if refusal:
         context = "\n".join([ITEM_NOT_SHOWN_OPENING_LINE.format(answer=answer["answer"], item=walk.item, walk=walk.name),
@@ -1232,6 +1445,16 @@ def prompt_typed_by_user_and_transcript_read_error(payload):
         return not payload["prompt"].lstrip().startswith(alerts_hook.NOT_TYPED_PROMPT_OPENINGS), error
 
 
+def prompt_author_unknown_output(payload, transcript_error):
+    """The output discarding a short answer or bump whose author the unreadable transcript hides."""
+    path = payload.get("transcript_path")
+    remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(transcript_error, kind))
+    prompt = " ".join(payload["prompt"].split())
+    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy.format(path=path))
+                        for line in WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES)
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
+
+
 WALK_NOT_READ = object()
 
 
@@ -1250,9 +1473,7 @@ def own_words_output(payload, walk=WALK_NOT_READ):
         return own_words_context(
             payload,
             WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE.format(**waiting),
-            WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting),
-            (walk.minutes, walk.item) if walk.numbers and walk.minutes else None)
-    recorded_item = None
+            WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting))
     try:
         walk_finder = load_walk_finder()
         top = walk_finder.checkout_top(Path(payload.get("cwd") or os.getcwd()))
@@ -1267,15 +1488,13 @@ def own_words_output(payload, walk=WALK_NOT_READ):
                    "walk": minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]}
         opening = WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE.format(**waiting)
         opening_author_unknown = WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting)
-        recorded_item = (minutes, count[0]) if count else None
     except Exception as error:
         opening = opening_author_unknown = WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE.format(error=repr(error))
-    return own_words_context(payload, opening, opening_author_unknown, recorded_item)
+    return own_words_context(payload, opening, opening_author_unknown)
 
 
-def own_words_context(payload, opening, opening_author_unknown, recorded_item=None):
-    """own_words_output's output once the opening for the waiting item, or for a failed read, is known.
-    recorded_item, (walk-minutes path, the waiting item's running count) or None, names where his reply is recorded."""
+def own_words_context(payload, opening, opening_author_unknown):
+    """own_words_output's output once the opening for the waiting item, or for a failed read, is known."""
     typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
     if not typed:
         return None
@@ -1284,26 +1503,8 @@ def own_words_context(payload, opening, opening_author_unknown, recorded_item=No
         lines = [opening_author_unknown,
                  WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(
                      path=payload.get("transcript_path"), error=repr(transcript_error))]
-    elif recorded_item is not None:
-        lines += approval_walk_waiting_item_user_own_words_reply_appended_to_walk_minutes(*recorded_item,
-                                                                                          payload["prompt"])
     context = "\n".join([*lines, WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE])
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
-
-
-def approval_walk_waiting_item_user_own_words_reply_appended_to_walk_minutes(minutes, item, prompt):
-    """Append the line recording prompt as the user's reply in his own words to item; return no lines, or, when the
-    append fails, the lines telling the agent to add it."""
-    walk_finder = load_walk_finder()
-    line = APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_WALK_MINUTES_LINE.format(
-        date_and_time=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ"), item=item,
-        words=walk_finder.text_wrapped_as_markdown_code_span(prompt))
-    try:
-        walk_finder.append_to_minutes(minutes, [line], paragraph_of_its_own=True)
-    except OSError as error:
-        return [text.format(minutes=minutes, error=repr(error), line=line)
-                for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES]
-    return []
 
 
 def named_item_missing(answer, walk, walk_error):

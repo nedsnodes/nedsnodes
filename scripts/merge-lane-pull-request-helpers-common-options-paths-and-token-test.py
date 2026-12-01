@@ -111,6 +111,7 @@ def main():
         stand_in_names_module = stand_in / names_module.relative_to(MODULE.resolve().parents[1])
         stand_in_names_module.parent.mkdir(parents=True, exist_ok=True)
         stand_in_names_module.write_text('REPOSITORY = "stand-in-owner/stand-in-repository"\n')
+        (stand_in_names_module.parent / "git-machine-readable-output-runner-and-parser-common.py").write_text("")
         stand_in_spec = importlib.util.spec_from_file_location(
             "merge_lane_helpers_common_in_stand_in_checkout", stand_in / "scripts" / MODULE.name)
         stand_in_common = importlib.util.module_from_spec(stand_in_spec)

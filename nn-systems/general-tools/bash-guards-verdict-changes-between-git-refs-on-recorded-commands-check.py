@@ -20,12 +20,15 @@ Steps:
      each as a detached worktree in the scratch directory; a merge that conflicts fails the replay. From
      here on, the head is that merged commit. Check that the
      guards this replay reads are exactly the Bash PreToolUse hooks in the head checkout's
-     .claude/settings.json, and, less the guards the head adds, in the base checkout's. A base hook
+     .claude/settings.json, and, less the guards the head adds, in the base checkout's; a hook that
+     runs .claude/guard-hooks/bash-guard-hooks-dispatcher.py counts as every guard in that checkout's
+     bash-guard-hooks-dispatcher-guard-list.json. A base hook
      at a former path, a key of this script's BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH map, is the
      guard that key maps to, read at the base from its former path; its rows are named by its current
-     path, so a renamed guard is not an added guard.
+     path, so a renamed guard is not an added guard. A base hook in this script's
+     BASH_GUARD_PATHS_OF_REMOVED_GUARDS set is a guard the head removes, and is not read at either ref.
   3. At each ref, run the guards' analysis functions on every pair, with the guards' probes
-     of git and gh stubbed so a verdict depends only on the command text and the working directory
+     of other programs, such as git and tmux, stubbed so a verdict depends only on the command text and the working directory
      (in-process mode). Run the search-file guard's main() with each pair's own working
      directory, at the head only when the head adds the search-file guard. Then run the analysis again on every pair with the shell reader in new-process
      mode, unless --new-process-pairs is none: each pool worker keeps one shell reader child
@@ -372,8 +375,18 @@ def recorded_command_pairs(transcript_directories):
 
 # ---------------------------------------------------------------- step 2: the guards a checkout has
 
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[2] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
+
+
 def bash_hook_files(checkout):
-    """Return the repository paths of the PreToolUse hooks that .claude/settings.json runs on a Bash call."""
+    """Return the repository paths of the PreToolUse hooks that .claude/settings.json runs on a Bash call.
+
+    The Bash guard hooks dispatcher stands for every guard in its guard list, at the same checkout.
+    """
     settings = json.loads((Path(checkout) / ".claude" / "settings.json").read_text())
     files = set()
     for entry in settings.get("hooks", {}).get("PreToolUse", []):
@@ -385,8 +398,23 @@ def bash_hook_files(checkout):
             if not found:
                 raise ReplayFailed(f"a Bash hook in {checkout}/.claude/settings.json runs "
                                    f"{hook.get('command')!r}, which names no file in the repository")
-            files.add(found.group(1))
+            if found.group(1) == bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
+                files.update(dispatcher_guard_list_files(checkout))
+            else:
+                files.add(found.group(1))
     return files
+
+
+def dispatcher_guard_list_files(checkout):
+    """Return the guard files the checkout's Bash guard hooks dispatcher runs, from its guard list, which this
+    program's own copy of the dispatcher reads, so a list the dispatcher refuses fails the check."""
+    list_path = Path(checkout) / bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    try:
+        return [path for path, _ in bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)]
+    except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+        raise ReplayFailed(f"{checkout}/.claude/settings.json runs the Bash guard hooks dispatcher, which refuses "
+                           f"the guard list there, so the guards it runs are not known. The dispatcher's refusal: "
+                           f"{error}") from error
 
 
 def check_guards_match_settings(hooks, replayed, label):
@@ -402,7 +430,10 @@ def check_guards_match_settings(hooks, replayed, label):
             "so the base's hook at the former path is read as the same guard. End the former path's line with the "
             "comment \"# in git history only\", or scripts/branch-leaves-no-citations-of-removed-paths-test.py "
             "fails on it.\n"
-            "Make the change in the pull request that adds or renames the hook, and run this check from that pull "
+            "When the pull request removes a hook: remove it from GUARDS, with its reading function, and add the "
+            "line \"<removed path>\", to the BASH_GUARD_PATHS_OF_REMOVED_GUARDS set in this script, ending it "
+            "with the same comment.\n"
+            "Make the change in the pull request that adds, renames or removes the hook, and run this check from that pull "
             "request's copy of this script, because only that copy has the change.")
 
 
@@ -412,7 +443,7 @@ def guards_added_at_head(checkouts):
     head_hooks = bash_hook_files(checkouts["head"])
     check_guards_match_settings(head_hooks, set(GUARDS), "head")
     base_files = {BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH.get(path, path): path
-                  for path in bash_hook_files(checkouts["base"])}
+                  for path in bash_hook_files(checkouts["base"]) if path not in BASH_GUARD_PATHS_OF_REMOVED_GUARDS}
     added = head_hooks - set(base_files)
     check_guards_match_settings(set(base_files), set(GUARDS) - added, "base")
     return sorted(added), base_files
@@ -511,18 +542,14 @@ def guards_loaded(checkout, new_process, bash_guard_paths_at_git_ref_by_current_
 
 
 class StubbedProbeRunner:
-    """Answers the guards' git and gh probes the same way at both refs, and records them."""
+    """Answers the guards' probes the same way at both refs, and records them."""
 
     def __init__(self):
         self.calls = []
 
     def __call__(self, argv, **keywords):
         argv = list(argv)
-        self.calls.append(" ".join(argv[:3]) if argv[:1] == ["git"] else f"{argv[0]} in {keywords.get('cwd')}")
-        if argv[:1] == ["git"]:
-            return subprocess.CompletedProcess(argv, 0, "the-pull-request-branch\n", "")
-        if argv[:1] == ["gh"]:
-            return subprocess.CompletedProcess(argv, 0, json.dumps([{"title": "t", "url": "u"}]), "")
+        self.calls.append(f"{argv[0]} in {keywords.get('cwd')}")
         return subprocess.CompletedProcess(argv, 0, "1\n", "")
 
 
@@ -557,12 +584,6 @@ def read_synthetic_keystroke(guard, command, working_directory, search_file_dire
     return ["refused" if reason else "passed", sorted(set(runner.calls))], reason
 
 
-def read_force_push(guard, command, working_directory, search_file_directory):
-    runner = StubbedProbeRunner()
-    decision, reason = guard.analyze_command_text(command, working_directory, guard.GuardRun(runner, fixed_clock))
-    return [decision, sorted(set(runner.calls))], reason
-
-
 def read_issue_write(guard, command, working_directory, search_file_directory):
     reason = guard.analyze_command_text(command, "/nonexistent-directory")
     return "refused" if reason else "passed", reason
@@ -585,6 +606,11 @@ def read_search_file(guard, command, working_directory, search_file_directory):
 
 def read_codex_exec(guard, command, working_directory, search_file_directory):
     reason = guard.refusal_for_command(command)
+    return "refused" if reason else "passed", reason
+
+
+def read_gh_api_graphql_paginate_without_end_cursor(guard, command, working_directory, search_file_directory):
+    reason = guard.refusal_for(command, working_directory)
     return "refused" if reason else "passed", reason
 
 
@@ -654,8 +680,6 @@ BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH = {
         ".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py",
     "scripts/synthetic-keystroke-guard-hook.py":  # in git history only
         ".claude/guard-hooks/synthetic-keystroke-guard-hook.py",
-    "scripts/force-push-with-open-pull-request-guard-hook.py":  # in git history only
-        ".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py",
     ".claude/hooks/ghi-issue-write-hand-typed-gh-command-refusal.py":  # in git history only
         ".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py",
     "nc-systems/general-tools/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py":  # in git history only
@@ -668,17 +692,24 @@ BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH = {
         ".claude/guard-hooks/ghi-md-whole-file-replacement-soft-block.py",
 }
 
+# A removed guard's file path, which a base ref's settings.json may still run; the replay reads it at neither ref.
+# The line does nothing once main's settings.json no longer runs the path, and may then be removed.
+BASH_GUARD_PATHS_OF_REMOVED_GUARDS = {
+    ".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py",  # in git history only
+}
+
 # Every Bash PreToolUse hook in .claude/settings.json, by the file it runs, with the function
 # that reads one command through it. check_guards_match_settings() names each hook missing here,
 # so a new guard is one line: its file and a reading function like the ones above.
 GUARDS = {
     ".claude/guard-hooks/synthetic-keystroke-guard-hook.py": read_synthetic_keystroke,
-    ".claude/guard-hooks/force-push-with-open-pull-request-guard-hook.py": read_force_push,
     ".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py": read_issue_write,
     ".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py": read_tmux_kill,
     ".claude/guard-hooks/pkill-killall-and-process-name-pattern-kill-refusal-hook.py": read_pkill_pattern_kill,
     ".claude/guard-hooks/search-file-argument-read-as-option-guard-hook.py": read_search_file,
     ".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py": read_codex_exec,
+    ".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py":
+        read_gh_api_graphql_paginate_without_end_cursor,
     "nn-systems/general-tools/claude-code-bash-git-push-of-markdown-change-citation-checks-reminder-hook.py":
         read_markdown_push_reminder,
     ".claude/guard-hooks/ghi-md-whole-file-replacement-soft-block.py": read_ghi_md_whole_file_replacement,

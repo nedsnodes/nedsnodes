@@ -192,11 +192,26 @@ def fetched_commit(checkout, reference):
     return git(checkout, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
 
 
-def resolved_commit(checkout, commit):
-    """Return commit's full name, or None when the checkout has no such commit."""
-    # With --quiet, git exits 1 and prints nothing when there is no such commit.
-    return git(checkout, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}",
-               accepted_exit_codes=(0, 1)) or None
+def resolved_commit(checkout, commit, entry_field=None, expected=None, instruction=None):
+    """Return commit's full name, or None when it names no object in the checkout.
+
+    `entry_field` names the brief specifications entry's field that gave `commit`, with
+    `expected`, the commit it should name, and `instruction`, what to do when it does not;
+    without them, `commit` came from --head-commit-reviewed-before.
+    """
+    try:
+        return common.commit_full_sha_or_none(checkout, commit)
+    except common.git_output.GitCommandFailed as failure:
+        if entry_field is None:
+            what, not_a_commit = (f"--head-commit-reviewed-before {commit}",
+                                  "correct --head-commit-reviewed-before and run this again.")
+        else:
+            what = f"the brief specifications file's entry's {entry_field}, {commit},"
+            not_a_commit = f"it should be {expected}.\n{instruction}"
+        raise RefusedBeforeAnyStep(
+            f"git could not check whether {what} is a commit: {failure}",
+            instruction=f"If git's error says the value is not a commit, {not_a_commit}\n"
+                        "If it says anything else, tell the user this message.") from None
 
 
 def review_tools_worktree_at_main_step_script_missing_refusal_message(step, checkout,
@@ -214,25 +229,6 @@ def review_tools_worktree_at_main_step_script_missing_refusal_message(step, chec
             (f"Run this again as {mains_copy}, main's copy of this program, with the same "
              f"arguments.\n"
              f"If main's copy refuses the same way, tell the user this message."))
-
-
-def fix_round_reviewed_whole_because(checkout, head_reviewed_before, head):
-    """Return why a fix-round's Codex review must run from the merge base, or None.
-
-    The same two checks as pull-request-review-plan.py's for reviewing a fix-round
-    whole: a diff from the earlier head across a merge of main holds main's
-    changes, and one from a commit the head does not descend from holds the rewrite.
-    """
-    merges = git(checkout, "rev-list", "--merges", "--first-parent",
-                 f"{head_reviewed_before}..{head}").split()
-    if merges:
-        return (f"the commits since the nn-head-commit reviewed before hold merge commit(s) "
-                f"{', '.join(merge[:12] for merge in merges)}")
-    # merge-base exits 1 when the two commits share no history.
-    if git(checkout, "merge-base", head_reviewed_before, head,
-           accepted_exit_codes=(0, 1)) != head_reviewed_before:
-        return "the head does not descend from the nn-head-commit reviewed before"
-    return None
 
 
 def brief_specification_disagreement(checkout, specifications, number, head, main,
@@ -263,16 +259,20 @@ def brief_specification_disagreement(checkout, specifications, number, head, mai
         return (f"its claude_reviewer is {entry['claude_reviewer']!r}, not true or false",
                 CORRECT_THE_FILE_INSTRUCTION)
     for field, commit in (("head", head), ("main", main)):
-        if field in entry and resolved_commit(checkout, str(entry[field])) != commit:
+        instruction = (f"If the entry's judgments hold for {commit}, delete {field} from the "
+                       f"entry, and this program fills it in.\n"
+                       f"If they do not, rewrite the judgments for {commit} and delete {field} "
+                       f"from the entry.\n"
+                       f"Then run this again.")
+        if field in entry and resolved_commit(checkout, str(entry[field]), field,
+                                              f"origin's {field} commit, {commit}",
+                                              instruction) != commit:
             return (f"its {field} is {entry[field]}, but origin's {field} commit is {commit}, "
-                    f"so the entry's judgments may be about another commit",
-                    f"If the entry's judgments hold for {commit}, delete {field} from the "
-                    f"entry, and this program fills it in.\n"
-                    f"If they do not, rewrite the judgments for {commit} and delete {field} "
-                    f"from the entry.\n"
-                    f"Then run this again.")
+                    f"so the entry's judgments may be about another commit", instruction)
     if head_reviewed_before is not None and resolved_commit(
-            checkout, str(entry["reviewed_before"])) != head_reviewed_before:
+            checkout, str(entry["reviewed_before"]), "reviewed_before",
+            f"--head-commit-reviewed-before's commit, {head_reviewed_before}",
+            FILE_OR_FLAG_INSTRUCTION) != head_reviewed_before:
         return (f"its reviewed_before is {entry['reviewed_before']}, but "
                 f"--head-commit-reviewed-before is {head_reviewed_before}",
                 FILE_OR_FLAG_INSTRUCTION)
@@ -380,8 +380,8 @@ def main(argv=None):
                                 f"--head-commit-reviewed-before set to the nn-head-commit that "
                                 f"was reviewed before.")
             base, base_kind = head_reviewed_before, "nn-head-commit reviewed before"
-            reviewed_whole_because = fix_round_reviewed_whole_because(
-                checkout, head_reviewed_before, head_commit)
+            reviewed_whole_because = common.fix_round_reviewed_whole_because(
+                git, checkout, head_reviewed_before, head_commit)
             if reviewed_whole_because:
                 base = git(checkout, "merge-base", main_commit, head_commit)
                 base_kind = f"merge base, because {reviewed_whole_because}"

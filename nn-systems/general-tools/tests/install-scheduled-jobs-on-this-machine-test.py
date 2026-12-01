@@ -26,6 +26,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 GENERAL_TOOLS = Path(__file__).resolve().parent.parent
 REPOSITORY_ROOT = GENERAL_TOOLS.parent.parent
@@ -74,6 +75,12 @@ MAC_FULL_TEST_RUN_PLIST = {
     "StandardOutPath": "/Users/el/.claude/scheduled-full-test-run-of-main.log",
     "StandardErrorPath": "/Users/el/.claude/scheduled-full-test-run-of-main.log",
 }
+NED_BOX_STANDING_USER_RULINGS_STORE_LINE = (
+    "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
+    "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"
+    " --failures-only >> /home/nedlern/.claude/"
+    "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.log"
+    " 2>&1")
 NED_BOX_SESSION_DIALOGS_LINE = (
     "*/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
     "log-store-session-dialogs-refresh-hack.py --failures-only >> "
@@ -90,8 +97,7 @@ NED_BOX_CRASH_RESTART_WATCHER_LINE = (
 NED_BOX_IDLE_SWEEP_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
     "agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py >> "
-    "/home/nedlern/.claude/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-"
-    "write.log 2>&1")
+    "/home/nedlern/.claude/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.log 2>&1")
 NED_BOX_REMOTE_CONTROL_RECONNECT_WATCHER_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/handoff/"
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.py >> "
@@ -131,12 +137,11 @@ MAC_REMOTE_CONTROL_RECONNECT_WATCHER_LINE = (
     "* * * * * /opt/homebrew/bin/python3 /Users/el/Projects/nedsnodes/nn-systems/handoff/"
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.py >> "
     "/Users/el/.claude/handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.log 2>&1")
-# The prune of the guarded-file hook's copies of removed checkouts, last in the table.
+# The prune of the guarded-file hook's copies of committed versions or of removed checkouts.
 NED_BOX_GUARDED_FILE_PRUNE_LINE = (
     "0 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
-    "guarded-file-versions-and-approvals-store-removed-checkout-copies-prune.py >> "
-    "/home/nedlern/.claude/guarded-file-versions-and-approvals-store-removed-checkout-"
-    "copies-prune.log 2>&1")
+    "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.py >> "
+    "/home/nedlern/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log 2>&1")
 # The deletion of exited agent-sessions' Claude Code temp folders, on ned-box alone.
 NED_BOX_TEMP_FOLDERS_DELETE_LINE = (
     "30 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
@@ -147,20 +152,17 @@ NED_BOX_TEMP_FOLDERS_DELETE_LINE = (
 NED_BOX_CREDENTIAL_FILES_CHECK_LINE = (
     "45 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
     "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py >> "
-    "/home/nedlern/.claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-"
-    "user-alert-write.log 2>&1")
+    "/home/nedlern/.claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.log 2>&1")
 # The weekly count of each hook rule ID in both machines' transcripts, on ned-box alone.
 NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE = (
     "30 5 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
     "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py >> "
-    "/home/nedlern/.claude/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-"
-    "never-seen-rules-report.log 2>&1")
+    "/home/nedlern/.claude/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.log 2>&1")
 # The one count of cold-read-fast-read finding outcomes, 14 days after its first run, on ned-box alone.
 NED_BOX_FINDING_OUTCOMES_COUNT_LINE = (
     "15 8 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
     "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.py >> "
-    "/home/nedlern/.claude/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-"
-    "cron-run.log 2>&1")
+    "/home/nedlern/.claude/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.log 2>&1")
 # The no-sandbox test suites' run on main in a quiet gap, on ned-box alone.
 NED_BOX_NO_SANDBOX_SUITES_LINE = (
     "*/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
@@ -172,25 +174,27 @@ NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE = (
     "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py >> "
     "/home/nedlern/.claude/merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.log 2>&1")
 MAC_GUARDED_FILE_PRUNE_PLIST = {
-    "Label": "com.nedsnodes.guarded-file-versions-and-approvals-store-removed-checkout-"
-             "copies-prune",
+    "Label": "com.nedsnodes.guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune",
     "ProgramArguments": ["/opt/homebrew/bin/python3",
                          "/Users/el/Projects/nedsnodes/nn-systems/general-tools/"
-                         "guarded-file-versions-and-approvals-store-removed-checkout-copies-prune.py"],
+                         "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.py"],
     "EnvironmentVariables": {
         "PATH": "/Users/el/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:"
                 "/usr/sbin:/sbin"},
     "StartCalendarInterval": {"Hour": 7, "Minute": 0},
-    "StandardOutPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-"
-                       "removed-checkout-copies-prune.log",
-    "StandardErrorPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-"
-                         "removed-checkout-copies-prune.log",
+    "StandardOutPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log",
+    "StandardErrorPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log",
 }
 # The nn-shared-database's nightly backup on ned-box and its copy to the Mac.
 NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE = (
     "15 2 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/nn-shared-database/"
     "nn-shared-database-nightly-backup-with-integrity-check.py >> "
     "/home/nedlern/.claude/nn-shared-database-nightly-backup-with-integrity-check.log 2>&1")
+# The hourly file-name list of ned-box's newest Timeshift snapshot, which a bare-name backup search reads.
+NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE = (
+    "20 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
+    "timeshift-newest-snapshot-file-name-list-write.py >> "
+    "/home/nedlern/.claude/timeshift-newest-snapshot-file-name-list-write.log 2>&1")
 MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST = {
     "Label": "com.nedsnodes.nn-shared-database-newest-backup-copy-to-mac",
     "ProgramArguments": ["/opt/homebrew/bin/python3",
@@ -342,23 +346,19 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "requests' check, approval and merge, the daily search for credential files no "
       "cold-read-cell is denied, the weekly count of each hook rule ID in both machines' "
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
-      "old agent-seat terminal captures, the open-pull-request watcher's poll, and no other",
-      sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-"
-                            "user-alerts-write",
+      "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
+      "user-rulings store's each-minute add, the hourly file-name list of the newest "
+      "Timeshift snapshot, and no other",
+      sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
-                            "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-"
-                            "and-never-seen-rules-report",
+                            "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
                             "claude-code-temp-folders-of-exited-agent-sessions-delete",
                             "clean-worktrees",
-                            "cold-read-cell-credential-files-outside-denied-directories-daily-"
-                            "check-user-alert-write",
-                            "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-"
-                            "cron-run",
-                            "guarded-file-versions-and-approvals-store-removed-checkout-"
-                            "copies-prune",
+                            "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write",
+                            "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run",
+                            "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune",
                             "handoff-agent-crash-watcher",
-                            "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-"
-                            "tmux-typing-watcher",
+                            "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher",
                             "log-store-session-dialogs-refresh",
                             "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge",
                             "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job",
@@ -366,6 +366,8 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
                             "scheduled-full-test-run-of-main",
+                            "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
+                            "timeshift-newest-snapshot-file-name-list-write",
                             "transcript-mirror-to-log-store",
                             "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner"],
       sorted(real_jobs))
@@ -393,8 +395,7 @@ remote_control_watcher = real_jobs[
 remote_control_watcher_documentation = (
     REPOSITORY_ROOT / remote_control_watcher["program"]).read_text(encoding="utf-8")
 guarded_file_prune_documentation = (
-    REPOSITORY_ROOT / real_jobs["guarded-file-versions-and-approvals-store-removed-"
-                                "checkout-copies-prune"]["program"]).read_text(encoding="utf-8")
+    REPOSITORY_ROOT / real_jobs["guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune"]["program"]).read_text(encoding="utf-8")
 temp_folders_delete = real_jobs["claude-code-temp-folders-of-exited-agent-sessions-delete"]
 check("the temp-folder deletion runs on ned-box alone, at 07:30, and its program documents the "
       "table's line",
@@ -519,6 +520,7 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
       and printed.getvalue().splitlines() == [
           "machine: ned-box (linux, /home/nedlern)",
           "transcript-mirror-to-log-store — cron line:", NED_BOX_MIRROR_LINE,
+          "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write — cron line:", NED_BOX_STANDING_USER_RULINGS_STORE_LINE,
           "log-store-session-dialogs-refresh — cron line:", NED_BOX_SESSION_DIALOGS_LINE,
           "scheduled-full-test-run-of-main — cron line:", NED_BOX_FULL_TEST_RUN_LINE,
           "no-sandbox-test-suites-run-on-main-in-a-quiet-gap — cron line:",
@@ -532,18 +534,18 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "cron line:", NED_BOX_REMOTE_CONTROL_RECONNECT_WATCHER_LINE,
           "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner — cron line:",
           NED_BOX_OWNER_CHECK_LINE,
-          "guarded-file-versions-and-approvals-store-removed-checkout-copies-prune — cron "
+          "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune — cron "
           "line:", NED_BOX_GUARDED_FILE_PRUNE_LINE,
           "nn-shared-database-nightly-backup-with-integrity-check — cron line:",
           NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE,
+          "timeshift-newest-snapshot-file-name-list-write — cron line:",
+          NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE,
           "claude-code-temp-folders-of-exited-agent-sessions-delete — cron line:",
           NED_BOX_TEMP_FOLDERS_DELETE_LINE,
-          "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-"
-          "merge — cron line:", NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE,
+          "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge — cron line:", NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE,
           "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write"
           " — cron line:", NED_BOX_CREDENTIAL_FILES_CHECK_LINE,
-          "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-"
-          "report — cron line:", NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE,
+          "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report — cron line:", NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE,
           "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run — cron "
           "line:", NED_BOX_FINDING_OUTCOMES_COUNT_LINE,
           "agent-seat-terminal-captures-older-than-seven-days-delete — cron line:",
@@ -559,27 +561,23 @@ clean_heading = ("clean-worktrees — launchd job, /Users/el/Library/LaunchAgent
                  "com.nedsnodes.clean-worktrees.plist:\n")
 owner_check_heading = (
     "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner — launchd job, "
-    "/Users/el/Library/LaunchAgents/com.nedsnodes.uncommitted-work-snapshot-hook-"
-    "scheduled-check-that-real-claude-session-is-recorded-as-owner.plist:\n")
+    "/Users/el/Library/LaunchAgents/com.nedsnodes.uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.plist:\n")
 remote_control_watcher_heading = (
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher — cron line:\n")
 full_test_run_part, _, clean_and_owner_check_part = mac_printed.partition(clean_heading)
 clean_and_watcher_part, _, owner_check_and_prune_part = clean_and_owner_check_part.partition(owner_check_heading)
 clean_part, _, remote_control_watcher_part = clean_and_watcher_part.partition(
     remote_control_watcher_heading)
-prune_heading = ("guarded-file-versions-and-approvals-store-removed-checkout-copies-prune — "
-                 "launchd job, /Users/el/Library/LaunchAgents/com.nedsnodes.guarded-file-"
-                 "versions-and-approvals-store-removed-checkout-copies-prune.plist:\n")
+prune_heading = ("guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune — "
+                 "launchd job, /Users/el/Library/LaunchAgents/com.nedsnodes.guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.plist:\n")
 owner_check_part, _, prune_and_backup_copy_part = owner_check_and_prune_part.partition(prune_heading)
 backup_copy_heading = ("nn-shared-database-newest-backup-copy-to-mac — launchd job, "
-                       "/Users/el/Library/LaunchAgents/com.nedsnodes.nn-shared-database-"
-                       "newest-backup-copy-to-mac.plist:\n")
+                       "/Users/el/Library/LaunchAgents/com.nedsnodes.nn-shared-database-newest-backup-copy-to-mac.plist:\n")
 prune_part, _, backup_copy_and_captures_delete_part = prune_and_backup_copy_part.partition(
     backup_copy_heading)
 captures_delete_heading = (
     "agent-seat-terminal-captures-older-than-seven-days-delete — launchd job, "
-    "/Users/el/Library/LaunchAgents/com.nedsnodes.agent-seat-terminal-captures-older-than-"
-    "seven-days-delete.plist:\n")
+    "/Users/el/Library/LaunchAgents/com.nedsnodes.agent-seat-terminal-captures-older-than-seven-days-delete.plist:\n")
 backup_copy_part, _, captures_delete_part = backup_copy_and_captures_delete_part.partition(
     captures_delete_heading)
 check("--print as the Mac prints the mirror's cron line, the full test run's and the worktree "
@@ -622,11 +620,11 @@ check("--help ends with the docstring's exit-codes paragraph and prints nothing 
       and " ".join(help_text.split()).endswith(
           "Exit codes: 0 done, or for --check every job matches; 1 a step failed after this "
           "program began changing the machine, or for --check a job differs or is not in the "
-          "table, or for --remove-not-in-table a crontab line was KEPT; 2 not run — a bad "
+          "table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad "
           "invocation, a table this program cannot use, a machine the table does not name, a "
           "job's program missing, a crontab that could not be read, or a shell parser that "
           "could not be installed; or for --check, a job not checked because `launchctl print` "
-          "could not report it, or a crontab line it could not read.")
+          "could not report it, or a crontab line or plist it could not read.")
       and "WHY THIS EXISTS" not in help_text and "THE TABLE is " not in help_text
       and "user-ruled" not in help_text, help_text)
 check("--check's help names both reasons for exit 1",
@@ -1670,7 +1668,7 @@ with tempfile.TemporaryDirectory() as temporary:
     check("a plist this program wrote is found when the table names no launchd job and no "
           "launchd_path; a plist written before the marker line is not",
           installer.plists_not_in_table(mac_without_launchd_path, [], marked_dir)
-          == [(last_retired_path, "com.nedsnodes.the-last-launchd-job")])
+          == ([(last_retired_path, "com.nedsnodes.the-last-launchd-job")], []))
     no_launchd_table = json.loads(FIXTURE_TABLE_PATH.read_text(encoding="utf-8"))
     for job in no_launchd_table["jobs"]:
         job["on"] = {machine_name: placement for machine_name, placement
@@ -1691,7 +1689,54 @@ with tempfile.TemporaryDirectory() as temporary:
           and f"removed: not in the table — deleted {last_retired_path}.\n" in printed,
           (exit_code, printed, errors))
     check("and nothing is looked for on a machine that is not macOS",
-          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == [])
+          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == ([], []))
+
+    unreadable_plist = marked_dir / "unreadable.plist"
+    unreadable_plist.symlink_to(marked_dir / "missing-target")
+    LAUNCH_AGENTS = marked_dir
+    try:
+        for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+            code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+            check(f"{mode} names an unreadable plist and leaves it alone",
+                  code == expected_code and str(unreadable_plist) in errors
+                  and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
+                  (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
+
+    blocked_dir = root / "unlistable-LaunchAgents"
+    blocked_dir.mkdir()
+    original_iterdir = Path.iterdir
+
+    def iterdir_with_unlistable_launch_agents(path):
+        if path == blocked_dir:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_iterdir(path)
+
+    LAUNCH_AGENTS = blocked_dir
+    try:
+        with patch.object(Path, "iterdir", iterdir_with_unlistable_launch_agents):
+            for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+                code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+                check(f"{mode} reports that LaunchAgents could not be listed",
+                      code == expected_code and str(blocked_dir) in errors
+                      and "Permission denied" in errors and "absent: no crontab line" not in output,
+                      (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
+
+    file_in_place_of_launch_agents = root / "file-in-place-of-LaunchAgents"
+    file_in_place_of_launch_agents.touch()
+    for path, description in ((root / "missing-LaunchAgents", "a missing LaunchAgents directory"),
+                              (file_in_place_of_launch_agents, "a file in place of LaunchAgents")):
+        LAUNCH_AGENTS = path
+        try:
+            code, output, errors = run_main(["--remove-not-in-table"], MAC, stub, no_launchd_table_path)
+            check(f"{description} has no plists to remove",
+                  code == 0 and "absent: no crontab line" in output and not errors,
+                  (code, output, errors))
+        finally:
+            LAUNCH_AGENTS = saved_launch_agents
 
     plist_path.write_bytes(plistlib.dumps(expected_plist, sort_keys=False))
     stub.loaded.add(TARGET)

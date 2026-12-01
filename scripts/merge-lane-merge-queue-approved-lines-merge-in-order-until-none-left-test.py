@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +23,12 @@ PROGRAM = Path(__file__).resolve().with_name(
 _spec = importlib.util.spec_from_file_location("merge_queue", PROGRAM)
 program = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(program)
+_git_environment_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    Path(__file__).resolve().with_name("git-redirecting-environment-removal-test-fixture.py"))
+_git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
+_git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
+_git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 
 STOP_FILE_NAME = program.merge_program.MERGE_QUEUE_STOP_FILE_NAME
 A = "a" * 40
@@ -29,7 +36,6 @@ B = "b" * 40
 C = "c" * 40
 MOVED = "d" * 40
 QUEUED = "2026-11-25T10:00:00Z"
-REVIEWED = "2026-11-25T10:20:00Z"
 
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -41,23 +47,37 @@ with open(state_file + ".gh-calls", "a") as log:
 for garbled in state.get("gh_garbles", []):
     if " ".join(argv).startswith(garbled):
         print("<html>502</html>"); sys.exit(0)
+for failing in state.get("gh_fails_once", []):
+    marker = state_file + ".failed-once-" + failing.replace("/", "-")
+    if " ".join(argv).startswith(failing) and not os.path.exists(marker):
+        open(marker, "w").close()
+        print("[cut"); sys.stderr.write("HTTP 504: 504 Gateway Timeout\n"); sys.exit(1)
 for failing in state.get("gh_fails", []):
     if " ".join(argv).startswith(failing):
         sys.stderr.write("HTTP 502: bad gateway\n"); sys.exit(1)
 for call, lines in state.get("gh_queue_appends", {}).items():
-    marker = state_file + ".appended-on-" + call.replace(" ", "-")
+    marker = state_file + ".appended-on-" + call.replace(" ", "-").replace("/", "-")
     if " ".join(argv).startswith(call) and not os.path.exists(marker):
         open(marker, "w").close()
         with open(os.environ["FAKE_QUEUE"], "a") as queue:
             queue.writelines(line + "\n" for line in lines)
 if argv[:2] == ["pr", "view"]:
     print(json.dumps(state["prs"][argv[2]]))
+elif argv[:2] == ["pr", "list"] and "--label" in argv:
+    print(json.dumps([{"number": n} for n in state.get("high_priority", [])]))
 elif argv[:2] == ["pr", "list"]:
     branch = argv[argv.index("--head") + 1]
     print(json.dumps([{"number": n} for n in state.get("branches", {}).get(branch, [])]))
-elif argv[0] == "api":
-    number = argv[1].split("/")[-2]
-    print(json.dumps([state.get("reviews", {}).get(number, [])]))
+elif argv[0] == "api" and "/compare/main..." in argv[1]:
+    head = argv[1].split("...")[-1]
+    # As on GitHub: once merged with a merge commit, a head is its own merge base with main.
+    if any(entry["headRefOid"] == head and entry["state"] == "MERGED"
+           for entry in state["prs"].values()):
+        print(head)
+    elif head not in state.get("merge_bases", {}):
+        sys.stderr.write("HTTP 404: no common ancestor\n"); sys.exit(1)
+    else:
+        print(state["merge_bases"][head])
 else:
     sys.stderr.write(f"fake gh has no route for {argv}\n"); sys.exit(1)
 '''
@@ -65,10 +85,10 @@ else:
 FAKE_MERGE_PROGRAM = r'''import json, os, sys
 state_file = os.environ["FAKE_STATE"]
 state = json.load(open(state_file))
-number, head, since = sys.argv[1:4]
+number, head = sys.argv[1:3]
 outputs = sys.argv[sys.argv.index("--merge-lane-worktrees-and-outputs-directory") + 1]
 with open(state_file + ".merge-calls", "a") as log:
-    log.write(json.dumps([number, head, since]) + "\n")
+    log.write(json.dumps(sys.argv[1:sys.argv.index("--merge-lane-worktrees-and-outputs-directory")]) + "\n")
 outcome = state["merge_outcomes"].get(number, {"exit": 0, "merged": True})
 for line in outcome.get("queue_append", []):
     with open(os.environ["FAKE_QUEUE"], "a") as queue:
@@ -106,13 +126,10 @@ def pr(head, base="main", state="OPEN"):
     return {"state": state, "headRefOid": head, "baseRefName": base, "mergeCommit": None}
 
 
-def merge_account_review(head, at):
-    return {"user": {"login": "ned-review-merge"}, "commit_id": head, "submitted_at": at}
-
-
 class Case:
-    def __init__(self, scratch, name, queue_lines, prs, merge_outcomes=None, reviews=None,
-                 branches=None, gh_fails=None, gh_garbles=None, gh_queue_appends=None):
+    def __init__(self, scratch, name, queue_lines, prs, merge_outcomes=None,
+                 branches=None, gh_fails=None, gh_garbles=None, gh_queue_appends=None,
+                 high_priority=(), prose_only_heads=None, merge_bases=None, gh_fails_once=()):
         self.directory = scratch / name
         self.directory.mkdir()
         self.queue = self.directory / "merge-queue.txt"
@@ -122,9 +139,13 @@ class Case:
         self.outputs.mkdir()
         self.state = self.directory / "state.json"
         self.state.write_text(json.dumps({
-            "prs": prs, "merge_outcomes": merge_outcomes or {}, "reviews": reviews or {},
+            "prs": prs, "merge_outcomes": merge_outcomes or {},
             "branches": branches or {}, "gh_fails": gh_fails or [],
-            "gh_garbles": gh_garbles or [], "gh_queue_appends": gh_queue_appends or {}}))
+            "gh_garbles": gh_garbles or [], "gh_queue_appends": gh_queue_appends or {},
+            "high_priority": list(high_priority), "gh_fails_once": list(gh_fails_once),
+            "merge_bases": {**{head: "0" * 40 for head in prose_only_heads or ()},
+                            **(merge_bases or {})}}))
+        self.prose_only_heads = prose_only_heads
         bin_directory = self.directory / "bin"
         bin_directory.mkdir()
         self.gh = bin_directory / "gh"
@@ -146,16 +167,33 @@ class Case:
         saved = dict(os.environ)
         os.environ.update(self.environment, **(extra_environment or {}))
         output = io.StringIO()
+        runner = program.MergeQueuePullRequestMergeBatchRunner
+        real_check = getattr(runner, "changes_only_docs_prose", None)
+        if self.prose_only_heads is not None:
+            # As the real check: from a head to itself nothing changes, so it reads prose-only.
+            runner.changes_only_docs_prose = (
+                lambda queue, merge_base, head: head in self.prose_only_heads
+                or merge_base == head)
         try:
             with contextlib.redirect_stdout(output):
                 exit_code = program.main(self.argv(*subcommand))
         finally:
             os.environ.clear()
             os.environ.update(saved)
+            if self.prose_only_heads is not None:
+                if real_check is None:
+                    del runner.changes_only_docs_prose
+                else:
+                    runner.changes_only_docs_prose = real_check
         return exit_code, output.getvalue()
 
     def queue_text(self):
         return self.queue.read_text()
+
+    def gh_calls(self, prefix):
+        log = Path(str(self.state) + ".gh-calls")
+        return [line for line in log.read_text().splitlines()
+                if " ".join(json.loads(line)).startswith(prefix)]
 
     def merge_calls(self):
         log = Path(str(self.state) + ".merge-calls")
@@ -178,9 +216,7 @@ def approved(number, head, author="author-seat", hold=""):
 def merging_cases(scratch):
     case = Case(scratch, "merges-in-order",
                 [approved(10, A), approved(11, B, hold="HOLD-user-approval "), approved(12, C)],
-                {"10": pr(A), "11": pr(B), "12": pr(C)},
-                reviews={"10": [merge_account_review(A, REVIEWED),
-                                merge_account_review(MOVED, "2026-11-25T11:00:00Z")]})
+                {"10": pr(A), "11": pr(B), "12": pr(C)})
     exit_code, output = case.run("merge-batch-run-in-queue-order")
     calls = case.merge_calls()
     check("a merge batch merges the waiting lines in order, passes over a held one, and appends "
@@ -190,9 +226,8 @@ def merging_cases(scratch):
           and f"MERGED 12 {'12'.rjust(40, 'e')}\n" in case.queue_text()
           and "MERGED 11" not in case.queue_text() and "DONE: nothing left to merge" in output,
           f"{calls}\n{case.queue_text()}\n{output}")
-    check("reviewed-since is the merge account's latest review of the queued nn-head-commit, "
-          "not the queued time, and the queued time when there is no such review",
-          calls[:1] == [["10", A, REVIEWED]] and calls[1:] == [["12", C, QUEUED]], calls)
+    check("the merge program is given the pull request and its queued nn-head-commit, and no time",
+          calls == [["10", A], ["12", C]], calls)
     notices = case.notices()
     check("each merge writes a MERGED notice naming the author, with the follow-up request",
           notices.get(f"merged-10-{'10'.rjust(40, 'e')[:12]}.txt", "").startswith(
@@ -344,14 +379,86 @@ def merging_cases(scratch):
           exit_code == 0 and [call[0] for call in case.merge_calls()] == ["10"]
           and "DONE" not in output, f"{flock_calls}\n{output}")
 
+    case = Case(scratch, "held-while-chosen-and-checked", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)},
+                gh_queue_appends={"pr view 10": [
+                    approved(10, A, hold="HOLD-wait-for-its-lane ")]})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("a HOLD- line a lane appends after a pull request was chosen, before its merge program "
+          "starts, holds it, and the batch chooses again and merges the next one",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["11"]
+          and "MERGED 10" not in case.queue_text(), f"{case.queue_text()}\n{output}")
+
+    case = Case(scratch, "queue-unreadable-after-another-batch-takes-the-lock", [approved(10, A)],
+                {"10": pr(A)})
+    in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+
+    def another_batch_starts_a_merge_after_the_release(lock, operation):
+        result = real_flock(lock, operation)
+        if operation == fcntl.LOCK_UN:
+            in_progress.write_text("pull request 11, started 2026-11-26T09:00:00Z\n")
+            case.queue.rename(case.queue.with_name("moved-away.txt"))
+        return result
+    program.fcntl.flock = another_batch_starts_a_merge_after_the_release
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.fcntl.flock = real_flock
+    check("a batch that stops on a file error after releasing merge-batch.lock writes the stop "
+          "file but leaves the in-progress file of the batch that took the lock",
+          exit_code == 1 and in_progress.exists() and case.stop_text() is not None,
+          f"{output}\n{case.stop_text()}")
+
     case = Case(scratch, "reapproved-while-checked", [approved(10, A)], {"10": pr(MOVED)},
                 gh_queue_appends={"pr view 10": [approved(10, MOVED)]})
     exit_code, output = case.run("merge-batch-run-in-queue-order")
     check("a new approved line a lane appends while the old line is checked is not put behind a "
           "HELD line, and is read again at once and merged",
           exit_code == 0 and "HELD 10" not in case.queue_text()
-          and case.merge_calls() == [["10", MOVED, QUEUED]] and case.notices().get("held-10.txt") is None,
+          and case.merge_calls() == [["10", MOVED]] and case.notices().get("held-10.txt") is None,
           f"{case.queue_text()}\n{case.merge_calls()}\n{output}")
+
+    for name, appended_meanwhile in (
+            ("held-and-reapproved-with-equal-text-while-checked",
+             [approved(10, A, hold="HOLD-x "), approved(10, A)]),
+            ("reapproved-with-equal-text-while-checked", [approved(10, A)])):
+        case = Case(scratch, name, [approved(10, A)], {"10": pr(A)})
+        real_pull_request = program.MergeQueuePullRequestMergeBatchRunner.pull_request
+        reads = []
+
+        def stale_first_read_while_a_lane_appends(self, number):
+            reads.append(number)
+            if len(reads) > 1:
+                return real_pull_request(self, number)
+            with open(self.arguments.merge_queue_file, "a") as queue:
+                queue.writelines(line + "\n" for line in appended_meanwhile)
+            return pr(A, base="old-base")
+        program.MergeQueuePullRequestMergeBatchRunner.pull_request = stale_first_read_while_a_lane_appends
+        try:
+            exit_code, output = case.run("merge-batch-run-in-queue-order")
+        finally:
+            program.MergeQueuePullRequestMergeBatchRunner.pull_request = real_pull_request
+        check(f"{name}: no HELD line is put behind a new approval whose text equals the checked "
+              f"line's, and the new one is read again and merged",
+              exit_code == 0 and "HELD 10" not in case.queue_text()
+              and [call[0] for call in case.merge_calls()] == ["10"]
+              and case.notices().get("held-10.txt") is None,
+              f"{case.queue_text()}\n{case.merge_calls()}\n{output}")
+
+    case = Case(scratch, "checked-line-held-in-place", [approved(10, A)], {"10": pr(MOVED)})
+    real_pull_request = program.MergeQueuePullRequestMergeBatchRunner.pull_request
+
+    def read_while_a_lane_holds_the_line_in_place(self, number):
+        case.queue.write_text("HOLD-x " + approved(10, A) + "\n")
+        return real_pull_request(self, number)
+    program.MergeQueuePullRequestMergeBatchRunner.pull_request = read_while_a_lane_holds_the_line_in_place
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.MergeQueuePullRequestMergeBatchRunner.pull_request = real_pull_request
+    check("a checked line a lane holds in place gets no HELD line, though its place is the same",
+          exit_code == 0 and "HELD 10" not in case.queue_text() and case.merge_calls() == [],
+          f"{case.queue_text()}\n{output}")
 
     case = Case(scratch, "stacked-before-a-line-appended-meanwhile",
                 [approved(11, B), approved(10, A)],
@@ -383,6 +490,226 @@ def merging_cases(scratch):
     check("a --merge-only stop names the outcome the merge batch saw, even when a lane appends "
           "a new line for that pull request before the stop",
           "HELD 11 refused: GATE REFUSED (#11)" in stop and "stacked" not in stop, stop)
+
+
+def head(number):
+    return f"{number:x}".rjust(40, "0")
+
+
+def merged_order(case):
+    return [int(call[0]) for call in case.merge_calls()]
+
+
+def merge_order_cases(scratch):
+    case = Case(scratch, "high-priority-first", [approved(10, A), approved(11, B), approved(12, C)],
+                {"10": pr(A), "11": pr(B), "12": pr(C)}, high_priority=[12, 11],
+                prose_only_heads={A})
+    case.run("merge-batch-run-in-queue-order")
+    check("pull requests labeled high-priority merge first, oldest first, even before a "
+          "prose-only one", merged_order(case) == [11, 12, 10], merged_order(case))
+
+    case = Case(scratch, "prose-only-before-code", [approved(10, A), approved(11, B), approved(12, C)],
+                {"10": pr(A), "11": pr(B), "12": pr(C)}, prose_only_heads={B, C})
+    case.run("merge-batch-run-in-queue-order")
+    check("the oldest prose-only line merges before any code line",
+          merged_order(case) == [11, 12, 10], merged_order(case))
+
+    numbers = [10, 11, 12, 13, 14, 15]
+    case = Case(scratch, "code-after-three-prose-only", [approved(n, head(n)) for n in numbers],
+                {str(n): pr(head(n)) for n in numbers},
+                prose_only_heads={head(n) for n in (10, 11, 12, 13)})
+    case.run("merge-batch-run-in-queue-order")
+    check("after three prose-only merges in a row the oldest code line merges, then prose-only "
+          "again", merged_order(case) == [10, 11, 12, 14, 13, 15], merged_order(case))
+
+    numbers = [10, 11, 12, 13, 14]
+    case = Case(scratch, "count-carries-to-the-next-batch",
+                [approved(n, head(n)) for n in (10, 11, 12)],
+                {str(n): pr(head(n)) for n in numbers},
+                prose_only_heads={head(n) for n in (10, 11, 12, 13)})
+    case.run("merge-batch-run-in-queue-order")
+    with open(case.queue, "a") as queue:
+        queue.write(approved(13, head(13)) + "\n" + approved(14, head(14)) + "\n")
+    case.run("merge-batch-run-in-queue-order")
+    check("the count of prose-only merges in a row carries from one merge batch to the next",
+          merged_order(case) == [10, 11, 12, 14, 13], merged_order(case))
+
+    case = Case(scratch, "count-file-malformed", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)}, prose_only_heads={B})
+    case.batches.mkdir()
+    (case.batches / "merge-batch-prose-only-merges-in-a-row.txt").write_text("three\n")
+    case.run("merge-batch-run-in-queue-order")
+    check("a count file that holds no count stops the merge batch, naming the file",
+          case.merge_calls() == [] and "not a count of 0 or more" in (case.stop_text() or "")
+          and "merge-batch-prose-only-merges-in-a-row.txt" in case.stop_text(),
+          f"{case.merge_calls()}\n{case.stop_text()}")
+
+    case = Case(scratch, "count-file-malformed-one-line-waiting", [approved(10, A)],
+                {"10": pr(A)}, prose_only_heads={A})
+    case.batches.mkdir()
+    (case.batches / "merge-batch-prose-only-merges-in-a-row.txt").write_text("three\n")
+    case.run("merge-batch-run-in-queue-order")
+    check("a count file that holds no count stops the merge batch before the merge, also when "
+          "one line waits and no choice is made",
+          case.merge_calls() == [] and "not a count of 0 or more" in (case.stop_text() or ""),
+          f"{case.merge_calls()}\n{case.stop_text()}")
+
+    numbers = [10, 11, 12, 13, 14]
+    case = Case(scratch, "code-merges-count-as-code-once-merged",
+                [approved(n, head(n)) for n in (10, 11, 12)],
+                {str(n): pr(head(n)) for n in numbers}, prose_only_heads={head(13)})
+    case.run("merge-batch-run-in-queue-order")
+    with open(case.queue, "a") as queue:
+        queue.write(approved(13, head(13)) + "\n" + approved(14, head(14)) + "\n")
+    case.run("merge-batch-run-in-queue-order")
+    check("whether a line is prose-only is read before it merges, so three code merges leave a "
+          "count of 0 and the next prose-only line goes before the next code line",
+          merged_order(case) == [10, 11, 12, 13, 14]
+          and (case.batches / "merge-batch-prose-only-merges-in-a-row.txt").read_text() == "0\n",
+          merged_order(case))
+
+    case = Case(scratch, "count-file-unwritable-after-a-merge", [approved(10, A)],
+                {"10": pr(A)}, prose_only_heads={A})
+    case.batches.mkdir()
+    count_file = case.batches / "merge-batch-prose-only-merges-in-a-row.txt"
+    count_file.write_text("0\n")
+    count_file.chmod(0o444)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        count_file.chmod(0o644)
+    notices = case.notices()
+    merge_commit = "10".rjust(40, "e")
+    check("a count that cannot be written after a merge stops the merge batch after the MERGED "
+          "notice is written, and the stop says the pull request merged",
+          exit_code == 1 and f"merged-10-{merge_commit[:12]}.txt" in notices
+          and f"pull request 10 merged as {merge_commit} and its MERGED notice is written, but "
+              f"the count of prose-only merges in a row, 1, could not be written" in (
+              case.stop_text() or ""),
+          f"{exit_code}\n{sorted(notices)}\n{case.stop_text()}")
+
+    case = Case(scratch, "count-file-unwritable-after-a-merge-that-stops",
+                [approved(10, A)], {"10": pr(A)}, prose_only_heads={A},
+                merge_outcomes={"10": {"exit": 3, "merged": True}})
+    case.batches.mkdir()
+    count_file = case.batches / "merge-batch-prose-only-merges-in-a-row.txt"
+    count_file.write_text("0\n")
+    count_file.chmod(0o444)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        count_file.chmod(0o644)
+    stopped = "".join(text for name, text in case.notices().items() if name.startswith("stopped-"))
+    check("when the merge program stops after the merge and the count cannot be written, the "
+          "stop keeps the merge notice and adds the count's failure",
+          exit_code == 1 and f"Pull request 10 merged as {merge_commit}" in stopped
+          and "#follow_up_request pull request 10" in stopped
+          and "Also, the count of prose-only merges in a row, 1, could not be written" in stopped,
+          f"{exit_code}\n{stopped}")
+
+    case = Case(scratch, "label-read-fails", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)}, gh_fails=["pr list --repo nedsnodes/nedsnodes --label"])
+    case.run("merge-batch-run-in-queue-order")
+    check("a failed read of the high-priority label stops the merge batch, quoting gh's error",
+          case.merge_calls() == [] and "gh pr list --repo exited 1: HTTP 502" in (
+              case.stop_text() or ""), f"{case.merge_calls()}\n{case.stop_text()}")
+
+    case = Case(scratch, "prose-only-unreadable", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)}, prose_only_heads={B},
+                gh_fails=[f"api repos/nedsnodes/nedsnodes/compare/main...{B}"])
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("a pull request whose files cannot be read counts as code, and the log says why",
+          merged_order(case) == [10, 11]
+          and f"pull request 11: whether {B} is prose-only could not be read, so it counts as "
+              f"code: gh api repos/nedsnodes/nedsnodes/compare/main...{B} --jq exited 1: HTTP 502" in output,
+          f"{merged_order(case)}\n{output}")
+
+    case = Case(scratch, "prose-only-merge-base-garbled", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)}, prose_only_heads={B},
+                gh_garbles=[f"api repos/nedsnodes/nedsnodes/compare/main...{B}"])
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("a merge base GitHub gives that is not a commit makes the line count as code, and the "
+          "log says what GitHub gave",
+          merged_order(case) == [10, 11]
+          and f"pull request 11: whether {B} is prose-only could not be read, so it counts as "
+              f"code: GitHub gave '<html>502</html>' as its merge base with main" in output,
+          f"{merged_order(case)}\n{output}")
+
+    repository = scratch / "prose-only-check-repository"
+    repository.mkdir()
+
+    def git(*arguments):
+        return subprocess.run(["git", "-C", str(repository), *arguments], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit_from(base, path, text):
+        git("checkout", "-q", "--detach", base)
+        (repository / path).parent.mkdir(parents=True, exist_ok=True)
+        (repository / path).write_text(text)
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", path)
+        return git("rev-parse", "HEAD")
+    git("init", "-q")
+    page = "# Page\n\nProse.\n\n```\ncode\n```\n"
+    (repository / "docs").mkdir()
+    (repository / "docs" / "page.md").write_text(page)
+    (repository / "README.md").write_text("Prose.\n")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    fenced = commit_from(base, "docs/page.md", page.replace("code", "other code"))
+    outside_docs = commit_from(base, "README.md", "Other prose.\n")
+    not_markdown = commit_from(base, "docs/tool.txt", "text\n")
+    prose = commit_from(base, "docs/page.md", page.replace("Prose.", "Other prose."))
+    lines = [(10, fenced), (11, outside_docs), (12, not_markdown), (13, prose)]
+    case = Case(scratch, "prose-only-from-the-queued-commit",
+                [approved(number, commit) for number, commit in lines],
+                {str(number): pr(commit) for number, commit in lines},
+                merge_bases={commit: base for _, commit in lines})
+    real_repository = getattr(program, "REPOSITORY_ROOT", None)
+    program.REPOSITORY_ROOT = repository
+    try:
+        case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.REPOSITORY_ROOT = real_repository
+    check("prose-only is read from the queued commit: only Markdown under docs/ changed outside "
+          "fenced code is prose-only, and a fenced-code change, Markdown outside docs/ and any "
+          "other file under docs/ are code", merged_order(case) == [13, 10, 11, 12],
+          merged_order(case))
+
+    # A commit that only the classification checkout's origin holds is fetched, by commit and
+    # without FETCH_HEAD; one that no repository holds counts as code, with git's error logged.
+    origin = scratch / "prose-only-check-origin"
+    subprocess.run(["git", "clone", "-q", "--bare", str(repository), str(origin)], check=True)
+    elsewhere = scratch / "prose-only-check-elsewhere"
+    subprocess.run(["git", "clone", "-q", "--no-checkout", str(origin), str(elsewhere)], check=True)
+    subprocess.run(["git", "-C", str(elsewhere), "checkout", "-q", "--detach", base], check=True)
+    (elsewhere / "docs" / "page.md").write_text(page.replace("Prose.", "Prose fetched."))
+    subprocess.run(["git", "-C", str(elsewhere), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "commit", "-q", "-am", "only in origin"], check=True)
+    only_in_origin = subprocess.run(["git", "-C", str(elsewhere), "rev-parse", "HEAD"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(elsewhere), "push", "-q", "origin",
+                    f"{only_in_origin}:refs/heads/only-in-origin"], check=True)
+    git("remote", "add", "origin", str(origin))
+    nowhere = "f" * 40
+    lines = [(20, outside_docs), (21, nowhere), (22, only_in_origin)]
+    case = Case(scratch, "prose-only-fetches-a-missing-commit",
+                [approved(number, commit) for number, commit in lines],
+                {str(number): pr(commit) for number, commit in lines},
+                merge_bases={commit: base for _, commit in lines})
+    program.REPOSITORY_ROOT = repository
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.REPOSITORY_ROOT = real_repository
+    check("a queued commit missing from the classification checkout is fetched from its origin "
+          "and classed, and the fetch writes no FETCH_HEAD",
+          merged_order(case)[:1] == [22] and not (repository / ".git" / "FETCH_HEAD").exists(),
+          f"{merged_order(case)}\n{output}")
+    check("a queued commit no repository holds counts as code, and the log names the failed fetch",
+          f"pull request 21: whether {nowhere} is prose-only could not be read, so it counts as "
+          f"code: git fetch of {nowhere} in {repository} exited" in output, output)
 
 
 def stopping_cases(scratch):
@@ -421,10 +748,11 @@ def stopping_cases(scratch):
         case = Case(scratch, name, [approved(10, A), approved(11, B)], {"10": pr(A), "11": pr(B)},
                     merge_outcomes={"10": outcome})
         case.run("merge-batch-run-in-queue-order")
-        check(f"{name}: the batch stops, writes the stop file and a notice, and merges nothing "
-              f"after it",
-              says in (case.stop_text() or "") and len(case.merge_calls()) == 1
-              and any(text.startswith("STOPPED ") for text in case.notices().values())
+        check(f"{name}: the batch stops, the stop file exists, a STOPPED notice says why, and "
+              f"nothing merges after it",
+              case.stop_text() and len(case.merge_calls()) == 1
+              and any(text.startswith("STOPPED ") and says in text
+                      for text in case.notices().values())
               and not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
               f"{case.stop_text()}\n{case.notices()}")
 
@@ -434,6 +762,25 @@ def stopping_cases(scratch):
     check("a GitHub read that fails stops the batch, quoting gh's error, and exits 1",
           exit_code == 1 and "gh pr view 10 exited 1: HTTP 502: bad gateway" in (case.stop_text() or ""),
           f"exit {exit_code}\n{case.stop_text()}")
+    check("a GitHub read that fails with HTTP 502 is run once more, and no third time",
+          len(case.gh_calls("pr view 10")) == 2, case.gh_calls("pr view 10"))
+
+    for what, read in (("a pull request's state", "pr view 10"),
+                       ("the high-priority list", "pr list --repo nedsnodes/nedsnodes --label"),
+                       ("a merge base", f"api repos/nedsnodes/nedsnodes/compare/main...{A}")):
+        case = Case(scratch, f"read-fails-once-{what.replace(' ', '-')}", [approved(10, A), approved(11, B)],
+                    {"10": pr(A), "11": pr(B)}, prose_only_heads={A, B}, gh_fails_once=[read])
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        check(f"a read of {what} that fails once with HTTP 504 is run once more, and the batch merges",
+              exit_code == 0 and case.stop_text() is None and len(case.merge_calls()) == 2
+              and "could not be read" not in output and len(case.gh_calls(read)) >= 2,
+              f"exit {exit_code}\n{case.stop_text()}\n{output}")
+    case = Case(scratch, "read-fails-once-base-branch", [approved(10, A)], {"10": pr(A, base="topic")},
+                branches={"topic": [11]}, gh_fails_once=["pr list --repo nedsnodes/nedsnodes --head"])
+    case.run("merge-batch-run-in-queue-order")
+    check("a read of the base branch's pull requests that fails once with HTTP 504 is run once more",
+          case.stop_text() is None and len(
+              case.gh_calls("pr list --repo nedsnodes/nedsnodes --head")) >= 2, case.stop_text())
 
     case = Case(scratch, "github-read-not-json", [approved(10, A)], {"10": pr(A)},
                 gh_garbles=["pr view 10"])
@@ -514,6 +861,106 @@ def stopping_cases(scratch):
           output.startswith("DIED MID-MERGE: ") and in_progress.exists()
           and case.run("merge-batch-start")[1].startswith("DIED MID-MERGE: ")
           and case.merge_calls() == [], f"{output}\n{in_progress.exists()}")
+    check("merge-batch-start exits 1 when the dead batch's stop file cannot be written, and "
+          "says so instead of saying the stop file now says so",
+          exit_code == 1 and "FAILED: the stop file or the stopped notice could not be written"
+          in output and "now say so" not in output, f"exit {exit_code}\n{output}")
+
+    case = Case(scratch, "outside-stop-notice-unwritable", [approved(10, A)], {"10": pr(A)})
+    (case.outputs / STOP_FILE_NAME).write_text("the GHI-MD edit merge job's merge exited 3\n")
+    case.batches.mkdir()
+    (case.batches / program.MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME).write_text("a file, not a directory\n")
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("a stop file written outside the batch whose stopped notice cannot be written exits 1, "
+          "the log saying why",
+          exit_code == 1 and "could not write the notice" in output and case.merge_calls() == [],
+          f"exit {exit_code}\n{output}")
+
+    case = Case(scratch, "dead-batch-stop-file-unwritable-run-directly", [approved(10, A)],
+                {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    shutil.rmtree(case.outputs)
+    case.outputs.write_text("a file, not a directory\n")
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("a direct run that finds a dead batch and cannot write the stop file exits 1, and "
+          "keeps the in-progress file",
+          exit_code == 1 and (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+          and case.merge_calls() == [], f"exit {exit_code}\n{output}")
+
+    case = Case(scratch, "resume-command-names-the-directories", [approved(10, A)], {"10": pr(A)},
+                merge_outcomes={"10": {"exit": 3, "merged": True}})
+    case.run("merge-batch-run-in-queue-order")
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
+    start_code, start_output = case.run("merge-batch-start")
+    named = (f"--merge-queue-file {case.queue} --merge-batches-directory {case.batches} "
+             f"--merge-program-outputs-directory {case.outputs} merge-batch-resume")
+    check("the resume command in the stopped notice and in merge-batch-start's STOPPED line "
+          "names the merge queue file and both directories in use",
+          stopped and named in stopped[0] and named in start_output,
+          f"{stopped}\n{start_output}")
+
+    case = Case(scratch, "relative-outputs-directory", [approved(10, A)], {"10": pr(A)},
+                merge_outcomes={"10": {"exit": 3, "merged": True}})
+    relative = case.outputs.relative_to(scratch)
+    saved_directory = os.getcwd()
+    os.chdir(scratch)
+    try:
+        argv = case.argv("merge-batch-run-in-queue-order")
+        argv[argv.index(str(case.outputs))] = str(relative)
+        saved = dict(os.environ)
+        os.environ.update(case.environment)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                program.main(argv)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+    finally:
+        os.chdir(saved_directory)
+    check("a relative --merge-program-outputs-directory is made absolute, so the merge program, "
+          "run in its own checkout, writes the stop file this program reads",
+          "exited 3" in (case.stop_text() or ""), case.stop_text())
+
+
+def one_directory_alone_cases(scratch):
+    for option, kept_option in (("--merge-program-outputs-directory", "--merge-batches-directory"),
+                                ("--merge-batches-directory", "--merge-program-outputs-directory")):
+        for subcommand in ("merge-batch-start", "merge-batch-resume"):
+            case = Case(scratch, f"one-directory-alone{option}-{subcommand}", [approved(10, A)],
+                        {"10": pr(A)})
+            case.batches.mkdir()
+            in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+            in_progress.write_text("pull request 9, started 2026-11-25T10:00:00Z\n")
+            argv = case.argv(subcommand)
+            at = argv.index(kept_option)
+            del argv[at:at + 2]
+            saved_defaults = (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                              program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+            # The defaults stand for the directories a default run uses.
+            program.DEFAULT_MERGE_BATCHES_DIRECTORY = case.batches
+            program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = case.outputs
+            launched = []
+            saved_popen = program.subprocess.Popen
+            program.subprocess.Popen = lambda *arguments, **options: launched.append(arguments)
+            errors = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                    program.main(argv)
+                exit_code = "ran"
+            except SystemExit as refused:
+                exit_code = refused.code
+            finally:
+                program.subprocess.Popen = saved_popen
+                (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                 program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY) = saved_defaults
+            check(f"{subcommand} given {option} without {kept_option} exits 2, keeps the in-progress "
+                  f"file, writes no stop file and starts nothing",
+                  exit_code == 2 and "must be given together" in errors.getvalue()
+                  and in_progress.exists() and case.stop_text() is None and launched == []
+                  and case.merge_calls() == [],
+                  f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
 
 
 def next_merge_decision_cases(scratch):
@@ -578,6 +1025,66 @@ def starting_cases(scratch):
           and output_again.startswith("STOPPED: ") and case.notices() == first_notices
           and case.merge_calls() == [], f"{output}\n{output_again}\n{case.notices()}")
 
+    case = Case(scratch, "died-mid-merge-notice-unwritable", [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+    in_progress.write_text("pull request 10, started 2026-11-25T10:00:00Z\n")
+    notices = case.batches / program.MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME
+    notices.write_text("a file where the notices directory goes\n")
+    exit_code, output = case.run("merge-batch-start")
+    kept = in_progress.exists()
+    notices.unlink()
+    exit_code_again, output_again = case.run("merge-batch-start")
+    check("a dead batch whose stop file is written but whose stopped notice is not keeps the "
+          "in-progress file, so the rerun the FAILED line asks for writes the notice",
+          exit_code == 1 and "FAILED: " in output and kept
+          and exit_code_again == 0 and output_again.startswith("DIED MID-MERGE: ")
+          and any(name.startswith("stopped-") for name in case.notices())
+          and not in_progress.exists() and case.merge_calls() == [],
+          f"{output}\n{output_again}\n{case.notices()}")
+
+    case = Case(scratch, "died-mid-merge-as-the-merge-program-writes-its-reason",
+                [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    runner = program.MergeQueuePullRequestMergeBatchRunner
+    real_stopped = runner.stopped
+
+    def the_dead_batchs_merge_program_writes_its_reason_first(self, reason, *rest, **options):
+        (case.outputs / STOP_FILE_NAME).write_text("pull request 9's merge program exited 3\n")
+        return real_stopped(self, reason, *rest, **options)
+    runner.stopped = the_dead_batchs_merge_program_writes_its_reason_first
+    try:
+        exit_code, output = case.run("merge-batch-start")
+    finally:
+        runner.stopped = real_stopped
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
+    check("a start that finds a dead batch keeps a stop file its merge program writes at the "
+          "same moment, and quotes it in the stopped notice",
+          exit_code == 0 and output.startswith("DIED MID-MERGE: ")
+          and case.stop_text() == "pull request 9's merge program exited 3\n"
+          and len(stopped) == 1 and "main is untested" in stopped[0]
+          and "pull request 9's merge program exited 3" in stopped[0],
+          f"{output}\n{case.stop_text()}\n{stopped}")
+
+    case = Case(scratch, "merge-only-batch-finds-the-lock-held", [approved(10, A)],
+                {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 11, started 2026-11-25T10:00:00Z\n")
+    with open(case.batches / program.MERGE_BATCH_LOCK_FILE_NAME, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        exit_code, output = case.run("merge-batch-run-in-queue-order", "--merge-only", "10")
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
+    check("a merge batch started to merge a pull request first with --merge-only that finds "
+          "merge-batch.lock held writes the stop file and a stopped notice saying the merge did "
+          "not run, exits 1, and leaves the running batch's in-progress file",
+          exit_code == 1 and "--merge-only" in (case.stop_text() or "")
+          and len(stopped) == 1 and "did not run" in stopped[0] and case.merge_calls() == []
+          and (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
+          f"{output}\n{case.stop_text()}\n{stopped}")
+
     case = Case(scratch, "run-directly-after-a-death", [approved(10, A)], {"10": pr(A)})
     case.batches.mkdir()
     (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
@@ -587,6 +1094,105 @@ def starting_cases(scratch):
           "nothing and writes the stop file and a stopped notice",
           exit_code == 0 and case.merge_calls() == [] and "main is untested" in (case.stop_text() or "")
           and any(name.startswith("stopped-") for name in case.notices()), f"{output}\n{case.notices()}")
+
+    case = Case(scratch, "run-directly-after-a-death-with-the-merge-programs-stop-file",
+                [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    (case.outputs / STOP_FILE_NAME).write_text("pull request 9's merge program exited 3\n")
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
+    check("a direct run after a batch died, with the merge program's stop file in place, keeps "
+          "that stop file and quotes it with the in-progress file in one stopped notice",
+          exit_code == 0 and case.stop_text() == "pull request 9's merge program exited 3\n"
+          and len(stopped) == 1 and "main is untested" in stopped[0]
+          and "pull request 9's merge program exited 3" in stopped[0]
+          and case.merge_calls() == [], f"{case.stop_text()}\n{stopped}")
+
+    case = Case(scratch, "start-while-a-healthy-batch-takes-the-lock", [approved(10, A)],
+                {"10": pr(A)})
+    real_flock = program.fcntl.flock
+    real_popen = program.subprocess.Popen
+    healthy_batch = []
+
+    def a_healthy_batch_takes_the_lock_when_it_is_released(lock, operation):
+        result = real_flock(lock, operation)
+        if operation == fcntl.LOCK_UN and not healthy_batch:
+            holder = open(case.batches / program.MERGE_BATCH_LOCK_FILE_NAME, "a")
+            real_flock(holder, fcntl.LOCK_EX)
+            healthy_batch.append(holder)
+            (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+                "pull request 10, started 2026-11-25T10:00:00Z\n")
+        return result
+    program.fcntl.flock = a_healthy_batch_takes_the_lock_when_it_is_released
+    program.subprocess.Popen = lambda *arguments, **keywords: None
+    try:
+        exit_code, output = case.run("merge-batch-start")
+    finally:
+        program.fcntl.flock = real_flock
+        program.subprocess.Popen = real_popen
+        for holder in healthy_batch:
+            holder.close()
+    check("a start makes its dead-batch check while it holds merge-batch.lock, so a healthy batch "
+          "that takes the lock and writes its in-progress file is not taken for a dead one",
+          not output.startswith("DIED MID-MERGE") and case.stop_text() is None
+          and case.notices() == {}, f"{output}\n{case.stop_text()}")
+
+    case = Case(scratch, "resume-while-a-healthy-batch-takes-the-lock", [approved(10, A)],
+                {"10": pr(A)})
+    (case.outputs / STOP_FILE_NAME).write_text("stopped\n")
+    real_flock = program.fcntl.flock
+    real_popen = program.subprocess.Popen
+    healthy_batch = []
+
+    def a_healthy_batch_takes_the_lock_when_resume_releases_it(lock, operation):
+        result = real_flock(lock, operation)
+        if operation == fcntl.LOCK_UN and not healthy_batch:
+            holder = open(case.batches / program.MERGE_BATCH_LOCK_FILE_NAME, "a")
+            real_flock(holder, fcntl.LOCK_EX)
+            healthy_batch.append(holder)
+            (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+                "pull request 10, started 2026-11-25T10:00:00Z\n")
+        return result
+    program.fcntl.flock = a_healthy_batch_takes_the_lock_when_resume_releases_it
+    program.subprocess.Popen = lambda *arguments, **keywords: None
+    try:
+        exit_code, output = case.run("merge-batch-resume")
+    finally:
+        program.fcntl.flock = real_flock
+        program.subprocess.Popen = real_popen
+        for holder in healthy_batch:
+            holder.close()
+    check("resume removes the stop file and the in-progress file while it holds merge-batch.lock, "
+          "so a healthy batch that takes the lock keeps its in-progress file",
+          not healthy_batch or (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
+          f"{output}\n{healthy_batch}")
+    check("resume makes no check outside merge-batch.lock that a batch could take the lock in",
+          healthy_batch == [], output)
+
+    case = Case(scratch, "loop-retakes-the-lock-after-another-batch-died", [approved(10, A)],
+                {"10": pr(A), "11": pr(B)})
+    real_flock = program.fcntl.flock
+    released = []
+
+    def another_batch_dies_while_the_lock_is_free(lock, operation):
+        if operation == fcntl.LOCK_UN and not released:
+            released.append(True)
+            with open(case.queue, "a") as queue:
+                queue.write(approved(11, B) + "\n")
+            (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+                "pull request 12, started 2026-11-25T10:00:00Z\n")
+        return real_flock(lock, operation)
+    program.fcntl.flock = another_batch_dies_while_the_lock_is_free
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+    finally:
+        program.fcntl.flock = real_flock
+    check("a merge batch that takes the lock back after another batch died mid-merge stops, "
+          "and merges nothing more",
+          [call[0] for call in case.merge_calls()] == ["10"]
+          and "main is untested" in (case.stop_text() or ""), f"{case.merge_calls()}\n{output}")
 
     case = Case(scratch, "lock-held-and-stopped", [approved(10, A)], {"10": pr(A)})
     case.batches.mkdir()
@@ -619,6 +1225,33 @@ def starting_cases(scratch):
           "stop file is left",
           exit_code == 2 and output.startswith("REFUSED: pull request 99 is not waiting")
           and case.stop_text() == "stopped\n", output)
+
+    case = Case(scratch, "resume-merge-only-reads-the-queue-before-the-lock", [approved(10, A)],
+                {"10": pr(A)})
+    (case.outputs / STOP_FILE_NAME).write_text("stopped\n")
+    real_queue_lines = program.MergeQueuePullRequestMergeBatchRunner.queue_lines
+    lock_free_during_read = []
+
+    def a_batch_tries_the_lock_while_resume_reads_the_queue(self):
+        case.batches.mkdir(parents=True, exist_ok=True)
+        with open(case.batches / program.MERGE_BATCH_LOCK_FILE_NAME, "a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(other, fcntl.LOCK_UN)
+                lock_free_during_read.append(True)
+            except BlockingIOError:
+                lock_free_during_read.append(False)
+        return real_queue_lines(self)
+    program.MergeQueuePullRequestMergeBatchRunner.queue_lines = \
+        a_batch_tries_the_lock_while_resume_reads_the_queue
+    try:
+        exit_code, output = case.run("merge-batch-resume", "--merge-only", "99")
+    finally:
+        program.MergeQueuePullRequestMergeBatchRunner.queue_lines = real_queue_lines
+    check("resume --merge-only reads the queue file before it takes merge-batch.lock, so a merge "
+          "batch arriving then is not sent away ALREADY RUNNING by a resume that is refused",
+          exit_code == 2 and lock_free_during_read and all(lock_free_during_read),
+          f"{output}\n{lock_free_during_read}")
 
     case = Case(scratch, "start-cannot-start", [approved(10, A)], {"10": pr(A)})
     real_popen = program.subprocess.Popen
@@ -672,7 +1305,9 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix="merge-queue-test-")).resolve()
     try:
         merging_cases(scratch)
+        merge_order_cases(scratch)
         stopping_cases(scratch)
+        one_directory_alone_cases(scratch)
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
     finally:

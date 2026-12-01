@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Before anything runs git: a run started with GIT_DIR set, or with another
@@ -356,7 +357,10 @@ with tempfile.TemporaryDirectory() as temporary_directory:
             "merging main into it.",
             "If the branch was never pushed, rebase it onto origin/main.",
             "If it was pushed, leave its history and tell the agent-seat merge-lane-2, with "
-            "SendMessage, which merge commits it carries."):
+            "SendMessage, which merge commits it carries.",
+            "If a listed merge is a fix-round's merge of origin/main into the frozen-head of the "
+            "pull request this branch was cut from, it belongs to that pull request: leave it, "
+            "and rebase nothing."):
         check(f"the merge note says: {instruction_line}",
               instruction_line in merge_note, merge_note)
     check("the merge note is not put on the user's display (systemMessage)",
@@ -2637,37 +2641,89 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
     check("a failed branch read in merge_blockers raises instead of reporting detached HEAD",
           raised is not None and INJECTED_STDERR in str(raised), str(raised))
 
-    # The never-pushed rebase is the shared rebase-or-replace answer's: a replace answer
-    # leaves the branch where it is, and the rebase answer moves it.
-    shared_answer = catch_up_module.rebase_or_replace
-    real_answer = shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer
-    asked = []
-    for answer in (shared_answer.REPLACE_WITH_NEW_PULL_REQUEST, shared_answer.REBASE_ONTO_MAIN):
-        _, answered_seat = seat_behind_main(own_commit=True)
-        before = tip(answered_seat)
+    # The branch lock the turn-end push hook pushes under: catch-up waits for it before deciding
+    # the branch was never pushed, and a turn end that cannot take it leaves the branch as it is.
+    branch_lock = catch_up_module.branch_lock
+    _, locked_seat = seat_behind_main(own_commit=True)
+    locked_git_dir = Path(git(["rev-parse", "--absolute-git-dir"], locked_seat).stdout.strip())
+    before = tip(locked_seat)
+    real_wait = catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS
+    catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 0
+    try:
+        with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(locked_git_dir, 0) as held:
+            catch_up_module.catch_up_session_checkout(locked_seat, 0)
+    finally:
+        catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = real_wait
+    check("a never-pushed branch whose lock another process holds past the wait is left where it is",
+          held and tip(locked_seat) == before, f"{held} {before} {tip(locked_seat)}")
+    released = []
+    with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(locked_git_dir, 0) as held:
+        run = subprocess.Popen([sys.executable, str(SCRIPT_PATH), "--interval-seconds", "0",
+                                "--cwd", str(locked_seat)], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+        time.sleep(2)
+        tip_while_held = tip(locked_seat)
+        released.append(time.monotonic())
+    run_stdout, run_stderr = run.communicate(timeout=120)
+    check("catch-up waits while the push hook holds the branch lock, and rebases once it is released",
+          held and tip_while_held == before and tip(locked_seat) != before and run.returncode == 0,
+          f"{held} {before} {tip_while_held} {tip(locked_seat)} {run_stdout} {run_stderr}")
 
-        def injected_answer(open_pull_request_found, ever_marked_ready_read=None,
-                            answer=answer):
-            asked.append(open_pull_request_found)
-            return answer
-        shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer = injected_answer
-        try:
-            catch_up_module.catch_up_session_checkout(answered_seat, 0)
-        finally:
-            shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer = real_answer
-        moved = tip(answered_seat) != before
-        check(f"a never-pushed branch the shared answer gives '{answer}' is "
-              f"{'rebased' if answer == shared_answer.REBASE_ONTO_MAIN else 'left where it is'}",
-              moved == (answer == shared_answer.REBASE_ONTO_MAIN), f"{before} {tip(answered_seat)}")
-    check("checkout-freshness asks the shared answer for a branch with no open pull request",
-          asked == [False, False], repr(asked))
+    def git_directory_of(checkout):
+        return Path(git(["rev-parse", "--absolute-git-dir"], checkout).stdout.strip())
 
     # merges_from_main: a merge commit from main on the seat.
     _, merged_seat = seat_behind_main(own_commit=True)
     git(["merge", "-q", "--no-edit", "origin/main"], merged_seat)
+    merged_git_dir = git_directory_of(merged_seat)
     check("(fixture) the seat's merge from main is found",
-          len(catch_up_module.merges_from_main(merged_seat) or []) == 1,
-          str(catch_up_module.merges_from_main(merged_seat)))
+          len(catch_up_module.merges_from_main(merged_seat, merged_git_dir) or []) == 1,
+          str(catch_up_module.merges_from_main(merged_seat, merged_git_dir)))
+
+    # A frozen-heads record that exists but cannot be read is reported to the user, naming the
+    # file and the cause, and the merges count as not checked; the hook goes on.
+    real_read_all = catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all
+    def read_all_permission_denied(worktree_git_directory):
+        raise PermissionError(13, "Permission denied", str(
+            Path(worktree_git_directory)
+            / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME))
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+        read_all_permission_denied
+    reports_before = len(catch_up_module.REPORT_LINES)
+    try:
+        found = catch_up_module.merges_from_main(merged_seat, merged_git_dir)
+    finally:
+        catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+            real_read_all
+    unreadable_lines = catch_up_module.REPORT_LINES[reports_before:]
+    del catch_up_module.REPORT_LINES[reports_before:]
+    record_path = merged_git_dir / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
+    check("an unreadable frozen-heads record makes merges_from_main return None and tell the user "
+          "the file and the cause",
+          found is None and len(unreadable_lines) == 1
+          and unreadable_lines[0].startswith("[rule checkout-freshness-frozen-heads-record-unreadable-error] ")
+          and f"the fix-round frozen-heads record {record_path} could not be read" in unreadable_lines[0]
+          and "Permission denied" in unreadable_lines[0]
+          and "runs again at the end of the agent's next turn" in unreadable_lines[0],
+          f"{found} {unreadable_lines}")
+
+    # A fix-round may merge origin/main into its frozen-head; the fix-round brief records that frozen-head, and the
+    # merge is not the banned catch-up.
+    _, fix_round_seat = seat_behind_main(own_commit=True)
+    fix_round_frozen_head = tip(fix_round_seat)
+    fix_round_git_dir = git_directory_of(fix_round_seat)
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_add(
+        fix_round_git_dir, fix_round_frozen_head)
+    git(["merge", "-q", "--no-edit", "origin/main"], fix_round_seat)
+    check("a fix-round's merge of origin/main into the frozen-head its brief recorded is not reported",
+          catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir) == [],
+          str(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir)))
+    git(["reset", "-q", "--hard", fix_round_frozen_head], fix_round_seat)
+    git(["commit", "-q", "--allow-empty", "-m", "a commit after the recorded frozen-head"], fix_round_seat)
+    git(["merge", "-q", "--no-edit", "origin/main"], fix_round_seat)
+    check("a merge of origin/main into a commit that is not a recorded frozen-head is still reported",
+          len(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir) or []) == 1,
+          str(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir)))
     for case_name, matches in (
             ("a failed read of a merge's second parent",
              lambda arguments: arguments[:3] == ["rev-parse", "--verify", "--quiet"]
@@ -2676,7 +2732,7 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
              lambda arguments: arguments[:2] == ["merge-base", "--is-ancestor"])):
         with module_git_fails_when(matches):
             try:
-                found = catch_up_module.merges_from_main(merged_seat)
+                found = catch_up_module.merges_from_main(merged_seat, merged_git_dir)
                 raised = None
             except catch_up_module.git_output.GitCommandFailed as error:
                 found, raised = None, error

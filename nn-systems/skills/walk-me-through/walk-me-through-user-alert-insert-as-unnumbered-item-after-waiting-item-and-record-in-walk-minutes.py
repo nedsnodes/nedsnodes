@@ -77,7 +77,7 @@ ALERT_UNREADABLE_MESSAGE = (
     "{rerun_line}"
     "Then, if {path} no longer exists, nothing more is needed for {alert_id}: it is either already recorded in "
     "walk-minutes or offered again on the user's next prompt in the agent-session of the agent-seat the alert names "
-    "(merge-lane-1's, when the alert names none).\n"
+    "({seat_when_alert_names_none}'s, when the alert names none).\n"
     "If {path} still exists, it holds no readable alert: tell the user its path, because nobody else will see "
     "it.")
 ALERT_UNREADABLE_RERUN_LINE = "Run again with the other alerts, leaving out {alert_id}: {rerun}\n"
@@ -187,8 +187,9 @@ def insert(cwd, alert_ids, now=None):
             others = [other for other in alert_ids if other != alert_id]
             rerun_line = (ALERT_UNREADABLE_RERUN_LINE.format(alert_id=alert_id, rerun=rerun_command(cwd, others))
                           if others else "")
-            raise Refused(ALERT_UNREADABLE_MESSAGE.format(alert_id=alert_id, path=path, error=error,
-                                                          rerun_line=rerun_line))
+            raise Refused(ALERT_UNREADABLE_MESSAGE.format(
+                alert_id=alert_id, path=path, error=error, rerun_line=rerun_line,
+                seat_when_alert_names_none=user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE))
     waiting = numbers[-1]
     whole = waiting.split(".")[0]
     unit = next(unit for unit in units if waiting in unit[0])

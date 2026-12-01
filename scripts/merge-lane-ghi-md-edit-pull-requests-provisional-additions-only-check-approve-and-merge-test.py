@@ -41,7 +41,6 @@ _spec.loader.exec_module(program)
 TOKEN = "ghi-md-edit-auto-merge-test-token-not-a-credential"
 HEAD = "b" * 40
 NEW_HEAD = "c" * 40
-SUBMITTED = "2026-11-07T22:00:00Z"
 HEADING = "## Provisional additions (not yet vetted by the user)"
 MERGE_BASE = "a" * 40
 FILE = [{"filename": "docs/issues/9-x.md", "status": "modified"}]
@@ -70,6 +69,10 @@ elif argv[0] == "api":
 else:
     key = " ".join(argv[:2])
 route = routes[key]
+marker = os.path.join(directory, "failed-once-" + key.replace("/", "-"))
+if "first" in route and not os.path.exists(marker):
+    open(marker, "w").close()
+    route = route["first"]
 if route.get("killed"):
     os.kill(os.getpid(), 9)
 sys.stdout.buffer.write(bytes.fromhex(route["out_hex"]) if "out_hex" in route
@@ -115,7 +118,7 @@ def listed(*entries):
 
 
 def routes_for(number=9, head=HEAD, files=FILE, base_text=BASE_TEXT, head_after_read=None,
-               review=None, review_exit=0, entries=None, file_text=PASSING_FILE_TEXT,
+               review_exit=0, entries=None, file_text=PASSING_FILE_TEXT,
                contents_exit=0, head_bytes_hex=None):
     entries = entries if entries is not None else [
         (number, f"GHI-MD edit for issue {number}: a title", head, False)]
@@ -128,8 +131,7 @@ def routes_for(number=9, head=HEAD, files=FILE, base_text=BASE_TEXT, head_after_
                              else {"out": file_text} if contents_exit == 0
                              else {"exit": contents_exit, "err": "HTTP 404"}),
         f"view {number} headRefOid": {"out": json.dumps({"headRefOid": head_after_read or head})},
-        f"api {number}": ({"out": json.dumps(review if review is not None
-                                             else {"submitted_at": SUBMITTED})}
+        f"api {number}": ({"out": json.dumps({})}
                           if review_exit == 0 else {"exit": review_exit, "err": "refused"}),
     }
 
@@ -220,14 +222,14 @@ def main():
         approval = approvals(scratch)
         merges = scratch.merge_calls()
         check("a pull request that only adds provisional-additions is approved, pinned to its "
-              "nn-head-commit, and merged with the approval's time, exit 0",
+              "nn-head-commit, and merged with no reviewed-since time passed, exit 0",
               code == 0 and len(approval) == 1 and f"commit_id={HEAD}" in approval[0]
               and "event=APPROVE" in approval[0]
               and any(argument.startswith("body=") and "adding a \"Provisional additions"
                       in argument for argument in approval[0])
               # The merge gate refuses the merge account's approval without the posting program's verdict line.
               and any(argument.startswith("body=APPROVE\n\n") for argument in approval[0])
-              and merges and merges[0][:3] == ["9", HEAD, SUBMITTED]
+              and merges and merges[0][:3] == ["9", HEAD, "--merge-lane-worktrees-and-outputs-directory"]
               and "merged: merge program last line" in output and scratch.messages() == [],
               f"exit {code}\n{output}\n{approval}\n{merges}")
         check("the file is read at the nn-head-commit",
@@ -541,13 +543,6 @@ def main():
               code == 1 and scratch.merge_calls() == []
               and "its approval failed" in scratch.message(f"pr9-{HEAD[:12]}.txt")
               and "refused" in scratch.message(f"pr9-{HEAD[:12]}.txt"), f"exit {code}\n{output}")
-        scratch = Scratch(root, "approval-without-time")
-        scratch.routes(routes_for(review={"state": "APPROVED"}))
-        code, output = scratch.run()
-        check("an approval answer without submitted_at is reported, nothing is merged, exit 1",
-              code == 1 and scratch.merge_calls() == []
-              and "its approval failed" in scratch.message(f"pr9-{HEAD[:12]}.txt"),
-              f"exit {code}\n{output}")
         for merge_exit, outcome in ((1, "not merged"), (2, "not merged"),
                                     (3, "merged, but a step after the merge was not done"),
                                     (4, "whether it merged is unknown"), (5, "not merged"),
@@ -575,6 +570,22 @@ def main():
         check("a merge program STOP longer than the line limit is reported from its STOP line "
               "on, exit 1",
               code == 1 and "\n".join(stop) in message and "merge line two" not in message,
+              f"exit {code}\n{output}\n{message}")
+
+        scratch = Scratch(root, "merge-two-stops-further-apart-than-the-line-limit")
+        (scratch.directory / "merge.exit").write_text("3")
+        first_stop = "STOP: merged, but the branch b could not be deleted."
+        between = [f"between line {number}" for number in range(1, program.MERGE_OUTPUT_LINES_IN_MESSAGE + 2)]
+        last_stop = "STOP: the after-merge test run failed."
+        (scratch.directory / "merge.stdout").write_text(
+            "\n".join(["merge line one", first_stop, *between, last_stop, "last line"]) + "\n")
+        scratch.routes(routes_for())
+        code, output = scratch.run()
+        message = scratch.message(f"pr9-{HEAD[:12]}.txt")
+        check("two merge program STOPs further apart than the line limit are both reported, "
+              "from the first STOP line on, exit 1",
+              code == 1 and first_stop in message and last_stop in message
+              and "merge line one" not in message,
               f"exit {code}\n{output}\n{message}")
 
         scratch = Scratch(root, "approval-refused-then-next-merged")
@@ -654,6 +665,29 @@ def main():
               code == 2 and approvals(scratch) == [] and "exited -9" in output,
               f"exit {code}\n{output}")
 
+        # --- a read that fails with HTTP 502 or 504 is run once more; a write is not
+        gateway_error = {"exit": 1, "out": "[cut", "err": "HTTP 504: 504 Gateway Timeout\n"}
+        for key in routes_for():
+            if key == "api 9":
+                continue
+            scratch = Scratch(root, "once-" + key.replace(" ", "-").replace(".", "-"))
+            routes = routes_for()
+            routes[key]["first"] = gateway_error
+            scratch.routes(routes)
+            code, output = scratch.run()
+            check(f"a gh read, {key}, that fails once with HTTP 504 is run once more, and the "
+                  f"pull request merges",
+                  code == 0 and len(approvals(scratch)) == 1 and len(scratch.merge_calls()) == 1
+                  and len(scratch.gh_calls()) == len(routes) + 1, f"exit {code}\n{output}")
+        scratch = Scratch(root, "approval-gateway-error")
+        routes = routes_for()
+        routes["api 9"]["first"] = gateway_error
+        scratch.routes(routes)
+        code, output = scratch.run()
+        check("the approval, a write, that fails with HTTP 504 is not run again",
+              code == 1 and len(approvals(scratch)) == 1 and scratch.merge_calls() == [],
+              f"exit {code}\n{output}")
+
         # --- failures that stop the invocation
         scratch = Scratch(root, "list-fails")
         scratch.routes({"pr list": {"exit": 1, "err": "HTTP 502"}})
@@ -662,6 +696,8 @@ def main():
               "merge-lane-2",
               code == 2 and "gh pr list --repo exited 1: HTTP 502" in output
               and "HTTP 502" in scratch.message("invocation-stopped.txt"), f"exit {code}\n{output}")
+        check("a gh pr list that fails with HTTP 502 is run once more, and no third time",
+              len(scratch.gh_calls()) == 2, scratch.gh_calls())
         scratch.routes({"pr list": {"exit": 1}})
         code, output = scratch.run()
         check("a failed gh that prints no error is named so, exit 2",
