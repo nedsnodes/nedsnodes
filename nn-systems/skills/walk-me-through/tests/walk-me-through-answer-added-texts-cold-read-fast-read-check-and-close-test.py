@@ -2918,7 +2918,7 @@ def prerequisite_line(case, item, heading):
 def took_effect_next(case):
     return [
         "If the change needs nothing more from the user, such as a text he has not yet seen, start it as the "
-        "walk-me-through skill's sentence on ready work says; if it edits a file that work you dispatched "
+        "walk-me-through skill's sentence on work-ready-to-start changes says; if it edits a file that work you dispatched "
         "earlier is still editing, start it when that earlier work finishes.",
         read_next_item_line(case, f"item 6 of {WALK_DOCUMENT_COUNTED_M}"),
         prerequisite_line(case, f"items 6 and 7 of {WALK_DOCUMENT_COUNTED_M}",

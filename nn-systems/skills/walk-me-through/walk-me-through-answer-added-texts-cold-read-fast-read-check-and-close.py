@@ -1293,7 +1293,7 @@ CLOSE_HELD_LINES = (
 )
 CLOSE_TOOK_EFFECT_NEXT = (
     "If the change needs nothing more from the user, such as a text he has not yet seen, start it as the "
-    "walk-me-through skill's sentence on ready work says; if it edits a file that work you dispatched "
+    "walk-me-through skill's sentence on work-ready-to-start changes says; if it edits a file that work you dispatched "
     "earlier is still editing, start it when that earlier work finishes.",
 )
 CLOSE_NO_NEXT_ITEM = ("No item is left to present, and the minutes' `#next_to_present` line now reads "
