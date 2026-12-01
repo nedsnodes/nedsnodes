@@ -65,7 +65,16 @@ if [ "$1" = "issue" ] || [ "$1" = "label" ]; then
     case "$1 $2" in
         "issue list") [ -n "$FAKE_GH_ISSUE_LIST_FAILS" ] && { echo "HTTP 502: issue list" >&2; exit 1; }
                       printf '%s' "${FAKE_GH_ISSUES-[]}" ;;
-        "issue edit") [ -n "$FAKE_GH_ISSUE_EDIT_FAILS" ] && { echo "HTTP 502: issue edit" >&2; exit 1; } ;;
+        "issue view") [ -n "$FAKE_GH_ISSUE_VIEW_OUTPUT" ] && { printf '%s' "$FAKE_GH_ISSUE_VIEW_OUTPUT"; exit 0; }
+                      python3 -c 'import json, os, sys
+stored = sys.argv[1]
+body = (open(stored).read() if os.path.exists(stored) else os.environ.get("FAKE_GH_ISSUE_VIEW_BODY")
+        or json.loads(os.environ.get("FAKE_GH_ISSUES", "[]"))[0]["body"])
+print(json.dumps({"body": body}))' "$FAKE_GH_LOG.issue-body" ;;
+        "issue edit") [ -n "$FAKE_GH_ISSUE_EDIT_FAILS" ] && { echo "HTTP 502: issue edit" >&2; exit 1; }
+                      python3 -c 'import sys
+arguments = sys.argv[2:]
+open(sys.argv[1], "w").write(arguments[arguments.index("--body") + 1])' "$FAKE_GH_LOG.issue-body" "$@" ;;
         "issue comment") [ -n "$FAKE_GH_ISSUE_COMMENT_FAILS" ] && { echo "HTTP 502: issue comment" >&2; exit 1; } ;;
         "issue close") [ -n "$FAKE_GH_ISSUE_CLOSE_FAILS" ] && { echo "HTTP 502: issue close" >&2; exit 1; } ;;
     esac
@@ -95,6 +104,7 @@ fi
 printf 'Creating pull request\\n%s\\n' "${FAKE_GH_CREATE_OUTPUT-https://github.com/nedsnodes/nedsnodes/pull/2001}"
 """
 
+ISSUE_VIEW_CALL = "issue view 77 --repo nedsnodes/nedsnodes --json body"
 ISSUE_LIST_CALL = ("issue list --repo nedsnodes/nedsnodes --label follow-up --state open --limit 1000 "
                    "--json number,title,body")
 failures = []
@@ -2544,9 +2554,9 @@ def test_answers_write_the_fix_later_findings_issue():
         check("record-finding-leave-out-reason ticks the finding's box on the open fix-later findings issue, leaves the "
               "other box open and the issue open, then records the reason",
               code == 0 and out.startswith(f"Ticked finding 1's box on {ISSUE_LINK}.\n")
-              and calls[0] == ISSUE_LIST_CALL and len(calls) == 2
-              and calls[1].startswith("issue edit 77 --repo nedsnodes/nedsnodes --body ")
-              and edited_body(calls[1]) == issue_body("- [x]" + BOX_1[len("- [ ]"):], BOX_2)
+              and calls[0] == ISSUE_LIST_CALL and len(calls) == 4 and calls[1] == calls[3] == ISSUE_VIEW_CALL
+              and calls[2].startswith("issue edit 77 --repo nedsnodes/nedsnodes --body ")
+              and edited_body(calls[2]) == issue_body("- [x]" + BOX_1[len("- [ ]"):], BOX_2)
               and case.answers()["answers"]["1"] == {"reason": "fixed on main"}, f"{calls}\n{out}{err}")
     finally:
         case.close()
@@ -2569,9 +2579,12 @@ def test_answers_write_the_fix_later_findings_issue():
             ("gh issue list that fails", {"FAKE_GH_ISSUE_LIST_FAILS": "1"}, "FAILED: gh issue list exited 1: HTTP 502"),
             ("gh issue list output that is not JSON", {"FAKE_GH_ISSUES": "not json"},
              "FAILED: gh issue list exited 0, but its output is not the JSON list of issues it prints: "),
+            ("gh issue view output that is not JSON", {"FAKE_GH_ISSUE_VIEW_OUTPUT": "not json"},
+             "FAILED: gh issue view 77 exited 0, but its output is not the JSON object with the issue's body it prints: "),
             ("gh issue edit that fails", {"FAKE_GH_ISSUE_EDIT_FAILS": "1"}, "FAILED: gh issue edit exited 1: HTTP 502"),
             ("gh issue close that fails", {"FAKE_GH_ISSUE_CLOSE_FAILS": "1"},
-             "FAILED: gh issue close exited 1: HTTP 502")):
+             f"FAILED: {ISSUE_LINK} has every box ticked, after this run wrote its boxes, but closing it failed: "
+             "gh issue close exited 1: HTTP 502")):
         case = Case()
         try:
             worktree = started(case)
@@ -2659,12 +2672,29 @@ def test_answers_write_the_fix_later_findings_issue():
         calls = issue_calls(case, before)
         check("the same open-pull-request run again writes the pull request's link at the end of the finding's box line, "
               "in place of the link written there before, leaves the box open, and records the link",
-              code == 0 and len(calls) == 2
-              and edited_body(calls[1]) == issue_body(
+              code == 0 and len(calls) == 4
+              and edited_body(calls[2]) == issue_body(
                   BOX_1 + f" (follow-up pull request {OPEN_LINK})", BOX_2)
               and f"Wrote {OPEN_LINK} on the box of finding 1 on {ISSUE_LINK}; the merge batch ticks it when "
                   f"{OPEN_LINK} merges.\n" in out
               and case.answers()["answers"]["1"] == {"link": OPEN_LINK, "branch": "topic-one"}, f"{calls}\n{out}{err}")
+    finally:
+        case.close()
+
+    case = Case()
+    try:
+        worktree = started(case)
+        case.commit_change()
+        case.write_description()
+        ticked_2 = "- [x]" + BOX_2[len("- [ ]"):]
+        code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_ISSUES=issues_json(issue_body(BOX_1, BOX_2)),
+                                  FAKE_GH_ISSUE_VIEW_BODY=issue_body(BOX_1, ticked_2))
+        edits = [call for call in issue_calls(case) if call.startswith("issue edit ")]
+        check("open-pull-request builds the body it writes from a read made just before the write, so a box another "
+              "command ticked after the issue list stays ticked",
+              code == 0 and len(edits) == 1
+              and edited_body(edits[0]) == issue_body(BOX_1 + f" (follow-up pull request {LINK})", ticked_2),
+              f"{edits}\n{out}{err}")
     finally:
         case.close()
 
@@ -2674,20 +2704,29 @@ MERGED_BOX_LINK = f" (follow-up pull request {FOLLOWED_UP_LINK})"
 
 
 def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-priority"), failing=(), create_output=None,
-                  label_list_output=None):
+                  label_list_output=None, view_bodies=None, author="reboot-test"):
     """Run TICK_AND_FILE in process for pull request NUMBER by reboot-test, gh answering with merge-lane-2's reviews
     and comments, the open fix-later findings issues as (number, title, body), and labels; each gh call whose first
-    two words are in failing fails. Return (exit code, stdout, stderr, the gh calls other than the reviews' reads)."""
+    two words are in failing fails. gh issue view gives an issue's body as the last gh issue edit wrote it, or as listed;
+    view_bodies maps an issue number to the bodies its views give first, in turn. Return (exit code, stdout, stderr,
+    the gh calls other than the reviews' reads)."""
     calls = []
+    bodies = {str(number): body for number, _title, body in issues}
+    views = {str(number): list(given) for number, given in (view_bodies or {}).items()}
 
     def fake_gh(arguments, timeout_seconds=None):
         words = " ".join(arguments[:2])
-        if words in ("issue list", "issue edit", "issue close", "issue create", "label list", "label create"):
+        if words in ("issue list", "issue view", "issue edit", "issue close", "issue create", "label list", "label create"):
             calls.append(arguments)
             if words in failing:
                 raise program.StepFailed(f"gh {words} exited 1: HTTP 502")
             if words == "issue list":
                 return json.dumps([{"number": number, "title": title, "body": body} for number, title, body in issues])
+            if words == "issue view":
+                given = views.get(arguments[2])
+                return json.dumps({"body": given.pop(0) if given else bodies[arguments[2]]})
+            if words == "issue edit":
+                bodies[arguments[2]] = arguments[arguments.index("--body") + 1]
             if words == "label list":
                 return label_list_output or json.dumps([{"name": name} for name in labels])
             if words == "issue create":
@@ -2702,7 +2741,7 @@ def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-prior
     out, err = io.StringIO(), io.StringIO()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = program.main([str(NUMBER), TICK_AND_FILE, "--author-agent-seat", "reboot-test"])
+            code = program.main([str(NUMBER), TICK_AND_FILE, "--author-agent-seat", author])
     finally:
         program.gh = saved_gh
     return code, out.getvalue(), err.getvalue(), calls
@@ -2780,7 +2819,9 @@ def test_tick_and_file():
 
     for failing, words in (("issue list", "FAILED: gh issue list exited 1: HTTP 502"),
                            ("issue edit", "FAILED: gh issue edit exited 1: HTTP 502"),
-                           ("issue close", "FAILED: gh issue close exited 1: HTTP 502")):
+                           ("issue close", "FAILED: https://github.com/nedsnodes/nedsnodes/issues/71 has every box "
+                                           "ticked, after this run wrote its boxes, but closing it failed: gh issue "
+                                           "close exited 1: HTTP 502")):
         code, out, err, calls = tick_and_file(lane, findings, issues=[(71, "Follow-ups of PR 1901", issue_body(*done))],
                                               failing=(failing,))
         check(f"{TICK_AND_FILE} whose gh {failing} fails exits 2, says so, and files nothing, so the same command can "
@@ -2799,6 +2840,45 @@ def test_tick_and_file():
     code, out, err, calls = tick_and_file(lane, findings, create_output="Created.\n")
     check(f"{TICK_AND_FILE} with gh issue create that prints no issue link says to look for the issue before running "
           "again", f"Look for an open issue titled \"Follow-ups of PR {NUMBER}\"" in err, err)
+    done_ticked = issue_body(done[0], "- [x]" + done[1][len("- [ ]"):])
+    code, out, err, calls = tick_and_file(lane, findings, issues=[(71, "Follow-ups of PR 1901", done_ticked),
+                                                                  (72, "Follow-ups of PR 1902", issue_body(BOX_1))])
+    check(f"{TICK_AND_FILE} run again after a run that ticked an issue's last box and failed to close it closes "
+          "that issue, though this run edits nothing on it, and leaves an issue with an open box open",
+          code == 0 and ["issue", "close", "71", "--repo", "nedsnodes/nedsnodes"] in calls
+          and not any(call[:2] == ["issue", "edit"] or call[:3] == ["issue", "close", "72"] for call in calls)
+          and "Closed https://github.com/nedsnodes/nedsnodes/issues/71, since every box is ticked.\n" in err,
+          f"{calls}\n{err}")
+
+    ticked_by_another = issue_body(other[0], "- [x]" + other[1][len("- [ ]"):], other[2])
+    code, out, err, calls = tick_and_file(lane, findings, issues=[(70, "Follow-ups of PR 1900", issue_body(*other))],
+                                          view_bodies={70: [ticked_by_another]})
+    edits = [call[call.index("--body") + 1] for call in calls if call[:2] == ["issue", "edit"]]
+    check(f"{TICK_AND_FILE} builds each body it writes from a read made just before the write, so a box another "
+          "command ticked after the issue list stays ticked",
+          code == 0 and edits == [issue_body("- [x]" + other[0][len("- [ ]"):], "- [x]" + other[1][len("- [ ]"):],
+                                             other[2])], f"{calls}\n{err}")
+
+    overwritten = issue_body(*other)
+    code, out, err, calls = tick_and_file(lane, findings, issues=[(70, "Follow-ups of PR 1900", issue_body(*other))],
+                                          view_bodies={70: [issue_body(*other), overwritten]})
+    ticked_again = issue_body("- [x]" + other[0][len("- [ ]"):], other[1], other[2])
+    check(f"{TICK_AND_FILE} whose write another command's whole-body write undoes reports, with exit 2, the box "
+          "that is no longer ticked and the gh issue edit command that ticks it again",
+          code == 2 and err.startswith("FAILED: wrote https://github.com/nedsnodes/nedsnodes/issues/70, but read back, "
+                                       "the box of finding 1 is no longer ticked: another command wrote the issue's "
+                                       "whole body at the same time, over this one")
+          and "Run this, which ticks it again and changes nothing else: "
+              + shlex.join(["gh", "issue", "edit", "70", "--repo", "nedsnodes/nedsnodes", "--body", ticked_again])
+              + "\nThen run the same command again." in err, f"{calls}\n{err}")
+
+    code, out, err, calls = tick_and_file(lane, findings, author="not-named")
+    create = next((call for call in calls if call[:2] == ["issue", "create"]), [])
+    body = create[create.index("--body") + 1] if "--body" in create else ""
+    check(f"{TICK_AND_FILE} given the author not-named, as a merge-queue line with no author has, leaves the author "
+          "clause out of the issue",
+          code == 0 and body.startswith(f"merge-lane-2 merged {FOLLOWED_UP_LINK}. Each box"), body)
+
     code, out, err, calls = tick_and_file([merge_lane_review(1, state="CHANGES_REQUESTED")], findings,
                                           issues=[(71, "Follow-ups of PR 1901", issue_body(*done))])
     check(f"{TICK_AND_FILE} ticks the boxes the merge answers even when the merged pull request's block is refused",

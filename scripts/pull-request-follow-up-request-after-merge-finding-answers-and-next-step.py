@@ -106,8 +106,11 @@ no open fix-later findings issue.
 The answers above write the fix-later findings issue before the local record, so that a failed gh call leaves the
 finding without an answer and the same command run again does both. A pull request with no open fix-later findings
 issue, such as one whose request was saved before this program filed issues, has no box to write: the answer is
-recorded all the same, with nothing said about the issue. When a tick leaves every box of the issue ticked, the issue
-is closed.
+recorded all the same, with nothing said about the issue. Each write of the issue's body is built from a read made
+just before it, changing only the command's own box lines, and is read back after it; a box ticked in either that
+read or the write that the read-back shows unticked, as when another command wrote the whole body at the same time,
+fails the command, naming the box and the gh issue edit command that ticks it again. When a tick leaves every box of
+the issue ticked, the issue is closed.
 
 record-finding-as-waiting-for-user-ruling: record the finding as waiting for the user's decision, with what it would
 change, an answer finish accepts; refuse a finding that does not exist or already has an answer, and empty text.
@@ -135,9 +138,11 @@ do, and the exit code is 1.
 tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue, run by the merge batch after
 each merge: tick every open box, on the open issues labelled FIX_LATER_FINDINGS_ISSUE_LABEL, whose line ends with the
 merged pull request's link as FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT writes it,
-closing each issue whose boxes are then all ticked, and say so on stderr; then print the block as
+closing each listed issue whose boxes are then all ticked, edited by this run or not, as after a run whose close
+failed, and say so on stderr; then print the block as
 print-follow-up-request-block-from-merge-lane-2-reviews does and, when it holds a finding, file the fix-later findings
-issue, naming --author-agent-seat, and print its link on the next line. The ticks come first, so that a block that
+issue, naming --author-agent-seat unless it is MERGE_QUEUE_LINE_AUTHOR_NOT_NAMED, and print its link on the next
+line. The ticks come first, so that a block that
 is refused or fails still leaves them done. A box whose pull request closes unmerged stays open. When the label is
 missing it is made with gh label create first. An open issue already titled for the pull request, as after a run that
 failed past the filing, is not filed again; its link is printed.
@@ -185,6 +190,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -251,6 +257,8 @@ FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN = re.com
 ISSUE_LINK_PATTERN = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/issues/\d+")
 # Open fix-later findings issues are few; a list this long would mean they are not being closed.
 OPEN_FIX_LATER_FINDINGS_ISSUES_LIST_LIMIT = 1000
+# The author field of a merge-queue line written without the author's agent-seat.
+MERGE_QUEUE_LINE_AUTHOR_NOT_NAMED = "not-named"
 GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN = "Found already open"
 START_ARGUMENTS = "start-topic-branch <topic-branch> --finding-numbers <n>[,<n>...]"
 LEAVE_OUT_ARGUMENTS = 'record-finding-leave-out-reason <n> --reason "<why>"'
@@ -823,7 +831,8 @@ def opened_pull_request_link_not_recorded(number, opened, link, branch, descript
         "other work.\n"
         f"Once the cause is fixed, run the same open-pull-request command again with {branch} checked out. It finds "
         f"{link} open, leaves its title and description as they are, records its link, and removes {description_file} "
-        f"if the file still holds {link}'s title and description.")
+        f"if the file still holds {link}'s title and description."
+        + (f"\nAbout the issue: {failure.instructions}" if isinstance(failure, StepFailed) and failure.instructions else ""))
     return stopped
 
 
@@ -1473,14 +1482,60 @@ def box_line_ticked(line):
     return "- [x]" + line[len("- [ ]"):]
 
 
-def fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, new_body):
-    """Write new_body onto the issue, when it differs from body, then close the issue when every box is ticked;
-    True when it was closed."""
-    if new_body != body:
-        gh(["issue", "edit", str(issue), "--repo", REPOSITORY, "--body", new_body])
-    boxes = [FIX_LATER_FINDINGS_ISSUE_BOX_PATTERN.match(line) for line in ASCII_LINE_END_PATTERN.split(new_body)]
-    if all(box[1] != " " for box in boxes if box):
+def fix_later_findings_issue_box_findings(body, ticked):
+    """The finding numbers of body's box lines whose box is ticked, or unticked when ticked is False."""
+    boxes = [FIX_LATER_FINDINGS_ISSUE_BOX_PATTERN.match(line) for line in ASCII_LINE_END_PATTERN.split(body)]
+    return {int(box[2]) for box in boxes if box and (box[1] != " ") == ticked}
+
+
+def fix_later_findings_issue_every_box_ticked(body):
+    return bool(fix_later_findings_issue_box_findings(body, True)) and not fix_later_findings_issue_box_findings(body, False)
+
+
+def fix_later_findings_issue_body_read(issue):
+    output = gh(["issue", "view", str(issue), "--repo", REPOSITORY, "--json", "body"])
+    try:
+        body = json.loads(output)["body"]
+    except (ValueError, TypeError, KeyError) as error:
+        raise StepFailed(f"gh issue view {issue} exited 0, but its output is not the JSON object with the issue's body "
+                         f"it prints: {type(error).__name__}: {error}") from None
+    return body
+
+
+def fix_later_findings_issue_close(issue, done):
+    """Close the issue, every box of which is ticked; done says what this run already did to it, for the failure."""
+    try:
         gh(["issue", "close", str(issue), "--repo", REPOSITORY])
+    except StepFailed as failure:
+        raise StepFailed(f"{issue_link(issue)} has every box ticked{done}, but closing it failed: {failure}",
+                         "Run the same command again: it closes an open fix-later findings issue whose boxes are all "
+                         "ticked, edited or not.") from None
+
+
+def fix_later_findings_issue_body_edit_from_fresh_read(issue, edit, close_when_every_box_ticked=True):
+    """Read the issue's body just before writing it, so that a box another command ticked meanwhile stays ticked,
+    replace each box line with edit(line, finding number, whether its box is ticked), write the body when it changed,
+    read it back, and close the issue when every box is then ticked; True when it was closed.
+    Fails, naming the boxes, when the read-back body has unticked a box this write or the read before it had ticked,
+    since another command wrote the whole body over this one at the same time."""
+    read = fix_later_findings_issue_body_read(issue)
+    new_body = fix_later_findings_issue_body_with_box_lines_edited(read, edit)
+    body, done = read, ""
+    if new_body != read:
+        gh(["issue", "edit", str(issue), "--repo", REPOSITORY, "--body", new_body])
+        body, done = fix_later_findings_issue_body_read(issue), ", after this run wrote its boxes"
+        lost = sorted(fix_later_findings_issue_box_findings(new_body, True) & fix_later_findings_issue_box_findings(body, False))
+        if lost:
+            ticked_again = fix_later_findings_issue_body_with_box_lines_edited(
+                body, lambda line, finding, ticked: box_line_ticked(line) if finding in lost and not ticked else line)
+            raise StepFailed(
+                f"wrote {issue_link(issue)}, but read back, the box of {findings_text(lost)} is no longer ticked: "
+                "another command wrote the issue's whole body at the same time, over this one",
+                f"Run this, which ticks {'it' if len(lost) == 1 else 'them'} again and changes nothing else: "
+                + shlex.join(["gh", "issue", "edit", str(issue), "--repo", REPOSITORY, "--body", ticked_again])
+                + "\nThen run the same command again.")
+    if close_when_every_box_ticked and fix_later_findings_issue_every_box_ticked(body):
+        fix_later_findings_issue_close(issue, done)
         return True
     return False
 
@@ -1492,9 +1547,9 @@ def fix_later_findings_issue_box_tick(number, finding):
     found = open_fix_later_findings_issue_of_pull_request(number)
     if found is None:
         return None
-    issue, body = found
-    closed = fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, fix_later_findings_issue_body_with_box_lines_edited(
-        body, lambda line, box_finding, ticked: box_line_ticked(line) if box_finding == finding and not ticked else line))
+    issue, _listed_body = found
+    closed = fix_later_findings_issue_body_edit_from_fresh_read(
+        issue, lambda line, box_finding, ticked: box_line_ticked(line) if box_finding == finding and not ticked else line)
     return (f"Ticked finding {finding}'s box on {issue_link(issue)}"
             + (", and closed the issue, since every box is ticked." if closed else "."))
 
@@ -1506,13 +1561,11 @@ def fix_later_findings_issue_box_lines_pull_request_link_write(number, findings,
     found = open_fix_later_findings_issue_of_pull_request(number)
     if found is None:
         return None
-    issue, body = found
+    issue, _listed_body = found
     suffix = FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT.format(link=link)
-    new_body = fix_later_findings_issue_body_with_box_lines_edited(
-        body, lambda line, finding, _ticked: FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.sub("", line) + suffix
-        if finding in findings else line)
-    if new_body != body:
-        gh(["issue", "edit", str(issue), "--repo", REPOSITORY, "--body", new_body])
+    fix_later_findings_issue_body_edit_from_fresh_read(
+        issue, lambda line, finding, _ticked: FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.sub("", line) + suffix
+        if finding in findings else line, close_when_every_box_ticked=False)
     return (f"Wrote {link} on the box of {findings_text(findings)} on {issue_link(issue)}; the merge batch ticks "
             f"{'it' if len(findings) == 1 else 'them'} when {link} merges.")
 
@@ -1544,11 +1597,14 @@ def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its
         suffix = FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.search(line)
         return box_line_ticked(line) if not ticked and suffix and suffix[1] == merged else line
     for issue, _title, body in issues:
-        new_body = fix_later_findings_issue_body_with_box_lines_edited(body, ticked_when_merged)
-        if new_body != body:
-            closed = fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, new_body)
+        if fix_later_findings_issue_body_with_box_lines_edited(body, ticked_when_merged) != body:
+            closed = fix_later_findings_issue_body_edit_from_fresh_read(issue, ticked_when_merged)
             print(f"Ticked the boxes naming {merged} on {issue_link(issue)}"
                   + (", and closed the issue, since every box is ticked." if closed else "."), file=sys.stderr)
+        elif fix_later_findings_issue_every_box_ticked(body):
+            # An earlier run can have ticked the last box and then failed to close the issue.
+            fix_later_findings_issue_close(issue, "")
+            print(f"Closed {issue_link(issue)}, since every box is ticked.", file=sys.stderr)
     lines = follow_up_request_block_lines_from_merge_lane_2_reviews(number)
     if not lines:
         return
@@ -1561,7 +1617,9 @@ def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its
         return
     fix_later_findings_issue_label_create_when_missing()
     body = "\n".join([
-        f"merge-lane-2 merged {merged}, by {author_agent_seat}. Each box is a fix-later finding of merge-lane-2's "
+        f"merge-lane-2 merged {merged}"
+        + ("" if author_agent_seat == MERGE_QUEUE_LINE_AUTHOR_NOT_NAMED else f", by {author_agent_seat}")
+        + ". Each box is a fix-later finding of merge-lane-2's "
         f"reviews of it, numbered as the {FOLLOW_UP_REQUEST_LINE_START} block of its merge notice numbers it. "
         f"{PROGRAM} ticks a box when the author leaves its finding out, or when the pull request named at the end of "
         "its line merges, and closes this issue once every box is ticked.",
