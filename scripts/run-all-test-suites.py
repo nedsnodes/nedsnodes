@@ -71,19 +71,19 @@ Usage:
                 order, time limits and the failure history still use
                 --recorded-inputs-directory. merge-lane-2's head test runs
                 pass a directory of each pull request's own, so a run on a
-                tree that never reaches main cannot replace the recordings
+                tree that never reaches main adds no recording to those
                 every other head run selects by; see RECORDINGS ADOPTED
                 AFTER A MERGE below
   --also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout DIR
                 with --only-suites-whose-recorded-inputs-changed-since, a
                 second directory of recordings that this run reads and never
-                writes: a suite selected by its recording in
-                --recorded-inputs-directory is left out when its recording
-                in DIR would leave it out by the same rules, unless the
-                first recording shows an input the change differs in. So a
-                recording there that is missing, of an older format, of a
-                run that failed or skipped cases, or of other copies of the
-                files is settled by DIR. DIR never selects a suite. A DIR
+                writes: a suite selected by its recordings in
+                --recorded-inputs-directory is left out when its recordings
+                in DIR would leave it out by the same rules, unless one of
+                the first recordings shows an input the change differs in.
+                So a suite with no recording there, or none that matches the
+                checkout, or a matching one of a run that failed or skipped
+                cases, is settled by DIR. DIR never selects a suite. A DIR
                 that is missing or cannot be read holds no recording. The
                 run refuses, exit 2, when DIR is where it saves recordings,
                 or, with --record-inputs-with-strace, where it saves the
@@ -469,9 +469,9 @@ case is added to test-case-failure-history.jsonl in
 
 CONCURRENCY. -j N runs N suites at once. Where ADMISSION does not decide,
 the default is the machine's logical CPU count (4 when Python cannot tell),
-or the number of suites to run when that is fewer. Suites start longest first, by the seconds their recordings
+or the number of suites to run when that is fewer. Suites start longest first, by the seconds their newest recordings
 kept, ties in the order git lists them; a suite with no recording, or whose
-recorded run did not pass, starts before them all, since it may be long. A
+newest recorded run did not pass, starts before them all, since it may be long. A
 run lasts at least as long as its longest suite, and a suite slows when the
 machine is busy, so more jobs pay off only once no single suite dominates.
 -j 1 still runs one suite at a time when a run must.
@@ -479,8 +479,8 @@ machine is busy, so more jobs pay off only once no single suite dominates.
 PER-SUITE TIMEOUT. Each suite has a time limit, counted from its start, after
 admission: max(TEST_SUITE_TIMEOUT_FLOOR_SECONDS, 600, and
 TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS, 4, times the seconds of its
-last passing recording, the one the starting order reads). A suite with no
-passing recording gets TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS,
+newest recording when that passed, the one the starting order reads). A suite whose
+newest recording did not pass, or with none, gets TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS,
 1800. Measured over 257 runs on ned-box, 21,701 passing suite runs: a suite
 ran at most 3.3 times its fastest pass when that pass took 20 s or more, while
 a fast suite can spike far past any multiple
@@ -556,18 +556,15 @@ RECORDED INPUTS. What each run records about each suite it runs, by which
 recorders, and where the recordings are kept, is on the page
 docs/nedsnodes-wiki/nedsnodes-how-the-test-runner-selects-which-nn-test-suites-a-test-run-runs.md.
 
-RECORDINGS ADOPTED AFTER A MERGE. One recording per suite means the last run
-to save it wins, whatever tree it ran on: a run on another pull request's
-tree, or on one built on an older main, replaces the recording a merged pull
-request's run made, and every later run on main selects the suite again
-because its recording read another copy of a file than the checkout holds.
-The function adopt_passing_recordings_that_match_the_checkout(), which has no
+RECORDINGS ADOPTED AFTER A MERGE. The function
+adopt_passing_recordings_that_match_the_checkout(), which has no
 command-line option, brings a directory's recordings up to date with a
-checkout. For each suite, it copies into that directory the first recording,
-from a list of other directories, whose run passed and which matches the
-checkout exactly: selection, given no file that differs, would leave the
-suite out. A suite whose recording in the directory already matches, or for
-which no recording matches, keeps the one it has. It runs no suite.
+checkout. For each suite whose recordings in that directory would not leave
+it out of a selective run at the checkout's commit, given no file that
+differs, it takes the first of a list of other directories whose recordings
+would, and copies in the passing recording that leaves the suite out there,
+saving it as a run saves a recording, so the copy replaces the directory's
+recordings on the same inputs. It runs no suite.
 scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py,
 merge-lane-2's merge program, calls it in its worktree at each merge commit;
 that program's module docstring says from which directories into which.
@@ -601,7 +598,7 @@ SUITES LEFT OUT OF A SELECTIVE RUN. A run given
 --only-suites-whose-recorded-inputs-changed-since without --only-suites-named,
 where suites run in nn-test-sandboxes (Linux with bwrap), runs a suite in
 SUITES_RUN_WITHOUT_ANY_SANDBOX only when the change edits a file that suite
-reads: the suite's own file, a file its recording read, or a file only its
+reads: the suite's own file, a file one of its recordings read, or a file only its
 last strace run saw. Such a suite waits for the one machine-wide lock those
 suites share, and its SELECTED line says which file made it run. Every
 other such suite the selection would have picked, such as one with no
@@ -1024,7 +1021,9 @@ SUITES_RUN_AT_ONCE_WHEN_CORE_COUNT_UNKNOWN = 4
 DEFAULT_RECORDED_INPUTS_DIRECTORY = (
     Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")
 # Bump when the recording format changes so older recordings trigger a fresh run.
-RECORDED_INPUTS_FORMAT_VERSION = 5
+RECORDED_INPUTS_FORMAT_VERSION = 6
+# Enough for main and the pull requests tested at once; most suites hold far fewer.
+RECORDINGS_KEPT_PER_SUITE = 32
 RECORDED_INPUTS_LOG_VARIABLE = "RUN_ALL_TEST_SUITES_RECORDED_INPUTS_LOG"
 RECORDED_INPUTS_CHECKOUT_VARIABLE = "RUN_ALL_TEST_SUITES_RECORDED_INPUTS_CHECKOUT"
 # Nested runs put multiple recorders on PYTHONPATH; skip all when chaining sitecustomize.
@@ -4288,30 +4287,98 @@ def refuse_read_only_recordings_directory_this_run_writes(read_only_dir, saved_r
             f"given to that flag, or without that flag.")
 
 
-def recording_file_for(recordings_dir, suite):
-    return recordings_dir / (suite.replace("/", "__") + ".json")
+def suite_recordings_directory(recordings_dir, suite):
+    return recordings_dir / suite.replace("/", "__")
+
+
+def recording_inputs_key(recording):
+    """The name, without .json, of the recording's file: the same for two recordings of one
+    suite that saw the same inputs, whatever their outcome."""
+    inputs = {key: recording[key] for key in (
+        "reads", "looked_for", "lists", "git_commands_on_the_checkout")}
+    if recording["git_commands_on_the_checkout"]:
+        inputs["files_fingerprint"] = recording["files_fingerprint"]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode(
+        "utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 @contextlib.contextmanager
 def recording_publication_lock(recordings_dir, suite):
     """Hold a suite's publication lock, so a rename into place and a check-then-remove never interleave."""
     recordings_dir.mkdir(parents=True, exist_ok=True)
-    with open(recording_file_for(recordings_dir, suite).with_suffix(".json.lock"), "a") as handle:
+    with open(recordings_dir / (suite.replace("/", "__") + ".json.lock"), "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
 
 
-def save_recording(recordings_dir, recording):
-    recordings_dir.mkdir(parents=True, exist_ok=True)
-    target = recording_file_for(recordings_dir, recording["suite"])
+def recording_file_identity(status):
+    return (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_size)
+
+
+def recording_newness(recording, file_name):
+    """A sort key: a later recorded_at is newer, and a file name later in byte order breaks a
+    tie; a recording with no valid recorded_at is older than every one with it."""
+    recorded_at = recorded_at_time_or_none(recording.get("recorded_at"))
+    return (recorded_at is not None,
+            recorded_at or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc),
+            os.fsencode(file_name))
+
+
+def recordings_of_suite_newest_first_with_files_and_identities(recordings_dir, suite):
+    """[(recording, its file, the identity of the file read)], newest first, from one listing
+    of the suite's directory and one open of each file; empty when there is none.
+
+    A file that cannot be read or parsed, or whose format is not this program's, is not a
+    recording and is left out; so is one removed between the listing and its read."""
+    directory = suite_recordings_directory(recordings_dir, suite)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = directory / name
+        try:
+            with open(path, "rb") as stored:
+                identity = recording_file_identity(os.fstat(stored.fileno()))
+                content = stored.read()
+            recording = json.loads(content)
+        except (OSError, ValueError):
+            continue
+        if isinstance(recording, dict) \
+                and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION:
+            found.append((recording, path, identity))
+    return sorted(found, key=lambda entry: recording_newness(entry[0], entry[1].name),
+                  reverse=True)
+
+
+def recordings_of_suite_newest_first(recordings_dir, suite):
+    return [recording for recording, _, _ in
+            recordings_of_suite_newest_first_with_files_and_identities(recordings_dir, suite)]
+
+
+def save_recording(recordings_dir, recording, checkout):
+    """Put the recording in place, then remove the suite's other recordings that match
+    checkout, the CheckoutFiles of the run that recorded it, then the oldest beyond
+    RECORDINGS_KEPT_PER_SUITE; return a line for each listing or removal that failed.
+
+    Raises OSError when the recording itself could not be put in place."""
+    suite = recording["suite"]
+    directory = suite_recordings_directory(recordings_dir, suite)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / (recording_inputs_key(recording) + ".json")
     # A temporary file of its own: runs in other checkouts may save this suite at the same time.
-    descriptor, temporary = tempfile.mkstemp(dir=recordings_dir, prefix=target.name + ".",
+    descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".",
                                              suffix=".tmp")
     try:
         with os.fdopen(descriptor, "w") as written:
             written.write(json.dumps(recording, indent=1, sort_keys=True) + "\n")
-        with recording_publication_lock(recordings_dir, recording["suite"]):
+        with recording_publication_lock(recordings_dir, suite):
             os.replace(temporary, target)
+            return other_recordings_on_the_same_inputs_and_the_oldest_removed(
+                directory, target, checkout)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -4320,26 +4387,48 @@ def save_recording(recordings_dir, recording):
         raise
 
 
-def recording_file_identity(status):
-    return (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_size)
-
-
-def load_recording_and_identity(recordings_dir, suite):
-    """(recording or None, identity of the file read or None) from one open of the file."""
+def other_recordings_on_the_same_inputs_and_the_oldest_removed(directory, saved, checkout):
+    """Under the suite's lock, just after saved was put in place: remove each other recording
+    in directory that matches checkout, since saved records the newer outcome on those inputs,
+    then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
+    listing or removal that failed."""
+    failed = []
     try:
-        with open(recording_file_for(recordings_dir, suite), "rb") as stored:
-            identity = recording_file_identity(os.fstat(stored.fileno()))
-            content = stored.read()
-    except OSError:
-        return None, None
-    try:
-        return json.loads(content), identity
-    except ValueError:
-        return None, identity
-
-
-def load_recording(recordings_dir, suite):
-    return load_recording_and_identity(recordings_dir, suite)[0]
+        names = sorted(os.listdir(directory))
+    except OSError as error:
+        return [f"its directory {directory} could not be listed to remove its other recordings "
+                f"on the same inputs and its oldest: {error}"]
+    others = []
+    for name in names:
+        path = directory / name
+        if not name.endswith(".json") or path == saved:
+            continue
+        try:
+            recording = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(recording, dict) \
+                and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION:
+            others.append((recording, path))
+    hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+    kept = []
+    for recording, path in others:
+        if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
+            try:
+                path.unlink(missing_ok=True)
+                continue
+            except OSError as error:
+                failed.append(f"{path}, which matches the same checkout, could not be "
+                              f"removed: {error}")
+        kept.append((recording, path))
+    kept.sort(key=lambda entry: recording_newness(entry[0], entry[1].name))
+    for recording, path in kept[:max(0, len(kept) + 1 - RECORDINGS_KEPT_PER_SUITE)]:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            failed.append(f"{path}, among the oldest beyond {RECORDINGS_KEPT_PER_SUITE}, could "
+                          f"not be removed: {error}")
+    return failed
 
 
 def files_only_strace_saw_file_for(directory, suite):
@@ -4487,20 +4576,30 @@ def complete_time_within(kept, now, limit):
     return complete is not None and now - complete <= limit
 
 
-def remove_recording_if_unchanged(recordings_dir, suite, identity_read):
-    """Remove the suite's recording if it is still the file this run read.
-
-    Returns "removed", or "kept" when another run saved a newer recording since."""
-    target = recording_file_for(recordings_dir, suite)
+def remove_recordings_matching_the_checkout_if_unchanged(recordings_dir, suite, read_at_start,
+                                                         checkout):
+    """After a save that failed: remove each recording in read_at_start, the suite's
+    [(recording, file, identity)] this run read at its start, that matches checkout and whose
+    file is still the one read. Returns (files removed, files kept because another run saved
+    over them since, a line for each removal that failed)."""
+    removed, kept, failed = [], [], []
+    hashed = checkout.compared_by_hashes_of([[recording for recording, _, _ in read_at_start]])
     with recording_publication_lock(recordings_dir, suite):
-        try:
-            identity_now = recording_file_identity(os.stat(target))
-        except FileNotFoundError:
-            return "removed"
-        if identity_now != identity_read:
-            return "kept"
-        target.unlink()
-        return "removed"
+        for recording, path, identity_read in read_at_start:
+            if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is not None:
+                continue
+            try:
+                if recording_file_identity(os.stat(path)) != identity_read:
+                    kept.append(path)
+                    continue
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                failed.append(f"{path} could not be removed: {error}")
+                continue
+            removed.append(path)
+    return removed, kept, failed
 
 
 def recorded_passing_seconds_or_none(recording):
@@ -4566,36 +4665,63 @@ def files_that_differ_since(top, commit):
     return differ
 
 
-class CheckoutComparedWithCommit:
+class CheckoutFiles:
+    """The checkout's files as a test run found them, which a recording is matched against."""
+
+    def __init__(self, top, files, suites_recordings):
+        """suites_recordings holds a list of recordings, or None, per suite."""
+        self.top = top
+        self.files_now = files
+        self.entries_now = directory_entries(files)
+        self.fingerprint_now = file_list_fingerprint(files)
+        self.hashes_now = self.blob_hashes_of_files_read(suites_recordings)
+        self.listed_now_by_git_ls_files = {}
+        self.submodules_now_or_why = None
+
+    def blob_hashes_of_files_read(self, suites_recordings):
+        read = set()
+        for recordings in suites_recordings:
+            for recording in recordings or ():
+                read.update(recording["reads"])
+        return blob_hashes(self.top, sorted(read & self.files_now))
+
+    def compared_by_hashes_of(self, suites_recordings):
+        """A copy whose hashes are only those of the files the recordings read, hashed now: git
+        hashes a batch of paths all or none, so a path one set cannot hash leaves the other
+        set's known."""
+        other = copy.copy(self)
+        other.hashes_now = self.blob_hashes_of_files_read(suites_recordings)
+        return other
+
+    def there_now(self, path):
+        return path in self.files_now or path in self.entries_now
+
+    def files_git_ls_files_lists_now(self, directory, pathspecs):
+        """(the files in the checkout the call lists, None), or (None, why git could not say)."""
+        key = (directory, tuple(pathspecs))
+        if self.submodules_now_or_why is None:
+            self.submodules_now_or_why = (
+                submodule_paths_in_the_git_index_plus_an_optional_commit_tree(self.top))
+        submodules, why = self.submodules_now_or_why
+        if why is not None:
+            return None, why
+        if key not in self.listed_now_by_git_ls_files:
+            self.listed_now_by_git_ls_files[key] = files_git_ls_files_lists_of_these(
+                self.top, self.files_now, directory, pathspecs, submodules)
+        return self.listed_now_by_git_ls_files[key]
+
+
+class CheckoutComparedWithCommit(CheckoutFiles):
     """Checkout and commit facts used to compare recorded suite inputs."""
 
     def __init__(self, top, commit, differ, recordings):
-        self.top = top
         self.commit = commit
         self.differ = differ
         self.listed_by_git_ls_files = {}
         self.submodules_or_why = None
         self.files_then = files_at_commit(top, commit)
-        self.files_now = checkout_files(top)
         self.entries_then = directory_entries(self.files_then)
-        self.entries_now = directory_entries(self.files_now)
-        self.fingerprint_now = file_list_fingerprint(self.files_now)
-        self.hashes_now = self.blob_hashes_of_files_read(recordings)
-
-    def blob_hashes_of_files_read(self, recordings):
-        read = set()
-        for recording in recordings:
-            if isinstance(recording, dict) and recording.get("format") == \
-                    RECORDED_INPUTS_FORMAT_VERSION:
-                read.update(recording["reads"])
-        return blob_hashes(self.top, sorted(read & self.files_now))
-
-    def compared_by_hashes_of(self, recordings):
-        """A copy whose hashes are only those of the files recordings read: git hashes a batch
-        of paths all or none, so a path one set cannot hash leaves the other set's known."""
-        other = copy.copy(self)
-        other.hashes_now = self.blob_hashes_of_files_read(recordings)
-        return other
+        super().__init__(top, checkout_files(top), recordings)
 
     def files_git_ls_files_lists_then_and_now(self, directory, pathspecs):
         """(files at COMMIT the call lists, files in the checkout it lists, None), or
@@ -4620,9 +4746,6 @@ class CheckoutComparedWithCommit:
 
     def there_then(self, path):
         return path in self.files_then or path in self.entries_then
-
-    def there_now(self, path):
-        return path in self.files_now or path in self.entries_now
 
 
 def added_or_deleted_name(before, after):
@@ -4718,21 +4841,49 @@ def changed_input_reason_or_none(suite, recording, checkout, files_only_strace_s
     return None
 
 
-def selection_reason(suite, recording, checkout, commit, files_only_strace_saw=None):
-    """Return (selected, reason) for one suite."""
-    # Recordings are shared across branches; compare both against COMMIT and the recording.
-    short = commit[:12]
-    if recording is None:
-        return True, "no recording of its inputs on this machine yet"
-    if not isinstance(recording, dict) \
-            or recording.get("format") != RECORDED_INPUTS_FORMAT_VERSION:
-        return True, "its recording was made by an older version of this program"
+def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
+    """Why the recording saw something the checkout holds otherwise; None when it matches:
+    each file it read has the same blob hash, each path it looked for is there or absent as
+    recorded, each directory it listed holds the recorded entries, and the files its git calls
+    on the checkout list are the same. checkout is a CheckoutFiles."""
+    tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
+    stale = [path for path, blob in recording["reads"].items()
+             if checkout.hashes_now.get(path, "not in the checkout") != blob]
+    if stale:
+        return (f"it read another copy of {stale[0]}{and_how_many_more(stale)} than the "
+                f"checkout holds")
+    for path, there in recording["looked_for"].items():
+        if checkout.there_now(path) != there:
+            return (f"it looked for {path} where it was {'there' if there else 'absent'}, and "
+                    f"in the checkout it is not")
+    for directory, recorded in recording["lists"].items():
+        after = checkout.entries_now.get(directory, set())
+        if set(recorded) != after:
+            name, _ = added_or_deleted_name(set(recorded), after)
+            return (f"it listed {directory or '.'}/ with other entries than the checkout's, "
+                    f"{name} among them")
+    if tied and recording.get("files_fingerprint") != checkout.fingerprint_now:
+        return f"it runs git {', '.join(tied)} on the checkout, and was made on another set of files"
+    for call in through_pathspecs:
+        now, why = checkout.files_git_ls_files_lists_now(call["directory"], call["pathspecs"])
+        named = git_ls_files_call_as_run(call)
+        if why is not None:
+            return (f"it runs {named} on the checkout, and git could not say which files that "
+                    f"lists: {why}")
+        if file_list_fingerprint(now) != call["files_fingerprint"]:
+            return (f"it runs {named} on the checkout, and was made where its pathspecs listed "
+                    f"other files")
+    return None
+
+
+def recorded_run_did_not_pass_reason_or_none(recording):
+    """Why the recorded run did not pass; None when it exited 0 and skipped only cases marked
+    as ones this machine cannot run, so it reached every file the suite reads."""
     exit_code = recording.get("exit")
     if exit_code != 0:
         # An unsuccessful run recorded only the inputs reached before it stopped.
-        return True, ("its last recorded run did not pass: "
-                      + (describe_exit(exit_code) if isinstance(exit_code, int)
-                         else "no exit code recorded"))
+        return "it did not pass: " + (describe_exit(exit_code) if isinstance(exit_code, int)
+                                      else "no exit code recorded")
     skipped = recording.get("skipped_cases")
     counted = isinstance(skipped, int) and not isinstance(skipped, bool)
     marked = recording.get("skipped_cases_this_machine_cannot_run")
@@ -4741,43 +4892,75 @@ def selection_reason(suite, recording, checkout, commit, files_only_strace_saw=N
     if not counted or skipped != marked:
         # A skipped case's reads were never recorded, and a skip can hide a run disturbed by another.
         # A machine change that lets a marked case run does not select the suite by itself.
-        return True, ("its last recorded run skipped "
-                      + (f"{skipped - marked} case(s) without the mark "
-                         f"{SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER}" if counted
-                         else "an unrecorded number of cases")
-                      + ", so it recorded only what the cases that ran read")
-    changed = changed_input_reason_or_none(suite, recording, checkout, files_only_strace_saw)
-    if changed is not None:
-        return True, changed
-    reads, looked_for = recording["reads"], recording["looked_for"]
-    lists, git_commands = recording["lists"], recording["git_commands_on_the_checkout"]
-    tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
+        return ("it skipped "
+                + (f"{skipped - marked} case(s) without the mark "
+                   f"{SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER}" if counted
+                   else "an unrecorded number of cases")
+                + ", so it recorded only what the cases that ran read")
+    return None
 
-    stale = [path for path, blob in reads.items()
-             if checkout.hashes_now.get(path, "not in the checkout") != blob]
-    if stale:
-        return True, (f"its recording read another copy of {stale[0]}{and_how_many_more(stale)} "
-                      f"than the checkout holds, so what it reads here is unknown")
-    for path, there in looked_for.items():
-        if checkout.there_now(path) != there:
-            return True, (f"its recording looked for {path} where it was "
-                          f"{'there' if there else 'absent'}, and in the checkout it is not")
-    for directory, recorded in lists.items():
-        after = checkout.entries_now.get(directory, set())
-        if set(recorded) != after:
-            name, _ = added_or_deleted_name(set(recorded), after)
-            return True, (f"its recording listed {directory or '.'}/ with other entries "
-                          f"than the checkout's, {name} among them")
-    if tied and recording.get("files_fingerprint") != checkout.fingerprint_now:
-        return True, (f"it runs git {', '.join(tied)} on the checkout, and its "
-                      f"recording was made on another set of files")
-    for call in through_pathspecs:
-        _, now, _ = checkout.files_git_ls_files_lists_then_and_now(
-            call["directory"], call["pathspecs"])
-        if file_list_fingerprint(now) != call["files_fingerprint"]:
-            return True, (f"it runs {git_ls_files_call_as_run(call)} on the checkout, and its "
-                          f"recording was made where its pathspecs listed other files")
-    reason = f"none of the {len(reads)} files it read differs since {short}"
+
+def recorded_at_and_commit_named(recording):
+    recorded_at = recording.get("recorded_at")
+    commit = recording.get("commit")
+    return ((recorded_at if recorded_at_time_or_none(recorded_at) is not None
+             else "an unrecorded time"),
+            (commit[:12] if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+             else "unrecorded"))
+
+
+def selection_reason_and_deciding_recording(suite, recordings, checkout, commit,
+                                            files_only_strace_saw=None):
+    """(selected, reason, the passing recording that leaves the suite out or None) for one
+    suite, whose recordings, newest first, are recordings_of_suite_newest_first's."""
+    differ = checkout.differ
+    if suite in differ:
+        return True, "the suite itself differs", None
+    if files_only_strace_saw is not None:
+        changed = [path for path in files_only_strace_saw["files_only_strace_saw"]
+                   if path in differ]
+        if changed:
+            return True, (f"it reads {changed[0]}, which differs{and_how_many_more(changed)}, "
+                          f"as only the strace run of {files_only_strace_saw['recorded_at']} "
+                          f"saw"), None
+    if not recordings:
+        return True, "no recording of its inputs on this machine yet", None
+    matching = [recording for recording in recordings
+                if recording_does_not_match_the_checkout_reason_or_none(recording, checkout)
+                is None]
+    for recording in matching:
+        did_not_pass = recorded_run_did_not_pass_reason_or_none(recording)
+        if did_not_pass is not None:
+            # It recorded only what it read before it stopped, so it matches at least the
+            # checkouts a passing recording would, and a newer save here removes it.
+            recorded_at, _ = recorded_at_and_commit_named(recording)
+            return True, (f"a recording of a run that did not pass matches the checkout, the "
+                          f"newest of {recorded_at}: {did_not_pass}"), None
+    for recording in matching:
+        # git reads committed content from the object store, where no recorder sees it.
+        if set(recording["git_commands_on_the_checkout"]) - GIT_COMMANDS_THAT_ONLY_LIST \
+                and changed_input_reason_or_none(suite, recording, checkout, None) is not None:
+            continue
+        return False, passing_recording_leaves_the_suite_out_reason(recording), recording
+    if matching:
+        return True, changed_input_reason_or_none(suite, matching[0], checkout, None), None
+    return True, (f"none of its {len(recordings)} recordings matches the checkout; the newest: "
+                  + recording_does_not_match_the_checkout_reason_or_none(recordings[0],
+                                                                         checkout)), None
+
+
+def selection_reason(suite, recordings, checkout, commit, files_only_strace_saw=None):
+    """Return (selected, reason) for one suite."""
+    return selection_reason_and_deciding_recording(suite, recordings, checkout, commit,
+                                                   files_only_strace_saw)[:2]
+
+
+def passing_recording_leaves_the_suite_out_reason(recording):
+    recorded_at, commit = recorded_at_and_commit_named(recording)
+    reason = (f"a passing recording of {recorded_at}, at commit {commit}, matches the checkout; "
+              f"it read {len(recording['reads'])} files")
+    git_commands = recording["git_commands_on_the_checkout"]
+    tied, _ = recorded_git_commands_tied_and_ls_files_calls(recording)
     if git_commands and not tied:
         reason += (", and adding or deleting other files cannot change the answers of its git "
                    "calls on the checkout: "
@@ -4801,19 +4984,22 @@ def selection_reason(suite, recording, checkout, commit, files_only_strace_saw=N
             verb = "runs" if len(another_repository) == 1 else "run"
             groups.append(f"{', '.join(sorted(another_repository))} {verb} on another repository")
         reason += ", and its git calls read no file of the checkout: " + "; ".join(groups)
-    return False, reason
+    return reason
 
 
 def adopt_passing_recordings_that_match_the_checkout(top, into_given, from_given):
-    """Adopt into into_given's recordings, for each suite git lists in top, the first recording
-    under from_given, a list of recorded-inputs directories, that passed and matches top's
-    files exactly; return [(suite, directory it came from)].
+    """Adopt into into_given's recordings, for each suite git lists in top whose recordings
+    there would not leave it out, the passing recording that leaves it out in the first
+    directory of from_given, a list of recorded-inputs directories, whose recordings would;
+    return [(suite, directory it came from)].
 
-    A suite whose recording under into_given already matches keeps it. Runs no suite, and
-    trusts no source: a recording counts as matching only when selection_reason, with no file
-    differing, would leave its suite out. A checkout with no suite adopts nothing. Raises
-    CouldNotRun when HEAD gives no commit or git cannot list the suites or files, and OSError
-    when a recording cannot be saved."""
+    Runs no suite, and trusts no source: a directory's recordings leave a suite out when
+    selection_reason, with no file differing, would leave it out. The recording is saved as a
+    run saves one, so it replaces into_given's recordings on the same inputs. A checkout with
+    no suite adopts nothing. Raises CouldNotRun when HEAD gives no commit or git cannot list
+    the suites or files, and OSError when a recording cannot be saved, or once every suite is
+    done, when a recording on the same inputs or beyond RECORDINGS_KEPT_PER_SUITE could not be
+    removed."""
     into = recordings_directory_for(into_given, top)
     sources = [recordings_directory_for(given, top) for given in from_given]
     commit, why_none = head_commit_or_why_none(top)
@@ -4825,29 +5011,36 @@ def adopt_passing_recordings_that_match_the_checkout(top, into_given, from_given
         raise CouldNotRun(f"git ls-files failed in {top}: "
                           f"{git_failure_stderr_first_line_or_printed_no_error_text(listed)}")
     suites = [path for path in listed.stdout.split("\0") if path]
-    candidates = {suite: [(directory, load_recording(directory, suite))
+    candidates = {suite: [(directory, recordings_of_suite_newest_first(directory, suite))
                           for directory in [into, *sources]] for suite in suites}
     checkout = CheckoutComparedWithCommit(
-        top, commit, {}, [recording for found in candidates.values() for _, recording in found])
-    adopted = []
+        top, commit, {}, [recordings for found in candidates.values()
+                          for _, recordings in found])
+    adopted, not_removed = [], []
     for suite in suites:
-        for directory, recording in candidates[suite]:
-            if recording is None or selection_reason(suite, recording, checkout, commit)[0]:
+        for directory, recordings in candidates[suite]:
+            selected, _, leaving_out = selection_reason_and_deciding_recording(
+                suite, recordings, checkout, commit)
+            if selected:
                 continue
             if directory != into:
-                save_recording(into, recording)
+                not_removed += save_recording(into, leaving_out, checkout)
                 adopted.append((suite, directory))
             break
+    if not_removed:
+        raise OSError(f"{len(adopted)} recordings were adopted into {into}, but "
+                      + "; ".join(not_removed))
     return adopted
 
 
 def suites_selected_since(top, suites, recordings, commit, differ, files_only_strace_saw_by_suite,
                           read_only_recordings, read_only_directory):
-    """[(suite, selected, why)] for every suite, in order; differ is files_that_differ_since's.
+    """[(suite, selected, why)] for every suite, in order; differ is files_that_differ_since's,
+    and recordings and read_only_recordings map each suite to its recordings, newest first.
 
-    A suite its recording in recordings selects is left out when its recording in
-    read_only_recordings, read from read_only_directory, would leave it out, unless its
-    recording in recordings shows an input the change differs in; read_only_recordings never
+    A suite its recordings in recordings select is left out when its recordings in
+    read_only_recordings, read from read_only_directory, would leave it out, unless one of its
+    recordings in recordings shows an input the change differs in; read_only_recordings never
     select a suite."""
     everything = [path for path in sorted(differ)
                   if any(path == prefix or (prefix.endswith("/") and path.startswith(prefix))
@@ -4861,21 +5054,19 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
         [read_only_recordings.get(suite) for suite in suites]) if read_only_recordings else None
     selection = []
     for suite in suites:
-        recording = recordings.get(suite)
+        suite_recordings = recordings.get(suite)
         files_only_strace_saw = files_only_strace_saw_by_suite.get(suite)
-        selected, why = selection_reason(suite, recording, checkout, commit,
+        selected, why = selection_reason(suite, suite_recordings, checkout, commit,
                                          files_only_strace_saw)
-        if selected and read_only_checkout is not None and not (
-                isinstance(recording, dict)
-                and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION
-                and changed_input_reason_or_none(suite, recording, checkout,
-                                                 files_only_strace_saw) is not None):
+        if selected and read_only_checkout is not None and not any(
+                changed_input_reason_or_none(suite, recording, checkout, files_only_strace_saw)
+                is not None for recording in suite_recordings or ()):
             selected_by_read_only, why_read_only = selection_reason(
                 suite, read_only_recordings.get(suite), read_only_checkout, commit,
                 files_only_strace_saw)
             if not selected_by_read_only:
-                selected, why = False, (f"its recording in {read_only_directory}, which "
-                                        f"this run only reads, leaves it out: {why_read_only}")
+                selected, why = False, (f"its recordings in {read_only_directory}, which "
+                                        f"this run only reads, leave it out: {why_read_only}")
         selection.append((suite, selected, why))
     return selection
 
@@ -4933,17 +5124,16 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
     return combined
 
 
-def no_sandbox_suite_file_it_read_that_differs_or_none(suite, recording, files_only_strace_saw,
+def no_sandbox_suite_file_it_read_that_differs_or_none(suite, recordings, files_only_strace_saw,
                                                       differ):
-    """The suite's own file, or a file its recording read, that differs; None when none does.
+    """The suite's own file, or a file one of its recordings read, that differs; None when none
+    does.
 
     Only reads count: a suite selected for another reason, such as having no recording or
     running git on the checkout, would make most changes wait for the no-sandbox lock."""
     if suite in differ:
         return suite
-    read = []
-    if isinstance(recording, dict) and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION:
-        read.extend(sorted(recording["reads"]))
+    read = sorted({path for recording in recordings or () for path in recording["reads"]})
     if files_only_strace_saw is not None:
         read.extend(files_only_strace_saw["files_only_strace_saw"])
     return next((path for path in read if path in differ), None)
@@ -5376,24 +5566,31 @@ def main(argv=None, platform=None):
         except CouldNotRun as refusal:
             print(refusal, file=sys.stderr)
             return EXIT_COULD_NOT_RUN
-        # Each recording is read once, so selection and starting order see the same one
-        # even while runs in other checkouts save it.
-        recordings, identities_read, files_only_strace_saw_by_suite = {}, {}, {}
+        # Each recording is read once, so selection, starting order and time limits see the
+        # same ones even while runs in other checkouts save them.
+        recordings, read_at_start, files_only_strace_saw_by_suite = {}, {}, {}
         read_only_recordings = {}
         for suite in suites:
-            recordings[suite], identities_read[suite] = load_recording_and_identity(
+            read_at_start[suite] = recordings_of_suite_newest_first_with_files_and_identities(
                 recordings_dir, suite)
+            recordings[suite] = [recording for recording, _, _ in read_at_start[suite]]
             if saved_recordings_dir != recordings_dir:
-                # A failed save removes the earlier recording where saves go, if unchanged.
-                identities_read[suite] = load_recording_and_identity(
-                    saved_recordings_dir, suite)[1]
+                # A failed save removes the recordings where saves go, if unchanged.
+                read_at_start[suite] = (
+                    recordings_of_suite_newest_first_with_files_and_identities(
+                        saved_recordings_dir, suite))
             files_only_strace_saw_by_suite[suite] = load_files_only_strace_saw(
                 files_only_strace_saw_dir, suite)
             if read_only_recordings_dir is not None:
-                # A directory that is missing or cannot be read gives None, as no recording does.
-                read_only_recordings[suite] = load_recording(read_only_recordings_dir, suite)
+                # A directory that is missing or cannot be read holds no recording.
+                read_only_recordings[suite] = recordings_of_suite_newest_first(
+                    read_only_recordings_dir, suite)
+        newest_recordings = {suite: found[0] if found else None
+                             for suite, found in recordings.items()}
         try:
             files = checkout_files(top)
+            # A saved recording replaces the others that match the checkout as this run found it.
+            checkout_this_run_records_in = CheckoutFiles(top, files, [])
             differs = None
             if changed_since is not None:
                 differs = [files_that_differ_since(top, commit) for commit in changed_since]
@@ -5418,7 +5615,7 @@ def main(argv=None, platform=None):
             differs=differs, recordings=recordings,
             files_only_strace_saw_by_suite=files_only_strace_saw_by_suite)
         chosen = suites_longest_recorded_first(
-            [suite for suite, selected, _ in selection if selected], recordings)
+            [suite for suite, selected, _ in selection if selected], newest_recordings)
         # With the CPU rule skipped, nothing else keeps a flagged run from 64 suites on 16
         # logical CPUs, which slows each about fourfold, as far as the time limit of 4 times
         # its recorded seconds; so a flagged run starts one suite per logical CPU.
@@ -5545,7 +5742,7 @@ def main(argv=None, platform=None):
                 raise TestRunStoppedBeforeSuiteStarted(suite)
             options["run_stops"] = run_stops
             options["time_limit"] = suite_timeout_and_the_recorded_seconds_it_came_from(
-                recordings.get(suite))
+                newest_recordings.get(suite))
             outside = suite in SUITES_RUN_WITHOUT_ANY_SANDBOX
             kind = (f"without any sandbox: {SUITES_RUN_WITHOUT_ANY_SANDBOX[suite]}"
                     if outside and sandbox_prefix else
@@ -5581,29 +5778,43 @@ def main(argv=None, platform=None):
                     files_only_strace_saw_by_suite.get(suite))
                 if strace is not None:
                     save_files_only_strace_saw(files_only_strace_saw_dir, recording)
-                save_recording(saved_recordings_dir, recording)
+                not_removed = save_recording(saved_recordings_dir, recording,
+                                             checkout_this_run_records_in)
             except OSError as error:
-                # A failed save must not leave the previous run's recording usable; one
+                # A failed save must not leave an earlier recording on these inputs usable; one
                 # another run saved meanwhile records that run's own inputs, so it stays.
-                earlier = recording_file_for(saved_recordings_dir, suite)
                 try:
-                    outcome = remove_recording_if_unchanged(
-                        saved_recordings_dir, suite, identities_read.get(suite))
+                    removed, kept, not_removed = (
+                        remove_recordings_matching_the_checkout_if_unchanged(
+                            saved_recordings_dir, suite, read_at_start[suite],
+                            checkout_this_run_records_in))
                 except OSError as removal_error:
-                    report.line(f"inputs of {suite} not recorded: {error}. Its earlier "
-                                f"recording could not be removed either: {removal_error}. "
-                                f"Delete {earlier} before the next run with "
-                                f"--only-suites-whose-recorded-inputs-changed-since.")
-                else:
-                    if outcome == "kept":
-                        report.line(f"inputs of {suite} not recorded: {error}. The recording "
-                                    f"another run saved while this one ran is kept, since it "
-                                    f"records that run's own inputs.")
-                    else:
-                        report.line(f"inputs of {suite} not recorded: {error}. Its earlier "
-                                    f"recording is removed, so the next run with "
-                                    f"--only-suites-whose-recorded-inputs-changed-since "
-                                    f"selects it.")
+                    removed, kept, not_removed = [], [], [
+                        f"its recordings in {suite_recordings_directory(saved_recordings_dir, suite)} "
+                        f"could not be checked: {removal_error}"]
+                outcome = []
+                if removed:
+                    outcome.append(f"Its earlier recordings on this checkout are removed, "
+                                   f"{len(removed)} of them.")
+                if kept:
+                    outcome.append(f"Another run saved over {len(kept)} of them while this one "
+                                   f"ran; those are kept, since they record that run's own "
+                                   f"inputs.")
+                if not removed and not kept and not not_removed:
+                    outcome.append("No recording this run read at its start matches this "
+                                   "checkout, so none is removed.")
+                if not_removed:
+                    outcome.append(f"Its earlier recordings on this checkout could not all be "
+                                   f"removed: {'; '.join(not_removed)}. Delete them before the "
+                                   f"next run with "
+                                   f"--only-suites-whose-recorded-inputs-changed-since, which "
+                                   f"would otherwise trust them.")
+                report.line(f"inputs of {suite} not recorded: {error}. " + " ".join(outcome))
+            else:
+                for line in not_removed:
+                    report.line(f"inputs of {suite} recorded, but {line}. A recording left "
+                                f"in place can only make a later run select the suite, or "
+                                f"evict others sooner.")
             # Raw traces can occupy hundreds of megabytes per suite, and only recording_of reads them.
             hook_log, strace_dir = recording_paths_for(recording_dir, suite)
             try:

@@ -255,6 +255,22 @@ def ran(root):
     return sorted(path.read_text().split()) if path.exists() else []
 
 
+def did_not_pass_line_names(result, suite, why):
+    """Whether the run's output selects suite for a matching recording of a run that did not
+    pass, for the reason why."""
+    return any(line.startswith(f"SELECTED {suite}: a recording of a run that did not pass "
+                               f"matches the checkout, the newest of ")
+               and line.endswith(f": {why}") for line in lines(result.stdout))
+
+
+def no_recording_matches_line_names(result, suite, why):
+    """Whether the run's output selects suite because none of its recordings matches the
+    checkout, and its newest does not for the reason why."""
+    return any(re.fullmatch(rf"SELECTED {re.escape(suite)}: none of its \d+ recordings matches "
+                            rf"the checkout; the newest: {re.escape(why)}", line)
+               for line in lines(result.stdout))
+
+
 def lines(text):
     return text.splitlines()
 
@@ -359,7 +375,7 @@ with tempfile.TemporaryDirectory() as scratch:
           and lines(result.stdout)[-1].startswith("SUMMARY: 2 passed, 1 failed, 3 total;"),
           (result.returncode, result.stdout, result.stderr))
     check("a *-test.sh suite keeps no recording of its inputs",
-          not list((root / "recordings").glob("*/*test.sh.json")),
+          not list((root / "recordings").glob("*/*test.sh/*.json")),
           sorted(str(path) for path in (root / "recordings").glob("*/*")))
     (root / "ran.txt").unlink()
     result = run(root, "--only-suites-whose-recorded-inputs-changed-since", "HEAD")
@@ -375,7 +391,7 @@ with tempfile.TemporaryDirectory() as scratch:
     result = run(root)
     check("a run saves a suite's recording and keeps none of its raw traces in the log "
           "directory, since nothing reads them once the recording is saved",
-          result.returncode == 0 and list((root / "recordings").glob("*/a-test.py.json"))
+          result.returncode == 0 and list((root / "recordings").glob("*/a-test.py/*.json"))
           and (root / "logs" / "recorded-inputs").is_dir()
           and not list((root / "logs" / "recorded-inputs").iterdir()),
           (result.returncode, result.stderr,
@@ -977,8 +993,13 @@ def selective_run(root, *since):
 
 
 def recording(root, suite):
-    found = list((root / "recordings").glob(f"*/{suite.replace('/', '__')}.json"))
-    return json.loads(found[0].read_text()) if found else {}
+    """The suite's recording the last run saved in the run's store, or {} when it has none:
+    the newest written, since two runs within one second record the same recorded_at."""
+    for store in (root / "recordings").glob("*"):
+        found = module.recordings_of_suite_newest_first_with_files_and_identities(store, suite)
+        if found:
+            return max(found, key=lambda entry: entry[1].stat().st_mtime_ns)[0]
+    return {}
 
 
 with tempfile.TemporaryDirectory() as scratch:
@@ -1036,9 +1057,11 @@ with tempfile.TemporaryDirectory() as scratch:
     out = lines(result.stdout)
     check("with nothing changed since the commit, no suite runs, and the run exits 0",
           result.returncode == 0 and ran(root) == [], (ran(root), result.stdout))
-    check("an unchanged suite is NOT SELECTED, saying none of the files it read differs",
-          any(line.startswith("NOT SELECTED reads-nothing-else-test.py: none of the 1 files "
-                              f"it read differs since {base[:12]}") for line in out), out)
+    check("an unchanged suite is NOT SELECTED, naming the passing recording that matches the "
+          "checkout and how many files it read",
+          any(line.startswith("NOT SELECTED reads-nothing-else-test.py: a passing recording of ")
+              and line.endswith(f", at commit {base[:12]}, matches the checkout; it read 1 files")
+              for line in out), out)
     check("the SUMMARY counts the suites not selected",
           bool(out) and out[-1].endswith(f"; 8 suites not selected, their recorded inputs "
                                          f"unchanged since {base[:12]}"), out[-1:])
@@ -1048,8 +1071,9 @@ with tempfile.TemporaryDirectory() as scratch:
     out = lines(result.stdout)
     check("a changed file a suite read selects that suite, and only that suite",
           ran(root) == ["reads-a-file-test.py"], (ran(root), result.stdout, result.stderr))
-    check("the SELECTED line names the file that differs",
-          "SELECTED reads-a-file-test.py: it reads inputs/read-directly.txt, which differs"
+    check("the SELECTED line names the file its one recording read another copy of",
+          "SELECTED reads-a-file-test.py: none of its 1 recordings matches the checkout; the "
+          "newest: it read another copy of inputs/read-directly.txt than the checkout holds"
           in out, out)
 
     # Given twice, as the after-merge test run gives it the pull request's head test run's
@@ -1057,12 +1081,14 @@ with tempfile.TemporaryDirectory() as scratch:
     changed = git(repo, "rev-parse", "HEAD").stdout.strip()
     result = selective_run(root, base, changed)
     out = lines(result.stdout)
-    check("given two commits, a suite only one comparison selects does not run, and its NOT "
-          "SELECTED line names the comparison that leaves it out",
+    check("given two commits, a suite whose recording of the run just made matches the "
+          "checkout does not run, and its NOT SELECTED line names the first comparison that "
+          "leaves it out",
           result.returncode == 0 and ran(root) == []
           and any(line.startswith(f"NOT SELECTED reads-a-file-test.py: the comparison with "
-                                  f"{changed[:12]} leaves it out: none of the ")
-                  and f"files it read differs since {changed[:12]}" in line for line in out)
+                                  f"{base[:12]} leaves it out: a passing recording of ")
+                  and f", at commit {changed[:12]}, matches the checkout" in line
+                  for line in out)
           and f"selected by inputs changed since {base[:12]} and since {changed[:12]}"
           in result.stdout
           and out[-1].endswith(f"suites not selected, their recorded inputs unchanged since "
@@ -1075,8 +1101,10 @@ with tempfile.TemporaryDirectory() as scratch:
           "gives each comparison's reason",
           ran(root) == ["reads-a-file-test.py"]
           and f"SELECTED reads-a-file-test.py: the comparison with each commit selects it: "
-              f"{base[:12]}: it reads inputs/read-directly.txt, which differs; {changed[:12]}: "
-              f"it reads inputs/read-directly.txt, which differs" in out,
+              f"{base[:12]}: none of its 2 recordings matches the checkout; the newest: it read "
+              f"another copy of inputs/read-directly.txt than the checkout holds; "
+              f"{changed[:12]}: none of its 2 recordings matches the checkout; the newest: it "
+              f"read another copy of inputs/read-directly.txt than the checkout holds" in out,
           (ran(root), result.stdout, result.stderr))
     result = selective_run(root, changed, "no-such-commit")
     check("a second commit git cannot resolve stops the run with exit 2, naming it",
@@ -1105,11 +1133,12 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == ["lists-a-directory-test.py", "lists-files-through-git-test.py"],
           (ran(root), result.stdout))
     check("the SELECTED line names the directory and the added file",
-          "SELECTED lists-a-directory-test.py: it lists skills/, where skills/two.md was added"
-          in out, out)
+          "SELECTED lists-a-directory-test.py: none of its 1 recordings matches the checkout; "
+          "the newest: it listed skills/ with other entries than the checkout's, two.md among "
+          "them" in out, out)
     base = git(repo, "rev-parse", "HEAD").stdout.strip()
 
-    for recording_file in (root / "recordings").glob("*/reads-nothing-else-test.py.json"):
+    for recording_file in (root / "recordings").glob("*/reads-nothing-else-test.py/*.json"):
         recording_file.unlink()
     result = selective_run(root, base)
     check("a suite with no recording on this machine runs, saying so",
@@ -1452,8 +1481,8 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == ["reads-two-files-test.py"] and result.returncode == 1,
           (ran(root), result.stdout))
     check("the SELECTED line says the recording read another copy of a file",
-          "SELECTED reads-two-files-test.py: its recording read another copy of "
-          "reads-two-files-test.py than the checkout holds, so what it reads here is unknown"
+          "SELECTED reads-two-files-test.py: none of its 1 recordings matches the checkout; the "
+          "newest: it read another copy of reads-two-files-test.py than the checkout holds"
           in lines(result.stdout), result.stdout)
 
 with tempfile.TemporaryDirectory() as scratch:
@@ -1527,9 +1556,15 @@ with tempfile.TemporaryDirectory() as scratch:
           "FAIL killed-partway-test.py killed by SIGTERM" in killed.stdout
           and ran(root) == ["killed-partway-test.py"] and result.returncode == 1,
           (killed.stdout, ran(root), result.stdout))
-    check("the SELECTED line says the last recorded run did not pass",
-          "SELECTED killed-partway-test.py: its last recorded run did not pass: killed by "
-          "SIGTERM" in lines(result.stdout), result.stdout)
+    check("the SELECTED line says a recording of a run that did not pass matches the "
+          "checkout, and why that run did not pass",
+          any(line.startswith("SELECTED killed-partway-test.py: a recording of a run that did "
+                              "not pass matches the checkout, the newest of ")
+              and line.endswith(": it did not pass: killed by SIGTERM")
+              for line in lines(result.stdout)), result.stdout)
+    check("the killed run's save removed the passing recording on the same inputs",
+          len(list((root / "recordings").glob("*/killed-partway-test.py/*.json"))) == 1,
+          list((root / "recordings").glob("*/killed-partway-test.py/*.json")))
 
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -1540,8 +1575,10 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a suite whose recorded run failed runs again with nothing changed, and the run "
           "exits 1",
           ran(root) == ["fails-test.py"] and result.returncode == 1
-          and "SELECTED fails-test.py: its last recorded run did not pass: exit 1"
-          in lines(result.stdout), (ran(root), result.stdout))
+          and any(line.startswith("SELECTED fails-test.py: a recording of a run that did not "
+                                  "pass matches the checkout, the newest of ")
+                  and line.endswith(": it did not pass: exit 1")
+                  for line in lines(result.stdout)), (ran(root), result.stdout))
 
 # A new directory under a listed one: the shape of a new system directory
 # under nn-systems/, which a glob of `nn-systems/*/*.py` reads.
@@ -1558,8 +1595,9 @@ with tempfile.TemporaryDirectory() as scratch:
     result = select_since(root, base)
     check("a file added in a new directory under a listed directory selects the suite",
           ran(root) == ["globs-systems-test.py"] and result.returncode == 1
-          and "SELECTED globs-systems-test.py: it lists systems/, where systems/two was added"
-          in lines(result.stdout), (ran(root), result.stdout))
+          and "SELECTED globs-systems-test.py: none of its 1 recordings matches the checkout; "
+              "the newest: it listed systems/ with other entries than the checkout's, two "
+              "among them" in lines(result.stdout), (ran(root), result.stdout))
 
 # A path that was not there when the suite ran.
 with tempfile.TemporaryDirectory() as scratch:
@@ -1584,8 +1622,9 @@ with tempfile.TemporaryDirectory() as scratch:
                         "opens-a-path-that-may-be-absent-test.py"]
           and result.returncode == 1, (ran(root), result.stdout))
     check("the SELECTED line names the path it looked for",
-          "SELECTED checks-a-path-exists-test.py: it looks for optional.txt, which was added"
-          in lines(result.stdout), result.stdout)
+          "SELECTED checks-a-path-exists-test.py: none of its 1 recordings matches the "
+          "checkout; the newest: it looked for optional.txt where it was absent, and in the "
+          "checkout it is not" in lines(result.stdout), result.stdout)
 
 # git status reads a working file whose timestamps changed. With the audit
 # hook alone, no recorder sees it.
@@ -1702,7 +1741,7 @@ with tempfile.TemporaryDirectory() as scratch:
           and f"and strace ({fake_strace})" in traced.stdout, (traced.stdout, kept))
 
     run(root, environment_extra=fake, driver=FAKE_STRACE_DRIVER)
-    check("a later run with the audit hook alone replaces the recording and leaves the list "
+    check("a later run with the audit hook alone saves a recording made by it alone and leaves the list "
           "of files only strace saw as it was",
           recording(root, STRACE_ONLY_SUITE).get("recorded_by") == ["python-audit-hook"]
           and kept_list(root / "recordings") == kept, kept_list(root / "recordings"))
@@ -1717,8 +1756,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a change to a file only strace saw selects the suite through a recording made with "
           "the audit hook alone, which holds that file from the list",
           ran(root) == [STRACE_ONLY_SUITE]
-          and f"SELECTED {STRACE_ONLY_SUITE}: it reads data.txt, which differs"
-          in lines(selected.stdout), (ran(root), selected.stdout))
+          and f"SELECTED {STRACE_ONLY_SUITE}: it reads data.txt, which differs, as only the "
+              f"strace run of {kept['recorded_at']} saw" in lines(selected.stdout),
+          (ran(root), selected.stdout))
     (root / "ran.txt").unlink(missing_ok=True)
     unlisted = run(root, CHANGED_SINCE, base, "--recorded-inputs-directory", str(other_store),
                    "--suite-files-only-strace-saw-lists-directory",
@@ -1745,10 +1785,16 @@ with tempfile.TemporaryDirectory() as scratch:
     unsaved = run(root, "--record-inputs-with-strace",
                   "--suite-files-only-strace-saw-lists-directory",
                   str(a_file), environment_extra=fake, driver=FAKE_STRACE_DRIVER)
+    data_blob = git(repo, "hash-object", "data.txt").stdout.strip()
     check("a list of files only strace saw that cannot be saved is reported, and the "
-          "suite's recording is removed, so the next selective run selects the suite",
+          "suite's recordings on this checkout are removed, so the next selective run selects "
+          "the suite",
           f"inputs of {STRACE_ONLY_SUITE} not recorded:" in unsaved.stdout
-          and recording(root, STRACE_ONLY_SUITE) == {}, unsaved.stdout)
+          and "Its earlier recordings on this checkout are removed" in unsaved.stdout
+          and all(found.get("reads", {}).get("data.txt") != data_blob
+                  for found in module.recordings_of_suite_newest_first(
+                      next((root / "recordings").glob("*/")), STRACE_ONLY_SUITE)),
+          unsaved.stdout)
 
 # A recording made with the audit hook alone in one checkout, used in another that holds
 # another copy of a file only strace saw; and a traced run that stopped before reaching it.
@@ -1799,13 +1845,19 @@ with tempfile.TemporaryDirectory() as scratch:
           "data.txt" in recording(root, STRACE_ONLY_SUITE).get("reads", {}),
           recording(root, STRACE_ONLY_SUITE))
     git(repo, "checkout", "-q", base)
+    # Only that recording is kept, so no recording made on this checkout decides.
+    for found in store.glob(f"*/{STRACE_ONLY_SUITE}/*.json"):
+        if json.loads(found.read_text())["reads"].get("data.txt") != git(
+                repo, "rev-parse", "holds-another-data:data.txt").stdout.strip():
+            found.unlink()
     (root / "ran.txt").unlink(missing_ok=True)
     selected = run(root, CHANGED_SINCE, base)
     check("that recording, used in a checkout holding another copy of the file, selects the "
           "suite though the file does not differ from the commit given",
           ran(root) == [STRACE_ONLY_SUITE]
-          and f"SELECTED {STRACE_ONLY_SUITE}: its recording read another copy of data.txt than "
-              f"the checkout holds, so what it reads here is unknown" in lines(selected.stdout),
+          and f"SELECTED {STRACE_ONLY_SUITE}: none of its 1 recordings matches the checkout; the "
+              f"newest: it read another copy of data.txt than the checkout holds"
+          in lines(selected.stdout),
           (ran(root), selected.stdout))
 
 # A suite that skips a case without the mark in every scheduled run, as one that runs a case
@@ -2029,11 +2081,13 @@ class SelectionCheckout:
         return False
 
 
-def selection_reason_for(reads, differ, files_only_strace_saw=None, hashes_now=None):
+def selection_reason_for(reads, differ, files_only_strace_saw=None, hashes_now=None,
+                         git_commands=()):
     recording = {"format": module.RECORDED_INPUTS_FORMAT_VERSION, "exit": 0, "skipped_cases": 0,
                  "skipped_cases_this_machine_cannot_run": 0, "reads": reads, "looked_for": {},
-                 "lists": {}, "git_commands_on_the_checkout": []}
-    return module.selection_reason("a-test.py", recording,
+                 "lists": {}, "git_commands_on_the_checkout": list(git_commands),
+                 "files_fingerprint": "fingerprint"}
+    return module.selection_reason("a-test.py", [recording],
                                    SelectionCheckout(differ, hashes_now or {}), "0" * 40,
                                    files_only_strace_saw)[1]
 
@@ -2041,8 +2095,11 @@ def selection_reason_for(reads, differ, files_only_strace_saw=None, hashes_now=N
 THREE_DIFFER = {"one.txt": "M", "two.txt": "M", "three.txt": "M"}
 for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
                     (["one.txt", "two.txt", "three.txt"], " and 2 more")):
-    reason = selection_reason_for({path: "blob" for path in paths}, THREE_DIFFER)
-    check(f"a suite that reads {len(paths)} files that differ names the first and counts the rest",
+    reason = selection_reason_for({path: "blob" for path in paths}, THREE_DIFFER,
+                                  hashes_now={path: "blob" for path in paths},
+                                  git_commands=["status"])
+    check(f"a suite whose matching recording ran a content-reading git command and read "
+          f"{len(paths)} files that differ names the first and counts the rest",
           reason == f"it reads one.txt, which differs{more}", reason)
     reason = selection_reason_for(
         {}, THREE_DIFFER, {"recorded_at": "2026-11-04T00:00:00Z", "files_only_strace_saw": paths})
@@ -2054,8 +2111,214 @@ for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
                                   hashes_now={path: "another blob" for path in paths})
     check(f"a recording that read another copy of {len(paths)} files than the checkout holds "
           f"names the first and counts the rest",
-          reason == f"its recording read another copy of one.txt{more} than the checkout holds, "
-                    f"so what it reads here is unknown", reason)
+          reason == f"none of its 1 recordings matches the checkout; the newest: it read "
+                    f"another copy of one.txt{more} than the checkout holds", reason)
+
+# --- Several recordings per suite: which one decides --------------------------
+def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40):
+    return {"format": module.RECORDED_INPUTS_FORMAT_VERSION, "suite": "a-test.py",
+            "recorded_at": recorded_at, "commit": commit, "exit": exit_code,
+            "skipped_cases": 0, "skipped_cases_this_machine_cannot_run": 0, "reads": reads,
+            "looked_for": {}, "lists": {}, "git_commands_on_the_checkout": list(git_commands),
+            "files_fingerprint": "fingerprint"}
+
+
+HERE = {"data.txt": "here"}
+OLDER, NEWER, NEWEST = "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z"
+
+
+def selected_for(recordings, differ=None, hashes_now=HERE):
+    return module.selection_reason_and_deciding_recording(
+        "a-test.py", recordings, SelectionCheckout(differ or {}, dict(hashes_now)), "0" * 40)
+
+
+passing_older = recording_for_selection(HERE, OLDER)
+passing_newer = recording_for_selection(HERE, NEWER, commit="b" * 40)
+elsewhere = recording_for_selection({"data.txt": "elsewhere"}, NEWEST)
+selected, why, deciding = selected_for([elsewhere, passing_newer, passing_older])
+check("of several recordings, the newest passing one that matches the checkout leaves the suite "
+      "out, and the line names its time and commit",
+      not selected and deciding is passing_newer
+      and why == f"a passing recording of {NEWER}, at commit {'b' * 12}, matches the checkout; "
+                 f"it read 1 files", (selected, why))
+failing = recording_for_selection(HERE, OLDER, exit_code=1)
+selected, why, _ = selected_for([elsewhere, passing_newer, failing])
+check("a matching recording of a run that did not pass selects the suite, even beside a "
+      "newer matching passing one",
+      selected and why == f"a recording of a run that did not pass matches the checkout, the "
+                          f"newest of {OLDER}: it did not pass: exit 1", why)
+selected, why, _ = selected_for([elsewhere, failing], hashes_now={"data.txt": "a third copy"})
+check("when none matches, the reason names how many there are and why the newest does not "
+      "match, passing or failing",
+      selected and why == "none of its 2 recordings matches the checkout; the newest: it read "
+                          "another copy of data.txt than the checkout holds", why)
+reads_git_content = recording_for_selection(HERE, NEWER, git_commands=["status"])
+selected, why, _ = selected_for([reads_git_content], differ={"other.txt": "M"})
+check("a matching passing recording made while the suite ran a content-reading git command on "
+      "the checkout selects it when any file differs since the commit",
+      selected and why == "it runs git status on the checkout, which reads files no recorder "
+                          "here saw, and other.txt differs", why)
+selected, why, deciding = selected_for([reads_git_content, passing_older],
+                                       differ={"other.txt": "M"})
+check("an older matching passing recording that ran no such git command leaves the suite out "
+      "in its place",
+      not selected and deciding is passing_older, why)
+selected, why, _ = selected_for([passing_newer], differ={"data.txt": "M"})
+check("a matching passing recording leaves the suite out though a file it read differs since "
+      "the commit, since it read the checkout's own copy",
+      not selected, why)
+selected, why, _ = selected_for([passing_newer], differ={"a-test.py": "M"})
+check("the suite's own file differing since the commit selects it whatever its recordings",
+      selected and why == "the suite itself differs", why)
+no_time = dict(passing_newer, recorded_at="not a time", commit=None)
+selected, why, _ = selected_for([no_time])
+check("a recording with no valid time or commit is named as such",
+      why == "a passing recording of an unrecorded time, at commit unrecorded, matches the "
+             "checkout; it read 1 files", why)
+check("a recording with no valid time is older than one with a time, and a later file name "
+      "breaks a tie",
+      sorted([(no_time, "z.json"), (passing_older, "a.json"), (passing_older, "b.json")],
+             key=lambda entry: module.recording_newness(*entry), reverse=True)
+      == [(passing_older, "b.json"), (passing_older, "a.json"), (no_time, "z.json")])
+
+# --- Several recordings per suite: saving, removal on the same inputs, eviction ---------
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {"a-test.py": PASSES})
+    commit_files(repo, {"data.txt": "here\n"}, "data")
+    data_blob = git(repo, "rev-parse", "HEAD:data.txt").stdout.strip()
+    this_checkout = module.CheckoutFiles(repo, module.checkout_files(repo), [])
+    # A checkout with no file, which no recording here matches, to save without removals.
+    nowhere = module.CheckoutFiles(repo, set(), [])
+    store = root / "store"
+    directory = module.suite_recordings_directory(store, "a-test.py")
+
+    def saved_names():
+        return sorted(path.name for path in directory.glob("*.json"))
+
+    def stored(reads, recorded_at, exit_code=0):
+        return dict(recording_for_selection(reads, recorded_at, exit_code), seconds=1.0)
+
+    others = [stored({"data.txt": f"{index:040x}"}, f"2026-11-01T00:00:{index:02d}Z")
+              for index in range(module.RECORDINGS_KEPT_PER_SUITE)]
+    for other in others:
+        module.save_recording(store, other, this_checkout)
+    oldest = module.recording_inputs_key(others[0]) + ".json"
+    check(f"{module.RECORDINGS_KEPT_PER_SUITE} recordings on other inputs are all kept",
+          len(saved_names()) == module.RECORDINGS_KEPT_PER_SUITE and oldest in saved_names())
+    partial = stored({"a-test.py": git(repo, "rev-parse", "HEAD:a-test.py").stdout.strip()},
+                     "2026-10-01T00:00:00Z", exit_code=1)
+    module.save_recording(store, partial, this_checkout)
+    check("one more removes the oldest, though the one just saved is older still",
+          len(saved_names()) == module.RECORDINGS_KEPT_PER_SUITE and oldest not in saved_names()
+          and module.recording_inputs_key(partial) + ".json" in saved_names(), saved_names())
+    passing = stored({"data.txt": data_blob}, "2026-11-02T00:00:00Z")
+    not_removed = module.save_recording(store, passing, this_checkout)
+    check("a recording saved on a checkout removes the others that match it, such as a failed "
+          "run's that read less, and keeps those on other inputs",
+          not_removed == [] and module.recording_inputs_key(partial) + ".json" not in saved_names()
+          and module.recording_inputs_key(passing) + ".json" in saved_names()
+          and len(saved_names()) == module.RECORDINGS_KEPT_PER_SUITE, saved_names())
+    again = dict(passing, recorded_at="2026-11-03T00:00:00Z", exit=1)
+    module.save_recording(store, again, this_checkout)
+    check("a later run on the same inputs writes the same file name, replacing the earlier",
+          json.loads((directory / (module.recording_inputs_key(passing) + ".json"))
+                     .read_text())["exit"] == 1, saved_names())
+    (directory / "not-a-recording.json").write_text("{not json")
+    module.save_recording(store, others[-1], nowhere)
+    check("a file that is not a recording is neither counted nor removed",
+          (directory / "not-a-recording.json").exists()
+          and len(saved_names()) == module.RECORDINGS_KEPT_PER_SUITE + 1, saved_names())
+
+    # A failed save: the run read these at its start.
+    for path in directory.glob("*.json"):
+        path.unlink()
+    matching_a = stored({"data.txt": data_blob}, "2026-11-01T00:00:00Z")
+    matching_b = stored({"data.txt": data_blob, "a-test.py": git(
+        repo, "rev-parse", "HEAD:a-test.py").stdout.strip()}, "2026-11-01T00:00:00Z")
+    elsewhere = stored({"data.txt": "0" * 40}, "2026-11-01T00:00:00Z")
+    for planted in (matching_a, matching_b, elsewhere):
+        module.save_recording(store, planted, nowhere)
+    read_at_start = module.recordings_of_suite_newest_first_with_files_and_identities(
+        store, "a-test.py")
+    overwritten = directory / (module.recording_inputs_key(matching_b) + ".json")
+    overwritten.write_text(overwritten.read_text() + " ")
+    removed, kept, failed = module.remove_recordings_matching_the_checkout_if_unchanged(
+        store, "a-test.py", read_at_start, this_checkout)
+    check("a failed save removes the matching recordings read at the run's start, keeps one "
+          "another run saved over meanwhile, and leaves those on other inputs",
+          [path.name for path in removed] == [module.recording_inputs_key(matching_a) + ".json"]
+          and kept == [overwritten] and failed == [] and overwritten.exists()
+          and (directory / (module.recording_inputs_key(elsewhere) + ".json")).exists(),
+          (removed, kept, failed, saved_names()))
+
+    real_unlink = pathlib.Path.unlink
+
+    def unlink_failing_for(name):
+        def unlink(path, missing_ok=False):
+            if path.name == name:
+                raise PermissionError(13, "injected", str(path))
+            return real_unlink(path, missing_ok=missing_ok)
+        return unlink
+
+    module.save_recording(store, matching_a, nowhere)
+    read_at_start = module.recordings_of_suite_newest_first_with_files_and_identities(
+        store, "a-test.py")
+    pathlib.Path.unlink = unlink_failing_for(module.recording_inputs_key(matching_a) + ".json")
+    try:
+        removed, kept, failed = module.remove_recordings_matching_the_checkout_if_unchanged(
+            store, "a-test.py", read_at_start, this_checkout)
+    finally:
+        pathlib.Path.unlink = real_unlink
+    check("after a failed save, a matching recording that cannot be removed is reported",
+          len(failed) == 1 and "could not be removed: " in failed[0]
+          and "injected" in failed[0], (removed, kept, failed))
+
+    pathlib.Path.unlink = unlink_failing_for(module.recording_inputs_key(matching_a) + ".json")
+    try:
+        not_removed = module.save_recording(store, matching_b, this_checkout)
+    finally:
+        pathlib.Path.unlink = real_unlink
+    check("a matching recording a save cannot remove is reported, and the save stands",
+          len(not_removed) == 1 and "which matches the same checkout, could not be removed"
+          in not_removed[0] and overwritten.exists(), not_removed)
+
+    for index in range(module.RECORDINGS_KEPT_PER_SUITE):
+        module.save_recording(store, stored({"data.txt": f"{index:040x}"},
+                                            f"2026-11-04T00:00:{index:02d}Z"), this_checkout)
+    oldest_name = sorted(
+        module.recordings_of_suite_newest_first_with_files_and_identities(store, "a-test.py"),
+        key=lambda entry: module.recording_newness(entry[0], entry[1].name))[0][1].name
+    pathlib.Path.unlink = unlink_failing_for(oldest_name)
+    try:
+        not_removed = module.save_recording(
+            store, stored({"data.txt": "f" * 40}, "2026-11-05T00:00:00Z"), this_checkout)
+    finally:
+        pathlib.Path.unlink = real_unlink
+    check("a recording among the oldest that cannot be evicted is reported",
+          len(not_removed) == 1 and f"among the oldest beyond {module.RECORDINGS_KEPT_PER_SUITE}"
+          in not_removed[0], not_removed)
+
+    real_listdir = module.os.listdir
+
+    def listdir_failing(path):
+        if pathlib.Path(path) == directory:
+            raise PermissionError(13, "injected", str(path))
+        return real_listdir(path)
+
+    module.os.listdir = listdir_failing
+    try:
+        not_removed = module.save_recording(
+            store, stored({"data.txt": "e" * 40}, "2026-11-05T00:00:00Z"), this_checkout)
+        listed_at_start = module.recordings_of_suite_newest_first(store, "a-test.py")
+    finally:
+        module.os.listdir = real_listdir
+    check("a save that cannot list the directory again reports it, and the save stands",
+          len(not_removed) == 1 and "could not be listed" in not_removed[0]
+          and (directory / (module.recording_inputs_key(
+              stored({"data.txt": "e" * 40}, "2026-11-05T00:00:00Z")) + ".json")).exists(),
+          not_removed)
+    check("a directory that cannot be listed holds no recording", listed_at_start == [])
 
 # --- Saving recordings while runs in other checkouts save them too -----------
 # A sitecustomize.py on the program's PYTHONPATH holds each run at a barrier
@@ -2125,7 +2388,8 @@ if os.environ.get("{BARRIER_VARIABLE}"):
     def _mkstemp(suffix=None, prefix=None, dir=None, text=False):
         if os.environ.get("{SHARED_TEMPORARY_VARIABLE}") and dir is not None \\
                 and str(dir).startswith(_store):
-            path = os.path.join(str(dir), (prefix or "") + "shared" + (suffix or ""))
+            # Without the prefix, which names each run's own inputs, so both runs share it.
+            path = os.path.join(str(dir), "shared" + (suffix or ""))
             return os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600), path
         return _real_mkstemp(suffix, prefix, dir, text)
 
@@ -2194,16 +2458,19 @@ while True:
     if not directories:
         seen.append("absent")
     for directory in directories:
-        target = runner.recording_file_for(directory, "a-test.py")
-        try:
-            text = target.read_text()
-        except OSError:
+        targets = list(runner.suite_recordings_directory(directory, "a-test.py").glob("*.json"))
+        if not targets:
             seen.append("absent")
-            continue
-        try:
-            seen.append(json.loads(text).get("commit", "no commit"))
-        except ValueError:
-            seen.append("INCOMPLETE")
+        for target in targets:
+            try:
+                text = target.read_text()
+            except OSError:
+                seen.append("absent")
+                continue
+            try:
+                seen.append(json.loads(text).get("commit", "no commit"))
+            except ValueError:
+                seen.append("INCOMPLETE")
     polling.touch()
     if stopping:
         break
@@ -2233,20 +2500,24 @@ def solo_recording(root, checkout, name):
                     "--recorded-inputs-directory", str(store)],
                    capture_output=True, text=True, env=environment,
                    stdin=subprocess.DEVNULL, check=False)
-    found = list(store.glob("*/a-test.py.json"))
+    found = list(store.glob("*/a-test.py/*.json"))
     return json.loads(found[0].read_text()) if found else {}
 
 
 def published(store):
-    found = list(store.glob("*/a-test.py.json"))
-    try:
-        return json.loads(found[0].read_text()) if found else {}
-    except ValueError:
-        return {"commit": "INCOMPLETE"}
+    """The suite's recordings in store, by the commit each was made at."""
+    found = {}
+    for path in store.glob("*/a-test.py/*.json"):
+        try:
+            recording = json.loads(path.read_text())
+        except ValueError:
+            recording = {"commit": "INCOMPLETE"}
+        found[recording.get("commit")] = recording
+    return found
 
 
 def leftover_temporaries(store):
-    return sorted(path.name for path in store.glob("*/*.tmp"))
+    return sorted(path.name for path in store.glob("*/*/*.tmp"))
 
 
 def overlap_publishing_in_turn(shared_temporary, prefill):
@@ -2284,6 +2555,9 @@ def overlap_publishing_in_turn(shared_temporary, prefill):
         release_barrier(markers, "second", "go")
         wait_for(markers / "renamed-second", 30)
         seen["after second"] = published(store)
+        seen["named after their inputs"] = all(
+            path.stem == module.recording_inputs_key(json.loads(path.read_text()))
+            for path in store.glob("*/a-test.py/*.json"))
         seen["exits"] = {name: writer.wait(timeout=120) for name, writer in writers.items()}
         seen["outputs"] = {name: writer.stdout.read() for name, writer in writers.items()}
         stop.touch()
@@ -2354,16 +2628,36 @@ def overlap_first_publishes_while_second_checks():
         outputs = {name: writer.stdout.read() for name, writer in writers.items()}
         return {"held": held, "checking": checking,
                 "published during check": published_during_check, "exits": exits,
-                "outputs": outputs, "first": first, "left": published(store)}
+                "outputs": outputs, "first": first, "second": second,
+                "left": published(store)}
 
+
+# Two branches whose copies of a file the suite reads differ, sharing one store: each run adds
+# its recording beside the other's, so neither branch reruns the suite.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo, first, other, second = two_branch_checkouts(root)
+    run(root)
+    run(root, checkout=other)
+    for checkout, since, branch in ((repo, first, "first"), (other, second, "second")):
+        (root / "ran.txt").unlink(missing_ok=True)
+        result = run(root, CHANGED_SINCE, since, checkout=checkout)
+        check(f"after a run on each of two branches with different copies of a file the suite "
+              f"reads, a selective run on the {branch} branch leaves the suite out",
+              result.returncode == 0 and ran(root) == []
+              and any(line.startswith("NOT SELECTED a-test.py: a passing recording of ")
+                      and line.endswith(f", at commit {since[:12]}, matches the checkout; it "
+                                        f"read 2 files") for line in lines(result.stdout)),
+              (ran(root), result.stdout))
 
 during_check = overlap_first_publishes_while_second_checks()
 check("a run publishing while another checks whether to remove the suite's recording waits "
       "for that check to finish",
       during_check["held"] and during_check["checking"]
       and not during_check["published during check"], during_check)
-check("so the recording it then publishes survives the other run's failed save",
-      during_check["left"].get("commit") == during_check["first"]
+check("so the recording it then publishes survives the other run's failed save, which "
+      "removes the earlier recording on its own inputs",
+      set(during_check["left"]) == {during_check["first"]}
       and during_check["exits"] == {"first": 0, "second": 0}, during_check)
 
 for prefill in (False, True):
@@ -2374,9 +2668,11 @@ for prefill in (False, True):
           f"after writing and before publishing, each with a temporary file of its own",
           seen["both held"] and len(seen["temporaries while held"]) == 2, seen)
     check(f"with {store_was}, the first run released publishes its own run's recording",
-          seen["after first"].get("commit") == commits["first"], seen["after first"])
-    check(f"with {store_was}, the second run released publishes its own run's recording",
-          seen["after second"].get("commit") == commits["second"], seen["after second"])
+          commits["first"] in seen["after first"], seen["after first"])
+    check(f"with {store_was}, the second run released publishes its own run's recording, "
+          f"beside the first's, each in a file named after its own inputs",
+          set(seen["after second"]) == {commits["first"], commits["second"]}
+          and seen["named after their inputs"], seen["after second"])
     check(f"with {store_was}, both runs pass and leave no temporary file",
           seen["exits"] == {"first": 0, "second": 0} and seen["leftover"] == [],
           (seen["exits"], seen["leftover"], seen["outputs"]))
@@ -2389,24 +2685,25 @@ for prefill in (False, True):
            sorted(set(seen["reads"]) - allowed)))
     check(f"with {store_was}, each run's published recording reads the same files as a "
           f"run alone on its branch",
-          seen["after first"].get("reads", {}).keys() == seen["solo"]["first"].get("reads", {}).keys()
-          and seen["after second"].get("reads", {}).keys()
+          seen["after second"].get(commits["first"], {}).get("reads", {}).keys()
+          == seen["solo"]["first"].get("reads", {}).keys()
+          and seen["after second"].get(commits["second"], {}).get("reads", {}).keys()
           == seen["solo"]["second"].get("reads", {}).keys()
           and "data.txt" in seen["solo"]["first"].get("reads", {}),
-          (seen["after first"].get("reads"), seen["solo"]["first"].get("reads")))
+          (seen["after second"], seen["solo"]["first"].get("reads")))
     left = overlap_second_fails_after_first_publishes(prefill)
     check(f"with {store_was}, when the second run fails to publish after the first has "
           f"published, the first run's recording survives",
-          left["held"] and left["left"].get("commit") == left["commits"][0]
+          left["held"] and left["commits"][0] in left["left"]
           and left["leftover"] == [], left)
     check(f"with {store_was}, the second run's failed save is not held in its check, so it "
           f"finishes promptly",
           not left["checking"] and left["after failure"] < 30,
           (left["checking"], left["after failure"]))
-    check(f"with {store_was}, the second run's report says the recording another run saved "
-          f"is kept",
+    check(f"with {store_was}, the second run's report says no recording on its own inputs "
+          f"was there to remove",
           any(line.startswith("inputs of a-test.py not recorded: ")
-              and "another run saved while this one ran is kept" in line
+              and "No recording this run read at its start matches this checkout" in line
               for line in lines(left["outputs"]["second"])), left["outputs"]["second"])
 
 # The control: runs that share one temporary file name, and so publish each
@@ -2414,12 +2711,12 @@ for prefill in (False, True):
 # the shared file last is a race, so the control asks only that some check fail.
 control = overlap_publishing_in_turn(shared_temporary=True, prefill=False)
 control_passes = (len(control["temporaries while held"]) == 2
-                  and control["after first"].get("commit") == control["commits"]["first"]
-                  and control["after second"].get("commit") == control["commits"]["second"])
+                  and control["commits"]["first"] in control["after first"]
+                  and set(control["after second"]) == set(control["commits"].values()))
 check("control: when the runs share one temporary file, the checks above fail",
       not control_passes,
-      (control["temporaries while held"], control["after first"].get("commit"),
-       control["after second"].get("commit"), control["commits"]))
+      (control["temporaries while held"], control["after first"], control["after second"],
+       control["commits"]))
 
 # A recording that could not be saved, with no other run saving it.
 with tempfile.TemporaryDirectory() as scratch:
@@ -2427,7 +2724,7 @@ with tempfile.TemporaryDirectory() as scratch:
     repo = make_repo(root, {"a-test.py": PASSES})
     base = head(repo)
     run(root)
-    stored = next((root / "recordings").glob("*/a-test.py.json"))
+    stored = next((root / "recordings").glob("*/a-test.py/*.json"))
     shadow, markers = publication_barrier(root)
     release_barrier(markers, "alone", "fail")
     started = time.monotonic()
@@ -2439,7 +2736,7 @@ with tempfile.TemporaryDirectory() as scratch:
           ((markers / "checking-alone").exists(), time.monotonic() - started))
     check("when a recording cannot be saved, the report says the earlier one is removed",
           any(line.startswith("inputs of a-test.py not recorded: ")
-              and "Its earlier recording is removed" in line
+              and "Its earlier recordings on this checkout are removed, 1 of them." in line
               for line in lines(result.stdout)) and not stored.exists(),
           (result.stdout, stored.exists()))
     check("and the run leaves no temporary file behind",
@@ -2465,9 +2762,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("when a suite's first recording cannot be saved, the report does not claim "
           "another run saved one",
           any(line.startswith("inputs of a-test.py not recorded: ")
-              and "Its earlier recording is removed" in line
+              and "No recording this run read at its start matches this checkout" in line
               for line in lines(result.stdout))
-          and not list((root / "recordings").glob("*/a-test.py.json")), result.stdout)
+          and not list((root / "recordings").glob("*/a-test.py/*.json")), result.stdout)
 
 # A recorded run that skipped cases recorded nothing for them, unless the machine itself
 # is what each skip names.
@@ -2498,14 +2795,16 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == ["both-test.py", "marker-later-test.py", "skips-one-test.py"],
           (ran(root), result.stdout))
     check("a suite whose recorded run skipped cases is selected again, and says why",
-          "SELECTED skips-one-test.py: its last recorded run skipped 1 case(s) without the mark "
-          f"{MARKER}, so it recorded only what the cases that ran read" in lines(result.stdout)
-          and "SELECTED both-test.py: its last recorded run skipped 1 case(s) without the mark "
-          f"{MARKER}, so it recorded only what the cases that ran read" in lines(result.stdout),
+          did_not_pass_line_names(result, "skips-one-test.py", f"it skipped 1 case(s) without "
+                                  f"the mark {MARKER}, so it recorded only what the cases that "
+                                  f"ran read")
+          and did_not_pass_line_names(result, "both-test.py", f"it skipped 1 case(s) without "
+                                      f"the mark {MARKER}, so it recorded only what the cases "
+                                      f"that ran read"),
           result.stdout)
 
     def recording_of(suite):
-        return next((root / "recordings").glob(f"*/{suite}.json"))
+        return next((root / "recordings").glob(f"*/{suite}/*.json"))
 
     def rewrite_recording(suite, change):
         stored = recording_of(suite)
@@ -2519,16 +2818,18 @@ with tempfile.TemporaryDirectory() as scratch:
                       lambda recorded: recorded.update(skipped_cases_this_machine_cannot_run=True))
     result = select_since(root, base)
     check("a recording that does not say how many of its skips were marked counts none as marked",
-          "SELECTED marked-only-test.py: its last recorded run skipped 2 case(s) without the mark "
-          f"{MARKER}, so it recorded only what the cases that ran read" in lines(result.stdout)
-          and "SELECTED skips-one-test.py: its last recorded run skipped 1 case(s) without the "
-          f"mark {MARKER}, so it recorded only what the cases that ran read" in lines(result.stdout),
+          did_not_pass_line_names(result, "marked-only-test.py", f"it skipped 2 case(s) "
+                                  f"without the mark {MARKER}, so it recorded only what the "
+                                  f"cases that ran read")
+          and did_not_pass_line_names(result, "skips-one-test.py", f"it skipped 1 case(s) "
+                                      f"without the mark {MARKER}, so it recorded only what the "
+                                      f"cases that ran read"),
           result.stdout)
     rewrite_recording("skips-one-test.py", lambda recorded: recorded.pop("skipped_cases"))
     result = select_since(root, base)
     check("and so is one whose recording does not say how many cases it skipped",
-          "SELECTED skips-one-test.py: its last recorded run skipped an unrecorded number "
-          "of cases, so it recorded only what the cases that ran read" in lines(result.stdout),
+          did_not_pass_line_names(result, "skips-one-test.py", "it skipped an unrecorded number "
+                                  "of cases, so it recorded only what the cases that ran read"),
           result.stdout)
 
 # A suite a cause outside this repository stopped, such as claude logged out, is NOT RUN,
@@ -3044,7 +3345,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("deleting sub, which git enters on the way to the directory it lists, selects the "
           "suites whose git ls-files calls go through it",
           result.returncode == 0 and {"two-dash-c-test.py", "dot-dot-test.py"} <= set(ran(root))
-          and all(f"SELECTED {suite}: it looks for sub, which was deleted" in out
+          and all(no_recording_matches_line_names(
+                      result, suite, "it looked for sub where it was there, and in the "
+                                     "checkout it is not")
                   for suite in ("two-dash-c-test.py", "dot-dot-test.py")),
           (ran(root), result.stdout, result.stderr))
     run(root)
@@ -3075,11 +3378,12 @@ with tempfile.TemporaryDirectory() as scratch:
           "through its pathspecs", bool(recording(root, "submodule-test.py").get(THROUGH_PATHSPECS)),
           recording(root, "submodule-test.py"))
     result = select_since(root, since)
-    check("deleting a submodule that only COMMIT's tree holds selects the suite whose git "
-          "ls-files call names it",
-          result.returncode == 0 and "submodule-test.py" in ran(root)
-          and any(line.startswith("SELECTED submodule-test.py: ") and "mod is a submodule"
-                  in line for line in lines(result.stdout)),
+    check("deleting a submodule that only COMMIT's tree holds leaves out the suite whose git "
+          "ls-files call names it, when a passing recording of this checkout, which holds no "
+          "submodule, matches it",
+          result.returncode == 0 and "submodule-test.py" not in ran(root)
+          and any(line.startswith("NOT SELECTED submodule-test.py: a passing recording of ")
+                  for line in lines(result.stdout)),
           (ran(root), result.stdout, result.stderr))
 
 # --- A git call's -C walk -----------------------------------------------------------------
@@ -3204,8 +3508,10 @@ with tempfile.TemporaryDirectory() as scratch:
     check("pointing a link that a git -C walks through at another directory selects only the "
           "suite whose call walks it",
           result.returncode == 0 and ran(root) == ["link-ls-files-test.py"]
-          and "SELECTED link-ls-files-test.py: it reads link, which differs"
-          in lines(result.stdout), (ran(root), result.stdout, result.stderr))
+          and no_recording_matches_line_names(
+              result, "link-ls-files-test.py",
+              "it read another copy of link than the checkout holds"),
+          (ran(root), result.stdout, result.stderr))
     run(root)
     since = head(repo)
     git(repo, "rm", "-q", "-r", "sub")
@@ -3215,7 +3521,9 @@ with tempfile.TemporaryDirectory() as scratch:
           "it, those that see no file too",
           result.returncode == 0
           and {"sub-rev-parse-test.py", "sub-toplevel-test.py"} <= set(ran(root))
-          and all(f"SELECTED {suite}: it looks for sub, which was deleted" in lines(result.stdout)
+          and all(no_recording_matches_line_names(
+                      result, suite, "it looked for sub where it was there, and in the "
+                                     "checkout it is not")
                   for suite in ("sub-rev-parse-test.py", "sub-toplevel-test.py")),
           (ran(root), result.stdout, result.stderr))
     run(root)
@@ -3225,8 +3533,10 @@ with tempfile.TemporaryDirectory() as scratch:
     result = select_since(root, since)
     check("deleting a link that a git -C walks through selects the suite whose call walks it",
           result.returncode == 0 and "link-ls-files-test.py" in ran(root)
-          and "SELECTED link-ls-files-test.py: it reads link, which differs"
-          in lines(result.stdout), (ran(root), result.stdout, result.stderr))
+          and no_recording_matches_line_names(
+              result, "link-ls-files-test.py",
+              "it read another copy of link than the checkout holds"),
+          (ran(root), result.stdout, result.stderr))
 
 # When git cannot list the submodules, a git ls-files call is tied to the whole list when it is
 # recorded, and selects its suite when it was recorded as tied through its pathspecs.
@@ -3254,9 +3564,10 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a call recorded as tied through its pathspecs selects its suite, with git's error, "
           "when git cannot list the submodules",
           "py-test.py" in ran(root)
-          and "SELECTED py-test.py: it runs git ls-files -- '*.py' on the checkout, and git "
+          and no_recording_matches_line_names(
+              result, "py-test.py", "it runs git ls-files -- '*.py' on the checkout, and git "
               "could not say which files that lists: git could not list the submodules: fatal: "
-              "injected git failure" in lines(result.stdout),
+              "injected git failure"),
           (ran(root), result.stdout, result.stderr))
 
 with tempfile.TemporaryDirectory() as scratch:
@@ -3358,18 +3669,19 @@ finally:
           result.returncode == 0 and ran(root) == sorted(negative_suites),
           (ran(root), result.stdout, result.stderr))
     for suite, command in commands.items():
-        check(f"{suite} keeps the existing fingerprint SELECTED reason",
-              f"SELECTED {suite}: it runs git {command} on the checkout, and its recording "
-              "was made on another set of files" in out, out)
+        check(f"{suite} is selected because its recording was made on another set of files",
+              no_recording_matches_line_names(
+                  result, suite, f"it runs git {command} on the checkout, and was made on "
+                                 f"another set of files"), out)
     recorded = recording(root, "git-sees-no-file-test.py")
     expected_calls = sorted(("git config --get user.name", "git config user.email",
                              "git rev-parse --git-dir", "git rev-parse --show-toplevel"))
-    expected_line = (f"NOT SELECTED git-sees-no-file-test.py: none of the "
-                     f"{len(recorded['reads'])} files it read differs since {added_head[:12]}, "
-                     "and its git calls read no file of the checkout: "
-                     + ", ".join(expected_calls) + " see no file")
+    expected_end = (f", at commit {base[:12]}, matches the checkout; it read "
+                    f"{len(recorded['reads'])} files, and its git calls read no file of the "
+                    "checkout: " + ", ".join(expected_calls) + " see no file")
     check("the location and config calls' NOT SELECTED line explains every distinct call",
-          expected_line in out, out)
+          any(line.startswith("NOT SELECTED git-sees-no-file-test.py: a passing recording of ")
+              and line.endswith(expected_end) for line in out), out)
     check("the other repository calls' NOT SELECTED line explains every distinct command",
           any(line.startswith("NOT SELECTED git-on-another-repository-test.py: ")
               and line.endswith("its git calls read no file of the checkout: git cat-file, "
@@ -3378,13 +3690,13 @@ finally:
 
     result = select_since(root, base)
     out = lines(result.stdout)
-    check("an unrelated added file selects only suites whose calls read the checkout",
-          result.returncode == 0 and ran(root) == sorted(negative_suites),
+    check("an unrelated added file, with a passing recording made on this checkout, selects "
+          "only the suite whose call reads file contents from the checkout",
+          result.returncode == 0 and ran(root) == ["git-status-with-git-dir-test.py"],
           (ran(root), result.stdout))
-    for suite, command in commands.items():
-        check(f"{suite} keeps the existing added-file SELECTED reason",
-              f"SELECTED {suite}: it runs git {command} on the checkout, and "
-              "notes/added.txt was added" in out, out)
+    check("its SELECTED line names the added file",
+          "SELECTED git-status-with-git-dir-test.py: it runs git status on the checkout, and "
+          "notes/added.txt was added" in out, out)
 
 # git ls-remote lists the refs of the repository it names and reads no file of the checkout.
 with tempfile.TemporaryDirectory() as scratch:
@@ -3464,8 +3776,10 @@ with tempfile.TemporaryDirectory() as scratch:
     out = lines(result.stdout)
     check("an added file selects only the suite whose git call is tied to the list of files",
           result.returncode == 0 and ran(root) == [tied_suite]
-          and f"SELECTED {tied_suite}: it runs git ls-files on the checkout, and "
-              "notes/added.txt was added" in out, (ran(root), result.stdout, result.stderr))
+          and no_recording_matches_line_names(
+              result, tied_suite, "it runs git ls-files on the checkout, and was made on "
+                                  "another set of files"),
+          (ran(root), result.stdout, result.stderr))
     check("the NOT SELECTED line of the untied log suite names its git commands",
           any(line.startswith(f"NOT SELECTED {log_suite}: ")
               and line.endswith(", and adding or deleting other files cannot change the "
@@ -3475,9 +3789,9 @@ with tempfile.TemporaryDirectory() as scratch:
     # A file named like the revision makes the suite's git log fail as ambiguous.
     for files, selected, why, exit_code in (
             ({"HEAD~0": "a file named like a revision\n"}, log_suite,
-             "it looks for HEAD~0, which was added", 1),
+             "it looked for HEAD~0 where it was absent, and in the checkout it is not", 1),
             ({".gitignore": "state.json\nother.json\n"}, ignore_suite,
-             "it reads .gitignore, which differs", 0)):
+             "it read another copy of .gitignore than the checkout holds", 0)):
         since = head(repo)
         commit_files(repo, files, f"change {sorted(files)}")
         result = select_since(root, since)
@@ -3486,7 +3800,7 @@ with tempfile.TemporaryDirectory() as scratch:
             git(repo, "commit", "-q", "-m", "remove the file named like a revision")
         check(f"adding or changing {sorted(files)} selects {selected}, which consults it",
               result.returncode == exit_code and selected in ran(root)
-              and f"SELECTED {selected}: {why}" in lines(result.stdout),
+              and no_recording_matches_line_names(result, selected, why),
               (ran(root), [line for line in lines(result.stdout) if selected in line],
                result.stderr))
         run(root)
@@ -3498,25 +3812,27 @@ with tempfile.TemporaryDirectory() as scratch:
     check("tracking a path check-ignore was given, which was on disk and ignored when "
           "recorded, selects the suite",
           result.returncode == 0 and ignore_suite in ran(root)
-          and f"SELECTED {ignore_suite}: it looks for state.json, which was added"
-          in lines(result.stdout),
+          and no_recording_matches_line_names(
+              result, ignore_suite, "it looked for state.json where it was absent, and in the "
+                                    "checkout it is not"),
           (ran(root), [line for line in lines(result.stdout) if ignore_suite in line]))
 
-    recorded_file = next((root / "recordings").glob(f"*/{log_suite}.json"))
-    recorded = json.loads(recorded_file.read_text())
-    for key in ("git_commands_tied_to_the_file_list",
-                module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY,
-                THROUGH_PATHSPECS):
-        recorded.pop(key)
-    recorded_file.write_text(json.dumps(recorded))
+    for recorded_file in (root / "recordings").glob(f"*/{log_suite}/*.json"):
+        recorded = json.loads(recorded_file.read_text())
+        for key in ("git_commands_tied_to_the_file_list",
+                    module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY,
+                    THROUGH_PATHSPECS):
+            recorded.pop(key)
+        recorded_file.write_text(json.dumps(recorded))
     since = head(repo)
     commit_files(repo, {"notes/another.txt": "new\n"}, "add another file")
     result = select_since(root, since)
     check("a recording saved before recordings named the tied git commands ties every git "
           "command it ran on the checkout",
           result.returncode == 0 and log_suite in ran(root)
-          and f"SELECTED {log_suite}: it runs git log, merge-base on the checkout, and "
-              "notes/another.txt was added" in lines(result.stdout),
+          and no_recording_matches_line_names(
+              result, log_suite, "it runs git log, merge-base on the checkout, and was made on "
+                                 "another set of files"),
           (ran(root), [line for line in lines(result.stdout) if log_suite in line]))
 
 # A git ls-files call with pathspecs selects its suite only for a file its pathspecs match.
@@ -3562,44 +3878,49 @@ with tempfile.TemporaryDirectory() as scratch:
               root, "sub-test.py").get(THROUGH_PATHSPECS, [])]
           == [{"directory": "sub", "pathspecs": ["*.txt"]}], recording(root, "sub-test.py"))
 
-    for files, deleted, selected, why in (
-            ({"notes/added.txt": "new\n"}, [], {}, None),
+    other_pathspec_files = "on the checkout, and was made where its pathspecs listed other files"
+    for files, deleted, selected in (
+            ({"notes/added.txt": "new\n"}, [], {}),
             ({"docs/added.txt": "new\n"}, [],
-             {"exclude-test.py": "it runs git ls-files -- '*.txt' ':(exclude)notes/*' on the "
-                                 "checkout, which lists docs/added.txt, and docs/added.txt was "
-                                 "added"}, None),
+             {"exclude-test.py": "it runs git ls-files -- '*.txt' ':(exclude)notes/*' "
+                                 + other_pathspec_files}),
             ({"sub/added.txt": "new\n"}, [],
-             {"sub-test.py": "it runs git ls-files -- '*.txt' from sub/ on the checkout, which "
-                             "lists sub/added.txt, and sub/added.txt was added",
-              "exclude-test.py": None}, None),
+             {"sub-test.py": "it runs git ls-files -- '*.txt' from sub/ " + other_pathspec_files,
+              "exclude-test.py": None}),
             ({"tool.py": "VALUE = 1\n"}, [],
-             {"py-test.py": "it runs git ls-files -- '*.py' on the checkout, which lists "
-                            "tool.py, and tool.py was added"}, None),
-            ({}, ["tool.py"],
-             {"py-test.py": "it runs git ls-files -- '*.py' on the checkout, which lists "
-                            "tool.py, and tool.py was deleted"}, None)):
+             {"py-test.py": "it runs git ls-files -- '*.py' " + other_pathspec_files})):
         since = head(repo)
-        for path in deleted:
-            git(repo, "rm", "-q", path)
-        commit_files(repo, files, f"change {sorted(files)} {deleted}")
+        commit_files(repo, files, f"change {sorted(files)}")
         result = select_since(root, since)
         out = lines(result.stdout)
-        changed = sorted(files) + deleted
+        changed = sorted(files)
         expected = sorted(set(selected) | set(whole))
-        check(f"adding or deleting {changed} selects only {expected}",
+        check(f"adding {changed} selects only {expected}",
               result.returncode == 0 and ran(root) == expected
-              and all(why is None or f"SELECTED {suite}: {why}" in out
+              and all(why is None or no_recording_matches_line_names(result, suite, why)
                       for suite, why in selected.items())
-              and f"SELECTED whole-test.py: it runs git ls-files on the checkout, and "
-                  f"{changed[0]} was {'deleted' if deleted else 'added'}" in out,
+              and no_recording_matches_line_names(
+                  result, "whole-test.py", "it runs git ls-files on the checkout, and was made "
+                                           "on another set of files"),
               (ran(root), result.stdout, result.stderr))
         run(root)
+    since = head(repo)
+    git(repo, "rm", "-q", "tool.py")
+    git(repo, "commit", "-q", "-m", "delete tool.py")
+    result = select_since(root, since)
+    out = lines(result.stdout)
+    check("deleting tool.py, which brings back the files of an earlier passing run, selects "
+          "none of the git ls-files suites, since each has a passing recording of that run",
+          result.returncode == 0 and ran(root) == []
+          and all(any(line.startswith(f"NOT SELECTED {suite}: a passing recording of ")
+                      for line in out) for suite in suites),
+          (ran(root), result.stdout, result.stderr))
 
     def edit_recording(suite, change):
-        recorded_file = next((root / "recordings").glob(f"*/{suite}.json"))
-        recorded = json.loads(recorded_file.read_text())
-        change(recorded)
-        recorded_file.write_text(json.dumps(recorded))
+        for recorded_file in (root / "recordings").glob(f"*/{suite}/*.json"):
+            recorded = json.loads(recorded_file.read_text())
+            change(recorded)
+            recorded_file.write_text(json.dumps(recorded))
 
     since = head(repo)
     edit_recording("py-test.py", lambda recorded: recorded.update(
@@ -3616,8 +3937,8 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a recording made where the pathspecs of its git ls-files call listed other files "
           "selects the suite",
           result.returncode == 0 and "py-test.py" in ran(root)
-          and "SELECTED py-test.py: it runs git ls-files -- '*.py' on the checkout, and its "
-              "recording was made where its pathspecs listed other files" in lines(result.stdout),
+          and no_recording_matches_line_names(
+              result, "py-test.py", "it runs git ls-files -- '*.py' " + other_pathspec_files),
           (ran(root), result.stdout, result.stderr))
 
     edit_recording("py-test.py", lambda recorded: [recorded.pop(key) for key in (
@@ -3629,8 +3950,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a recording saved before recordings named the git ls-files calls tied only through "
           "their pathspecs ties its git ls-files calls to the whole list of files",
           result.returncode == 0 and "py-test.py" in ran(root)
-          and "SELECTED py-test.py: it runs git ls-files on the checkout, and "
-              "notes/another.txt was added" in lines(result.stdout),
+          and no_recording_matches_line_names(
+              result, "py-test.py", "it runs git ls-files on the checkout, and was made on "
+                                    "another set of files"),
           (ran(root), result.stdout, result.stderr))
     run(root)
 
@@ -3641,7 +3963,9 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a git ls-files call from a directory the checkout no longer holds selects its "
           "suite, since the recording names the directory the call enters",
           "sub-test.py" in ran(root)
-          and "SELECTED sub-test.py: it looks for sub, which was deleted" in lines(result.stdout),
+          and no_recording_matches_line_names(
+              result, "sub-test.py", "it looked for sub where it was there, and in the checkout "
+                                     "it is not"),
           (ran(root), result.stdout, result.stderr))
 
 # The recorder resolves a git operand from the last -C, as git does.
@@ -3669,24 +3993,47 @@ subprocess.run(['git', '-C', 'sub', 'ls-files', 'tracked.txt'], check=True, capt
     check("a file operand of git -C sub is recorded as read from sub, not from the top",
           "sub/tracked.txt" in reads and "tracked.txt" not in reads, reads)
 
+# A store from before several recordings per suite: one file per suite, in format 5, which a
+# runner of that format on another branch still reads and writes.
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     repo = make_repo(root, {"a-test.py": PASSES})
     base = head(repo)
     run(root)
-    stored = next((root / "recordings").glob("*/a-test.py.json"))
-    recorded = json.loads(stored.read_text())
-    recorded["format"] = 4
-    recorded.pop("seconds", None)
-    stored.write_text(json.dumps(recorded))
+    store = next((root / "recordings").glob("*/"))
+    format_5_file = store / "a-test.py.json"
+    recorded = recording(root, "a-test.py")
+    format_5_file.write_text(json.dumps(dict(recorded, format=5)))
+    for found in store.glob("a-test.py/*.json"):
+        found.unlink()
     result = select_since(root, base)
-    check("a format 4 recording, saved before runs in two checkouts could save it safely, "
-          "selects its suite once so it is recorded afresh in format 5",
+    check("a store holding only a format 5 file selects its suite",
           result.returncode == 0 and ran(root) == ["a-test.py"]
-          and "SELECTED a-test.py: its recording was made by an older version of this program"
-          in lines(result.stdout) and recording(root, "a-test.py").get("format") == 5
-          and isinstance(recording(root, "a-test.py").get("seconds"), float),
+          and "SELECTED a-test.py: no recording of its inputs on this machine yet"
+          in lines(result.stdout), (ran(root), result.stdout))
+    check("and the run saves a format 6 recording, leaving the format 5 file as it was",
+          recording(root, "a-test.py").get("format") == 6
+          and json.loads(format_5_file.read_text()) == dict(recorded, format=5),
+          recording(root, "a-test.py"))
+    result = select_since(root, base)
+    check("so the next selective run leaves the suite out",
+          result.returncode == 0 and ran(root) == [], (ran(root), result.stdout))
+    for name, content in (("unparsable.json", "{not json"), ("older.json", json.dumps(
+            dict(recorded, format=5))), ("a-list.json", "[]")):
+        (store / "a-test.py" / name).write_text(content)
+    for found in store.glob("a-test.py/*.json"):
+        if found.name not in ("unparsable.json", "older.json", "a-list.json"):
+            found.unlink()
+    result = select_since(root, base)
+    check("a file in a suite's directory that cannot be parsed, is not a recording, or is of "
+          "another format is no recording, so the suite is selected and nothing removes it",
+          ran(root) == ["a-test.py"]
+          and "SELECTED a-test.py: no recording of its inputs on this machine yet"
+          in lines(result.stdout)
+          and all((store / "a-test.py" / name).exists()
+                  for name in ("unparsable.json", "older.json", "a-list.json")),
           (ran(root), result.stdout))
+
 
 # --- Suites start longest first, by the seconds their recordings kept --------
 # At -j 1 suites start one at a time in the order they were submitted, so the
@@ -3721,7 +4068,7 @@ with tempfile.TemporaryDirectory() as scratch:
           recording(root, "f-fails-test.py"))
 
     def set_recorded(suite, change):
-        stored = next((root / "recordings").glob(f"*/{suite}.json"))
+        stored = next((root / "recordings").glob(f"*/{suite}/*.json"))
         recorded = json.loads(stored.read_text())
         change(recorded)
         stored.write_text(json.dumps(recorded))
@@ -3729,7 +4076,7 @@ with tempfile.TemporaryDirectory() as scratch:
     set_recorded("b-test.py", lambda recorded: recorded.update(seconds=5.0))
     set_recorded("c-test.py", lambda recorded: recorded.update(seconds=30.0))
     set_recorded("d-test.py", lambda recorded: recorded.update(seconds=5.0))
-    next((root / "recordings").glob("*/e-test.py.json")).unlink()
+    next((root / "recordings").glob("*/e-test.py/*.json")).unlink()
     set_recorded("f-fails-test.py", lambda recorded: recorded.update(seconds=0.01))
     set_recorded("g-test.py", lambda recorded: recorded.pop("seconds", None))
     (root / "ran.txt").unlink()
@@ -3806,7 +4153,7 @@ with tempfile.TemporaryDirectory() as scratch:
           and any(line.startswith("PASS quick-test.py") for line in lines(first.stdout)),
           (ran_in_starting_order(root), first.stdout))
 
-    stored = next((root / "recordings").glob("*/hangs-test.py.json"))
+    stored = next((root / "recordings").glob("*/hangs-test.py/*.json"))
     recorded = json.loads(stored.read_text())
     recorded.update(exit=0, seconds=2.0)
     stored.write_text(json.dumps(recorded))
@@ -3845,7 +4192,7 @@ with tempfile.TemporaryDirectory() as scratch:
     make_repo(root, {"hangs-test.py": "time.sleep(20)\n", "quick-test.py": PASSES})
     run(root, "--only-suites-named", "hangs-test.py", "-j", "1",
         driver=TIME_LIMITS_SHORTENED_DRIVER)
-    stored = next((root / "recordings").glob("*/hangs-test.py.json"))
+    stored = next((root / "recordings").glob("*/hangs-test.py/*.json"))
     recorded = json.loads(stored.read_text())
     recorded.update(exit=0, seconds=2.0)
     stored.write_text(json.dumps(recorded))
@@ -3862,7 +4209,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with --leave-recorded-inputs-and-failure-history-unchanged, no recording is saved "
           "or replaced, no input recorder runs, and the run says so",
           stored.read_text() == before
-          and not list((root / "recordings").glob("*/quick-test.py.json"))
+          and not list((root / "recordings").glob("*/quick-test.py/*.json"))
           and not (root / "logs" / "recorded-inputs").exists()
           and "inputs not recorded" in unrecorded.stdout,
           (sorted(path.name for path in (root / "recordings").rglob("*")), unrecorded.stdout))

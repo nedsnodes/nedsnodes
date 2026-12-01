@@ -476,9 +476,19 @@ def commit_on_top(repository, path, text):
 
 def write_recording(control, repository, suite, recording):
     root = git(repository, "rev-list", "--max-parents=0", "HEAD")
-    recordings = control / "recordings" / root[:16]
-    recordings.mkdir(parents=True, exist_ok=True)
-    (recordings / (suite.replace("/", "__") + ".json")).write_text(json.dumps(recording))
+    write_recording_into(control / "recordings" / root[:16], suite, recording)
+
+
+def write_recording_into(recordings, suite, recording):
+    """Write recording, completed with the keys the runner reads, as the runner stores it."""
+    runner = load_test_suite_runner()
+    recording = {"format": runner.RECORDED_INPUTS_FORMAT_VERSION, "suite": suite,
+                 "looked_for": {}, "lists": {}, "git_commands_on_the_checkout": [],
+                 **recording}
+    directory = runner.suite_recordings_directory(recordings, suite)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / (runner.recording_inputs_key(recording) + ".json")).write_text(
+        json.dumps(recording))
 
 
 def suites_named(control):
@@ -3323,18 +3333,22 @@ def run_cases():
         venv, control = fake_venv(scratch_name, {"dump": []})
         root = git(repository, "rev-list", "--max-parents=0", "HEAD")
         recordings = control / "recordings" / root[:16]
-        recordings.mkdir(parents=True)
-        (recordings / "scripts__reader-test.py.json").write_text(json.dumps(
-            {"exit": 0, "reads": {"scripts/thing.py": "blob"}}))
-        (recordings / "scripts__other-file-reader-test.py.json").write_text(json.dumps(
-            {"exit": 0, "reads": {"scripts/elsewhere.py": "blob"}}))
-        (recordings / "scripts__failed-reader-test.py.json").write_text(json.dumps(
-            {"exit": 1, "reads": {"scripts/thing.py": "blob"}}))
+        write_recording_into(recordings, "scripts/reader-test.py", {
+            "exit": 0, "recorded_at": "2026-11-01T00:00:00Z",
+            "reads": {"scripts/thing.py": "blob"}})
+        write_recording_into(recordings, "scripts/reader-test.py", {
+            "exit": 0, "recorded_at": "2026-11-02T00:00:00Z",
+            "reads": {"scripts/elsewhere.py": "blob"}})
+        write_recording_into(recordings, "scripts/other-file-reader-test.py",
+                             {"exit": 0, "reads": {"scripts/elsewhere.py": "blob"}})
+        write_recording_into(recordings, "scripts/failed-reader-test.py",
+                             {"exit": 1, "reads": {"scripts/thing.py": "blob"}})
         completed = run_script(repository, control, "--head", head, "--base", base,
                                "--cosmic-ray-venv", str(venv))
         config, words = config_and_test_command_words(control)
         named = words[words.index("--only-suites-named") + 1:] if words else []
-        check("a suite whose passing recording reads the file is run on its mutants",
+        check("a suite one of whose passing recordings, not its newest, reads the file is run on "
+              "its mutants",
               "scripts/reader-test.py" in named and "scripts/thing-test.py" in named, words)
         check("a suite whose recording does not read the file is not run on its mutants",
               "scripts/other-file-reader-test.py" not in named, words)
@@ -3358,11 +3372,10 @@ def run_cases():
         venv, control = fake_venv(scratch_name, {"dump": []})
         root = git(repository, "rev-list", "--max-parents=0", "HEAD")
         recordings = control / "recordings" / root[:16]
-        recordings.mkdir(parents=True)
-        (recordings / "scripts__slow-reader-test.py.json").write_text(json.dumps(
-            {"exit": 0, "seconds": 900.0, "reads": {"scripts/thing.py": "blob"}}))
-        (recordings / "scripts__thing-test.py.json").write_text(json.dumps(
-            {"exit": 0, "seconds": 1.0, "reads": {"scripts/thing.py": "blob"}}))
+        write_recording_into(recordings, "scripts/slow-reader-test.py",
+                             {"exit": 0, "seconds": 900.0, "reads": {"scripts/thing.py": "blob"}})
+        write_recording_into(recordings, "scripts/thing-test.py",
+                             {"exit": 0, "seconds": 1.0, "reads": {"scripts/thing.py": "blob"}})
         run_script(repository, control, "--head", head, "--base", base,
                    "--cosmic-ray-venv", str(venv))
         config, words = config_and_test_command_words(control)
@@ -3701,7 +3714,7 @@ def run_cases():
                       in ran.get("stdout", ""),
                   f"rc={completed.returncode} ran={ran} err={completed.stderr}")
             check(f"{case_name}: the suite runner saves no recording of the suite",
-                  not list((control / "recordings").rglob("*thing-test.py.json")),
+                  not list((control / "recordings").rglob("scripts__thing-test.py/*.json")),
                   sorted(str(path) for path in (control / "recordings").rglob("*")))
 
     # ------------------------------------------------------------------
