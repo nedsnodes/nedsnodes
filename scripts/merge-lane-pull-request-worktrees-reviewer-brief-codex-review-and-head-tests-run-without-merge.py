@@ -307,6 +307,9 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
     what_ran = f"{shlex.join(command)} exited {completed.returncode}"
     if completed.returncode not in REVIEW_PLAN_PRINTED_EXIT_CODES:
         plan_said = completed.stderr.strip()
+        # The plan's first stderr line is its cause; the lines after it can be instructions
+        # for the agent or for the pull request's author, which the user must not be handed.
+        plan_cause = plan_said.splitlines()[0] if plan_said else ""
         host, exit_code = socket.gethostname(), completed.returncode
         if plan_said:
             raise RefusedBeforeAnyStep(
@@ -321,7 +324,7 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
                             f"request {number} stopped before any step ran, because main's "
                             f"scripts/{REVIEW_PLAN_SCRIPT} exited {exit_code}, so the review "
                             f"tier is not known; the review cannot start until that failure "
-                            f"is fixed. It said: {plan_said}\"\n"
+                            f"is fixed. It said: {plan_cause}\"\n"
                             f"If you are a subagent, pass that text, with anything you already "
                             f"tried, to the agent that dispatched you instead of telling the "
                             f"user.")
