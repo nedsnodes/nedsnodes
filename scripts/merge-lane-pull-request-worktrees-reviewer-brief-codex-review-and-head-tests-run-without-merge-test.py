@@ -109,13 +109,16 @@ REVIEW_PLAN = "pull-request-review-plan.py"
 # set to the pull request head the program under test fetched last unless the plan names
 # one, and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
 # nothing and writes to stderr a refusal shaped like the real plan's, its cause on the first
-# line and instructions for someone else after it, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT.
+# line and instructions for someone else after it, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT;
+# with MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH it instead crashes with a traceback.
 STUB_REVIEW_PLAN = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
 if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"):
     with open(os.environ["MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"], "a") as log:
         log.write(json.dumps(sys.argv[1:]) + "\n")
 exit_code = int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT", "0"))
+if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH"):
+    raise ModuleNotFoundError("No module named 'injected_sibling_module'")
 if exit_code == 1:
     if not os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT"):
         sys.stderr.write("pull-request-review-plan: injected refusal\n"
@@ -463,6 +466,12 @@ def main():
                  "your fix, " + user_text_start + ", so the review tier is not known; the "
                  "review cannot start until that failure is fixed. It said: "
                  "pull-request-review-plan: injected refusal\"\n" + subagent_line),
+                ("crashes with a traceback, only the traceback's last line, the exception, "
+                 "in the text for the user",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH": "1"},
+                 "review cannot start until that failure is fixed. It said: "
+                 "ModuleNotFoundError: No module named 'injected_sibling_module'\"\n"
+                 + subagent_line),
                 ("exits 1 saying nothing",
                  {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1",
                   "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT": "1"},

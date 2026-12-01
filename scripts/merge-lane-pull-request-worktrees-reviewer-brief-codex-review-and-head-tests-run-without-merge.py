@@ -114,6 +114,7 @@ STEPS = (WORKTREES_REBUILD_STEP, REVIEWER_BRIEF_STEP, CODEX_REVIEW_STEP, HEAD_TE
 REVIEW_PLAN_SCRIPT = "pull-request-review-plan.py"
 # pull-request-review-plan.py's exit 3 still prints the whole plan.
 REVIEW_PLAN_PRINTED_EXIT_CODES = (0, 3)
+TRACEBACK_HEADER = "Traceback (most recent call last):"
 NO_REVIEWER_TIER = "no-reviewer-tier"
 CLAUDE_REVIEWER_STEP_STOP_SECONDS = 10
 
@@ -307,11 +308,14 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
     what_ran = f"{shlex.join(command)} exited {completed.returncode}"
     if completed.returncode not in REVIEW_PLAN_PRINTED_EXIT_CODES:
         plan_said = completed.stderr.strip()
-        # The plan's first stderr line is its cause; the lines after it can be instructions
-        # for the agent or for the pull request's author, which the user must not be handed.
-        plan_cause = plan_said.splitlines()[0] if plan_said else ""
         host, exit_code = socket.gethostname(), completed.returncode
         if plan_said:
+            # The plan's first stderr line is its cause; the lines after it can be instructions
+            # for the agent or for the pull request's author, which the user must not be handed.
+            # A crash outside the plan's own reporting prints a traceback, whose cause is its last line.
+            plan_lines = plan_said.splitlines()
+            plan_cause = (plan_lines[-1] if plan_lines[0].startswith(TRACEBACK_HEADER)
+                          else plan_lines[0])
             raise RefusedBeforeAnyStep(
                 f"{what_ran}, so this round's review tier is not known. The review plan said: "
                 f"{plan_said}",
