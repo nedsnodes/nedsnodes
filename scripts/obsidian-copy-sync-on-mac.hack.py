@@ -18,7 +18,8 @@ WHAT `sync` DOES, in one pass:
      `obsidian-edits/<UTC time>`. The tag is taken out of the page in the copy and in the commit.
      `#delete` sends the page's removal; `#rename` sends the page with the suggested name in the
      commit message. All three are suggestions for the cleanup on ned-box, which may decline them.
-     A page that still holds conflict markers is not sent; its box says why.
+     A page that still holds conflict markers is not sent, nor is a page whose earlier send still
+     waits after main has moved, since its text would undo main's newer changes; the status page says why.
   3. Refresh, when main has moved: every page the user has not changed takes main's version. A
      changed page main did not change is kept. A changed page main also changed is merged with
      `git merge-file` (base, his text, main); a merge that conflicts is written with git's conflict
@@ -35,6 +36,12 @@ WHAT IT DOES NOT DO OR HANDLE. It never writes to main, never commits on a branc
 follow a rename or deletion the user makes in Finder or Obsidian rather than by tag: a page deleted
 that way is restored at the next refresh, from main. It does not clean up anything: the cleanup
 program on ned-box does that. Two passes at once are refused by a lock file.
+
+TYPING DURING A PASS. The refresh reads every changed page, works out what to write, then reads
+them all again just before the backup and again just before the checkout; when any page differs, it
+refreshes nothing this pass and says so on the status page. After a send, the tag is taken out of the
+page as it is then, not as it was first read. What can still be lost is what Obsidian saves in the
+few milliseconds between the last reading and the checkout.
 
 HOW IT CAN FAIL, AND WHAT IT CAN HARM. A git command that fails (no network, a rejected push) stops
 the pass with exit 1 and a line in the status page; nothing is half-done that the next pass cannot
@@ -209,17 +216,21 @@ def send_tagged_pages(vault, state, pages, report):
         tags = [tag for tag in send_tags(text) if tag not in send_tags(base_text)]
         if not tags:
             continue
+        if path in state["sent"] and state["sent"][path]["base"] != base:
+            report["refused"].append(f"{path}: an earlier send of this page is still waiting for the cleanup; "
+                                     "publish again once its cleaned version reaches your copy")
+            continue
         if CONFLICT_MARKER.search(strip_box(text)):
             report["refused"].append(f"{path}: still holds conflict markers; resolve them, then publish again")
             continue
-        to_send[path] = (tags, without_new_send_tags(strip_box(text), base_text))
+        to_send[path] = (tags, without_new_send_tags(strip_box(text), base_text), text, base_text)
     if not to_send:
         return
     index = Path(vault) / ".git" / "obsidian-sync-index"
     env = dict(os.environ, GIT_INDEX_FILE=str(index))
     git(vault, "read-tree", base, env=env)
     message = ["Suggested edits from the user's Obsidian copy", ""]
-    for path, (tags, content) in sorted(to_send.items()):
+    for path, (tags, content, _, _) in sorted(to_send.items()):
         kinds = {kind for kind, _ in tags}
         if "delete" in kinds:
             git(vault, "update-index", "--force-remove", path, env=env)
@@ -237,8 +248,14 @@ def send_tagged_pages(vault, state, pages, report):
     commit = git(vault, "commit-tree", tree, "-p", base, "-m", "\n".join(message)).stdout.decode().strip()
     branch = EDIT_BRANCH_PREFIX + utc_stamp()
     git(vault, "push", REMOTE, f"{commit}:refs/heads/{branch}")
-    for path, (tags, content) in to_send.items():
-        (Path(vault) / path).write_text(content)
+    for path, (tags, content, read_text, base_text) in to_send.items():
+        full = Path(vault) / path
+        now = full.read_text() if full.exists() else None
+        if now == read_text:
+            full.write_text(content)
+        elif now is not None:
+            # He typed while the push ran: take the tags out of what is there now, not the older reading.
+            full.write_text(without_new_send_tags(now, base_text))
         state["sent"][path] = {"branch": branch, "content_sha": sha(content), "base": base}
         report["sent"].append(f"{path} -> {branch}")
 
@@ -286,6 +303,13 @@ def refresh(vault, state, report):
             report["questions"].append(path)
         else:
             write_back[path] = (box_of(text) or "") + merged
+    test_edit = os.environ.get("OBSIDIAN_SYNC_TEST_EDIT_DURING_REFRESH")
+    if test_edit:
+        edited_path, _, edited_text = test_edit.partition("=")
+        (Path(vault) / edited_path).write_text(edited_text)
+    if changed_pages(vault) != pages:
+        report["deferred"] = "a page changed while this pass was working; the refresh waits for the next pass"
+        return
     backup = BACKUP_ROOT / utc_stamp()
     for path, text in pages.items():
         if text is not None:
@@ -293,6 +317,9 @@ def refresh(vault, state, report):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text)
     report["backup"] = str(backup) if pages else None
+    if changed_pages(vault) != pages:
+        report["deferred"] = "a page changed while this pass was working; the refresh waits for the next pass"
+        return
     git(vault, "checkout", "-f", "--detach", main)
     for path, text in write_back.items():
         target = Path(vault) / path
@@ -329,6 +356,8 @@ def write_status(vault, report, failure=None):
                        ("Pages with a sync question for you", "questions")):
         if report[key]:
             lines += ["", f"## {title}", *[f"- {item}" for item in report[key]]]
+    if report.get("deferred"):
+        lines += ["", f"Not refreshed: {report['deferred']}."]
     if report.get("refreshed_to"):
         lines += ["", f"Refreshed to main {report['refreshed_to'][:9]}."]
     if report.get("backup"):

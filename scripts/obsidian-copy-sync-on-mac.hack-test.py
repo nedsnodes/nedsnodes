@@ -211,6 +211,37 @@ def test_page_edited_after_sending_gets_a_question():
           repr(w.page("docs/a.md")))
 
 
+def test_page_still_waiting_is_not_sent_again_after_main_moves():
+    w = world()
+    w.edit("docs/a.md", "line 1\nfirst #publish\nline 3\n")
+    w.sync()
+    w.write_upstream({"docs/b.md": "bee 2\n"}, "main moves")
+    w.sync()
+    w.edit("docs/a.md", "line 1\nfirst, again #publish\nline 3\n")
+    w.sync()
+    check("a page whose earlier send still waits is not sent again after main moved",
+          len(w.edit_branches()) == 1 and "still waiting" in w.page("_obsidian-sync-status.md"),
+          (w.edit_branches(), w.page("_obsidian-sync-status.md")))
+
+
+def test_typing_during_a_refresh_is_not_lost():
+    w = world()
+    w.edit("docs/b.md", "my draft\n")
+    w.write_upstream({"docs/a.md": "line 1\nline 2\nline 3 main\n"}, "main moves")
+    w.env["OBSIDIAN_SYNC_TEST_EDIT_DURING_REFRESH"] = "docs/b.md=my draft, typed during the pass\n"
+    result = w.sync()
+    del w.env["OBSIDIAN_SYNC_TEST_EDIT_DURING_REFRESH"]
+    check("a pass whose pages change under it exits 0", result.returncode == 0, result.stderr)
+    check("what was typed during the pass is kept", w.page("docs/b.md") == "my draft, typed during the pass\n",
+          repr(w.page("docs/b.md")))
+    check("that pass refreshes nothing and says so", w.page("docs/a.md") == "line 1\nline 2\nline 3\n"
+          and "Not refreshed" in w.page("_obsidian-sync-status.md"), w.page("_obsidian-sync-status.md"))
+    w.sync()
+    check("the next pass refreshes and still keeps the typing",
+          w.page("docs/a.md") == "line 1\nline 2\nline 3 main\n"
+          and w.page("docs/b.md") == "my draft, typed during the pass\n")
+
+
 def test_failed_fetch_exits_1_and_says_so_on_the_status_page():
     w = world()
     run("git", "-C", str(w.vault), "remote", "set-url", "origin", str(w.root / "no-such-origin.git"), env=w.env)
