@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find candidate style-guide violations in Markdown; the writer decides which uses need revision.
 
-The word list is the "Words to avoid" table of docs/nedsnodes-wiki/nedsnodes-style-guide.md,
+The word list is the "Words to avoid" table of docs/nedsnodes-wiki/nedsnodes-words-to-avoid.md,
 read at import, so the page agents read and the list this checker flags cannot differ.
 
 Inflections are explicit because generated forms also match unrelated words.
@@ -12,7 +12,7 @@ when the prose is indented by one space or more, or when the fence is indented b
 four columns. Text a fragment adds inside a fence the file already holds is searched as prose.
 
 It can fail by missing a word or by flagging one that is right where it stands; it changes no
-file, so the harm is a word left in or an edit the writer need not make. When the style guide
+file, so the harm is a word left in or an edit the writer need not make. When the Words to Avoid
 page is missing or cannot be read, or its table is malformed, the import raises an error.
 
 Keep Python 3.9 compatibility for the Mac's /usr/bin/python3."""
@@ -25,6 +25,13 @@ APPLIES_TO_FILES = "files"
 APPLIES_TO_AGENT_MESSAGES = "messages to other agents"
 APPLIES_TO_USER_MESSAGES = "messages to the user"
 APPLIES_TO_VALUES = (APPLIES_TO_FILES, APPLIES_TO_AGENT_MESSAGES, APPLIES_TO_USER_MESSAGES)
+# The table's last column has no heading. An empty cell there means the row applies
+# everywhere; NOT_CHECKED_CELL marks the rows for messages only, which no hook scans.
+NOT_CHECKED_CELL = "not checked"
+APPLIES_TO_BY_LAST_CELL = {
+    "": APPLIES_TO_VALUES,
+    NOT_CHECKED_CELL: (APPLIES_TO_AGENT_MESSAGES, APPLIES_TO_USER_MESSAGES),
+}
 
 
 class StyleGuideWordListEntry(NamedTuple):
@@ -36,16 +43,15 @@ class StyleGuideWordListEntry(NamedTuple):
 
 
 STYLE_GUIDE_PAGE_PATH = (Path(__file__).resolve().parent.parent
-                         / "docs" / "nedsnodes-wiki" / "nedsnodes-style-guide.md")
+                         / "docs" / "nedsnodes-wiki" / "nedsnodes-words-to-avoid.md")
 WORDS_TO_AVOID_HEADING = "## Words to avoid"
-WORDS_TO_AVOID_COLUMNS = ("Word", "Forms flagged", "Forms not flagged", "Write instead",
-                          "Applies to")
+WORDS_TO_AVOID_COLUMNS = ("Word", "Forms flagged", "Forms not flagged", "Write instead", "")
 CODE_SPAN_CONTENT_PATTERN = re.compile(r"`([^`]+)`")
 TABLE_SEPARATOR_ROW_PATTERN = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
 
 
 class StyleGuidePageError(ValueError):
-    """The style guide page is missing its word table, or a row of it is malformed."""
+    """The Words to Avoid page is missing its word table, or a row of it is malformed."""
 
 
 def _table_cells(line: str) -> List[str]:
@@ -94,12 +100,12 @@ def parse_words_to_avoid_table(page_text: str) -> Tuple[StyleGuideWordListEntry,
         cells = _table_cells(row)
         if len(cells) != len(WORDS_TO_AVOID_COLUMNS):
             raise StyleGuidePageError("a row does not have five cells: " + row)
-        word_cell, flagged, not_flagged, names, applies_to_cell = cells
+        word_cell, flagged, not_flagged, names, last_cell = cells
         word = word_cell.strip("`")
-        applies_to = tuple(place.strip() for place in applies_to_cell.split(","))
-        if not word or not names or not set(applies_to) <= set(APPLIES_TO_VALUES):
-            raise StyleGuidePageError("a row is missing its word or names, or names an "
-                                      "unknown place to check: " + row)
+        applies_to = APPLIES_TO_BY_LAST_CELL.get(last_cell)
+        if not word or not names or applies_to is None:
+            raise StyleGuidePageError("a row is missing its word or names, or its last cell is "
+                                      "neither empty nor %r: %s" % (NOT_CHECKED_CELL, row))
         inflected_forms = _code_span_forms(flagged, row)
         if word not in inflected_forms:
             raise StyleGuidePageError("a row's word is not among its forms flagged: " + row)
