@@ -20,7 +20,7 @@ Usage:
                 where this program keeps its one directory, which holds the
                 worktree, the run's logs, the record's local copies and this
                 program's lock; default, the directory the runner makes its
-                own log directories in, as its --log-dir help says
+                own log directories in, as the --log-dir entry of its docstring says
   --recorded-inputs-directory
                 passed through to the runner, as its --recorded-inputs-directory
                 and its --suite-files-only-strace-saw-lists-directory; default,
