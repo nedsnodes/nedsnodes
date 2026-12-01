@@ -2089,8 +2089,8 @@ def run_cases(scratch: Path):
         unfiled_first_lines = []
         unfiled_first_name = ("a create refused at filing after saving a "
                               "ruling question ends with that question's "
-                              "block, saying no GHI was filed, and still "
-                              "exits nonzero")
+                              "block, saying whether a GHI was filed is "
+                              "unknown, and still exits nonzero")
         try:
             tool.create(unfiled_source, REPO, scratch, unfiled_first,
                         unfiled_first_lines.append)
@@ -2102,7 +2102,8 @@ def run_cases(scratch: Path):
                   lambda: (unfiled_first_code != 0
                   and bool(unfiled_first_lines)
                   and unfiled_first_lines[-1].startswith(
-                      "No GHI was filed: this run stopped early;")
+                      "Whether this run filed a GHI is unknown: it stopped "
+                      "early;")
                   and (f"The question is entry E1 of "
                        f"{unfiled_store / proposed_name}, in the log-store"
                        in unfiled_first_lines[-1])),
@@ -6346,7 +6347,7 @@ def run_design_decisions_line_form_cases(scratch: Path):
     question_lines = []
     question_name = ("create refused for a malformed Deferred-decisions line "
                      "after an earlier run saved a ruling question ends with "
-                     "that question's block, saying no GHI was filed")
+                     "that question's block, saying this run filed no GHI")
     try:
         tool.create(written(scratch, "line-form-with-question.md", malformed),
                     REPO, scratch,
@@ -6359,11 +6360,63 @@ def run_design_decisions_line_form_cases(scratch: Path):
               lambda: (question_code == 64
                        and bool(question_lines)
                        and question_lines[-1].startswith(
-                           "No GHI was filed: this run stopped early;")
+                           "This run filed no GHI: it stopped early;")
                        and "May a closed issue be reopened?" in question_lines[-1]
                        and f"The question is entry E1 of {question_file}"
                        in question_lines[-1]),
               question_lines[-1:])
+
+    def ends_with_the_saved_question(lines, opening):
+        return (bool(lines) and lines[-1].startswith(opening)
+                and "May a closed issue be reopened?" in lines[-1]
+                and f"The question is entry E1 of {question_file}" in lines[-1])
+
+    # gh made the issue, or may have, but printed no URL this run can read:
+    # the block must not tell a rerun that nothing was filed.
+    no_url_lines = []
+    no_url_name = ("create whose gh issue create prints no issue URL, after "
+                   "an earlier run saved a ruling question, ends with that "
+                   "question's block, saying whether a GHI was filed is "
+                   "unknown")
+    try:
+        tool.create(written(scratch, "no-url-with-question.md", malformed.replace(
+                        "kind: design", "status: draft")),
+                    REPO, scratch,
+                    Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]"),
+                              "gh issue create": Completed("created\n")}),
+                    no_url_lines.append)
+        check(no_url_name, False, "it reported success")
+    except tool.Refused:
+        check(no_url_name, lambda: ends_with_the_saved_question(
+                  no_url_lines, "Whether this run filed a GHI is unknown: "
+                  "it stopped early;"), no_url_lines[-1:])
+
+    # A rerun on an edited draft whose filing is in flight is refused before
+    # anything else; it too must show the question the earlier run saved.
+    in_flight_title = tool.validate(written(
+        scratch, "in-flight-title.md", malformed.replace(
+            "kind: design", "status: draft")))[1]
+    in_flight_lines = []
+    in_flight_name = ("create refused because its filing is in flight, after "
+                      "an earlier run saved a ruling question, ends with "
+                      "that question's block, saying this run filed no GHI")
+    try:
+        tool.create(written(scratch, "in-flight-with-question.md", malformed.replace(
+                        "kind: design", "status: draft").replace(
+                        "Body", "Body, edited", 1)),
+                    REPO, scratch,
+                    Recorder({
+                        OPEN_ISSUES_CALL: listed_in_one_page(
+                            '[{"number": 571, "title": "' + in_flight_title
+                            + '", "body": "Filing in progress, pairing key '
+                            'ghipairOTHER."}]'),
+                        "gh pr list": Completed("[]")}),
+                    in_flight_lines.append)
+        check(in_flight_name, False, "it filed")
+    except tool.Refused:
+        check(in_flight_name, lambda: ends_with_the_saved_question(
+                  in_flight_lines, "This run filed no GHI: it stopped "
+                  "early;"), in_flight_lines[-1:])
 
     # --- edit ------------------------------------------------------------
 
@@ -6428,6 +6481,27 @@ def run_design_decisions_line_form_cases(scratch: Path):
                        and "May a closed issue be reopened?"
                        in question_edit_lines[-1]),
               question_edit_lines[-1:])
+
+    # Asking whether this content is already pushed fails: the run stops
+    # before its landing, and must still show the question saved earlier.
+    landing_state_answers = edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT)
+    landing_state_answers["git ls-remote"] = Completed(
+        "", returncode=128, stderr="fatal: unable to access")
+    landing_state_lines = []
+    landing_state_name = ("edit whose landing-state read fails, after an "
+                          "earlier run saved a ruling question, ends with "
+                          "that question's block, saying the edit did not "
+                          "finish")
+    try:
+        tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT.replace(
+                      "Body.", "Body, edited while a question is open.")),
+                  REPO, scratch, Recorder(landing_state_answers),
+                  landing_state_lines.append)
+        check(landing_state_name, False, "it landed")
+    except Exception:                                # noqa: BLE001
+        check(landing_state_name, lambda: ends_with_the_saved_question(
+                  landing_state_lines, "GHI 570 was not fully edited: this "
+                  "run stopped early;"), landing_state_lines[-1:])
 
     held_line_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
     tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT.replace(

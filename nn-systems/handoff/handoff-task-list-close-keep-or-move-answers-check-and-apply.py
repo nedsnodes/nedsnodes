@@ -103,7 +103,8 @@ RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
 # The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
 RULING_QUESTION_BLOCK_FIRST_LINE = re.compile(
     r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks "
-    r"|GHI \d+ was not fully (?:filed|edited): |No GHI was filed: "
+    r"|GHI \d+ was not fully (?:filed|edited): |This run filed no GHI: "
+    r"|Whether this run filed a GHI is unknown: "
     r"|could not read ghi-guide-agent's questions)")
 # walk-me-through SKILL.md files an unanswered question as a task under this subject.
 UNANSWERED_WALK_QUESTION_SUBJECT = re.compile(r"^Open Walk .*\bQuestion:")

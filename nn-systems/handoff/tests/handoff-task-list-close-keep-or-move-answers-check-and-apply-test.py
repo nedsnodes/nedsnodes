@@ -495,9 +495,12 @@ def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path)
 
 def run_ruling_question_block_of_a_run_that_stopped_early_found_case(workspace: Path):
     module = program.ghi_issue_write_module()
-    for name, number, operation in (("not fully filed", 12, "filed"), ("not fully edited", 12, "edited"),
-                                    ("no GHI was filed", None, "filed")):
-        opening = module.ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(number, operation, False)
+    for name, number, operation, unknown in (("not fully filed", 12, "filed", False),
+                                             ("not fully edited", 12, "edited", False),
+                                             ("this run filed no GHI", None, "filed", False),
+                                             ("whether a GHI was filed is unknown", None, "filed", True)):
+        opening = module.ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+            number, operation, False, unknown)
         block = (f"{opening} ghi-guide-agent thinks "
                  "it repeats GHI 9.\nDispatch a forked subagent now to settle the entry in that file.")
         stdout = "wrote ghi-guide-agent's ruling question to somewhere\n" + block + "\n"
