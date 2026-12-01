@@ -1759,15 +1759,47 @@ def test_close_numbers_no_superseded_sub_step_heading_after_the_answered_sub_ste
           described(closed) + walk_document(case))
 
 
-def test_close_puts_the_numbered_sub_step_back_when_a_later_check_refuses():
-    document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n"
-                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n\n"
-                "## a later unnumbered item with no category line\n\n#case_against none.\n\nRecommendation: approve.\n")
-    case, minutes, closed = sub_step_2_2_closed(document)
-    check("close on sub-step 2.2, refused because a later unnumbered item has no category line, leaves `### Added` "
-          "unnumbered and the walk-minutes as they were, so its \"nothing written\" holds",
-          closed.returncode == 1 and "nothing written" in closed.stderr and walk_document(case) == document
-          and case.minutes.read_text() == minutes, described(closed) + walk_document(case))
+LATER_ITEM_WITHOUT_CATEGORY = "## a later unnumbered item with no category line\n\n"
+
+
+def added_sub_step_then_item_3_then_item_without_category():
+    return (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n"
+            "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+            + LATER_ITEM_WITHOUT_CATEGORY + "#case_against none.\n\nRecommendation: approve.\n")
+
+
+def check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses(line_ending):
+    case = Case(next_to_present="item 2.2 of 3", document=added_sub_step_then_item_3_then_item_without_category())
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_bytes(document.read_bytes().replace(b"\n", line_ending.encode()))
+    case.minutes.write_text(sub_step_2_2_moved_on_minutes())
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes = case.minutes.read_text()
+    closed = case.run("close")
+    label = "CRLF" if line_ending == "\r\n" else "LF"
+    check(f"close on sub-step 2.2 of a {label} walk-document, refused because a later unnumbered item has no category "
+          "line, leaves `### Item 2.3 of 3: Added` numbered, says so in place of \"nothing written\", and leaves the "
+          "walk-minutes as they were",
+          closed.returncode == 1 and "nothing written" not in closed.stderr
+          and "close numbered these sub-step headings" in closed.stderr
+          and "`### Item 2.3 of 3: Added`" in closed.stderr
+          and "### Item 2.3 of 3: Added\n" in walk_document(case) and case.minutes.read_text() == minutes,
+          described(closed) + walk_document(case))
+    walk_document_spelling_touches(case, LATER_ITEM_WITHOUT_CATEGORY,
+                                   LATER_ITEM_WITHOUT_CATEGORY + FIX_NEXT_LINE + "\n\n")
+    again = case.run("close")
+    check(f"close run again on the {label} walk-document once the category is written, which makes the later item item 4 "
+          "of 4, numbers nothing again and names sub-step 2.3",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 4"
+          and walk_document(case).count("Item 2.3 of 3: Added") == 1, described(again) + walk_document(case))
+
+
+def test_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses():
+    check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses("\n")
+
+
+def test_close_keeps_and_names_the_numbered_sub_step_of_a_crlf_walk_document_when_a_later_check_refuses():
+    check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses("\r\n")
 
 
 def test_close_refuses_to_give_an_added_sub_step_a_count_the_walk_minutes_record_an_answer_to():
@@ -1775,10 +1807,17 @@ def test_close_refuses_to_give_an_added_sub_step_a_count_the_walk_minutes_record
                 "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
     case, before, closed = sub_step_2_2_closed(document, sub_step_2_2_moved_on_minutes("item 2.3 of 3"))
     check("close on sub-step 2.2 refuses to number `### Added` Item 2.3, an answer to which the walk-minutes record, "
-          "and writes nothing",
+          "gives the one remedy, the next free count, and writes nothing",
           closed.returncode == 1 and "already records an answer to Item 2.3" in closed.stderr
           and "line 19 of the walk-document is the `###` sub-step heading \"### Added\"" in closed.stderr
+          and "Give the heading at line 19 the next sub-step count no heading holds" in closed.stderr
+          and "new version" not in closed.stderr
           and walk_document(case) == document and case.minutes.read_text() == before, described(closed))
+    walk_document_spelling_touches(case, "### Added", "### Item 2.4 of 3: Added")
+    again = case.run("close")
+    check("close run again once `### Added` takes the next free count, Item 2.4, as the refusal says, closes sub-step "
+          "2.2 and names sub-step 2.4",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.4 of 3", described(again))
 
 
 def test_close_numbers_a_live_sub_step_after_a_hand_written_withdrawn_sub_step_heading():

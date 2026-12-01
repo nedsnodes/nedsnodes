@@ -4008,9 +4008,9 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
 def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
                                                                                     answered_numbers, total, parser):
     """Return (the walk-document, its text with `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on written into
-    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, M its heading's), or None when
-    there is no such heading, so that a sub-step added under item K after the read step numbered K's sub-steps is not
-    passed over. The caller writes the text once close's later checks pass. The scan stops at the next running count
+    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, M its heading's, the numbered
+    headings), or None when there is no such heading, so that a sub-step added under item K after the read step
+    numbered K's sub-steps is not passed over. The scan stops at the next running count
     the walk finder starts a unit on, a bold paragraph's and a superseded heading's included, at a heading above
     `###`, and at a deeper Withdrawn heading, such as `#### Withdrawn version 1 of item 2.2`; it passes over a `###`
     Withdrawn heading's section, which ends at the next `###` heading or higher, as the read step bounds it. Refuses
@@ -4063,7 +4063,21 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
                 number=number, heading=lines[line].strip(), line=line + 1, sub_step=answered_numbers[0],
                 minutes=minutes, command=step_command_with_cwd(top, "close")))
         lines[line] = NUMBERED_HEADING.format(marks=parts[1], number=number, total=unit[1] or total, title=parts[2])
-    return document, "\n".join(lines)
+    return document, "\n".join(lines), [lines[line] for line, _ in following]
+
+
+CLOSE_NUMBERED_BEFORE_REFUSAL = (
+    "close numbered these sub-step headings in {document}, which stay as a successful close writes them, and a rerun "
+    "of close does not number them again: {headings}; nothing else written")
+
+
+def sub_step_headings_numbered_before_refusal(message, document, _, headings):
+    """Return a refusal's message with its "nothing written" made true of the sub-step headings close numbered."""
+    numbered = CLOSE_NUMBERED_BEFORE_REFUSAL.format(document=document,
+                                                    headings="; ".join(f"`{each.strip()}`" for each in headings))
+    if "nothing written" in message:
+        return message.replace("nothing written", numbered, 1)
+    return f"{numbered}.\n{message}"
 
 
 CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
@@ -4092,14 +4106,8 @@ CLOSE_SUB_STEP_COUNT_ANSWERED_IN_MINUTES_REFUSED = (
     "such a heading so that the walk shows that sub-step next instead of passing over it, and would make this one "
     "Item {number}, but {minutes} already records an answer to Item {number}, given to a heading the walk-document "
     "no longer holds; the heading at line {line} would take that answer without the user having seen its text.\n"
-    "Ask the user whether the text at line {line} is a new version of the Item {number} he answered, quoting the "
-    "heading and his recorded answer; a subagent asks the agent that dispatched it.\n"
-    "If it is a new version: put `#### Withdrawn version 1 of item {number}` with the old text, from the walk-minutes "
-    "or the git history, right below the new text, and write `Item {number} of <M>: ` right after the `### ` of the "
-    "heading at line {line}, M the walk's item count; then record his answer to the new version with the check step "
-    "and run `{command}` again.\n"
-    "If it is not: give the heading at line {line} the next sub-step count no heading holds and the walk-minutes "
-    "record no answer to, renumbering the later unanswered sub-steps, then run `{command}` again.")
+    "Give the heading at line {line} the next sub-step count no heading holds and the walk-minutes record no answer "
+    "to, renumbering the later unanswered sub-steps, then run `{command}` again.")
 
 
 SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED = (
@@ -5556,13 +5564,12 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                   + [CLOSE_HELD_NEXT.format(item=item, new_item=waiting, command=read_step_command_with_cwd(top))])
         print("\n".join(output))
         return 0
-    # Written before walk_document_items, so its order holds the sub-steps numbered here, and put back when it or
-    # a later check refuses before the walk-minutes take the answer, so that the refusal's "nothing written" holds.
+    # Written before walk_document_items, so its order holds the sub-steps numbered here. A later refusal leaves them
+    # numbered, as a successful close writes them, and a rerun does not number them again; the refusal says so.
     numbered = approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(
         walk_finder, top, minutes, value, answered_numbers, total, parser)
     if numbered:
-        numbered_document, unnumbered_text = numbered[0], numbered[0].read_text(encoding="utf-8")
-        numbered_document.write_text(numbered[1], encoding="utf-8")
+        numbered[0].write_text(numbered[1], encoding="utf-8")
     try:
         count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers,
                                                                     total, parser, "close", top)
@@ -5616,9 +5623,9 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             output = [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT)
         if answered != DEFERRED:
             deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted=False)
-    except Failure:
+    except Failure as problem:
         if numbered:
-            numbered_document.write_text(unnumbered_text, encoding="utf-8")
+            problem.args = (sub_step_headings_numbered_before_refusal(problem.args[0], *numbered),) + problem.args[1:]
         raise
     before = minutes.read_text(encoding="utf-8")
     sub_steps_of = approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(
