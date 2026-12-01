@@ -1698,11 +1698,13 @@ def test_the_waiting_item_read_step_saves_the_user_words_unaltered_when_it_inher
     case = Case(document=marks_document("The tests are still running.\n"))
     session_dialog_with_its_transcript_write(case.log_store, "s1", [
         "Shall I split the page?", words, "## Item 3 of 9: the opening sentence"])
-    case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
     cache = title_search_cache_file(case)
     saved = cache.read_text(encoding="utf-8") if cache.is_file() else f"no {cache}"
     check("with a Latin-1 stdout encoding inherited, the search prints UTF-8, so the user's words are saved as typed",
           f"  {words}" in saved and "Keep \xa3.md." not in saved, saved)
+    check("with a Latin-1 stdout encoding inherited, the read step prints UTF-8, so the user's words are shown as typed",
+          f"  {words}" in result.stdout and "Keep \xa3.md." not in result.stdout, described(result))
 
 
 def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_settled_without_being_shown():
