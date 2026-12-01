@@ -21,7 +21,7 @@ The user approved filing this GHI, and building nothing now, on 2026-11-28, answ
 ## What exists today
 
 - GHI [A script that summarizes, per agent-seat, the time spent waiting on tests, on reviews, on the user and idle, from the agents' JSONL transcripts](https://github.com/nedsnodes/nedsnodes/issues/2257) is open and plans a script that reads the same JSONL transcripts, whose records carry the token usage fields. That script is not built. The token summary should share its transcript reader rather than build a second one.
-- ghi-guide-agent, asked on 2026-11-28 with closed issues included, found no other issue, open or closed, about measuring or reporting where the fleet's tokens go.
+- ghi-guide, asked on 2026-11-28 with closed issues included, found no other issue, open or closed, about measuring or reporting where the fleet's tokens go.
 
 ## Questions the design answers
 
