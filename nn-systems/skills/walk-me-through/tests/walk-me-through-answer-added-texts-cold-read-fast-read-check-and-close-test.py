@@ -309,7 +309,7 @@ class Case:
 
     def run(self, step, *flags, mode="", counts_log=None, fast_read_program=None, environment=None,
             ignored_signal=None, reply="a", wait_for_reads_ahead=True, agent_session_id=CASE_AGENT_SESSION_ID,
-            stdout_closed=False, keep_printed_overrides=False, expected_exit=0):
+            stdout_closed=False, keep_printed_overrides=False, expected_exit=0, launch_interpreter=False):
         """Run the program; a check gets `--user-reply-as-typed reply` unless reply is None or the flags
         hold --not-asked or a reply of their own. Unless told not to, wait for the reads ahead it started.
         A waiting-item read that exits other than expected_exit fails a check here and ends the case, so that no case
@@ -318,10 +318,13 @@ class Case:
         The program runs as agent-session agent_session_id, or with none set when it is None. With stdout_closed,
         its stdout is a pipe whose reading end is closed, and the result's stdout is empty.
         The test doubles' path overrides, which every printed command repeats, are taken out of its output unless
-        keep_printed_overrides is true, so that a check of a printed command names only the words it is about."""
+        keep_printed_overrides is true, so that a check of a printed command names only the words it is about.
+        With launch_interpreter, the program runs in a newly launched interpreter, never a forked child, for a case
+        about what an interpreter does as it starts, such as taking its stdout encoding from PYTHONIOENCODING."""
         result = self.run_only(step, *flags, mode=mode, counts_log=counts_log, fast_read_program=fast_read_program,
                                environment=environment, ignored_signal=ignored_signal, reply=reply,
-                               agent_session_id=agent_session_id, stdout_closed=stdout_closed)
+                               agent_session_id=agent_session_id, stdout_closed=stdout_closed,
+                               launch_interpreter=launch_interpreter)
         if not keep_printed_overrides:
             overrides = " " + shlex.join([
                 "--cold-read-records", os.path.abspath(self.records),
@@ -339,7 +342,7 @@ class Case:
         return result
 
     def run_only(self, step, *flags, mode, counts_log, fast_read_program, environment, ignored_signal, reply,
-                 agent_session_id=CASE_AGENT_SESSION_ID, stdout_closed=False):
+                 agent_session_id=CASE_AGENT_SESSION_ID, stdout_closed=False, launch_interpreter=False):
         if step == "check" and reply is not None and not {"--not-asked", "--already-decided", "--now-over-later-already-decided", "--moved-on",
                                                        "--user-reply-as-typed"} & set(flags):
             flags = (*flags, "--user-reply-as-typed", reply)
@@ -367,7 +370,7 @@ class Case:
         interpreter_settings_changed = any(environment.get(name) != os.environ.get(name)
                                            for name in {*environment, *os.environ} if name.startswith("PYTHON"))
         if (not stdout_closed and ignored_signal is None and not mode.startswith(("stopped", "signalled"))
-                and not interpreter_settings_changed):
+                and not interpreter_settings_changed and not launch_interpreter):
             return self.run_forked(command, environment, stop_signal_dispositions)
         if not stdout_closed:
             return subprocess.run(command, capture_output=True, text=True, env=environment, cwd=self.checkout,
@@ -1698,7 +1701,9 @@ def test_the_waiting_item_read_step_saves_the_user_words_unaltered_when_it_inher
     case = Case(document=marks_document("The tests are still running.\n"))
     session_dialog_with_its_transcript_write(case.log_store, "s1", [
         "Shall I split the page?", words, "## Item 3 of 9: the opening sentence"])
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
+    # Launched: a forked child sets its own stdout to UTF-8, so it would pass without the program's own setting.
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"),
+                      launch_interpreter=True)
     cache = title_search_cache_file(case)
     saved = cache.read_text(encoding="utf-8") if cache.is_file() else f"no {cache}"
     check("with a Latin-1 stdout encoding inherited, the search prints UTF-8, so the user's words are saved as typed",
