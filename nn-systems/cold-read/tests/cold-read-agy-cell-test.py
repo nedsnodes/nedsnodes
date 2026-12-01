@@ -907,13 +907,13 @@ with tempfile.TemporaryDirectory() as scratch:
     report = report_path_for(repository, "override")
     result = run_agy_cell(
         repository, stubs,
-        {"gemini-3.8-flash-high": {"report": "STUB AGY REVIEW: at high\n"}},
-        report, "--model", "gemini-3.8-flash-high", "--effort", "high",
+        {"gemini-4-neon-high": {"report": "STUB AGY REVIEW: at high\n"}},
+        report, "--model", "gemini-4-neon-high", "--effort", "high",
     )
     stamp = provenance_stamp_of(report)
     check("--model and --effort are honored and stamped",
           result.returncode == 0
-          and " model=gemini-3.8-flash-high " in stamp and " effort=high " in stamp,
+          and " model=gemini-4-neon-high " in stamp and " effort=high " in stamp,
           f"exit {result.returncode}; stamp={stamp!r}; stderr={result.stderr!r}")
 
     print("Not run here: the credential-file cases need the real sandbox program, "

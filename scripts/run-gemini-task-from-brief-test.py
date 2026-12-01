@@ -27,7 +27,7 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 LISTED_MODEL = "gemini-4-neon-high"
-OTHER_LISTED_MODEL = "gemini-3.8-flash-medium"
+OTHER_LISTED_MODEL = "gemini-4-neon-medium"
 # A strict prefix of a listed id, so a launcher that accepted prefixes would take it.
 PARTIAL_MODEL = LISTED_MODEL.rsplit("-", 1)[0]
 
@@ -121,7 +121,7 @@ class GeminiTaskTests(unittest.TestCase):
         second.mkdir()
         result = self.run_cli(extra=("--sandbox", "workspace-write", "--writable-root", str(first),
                                     "--writable-root", str(second), "--network", "--effort", "medium",
-                                    "-m", "gemini-3.8-flash-medium", "--deadline-minutes", "10"),
+                                    "-m", "gemini-4-neon-medium", "--deadline-minutes", "10"),
                               input="caller stdin must not reach agy")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, f"report: {self.report}\n")
@@ -133,7 +133,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertTrue(task.startswith(self.brief.read_text()))
         self.assertIn(str(self.report), task)
         self.assertNotIn(self.brief.read_text(), " ".join(args))
-        for flag, value in (("--model", "gemini-3.8-flash-medium"), ("--effort", "medium"),
+        for flag, value in (("--model", "gemini-4-neon-medium"), ("--effort", "medium"),
                             ("--print-timeout", "600s"), ("--input-format", "stream-json"),
                             ("--output-format", "stream-json"), ("--print", "")):
             self.assertEqual(args[args.index(flag) + 1], value)
