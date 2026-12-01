@@ -375,8 +375,11 @@ def recorded_command_pairs(transcript_directories):
 
 # ---------------------------------------------------------------- step 2: the guards a checkout has
 
-BASH_GUARD_HOOKS_DISPATCHER = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
-BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[2] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 
 
 def bash_hook_files(checkout):
@@ -395,7 +398,7 @@ def bash_hook_files(checkout):
             if not found:
                 raise ReplayFailed(f"a Bash hook in {checkout}/.claude/settings.json runs "
                                    f"{hook.get('command')!r}, which names no file in the repository")
-            if found.group(1) == BASH_GUARD_HOOKS_DISPATCHER:
+            if found.group(1) == bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
                 files.update(dispatcher_guard_list_files(checkout))
             else:
                 files.add(found.group(1))
@@ -403,18 +406,15 @@ def bash_hook_files(checkout):
 
 
 def dispatcher_guard_list_files(checkout):
-    """Return the guard files the checkout's Bash guard hooks dispatcher runs, from its guard list.
-
-    Only the paths are read: a list the dispatcher would refuse, such as one with an entry that has no valid
-    timeout_seconds, is refused by .claude/guard-hooks/bash-guard-hooks-dispatcher-test.py, not by this check.
-    """
-    list_path = Path(checkout) / BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST
+    """Return the guard files the checkout's Bash guard hooks dispatcher runs, from its guard list, which this
+    program's own copy of the dispatcher reads, so a list the dispatcher refuses fails the check."""
+    list_path = Path(checkout) / bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
     try:
-        return [entry["path"] for entry in json.loads(list_path.read_text(encoding="utf-8"))["guards"]]
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise ReplayFailed(f"{checkout}/.claude/settings.json runs {BASH_GUARD_HOOKS_DISPATCHER}, whose guard "
-                           f"list {list_path} cannot be read ({error!r}), so the guards it runs are not "
-                           f"known") from error
+        return [path for path, _ in bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)]
+    except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+        raise ReplayFailed(f"{checkout}/.claude/settings.json runs the Bash guard hooks dispatcher, which refuses "
+                           f"the guard list there, so the guards it runs are not known. The dispatcher's refusal: "
+                           f"{error}") from error
 
 
 def check_guards_match_settings(hooks, replayed, label):

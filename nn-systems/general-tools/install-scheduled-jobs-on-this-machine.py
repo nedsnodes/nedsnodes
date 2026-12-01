@@ -821,13 +821,19 @@ def cron_lines_not_in_table(machine: dict, placed: list, lines: list) -> list:
 
 
 def plists_not_in_table(machine: dict, placed: list, launch_agents_directory: Path) -> tuple:
-    """Return the marked plists absent from the table and the errors reading other plists."""
+    """Return the marked plists absent from the table and errors finding or reading plists."""
     # Search even with no launchd jobs: the last job may have retired. Unmarked plists are not ours.
-    if machine["platform"] != "darwin" or not launch_agents_directory.is_dir():
+    if machine["platform"] != "darwin":
         return [], []
+    try:
+        plist_paths = sorted(path for path in launch_agents_directory.iterdir() if path.name.endswith(".plist"))
+    except (FileNotFoundError, NotADirectoryError):
+        return [], []
+    except OSError as error:
+        return [], [error]
     labels = {placement["label"] for _, placement in placed if placement["scheduler"] == "launchd"}
     found, errors = [], []
-    for plist_path in sorted(launch_agents_directory.glob("*.plist")):
+    for plist_path in plist_paths:
         try:
             written = plist_path.read_bytes()
         except OSError as error:

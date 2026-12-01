@@ -908,7 +908,6 @@ with tempfile.TemporaryDirectory() as workspace:
             # A work kind's name is found past a line break and in any case.
             ("cd /home/nedlern/x\npython3 scripts/run-all-test-suites.py", 90),
             ("PYTHON3 SCRIPTS/RUN-ALL-TEST-SUITES.PY", 90),
-            ("python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py --quick", 105),
             ("gh pr checks 3101 --watch --interval 30", 0),
             ("gh run watch 12345", 0),
             ("python3 -u scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --exit-after-first-poll-with-events", 0),
@@ -1690,7 +1689,7 @@ with tempfile.TemporaryDirectory() as workspace:
                   result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
                   f"code {result.returncode}, stderr {result.stderr!r}")
             result = get_ready_run(session, 31, extra_environment={
-                hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-agent-ask.py"})
+                hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-ask.py"})
             check("at 31% the hook stays silent when the caller reincarnates the session",
                   result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
                   f"code {result.returncode}, stderr {result.stderr!r}")
@@ -1733,13 +1732,13 @@ with tempfile.TemporaryDirectory() as workspace:
                 hook.HANDOFF_DIRECTORY = saved_handoff_directory
 
         # --- A session its caller reincarnates is left alone ---------------
-        # 2026-09-16: ghi-guide-agent, run by scripts/ghi-guide-agent-ask.py as `claude -p`
+        # 2026-09-16: ghi-guide, run by scripts/ghi-guide-ask.py as `claude -p`
         # turns, crossed the threshold mid-answer, and the handoff notice came
         # back to the caller in place of the reading list.
         result = run_hook(
             {"session_id": CALLER_OWNED_PROBE_SESSION_ID, "transcript_path": str(loud)},
             extra_environment={hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE:
-                               "scripts/ghi-guide-agent-ask.py"})
+                               "scripts/ghi-guide-ask.py"})
         check("hook stays silent past the threshold when the caller reincarnates the session",
               result.returncode == 0 and not result.stderr.strip()
               and not caller_owned_marker_file.exists(),
@@ -2392,8 +2391,6 @@ with tempfile.TemporaryDirectory() as workspace:
         # wait-limit, and one millisecond less.
         boundary_clock = clock.replace(microsecond=clock.microsecond // 1000 * 1000)
         for kind_name, command, limit_minutes in (
-                ("nn-mutation-testing",
-                 "python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py", 105),
                 ("test-suite", "cd /tmp/x && python3 scripts/run-all-test-suites.py", 90),
                 ("a command no kind matches", "python3 nn-systems/cold-read/cold-read-grid.py", 75)):
             for age, holds in ((timedelta(minutes=limit_minutes), False),

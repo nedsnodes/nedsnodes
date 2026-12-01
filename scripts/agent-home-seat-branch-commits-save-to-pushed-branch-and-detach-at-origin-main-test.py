@@ -332,6 +332,18 @@ def main() -> int:
               not moved and "whether the move kept its uncommitted changes could not be read: "
               "git status failed in the test" in line and fleet.is_moved_and_marked(omicron), line)
 
+        xi = fleet.seat_home("xi", own_commits=0, recorded=True)
+        fleet.git(xi, "checkout", "--quiet", "--detach")
+        (xi / "untracked.txt").write_text("not tracked\n")
+        status_reads.clear()
+        module.git = git_whose_status_fails_after_the_move
+        try:
+            moved, line = module.move_agent_home(xi, today)
+        finally:
+            module.git = real_git
+        check("an agent-home with no tracked change is moved cleanly without a second git status",
+              moved and fleet.is_moved_and_marked(xi) and len(status_reads) == 1, line)
+
         def git_whose_checkout_fails(directory, *arguments, **options):
             if arguments[:1] == ("checkout",):
                 raise module.GitStepFailed("git checkout failed in the test")

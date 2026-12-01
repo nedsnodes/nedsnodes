@@ -75,7 +75,7 @@ MAIN_BRANCH = "main"
 PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS = 170
 # Not loaded from a program of the pre-push hook, so that a missing or broken one, which lets a push
 # go on, does not stop this hook.
-MESSAGE_PREFIX = "pre-push: "
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 DRAFT_PULL_REQUEST_DESCRIPTION = (
     "Draft opened by the turn-end hook, "
     "nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py, "
@@ -167,7 +167,7 @@ def pre_push_hook_words(push_stderr):
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
-    if not any(line.startswith(MESSAGE_PREFIX)
+    if not any(line.startswith(PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX)
                or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
         return ""
     return single_line("\n".join(words))
@@ -265,9 +265,10 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat)
                                 deadline).stdout.strip() or branch
         stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat)
         if seconds_left(deadline) <= 0:
-            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state used up the "
-                            f"last of the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; "
-                            f"the next turn end tries again.")
+            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state in "
+                            f"{emergency_stop.emergency_stop_folder()} used up the last of this turn-end push "
+                            f"hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; the hook tries "
+                            f"again at this agent-seat's next turn end.")
             error = OutOfTime("reading the emergency-stop state")
             error.reported = True
             raise error
@@ -328,7 +329,7 @@ def run(stdin_text, environment, default_directory, started=None):
             clone_directory, agent_seat, failures, deadline)
     except OutOfTime as error:
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                        f"seconds, so no branch was pushed; the next turn end tries again.")
+                        f"seconds, so no branch was pushed; the hook tries again at this agent-seat's next turn end.")
         to_push = []
     for index, (worktree, branch) in enumerate(to_push):
         try:
@@ -338,11 +339,11 @@ def run(stdin_text, environment, default_directory, started=None):
             if not error.reported:
                 failures.append(
                     f"branch {branch}: `{error}` did not finish before the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                    f"seconds ran out, so the hook stopped there. The next turn end tries again each "
-                    f"branch that still has commits origin lacks.")
+                    f"seconds ran out, so the hook stopped there. At this agent-seat's next turn end the hook "
+                    f"tries again each branch that still has commits origin lacks.")
             if not_tried:
                 failures.append(f"not tried this turn end, because the hook's time ran out: "
-                                f"{', '.join(not_tried)}; the next turn end tries them.")
+                                f"{', '.join(not_tried)}; the hook tries them at this agent-seat's next turn end.")
             break
     if not failures:
         return ""

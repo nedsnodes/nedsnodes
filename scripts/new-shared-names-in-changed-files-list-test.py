@@ -351,10 +351,12 @@ def case_incomplete_search(root):
     try:
         lister.new_shared_names(clone)
         raised = ""
-    except RuntimeError as error:
+    except lister.GitFailure as error:
         raised = str(error)
     check("a caller that passes no collector gets an error naming the unsearched glossary, not a partial list",
-          "docs/project-glossary.md" in raised, raised)
+          "docs/project-glossary.md" in raised and "for a Python file, parses. Then run the same command again." in raised, raised)
+    check("the command line's report says what to do next",
+          errors.count("for a Python file, parses. Then run the same command again.") == 1, errors)
     # A pre-fix cache contains an empty successful result for these same invalid bytes.
     old_digest = hashlib.sha256((clone / "bad.md").read_bytes() + lister.git(
         ["rev-parse", lister.MAIN_REF], clone).strip().encode()).hexdigest()
@@ -373,6 +375,63 @@ def case_incomplete_search(root):
     check("an invalid source cached by an older version is retried and discarded",
           "bad.md" in unchecked and "bad.md" not in cache and "broken.py" not in cache
           and "good.md" in cache, str((cache, unchecked)))
+
+
+def case_names_since_a_base_commit_stop_only_for_files_they_need(root):
+    clone = make_clone(root, BASE_MAIN_FILES)
+    write(clone, "broken.py", "def incomplete(")
+    git(["add", "-A"], clone)
+    git(["commit", "-q", "-m", "earlier"], clone)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=clone, capture_output=True, text=True).stdout.strip()
+    write(clone, "fix.md", "A `fresh-round-word` here.\n")
+    git(["add", "fix.md"], clone)
+    git(["commit", "-q", "-m", "round"], clone)
+    (clone / "scratch.md").write_bytes(bytes([255]))
+    lister = load_module("lister_for_unsearched_since", LISTER_PATH)
+    lister.MAIN_TOKEN_CACHE_DIRECTORY = root / "token-cache"
+    check("an unsearchable file outside the round, tracked or not, does not stop the round's list",
+          "fresh-round-word" in names_only(lister.new_shared_names_in_files_changed_since(clone, base)))
+    for path, content in (("docs/project-glossary.md", bytes([255])), (EXCEPTION_LIST_PATH, bytes([255])),
+                          ("fix.md", bytes([255]))):
+        kept = (clone / path).read_bytes()
+        (clone / path).write_bytes(content)
+        try:
+            lister.new_shared_names_in_files_changed_since(clone, base)
+            raised = ""
+        except lister.GitFailure as error:
+            raised = str(error)
+        (clone / path).write_bytes(kept)
+        check(f"an unsearchable {path} raises an error the gates translate, naming it and not the files outside the round",
+              f"Could not search {path}:" in raised and "broken.py" not in raised and "scratch.md" not in raised, raised)
+
+
+def case_naming_reference_that_cannot_be_opened(root):
+    clone = make_clone(root, BASE_MAIN_FILES)
+    write(clone, "good.md", "A `shared-example-name` and a fresh-prose-phrase here.\n")
+    lister = load_module("lister_for_unopenable_reference", LISTER_PATH)
+    lister.MAIN_TOKEN_CACHE_DIRECTORY = root / "token-cache"
+    real_read_text = Path.read_text
+    for reference in ("docs/project-glossary.md", EXCEPTION_LIST_PATH):
+        def read_text_denied(path, *arguments, **options):
+            if path == clone / reference:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_read_text(path, *arguments, **options)
+        Path.read_text = read_text_denied
+        try:
+            unchecked = {}
+            listed = names_only(lister.new_shared_names(clone, unchecked=unchecked))
+            try:
+                lister.new_shared_names(clone)
+                raised = ""
+            except lister.GitFailure as error:
+                raised = str(error)
+        finally:
+            Path.read_text = real_read_text
+        check(f"with a collector, {reference} that cannot be opened is collected and hyphenated phrases are held back",
+              "Permission denied" in unchecked.get(reference, "") and "fresh-prose-phrase" not in listed
+              and "shared-example-name" in listed, str((unchecked, listed)))
+        check(f"with no collector, {reference} that cannot be opened raises an error naming it",
+              f"Could not search {reference}:" in raised and "Permission denied" in raised, raised)
 
 
 def case_file_cache(root):
@@ -1261,7 +1320,9 @@ def main() -> int:
              case_changed_file_on_main_is_not_a_new_path, case_function_listed_once_its_caller_appears,
              case_same_name_defined_in_two_files_is_not_a_use, case_one_word_constant_used_elsewhere_is_listed,
              case_markdown_names, case_exemptions, case_forms_of_a_listed_word, case_new_glossary_entry, case_new_branch_name_is_not_listed,
-             case_nothing_new_is_silent, case_git_failure_exits_nonzero, case_incomplete_search, case_file_cache, case_file_only_main_has_counts_as_on_main,
+             case_nothing_new_is_silent, case_git_failure_exits_nonzero, case_incomplete_search,
+             case_names_since_a_base_commit_stop_only_for_files_they_need, case_naming_reference_that_cannot_be_opened,
+             case_file_cache, case_file_only_main_has_counts_as_on_main,
              case_paths_git_would_quote_are_read_whole,
              case_binary_file_naming_a_candidate_does_not_hide_other_uses,
              case_timeout_failure_text_is_stable, case_hook_shows_names_past_the_cap_later,
