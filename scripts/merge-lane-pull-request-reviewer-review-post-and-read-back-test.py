@@ -51,6 +51,8 @@ HEAD = "0123456789abcdef0123456789abcdef01234567"
 CLEAN_CODEX_RUN = ((HEAD, 0, "<!-- provenance -->\nNo findings.\n"),)
 TOKEN = "stand-in-mac-claude-token-value"
 MERGE_TOKEN = "stand-in-ned-review-merge-token-value"
+# Stands in for the session's own GH_TOKEN, so that no real credential reaches a stand-in or a failing check.
+CALLER_GH_TOKEN = "stand-in-caller-session-gh-token-value"
 FIX_ROUND_PROGRAM = Path(__file__).with_name(
     "pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-"
     "answered-check.py")
@@ -141,15 +143,16 @@ def running(pid):
 
 def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", "7", "--head-commit", HEAD),
                 interrupt=None, merge_token=MERGE_TOKEN, codex_runs=None, review_plan=None, findings_record_match=None,
-                review_text_written_by_review_plan=None, **fake_gh_environment):
+                review_text_written_by_review_plan=None, review_plan_program_missing=False, **fake_gh_environment):
     """Run the program; with interrupt, a signal, send it once the stand-in gh is hanging. For merge-lane-2's
     review, codex_runs lists the (head, exit code, report text or None) Codex run records it finds, by
     default one clean run on HEAD, and review_plan is the (exit code, stdout, stderr) of a stand-in review
     plan program, which by default fails, so that a case that should not read the plan shows it;
     findings_record_match maps the subcommands match and add of a stand-in findings record program to the
     (exit code, stdout, stderr) each gives, and each one not given fails; review_text_written_by_review_plan
-    replaces the review file's text while the stand-in review plan program runs; run.match_calls lists the
-    (arguments, standard input as JSON) of each of its runs."""
+    replaces the review file's text while the stand-in review plan program runs, and review_plan_program_missing
+    names a review plan program path that does not exist; run.match_calls lists the (arguments, standard input
+    as JSON) of each of its runs."""
     case = Path(tempfile.mkdtemp(dir=scratch))
     home, state, fake_gh_directory = case / "home", case / "state", case / "fake-gh"
     for directory in (home, state, fake_gh_directory):
@@ -166,15 +169,16 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     if review_text is not None:
         review_file.write_text(review_text)
     if "ned-review-merge" in arguments:
-        plan_program = case / "stand-in-review-plan.py"
+        plan_program = case / ("no-such-plan.py" if review_plan_program_missing else "stand-in-review-plan.py")
         plan_exit, plan_stdout, plan_stderr = review_plan or (9, "", "the stand-in plan was not expected to run")
-        plan_program.write_text(("" if review_text_written_by_review_plan is None else
-                                 f"from pathlib import Path\n"
-                                 f"Path({str(review_file)!r}).write_text({review_text_written_by_review_plan!r})\n")
-                                + f"import os\nfrom pathlib import Path\n"
-                                f"Path({str(case / 'plan-gh-token')!r}).write_text(os.environ.get('GH_TOKEN', ''))\n"
-                                + f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
-                                f"sys.exit({plan_exit})\n")
+        if not review_plan_program_missing:
+            plan_program.write_text(("" if review_text_written_by_review_plan is None else
+                                     f"from pathlib import Path\n"
+                                     f"Path({str(review_file)!r}).write_text({review_text_written_by_review_plan!r})\n")
+                                    + f"import os\nfrom pathlib import Path\n"
+                                    f"Path({str(case / 'plan-gh-token')!r}).write_text(os.environ.get('GH_TOKEN', ''))\n"
+                                    + f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
+                                    f"sys.exit({plan_exit})\n")
         match_program = case / "stand-in-findings-record-match.py"
         replies = {"match": (9, "", "the stand-in findings record program's match was not expected to run"),
                    "add": (9, "", "the stand-in findings record program's add was not expected to run"),
@@ -200,7 +204,7 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     process = subprocess.Popen(
         [sys.executable, str(PROGRAM), *arguments, str(review_file)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "HOME": str(home), "FAKE_GH_STATE": str(state),
+        env={**os.environ, "GH_TOKEN": CALLER_GH_TOKEN, "HOME": str(home), "FAKE_GH_STATE": str(state),
              "PATH": f"{fake_gh_directory}{os.pathsep}{os.environ.get('PATH', '')}",
              "GIT_AUTHOR_NAME": "merge-lane-2", **fake_gh_environment})
     hanging = state / "gh-hanging"
@@ -1110,15 +1114,11 @@ def codex_finding_grade_cases(scratch):
         check(f"a review plan that {name} stops the post before GitHub and says why",
               result.code == 2 and not result.calls and "the review tier of commit" in result.stderr
               and words in result.stderr, result.detail)
-    case = Path(tempfile.mkdtemp(dir=scratch))
-    review_file = case / "review.json"
-    review_file.write_text(graded())
-    completed = subprocess.run(
-        [sys.executable, str(PROGRAM), *MERGE_LANE_ARGUMENTS, "--merge-lane-worktrees-and-outputs-directory",
-         str(case), "--pull-request-review-plan-program", str(case / "no-such-plan.py"), str(review_file)],
-        capture_output=True, text=True)
-    check("a review plan program that cannot be run stops the post",
-          completed.returncode == 2 and "the review tier of commit" in completed.stderr, completed.stderr)
+    result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(),
+                         review_plan_program_missing=True)
+    check("a review plan program that cannot be run stops the post before GitHub, saying the plan program is missing",
+          result.code == 2 and not result.calls and "the review tier of commit" in result.stderr
+          and "can't open file" in result.stderr and "merge account's token" not in result.stderr, result.detail)
     result = run_program(scratch, graded(merge_lane_codex_review_finding_grades=all_grades),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), review_plan=plan("no-reviewer-tier"))
     check("grades with no run record at no-reviewer-tier are refused, saying to remove them",
