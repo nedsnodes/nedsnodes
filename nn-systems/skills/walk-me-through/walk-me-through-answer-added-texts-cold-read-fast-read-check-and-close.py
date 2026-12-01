@@ -549,11 +549,16 @@ search said, and exits 1; any exit of the search but its found and nothing-found
 exits is a failure. The step saves what the search prints, a search with no
 hits too, once it has written it out, in
 `docs/walk/title-search-cache/<walk name>-item-<N>-<agent-session id>.md`, the
-cache format's number and the titles and numbers searched for as a JSON list on its first line, the agent-session id
+cache format's number, the search's output format version and the titles and numbers searched for as a JSON list
+on its first line, the agent-session id
 being $CLAUDE_CODE_SESSION_ID. A later run for the item in the same
-agent-session prints only a line naming that file, unless the file is missing
-or the item's titles differ from the saved ones; then it searches, prints and
-saves again. When the file cannot be written, or the agent-session id is not
+agent-session prints only a line naming that file, unless the file is missing,
+its first line names another cache format or none, another output format version of the search, or the item's
+titles differ
+from the saved ones; then it searches, prints and saves again. A search that
+does not print the title search's output format line on stderr, such as an
+older copy on ned-box run over ssh from the Mac, is printed but not saved.
+When the file cannot be written, or the agent-session id is not
 set, the step prints the search in full with a line saying why it was not
 saved. walk-files-ship.py does not ship this directory.
 
@@ -2035,8 +2040,9 @@ APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED = (
     "Once the user says the cause is fixed, run `{command}` again.")
 TITLE_SEARCH_CACHE_DIRECTORY_NAME = "title-search-cache"
 TITLE_SEARCH_CACHE_FILE_NAME = "{walk}-item-{numbers}-{session}.md"
-# Raised whenever what a search can print changes, so that a file saved by an older search is searched again.
-TITLE_SEARCH_CACHE_FORMAT = 2
+# Raised whenever the layout of a saved file's first line changes; what the search prints is told apart by the
+# search's own output format version, which that line also holds.
+TITLE_SEARCH_CACHE_FORMAT = 3
 TITLE_SEARCH_CACHE_PRINTED_BEFORE = (
     "The user's words where {item}'s title was named before were printed in full by an earlier run of this step in "
     "this agent-session, and are saved in {path}; read that file when they are no longer in your context.")
@@ -2044,6 +2050,9 @@ TITLE_SEARCH_CACHE_NOT_SAVED = (
     "The search for the user's words above was not saved in {path}, so the next run of this step prints it in full "
     "again: {why}")
 TITLE_SEARCH_CACHE_NO_AGENT_SESSION = "{variable} is not set, so the agent-session that ran the step is not known."
+TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT = (
+    "the search that ran, such as ned-box's copy run over ssh from the Mac, did not say \"{line}\", so it may be an "
+    "older copy whose search finds less, and a saved copy would keep its result after that copy is updated.")
 ITEM_READ_FAILED_LINES = (
     "{item} has had no cold-read-fast-read of its text as it stands, so do not present it yet: the user is shown an "
     "item only after its cold-read-fast-read.",
@@ -4355,8 +4364,15 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
     lines saved but never printed are never read."""
     if not groups:
         return [], lambda: []
-    # The cache format and the groups' titles and numbers, as JSON lists, so a change to any of them searches again.
-    titles = [TITLE_SEARCH_CACHE_FORMAT, [[group_titles, group_numbers] for group_titles, group_numbers in groups]]
+    try:
+        exits, load_error = load_module("title_search", TITLE_SEARCH_PROGRAM), None
+    # Whatever a search that cannot load raises, it is a failed search, reported below with what the search said.
+    except Exception as error:
+        exits, load_error = None, error
+    # The cache format, the search's output format version and the groups' titles and numbers, as JSON lists, so a
+    # change to any of them searches again; a search that cannot load has no version, and matches no saved file.
+    titles = [TITLE_SEARCH_CACHE_FORMAT, exits and exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION,
+              [[group_titles, group_numbers] for group_titles, group_numbers in groups]]
     variable = load_module("cold_read_record_names", RECORD_NAMES_FILE).AGENT_SESSION_ID_ENVIRONMENT_VARIABLE
     session_id = os.environ.get(variable)
     cache = (minutes.parent / TITLE_SEARCH_CACHE_DIRECTORY_NAME
@@ -4369,21 +4385,26 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
     # titles of two groups is printed once; in the `=` form, so that a title opening with `-` is not read as an option.
     words = [f"--title-of-items={','.join(group_numbers)}:{title}"
              for group_titles, group_numbers in groups for title in group_titles]
-    result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True, text=True,
+    # As bytes, decoded with replacement, so output this process cannot decode still reaches the agent.
+    result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True,
                             stdin=subprocess.DEVNULL)
-    try:
-        exits = load_module("title_search", TITLE_SEARCH_PROGRAM)
-    # Whatever a search that cannot load raises, it is a failed search, reported as the others are.
-    except Exception as error:
+    stdout = result.stdout.decode("utf-8", "replace")
+    stderr = result.stderr.decode("utf-8", "replace")
+    # The load error is always added, since it stays after whatever the search's own FAILED line names is fixed.
+    if load_error:
         raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
-            item=item, exit=result.returncode, command=command, said=title_search_failure_said(
-                result.stderr, f"FAILED: loading the title search here raised {error!r}.")))
+            item=item, exit=result.returncode, command=command, said="\n".join(filter(None, [
+                stderr.strip(), f"FAILED: loading the title search here raised {load_error!r}."]))))
     if result.returncode not in (exits.EXIT_FOUND, exits.EXIT_NOTHING_FOUND):
         raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
             item=item, exit=result.returncode, command=command, said=title_search_failure_said(
-                result.stderr, f"FAILED: the title search exited {result.returncode} without a FAILED line of "
-                               f"its own, so it crashed or was stopped.")))
-    lines += result.stdout.rstrip("\n").split("\n") if result.stdout.strip() else []
+                stderr, f"FAILED: the title search exited {result.returncode} without a FAILED line of "
+                        f"its own, so it crashed or was stopped.")))
+    lines += stdout.rstrip("\n").split("\n") if stdout.strip() else []
+    format_line = exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE.format(version=exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION)
+    if format_line not in stderr.split("\n"):
+        return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(
+            path=cache, why=TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT.format(line=format_line))]
     if not session_id:
         return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(
             path=minutes.parent / TITLE_SEARCH_CACHE_DIRECTORY_NAME,
