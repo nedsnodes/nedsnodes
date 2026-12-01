@@ -1157,8 +1157,11 @@ def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_te
 
     A line counts only when waiting_item_units finds, for its own running count, the same heading it finds for the
     waiting items: a re-planned walk's new M for the same item still matches, and `item 2 of 9` does not match
-    `item 2 of 12`. Raise UnusableRange as waiting_item_units does for the waiting items."""
+    `item 2 of 12`. A line whose M differs from the waiting heading's and that a withdrawn heading names with its M,
+    as `## Withdrawn: Item 2 of 9` beside a live `## Item 2 of 12`, decided the withdrawn version and does not count.
+    Raise UnusableRange as waiting_item_units does for the waiting items."""
     _, waiting = waiting_item_units(document, None, numbers, total, parser, all_units)
+    withdrawn = approval_walk_withdrawn_heading_running_counts(document, parser)
     decided = set()
     for line in prose_lines(minutes_text, parser):
         match = APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line)
@@ -1171,6 +1174,31 @@ def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_te
             _, units = waiting_item_units(document, None, line_numbers, line_total, parser, all_units)
         except UnusableRange:
             continue
-        if units == waiting:
+        if units == waiting and not (line_total not in {unit[1] for unit in waiting}
+                                     and any(set(line_numbers) <= named and line_total == withdrawn_total
+                                             for named, withdrawn_total in withdrawn)):
             decided |= {int(number) for number, _ in APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE.findall(match[2])}
     return decided
+
+
+WITHDRAWN_HEADING_RUNNING_COUNT = re.compile(rf"\bitems?\s+({NUMBER_LIST})\s+of\s+(\d+)\b", re.I)
+
+
+def approval_walk_withdrawn_heading_running_counts(document, parser):
+    """Return [(the item numbers, M)] for each top-level heading of document that WITHDRAWN_HEADING reads and that gives
+    a running count, as `## Withdrawn: Item 3 of 9` gives ({"3"}, "9"); empty when document is missing."""
+    if not document.is_file():
+        return []
+    tokens = parser.parse(document.read_text(encoding="utf-8"))
+    counts = []
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.level != 0 or not WITHDRAWN_HEADING.match(tokens[index + 1].content):
+            continue
+        count = WITHDRAWN_HEADING_RUNNING_COUNT.search(tokens[index + 1].content)
+        if not count:
+            continue
+        try:
+            counts.append((set(expand_numbers(count[1])), count[2]))
+        except UnusableRange:
+            continue
+    return counts

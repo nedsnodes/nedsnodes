@@ -1536,6 +1536,8 @@ CLOSE_HELD_NEXT = ("Then run `{command}`, which gives {new_item} its cold-read-f
                    "{new_item}, it records the same outcome for {item}; after a deferral, a move on or answers to "
                    "parts, {item} stays waiting and the walk comes back to it.")
 CLOSE_HELD_DECIDED = "{held}, whose answer was held for {item}, is recorded with {item}'s outcome."
+CLOSE_HELD_SOME_PARTS_DECIDED = ("{held}, whose ruling on some of its parts was held for {item}, has those parts "
+                                 "recorded, and the walk returns to {held} for the user's answer to its other parts.")
 HELD_RULING = "the user's answer to {new_item}, for which its answer was held"
 CASE_AGAINST_MISSING = (
     "nothing written: {item} in {document} has no `#case_against` line, and every answer records the item's "
@@ -5414,6 +5416,45 @@ def item_a_bump_suspended(walk_finder, minutes, parser, decided_numbers, order, 
     return []
 
 
+def held_items_with_some_parts_released(walk_finder, minutes_text, parser):
+    """Return the held items' texts that a CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES line after their held-answer line
+    already released."""
+    released, held = set(), set()
+    for line in walk_finder.prose_lines(minutes_text, parser):
+        match = HELD_ANSWER_LINE.match(line)
+        if match:
+            held.add(match[1])
+            continue
+        match = walk_finder.APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line)
+        if match and match[1] in held:
+            released.add(match[1])
+    return released
+
+
+def held_ruling_on_some_parts(walk_finder, minutes, parser, minutes_text, held_text):
+    """Return (the parts named as close names them, the ruling) when held_text's last answer line is an
+    --already-decided ruling that leaves some of its parts undecided, else None."""
+    answered = None
+    for line in walk_finder.prose_lines(minutes_text, parser):
+        match = ANSWER_LINE.match(line)
+        if match and match["item"] == held_text:
+            answered = match["answered"]
+    if answered is None or not answer_is_already_decided(answered):
+        return None
+    ruled_answer, _, ruling = answered.partition(ALREADY_DECIDED_PREFIX)
+    parts = PART_IN_ANSWER.findall(ruled_answer)
+    if not parts:
+        return None
+    try:
+        numbers, total = walk_finder.parse_items(held_text)
+    except walk_finder.UnusableRange as problem:
+        raise Failure(f"the held-answer line for `{held_text}` in {minutes}: {problem}.")
+    _, item_parts, decided = waiting_item_parts(walk_finder, minutes, held_text, numbers, total, parser)
+    if not set(item_parts) - set(decided) - {int(number) for number, _ in parts}:
+        return None
+    return ", ".join(f"part {number} {word} {OUTCOMES[word]}" for number, word in parts), ruling
+
+
 def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item, outcome, decided_through_sub_steps):
     """Return [(close line, the text of the item whose outcome it records)], one close line for each item whose answer the
     minutes hold, directly or through a chain of held items, and that no close line decides yet, giving it the
@@ -5423,6 +5464,7 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
     text = minutes.read_text(encoding="utf-8")
     decided, _ = minutes_record(walk_finder, text, parser)
     holds = held_answers(walk_finder, text, parser)
+    parts_released = held_items_with_some_parts_released(walk_finder, text, parser)
     # Each released number maps to (its outcome, the item whose outcome it carries), so a chain started by this
     # close's answer still names the answered item.
     released = {number: (outcome, item) for number in answered_numbers} if outcome else {}
@@ -5436,10 +5478,20 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
         progress = False
         for held_text, held_numbers, new_text, new_numbers in holds:
             sources = {released.get(number) for number in new_numbers}
-            if None in sources or len({held_outcome for held_outcome, _ in sources}) != 1 or held_numbers <= decided:
+            if (None in sources or len({held_outcome for held_outcome, _ in sources}) != 1 or held_numbers <= decided
+                    or held_text in parts_released):
                 continue
             held_outcome, source = sources.pop()
             source = source or new_text
+            # A held ruling on some of the parts releases only those parts: the item stays undecided, so nothing held
+            # for it is released, and the walk comes back to it for the rest.
+            some_parts = held_ruling_on_some_parts(walk_finder, minutes, parser, text, held_text)
+            if some_parts:
+                parts_released.add(held_text)
+                progress = True
+                lines.append((CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(item=held_text, parts=some_parts[0],
+                                                                              ruling=some_parts[1]), source))
+                continue
             decided.update(held_numbers)
             released.update(dict.fromkeys(held_numbers, (held_outcome, source)))
             progress = True
@@ -5776,6 +5828,8 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                 if rest:
                     append_to_minutes(minutes, [CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(
                         item=item, parts=named_parts, ruling=ruling), NEXT_MARKER_LINE.format(value=value)])
+                    if rehearsal:
+                        return False
                     print("\n".join([line.format(item=item, parts=parts_named([number for number, _ in parts]),
                                                  rest=parts_named(rest), minutes=minutes,
                                                  command=part_answer_example(top, rest))
@@ -5827,7 +5881,12 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                                                                 parser)))
     if held:
         append_to_minutes(minutes, [line for line, _ in held])
+    returned = None
     for line, ruled_by in held:
+        if walk_finder.APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line):
+            output.append(CLOSE_HELD_SOME_PARTS_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
+            returned = returned or walk_finder.parse_items(line.split(": ")[0])
+            continue
         deferred_item_heading_noted(walk_finder, minutes, walk_finder.parse_items(line.split(": ")[0])[0], total,
                                     parser, noted=False)
         output.append(CLOSE_HELD_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
@@ -5844,6 +5903,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     # deferred once, so the bump's own record names the item that comes back.
     numbers = (item_a_bump_suspended(walk_finder, minutes, parser,
                                      set(answered_numbers) | {number for number, _ in rulings}, order, summary)
+               or (returned[0] if returned else None)
                or next_item(walk_finder, minutes, parser, order, summary, answered_numbers, waiting_numbers, placing))
     if numbers and isinstance(numbers[0], int):
         first = numbers[0]
@@ -5860,6 +5920,8 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             walk_finder, units, approval_walk_minutes_unit_each_item_number_was_last_presented_in(
                 walk_finder, units, minutes.read_text(encoding="utf-8"), parser), numbers[0])
         shown_total = unit[1] if unit is not None and unit[1] is not None else count
+    if returned and numbers == returned[0]:
+        shown_total = returned[1] if returned[1] is not None else shown_total
     named = items_named(numbers, shown_total)
     append_to_minutes(minutes, [NEXT_MARKER_LINE.format(value=named if numbers else CLOSED_MARKER_VALUE)])
     if rehearsal:
