@@ -3635,12 +3635,15 @@ def earlier_read_texts_kept_as_withdrawn_versions(walk_finder, minutes, value, n
     return [line for _, _, _, line in kept if line is not None]
 
 
-def top_level_headings(walk_finder, tokens):
-    """(first line, line after the heading, level, text, markup) of each top-level heading; a setext heading's
-    underline is inside it."""
+def top_level_headings(walk_finder, tokens, lines):
+    """(first line, line after the heading, level, text, markup) of each top-level heading outside a
+    `#new_start_N`/`#new_end_N` pair, whose headings are its proposed text; a setext heading's underline is inside
+    it. tokens are the parse of lines."""
+    in_pairs = walk_finder.approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
             for index, token in enumerate(tokens)
-            if token.type == "heading_open" and token.map is not None and token.level == 0]
+            if token.type == "heading_open" and token.map is not None and token.level == 0
+            and token.map[0] not in in_pairs]
 
 
 def versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number, line_count):
@@ -3679,7 +3682,7 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
         body = heading_body(walk_finder, copied)
         text = "\n".join(lines)
         spans = walk_finder.item_unit_spans(text, parser)
-        headings = top_level_headings(walk_finder, parser.parse(text))
+        headings = top_level_headings(walk_finder, parser.parse(text), lines)
         withdrawn, below = versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number,
                                                                           len(lines))
         kept_bodies = {as_written_key("\n".join(lines[found[1]:end])):
@@ -4000,7 +4003,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     lines = text.split("\n")
     numbered = walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit)
     end = max([unit[4]] + [each[4] for each in numbered])
-    headings = top_level_headings(walk_finder, tokens)
+    headings = top_level_headings(walk_finder, tokens, lines)
     markups = {line: markup for line, _, _, _, markup in headings}
     readable = [each for each in all_units if each[2] is None]
     # A unit whose count the walk finder could not read is a malformed sub-step heading when it is a `###` one, an
@@ -4087,7 +4090,7 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
     stop = min([start[5] for start in walk_finder.item_unit_starts(tokens, lines) if start[5] > unit[3]]
                + [len(lines)])
     following, withdrawn_level = [], None
-    for line, _, level, content, markup in top_level_headings(walk_finder, tokens):
+    for line, _, level, content, markup in top_level_headings(walk_finder, tokens, lines):
         if line <= unit[3]:
             continue
         if line >= stop or level < 3:
