@@ -24,7 +24,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 _git_environment_fixture_spec = importlib.util.spec_from_file_location(
@@ -121,7 +120,8 @@ exec REAL_GIT "$@"
 # with FAKE_RUNNER_OPENER when set, as a runner from before the file-path opener does; the exit code stays the real
 # runner's, 1 when a suite failed. FAKE_RUNNER_LOCK_FILE names a file the fake flocks as the real runner flocks its
 # machine lock: held by another process, it exits 3 at once, or waits up to --wait-for-lock-seconds.
-# FAKE_RUNNER_SIGNALS_ITS_PARENT sends the program under test that signal number, then waits to be stopped.
+# FAKE_RUNNER_WAITS_TO_BE_STOPPED prints its own value and the fake's process id, then sleeps far longer than a
+# case runs.
 FAKE_SUITE_RUNNER = r'''import fcntl, json, os, sys, time
 from pathlib import Path
 checkout = Path(__file__).resolve().parents[1]
@@ -143,9 +143,9 @@ if os.environ.get("FAKE_RUNNER_LOCK_FILE"):
                 print("run-all-test-suites: not run \u2014 another run holds the lock", file=sys.stderr)
                 sys.exit(3)
             time.sleep(0.05)
-if os.environ.get("FAKE_RUNNER_SIGNALS_ITS_PARENT"):
-    os.kill(os.getppid(), int(os.environ["FAKE_RUNNER_SIGNALS_ITS_PARENT"]))
-    time.sleep(20)
+if os.environ.get("FAKE_RUNNER_WAITS_TO_BE_STOPPED"):
+    print(os.environ["FAKE_RUNNER_WAITS_TO_BE_STOPPED"], os.getpid(), flush=True)
+    time.sleep(3600)
     sys.exit(0)
 if os.environ.get("FAKE_RUNNER_EXIT"):
     print("scripts/run-all-test-suites.py: could not run")
@@ -332,7 +332,7 @@ def origin_branch_line_of_pull_request_view_route(routes):
     return f"{facts['headRefOid']}\trefs/heads/{facts['headRefName']}\n"
 
 
-def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None, program=PROGRAM):
+def program_command_and_environment(root, routes, arguments, path_has_gh, environment_extra, program):
     bin_directory = root / "bin"
     bin_directory.mkdir(exist_ok=True)
     (bin_directory / "gh").write_text(FAKE_GH)
@@ -353,8 +353,13 @@ def run(root, repository, routes, *arguments, path_has_gh=True, environment_extr
     environment["PATH"] = (f"{bin_directory}{os.pathsep}{environment['PATH']}" if path_has_gh
                            else str(git_only_directory))
     environment.update(environment_extra or {})
-    completed = subprocess.run([sys.executable, str(program), str(NUMBER), *arguments],
-                               cwd=repository, capture_output=True, text=True, env=environment,
+    return [sys.executable, str(program), str(NUMBER), *arguments], environment
+
+
+def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None, program=PROGRAM):
+    command, environment = program_command_and_environment(root, routes, arguments, path_has_gh,
+                                                           environment_extra, program)
+    completed = subprocess.run(command, cwd=repository, capture_output=True, text=True, env=environment,
                                timeout=120)
     return completed.returncode, completed.stdout, completed.stderr
 
@@ -2752,24 +2757,54 @@ def runner_calls(root):
     return calls
 
 
+FAKE_RUNNER_WAITING_LINE_START = "fake suite runner waiting to be stopped, process"
+
+
+def process_is_running(process_id):
+    try:
+        os.kill(process_id, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def stop_signal_cases(root, repository, _base, frozen_head):
     (repository / "hook.py").write_text("hook\n")
     fix = commit_file(repository, "hook.py", "hook, fixed\n", "round")
     temporary_directory = root / "program-temporary-directory"
     temporary_directory.mkdir()
     for stop_signal in (signal.SIGTERM, signal.SIGHUP):
-        started = time.monotonic()
-        code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]), "--check",
-                             "--answers", answers_file(root, GOOD_ANSWERS),
-                             environment_extra={"FAKE_RUNNER_SIGNALS_ITS_PARENT": str(int(stop_signal)),
-                                                "TMPDIR": str(temporary_directory)})
-        seconds = time.monotonic() - started
+        command, environment = program_command_and_environment(
+            root, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+            ["--check", "--answers", answers_file(root, GOOD_ANSWERS)], True,
+            {"FAKE_RUNNER_WAITS_TO_BE_STOPPED": FAKE_RUNNER_WAITING_LINE_START,
+             "TMPDIR": str(temporary_directory)}, PROGRAM)
+        program = subprocess.Popen(command, cwd=repository, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=environment)
+        # The program passes a runner line on only from inside the loop that stops the runner on a stop signal,
+        # so a signal sent after the line arrives finds the runner started and the program ready to stop it.
+        out = ""
+        for line in program.stdout:
+            out += line
+            if line.startswith(FAKE_RUNNER_WAITING_LINE_START):
+                break
+        runner = (int(out.split(FAKE_RUNNER_WAITING_LINE_START, 1)[1].split()[0])
+                  if FAKE_RUNNER_WAITING_LINE_START in out else None)
+        program.send_signal(stop_signal)
+        code = program.wait(timeout=120)
+        runner_left_running = runner is not None and process_is_running(runner)
+        if runner_left_running:
+            # It holds the program's stderr open, so communicate() would wait out its sleep.
+            os.kill(runner, signal.SIGKILL)
+        rest, err = program.communicate()
+        out += rest
         worktrees = git(repository, "worktree", "list").splitlines()
         check(f"stop signal: {stop_signal.name} during the suites stops the suite runner, removes the scratch "
               f"worktree and its directory, and exits {128 + stop_signal}",
-              code == 128 + stop_signal and fix[:12] in out and len(worktrees) == 1
-              and list(temporary_directory.iterdir()) == [] and seconds < 15,
-              f"exit {code} after {seconds:.1f}s, {worktrees}, {list(temporary_directory.iterdir())}\n{out}{err}")
+              runner is not None and not runner_left_running and code == 128 + stop_signal and fix[:12] in out
+              and len(worktrees) == 1 and list(temporary_directory.iterdir()) == [],
+              f"exit {code}, runner {runner} left running: {runner_left_running}, {worktrees}, "
+              f"{list(temporary_directory.iterdir())}\n{out}{err}")
 
 
 def suite_cases(root, repository, base, _frozen_head):
