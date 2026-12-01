@@ -119,14 +119,16 @@ class LineFormCheckTest(unittest.TestCase):
                 "## About Deferred-decisions\n\n- Untagged, outside the section.\n")
         self.assertEqual(self.malformed(text), [])
 
-    def test_line_the_earlier_text_holds_under_the_same_heading_is_left_out(self):
+    def test_line_the_earlier_text_holds_word_for_word_under_any_heading_is_left_out(self):
         earlier = ("## Deferred-decisions\n\n- Held already,\n  over two lines.\n\n"
-                   "## Rejected-decisions\n\n- Held under the other heading.\n")
+                   "## Rejected-decisions\n\n- Held under the other heading.\n\n"
+                   "## Body\n\n- Held outside both sections.\n")
         text = ("## Deferred-decisions\n\n- Held already, over two lines.\n"
                 "- Held under the other heading.\n"
+                "- Held outside both sections.\n"
                 "- Held already,\n  with a changed second line.\n")
         found = CHECK.malformed_deferred_and_rejected_decisions_lines(CHECK.markdown_parser(), text, earlier)
-        self.assertEqual([number for number, _heading, _source, _problem in found], [4, 5])
+        self.assertEqual([number for number, _heading, _source, _problem in found], [6])
 
     def test_malformed_design_exits_1_and_prints_each_line_and_what_to_do(self):
         path = self.design("## Deferred-decisions\n\n- An unsorted case.\n")

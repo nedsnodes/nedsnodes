@@ -6305,6 +6305,43 @@ def run_design_decisions_line_form_cases(scratch: Path):
           "from, so the move alone is not refused",
           moved_edit.ran("gh pr create"), str(moved_edit.commands()))
 
+    landed_name = "a-statusline-that-drops-its-branch-name.system.design.md"
+    landed_answers = edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT)
+    for revision in (MAIN_COMMIT, BASE_REVISION):
+        landed_answers[
+            f"git show {revision}:nn-systems/statusline/docs/{landed_name}"] = (
+                Completed("", returncode=128))
+    landed_edit = Recorder(landed_answers)
+    try:
+        tool.edit(filed_ghi_md(scratch, name=landed_name,
+                               text=staged_form(text=DESIGN_ON_MAIN_TEXT),
+                               directory="nn-systems/statusline/docs"),
+                  REPO, scratch, landed_edit, quiet)
+        check("edit compares a design moved into its system's docs/, which "
+              "drops its number, with the issue's numbered file on main, so "
+              "the move alone is not refused",
+              landed_edit.ran("gh pr create"), str(landed_edit.commands()))
+    except tool.Refused as refusal:
+        check("edit compares a design moved into its system's docs/, which "
+              "drops its number, with the issue's numbered file on main, so "
+              "the move alone is not refused", False,
+              f"code {refusal.code}: {refusal}")
+
+    switched = DESIGN_ON_MAIN_TEXT.replace(
+        "## Deferred-decisions\n\n" + DESIGN_HELD_LINE,
+        "## Deferred-decisions\n\n## Rejected-decisions\n\n" + DESIGN_HELD_LINE)
+    switched_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    try:
+        tool.edit(filed_ghi_md(scratch, text=switched), REPO, scratch,
+                  switched_edit, quiet)
+        check("edit lands a design whose line moved word for word from "
+              "Deferred-decisions to Rejected-decisions",
+              switched_edit.ran("gh pr create"), str(switched_edit.commands()))
+    except tool.Refused as refusal:
+        check("edit lands a design whose line moved word for word from "
+              "Deferred-decisions to Rejected-decisions", False,
+              f"code {refusal.code}: {refusal}")
+
 
 def run_adjudication_question_file_cases(scratch: Path):
     """ghi-guide-agent's question travels in a file, not as one command-line
