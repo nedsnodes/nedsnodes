@@ -692,6 +692,15 @@ def test_new_shared_names_wait_for_the_dispatching_agent():
                             "open-pull-request pushed nothing: git rev-parse exited 128" in err
               and "topic-one" not in git(case.origin, "branch", "--list") and case.gh_pr_create_calls() == [], err)
         git(worktree, "fetch", "-q", "origin")
+        (worktree / "broken.py").write_text("def incomplete(")
+        git(worktree, "add", "broken.py")
+        git(worktree, "commit", "-q", "-m", "a Python file that does not parse")
+        code, out, err = case.run(worktree, "open-pull-request", confirmed=False)
+        check("open fails with exit 2, naming a file that could not be searched for new shared names, and pushes nothing",
+              code == 2 and "FAILED: the new shared names of the topic branch could not be listed, so "
+                            "open-pull-request pushed nothing: Could not search broken.py:" in err
+              and "Traceback" not in err
+              and "topic-one" not in git(case.origin, "branch", "--list") and case.gh_pr_create_calls() == [], err)
         git(worktree, "reset", "-q", "--hard", "origin/main")
         (worktree / "base.txt").write_text("changed\n")
         git(worktree, "commit", "-q", "-am", "change a file main has")
