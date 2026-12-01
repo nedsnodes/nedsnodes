@@ -718,15 +718,15 @@ def brief_cases(root, repository, base, frozen_head):
                                   body="REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n")
     code, out, err = run(root, repository, routes_for(
         frozen_head, [hashtag_count_review],
-        comments=[comment("hook.py", "**Blocks** #review_finding_blocks# the hashtag form.")]))
-    check("brief: a comment starting '**Blocks** #review_finding_blocks#' is a blocking finding, counted by a "
+        comments=[comment("hook.py", "**Blocks** #review_finding_blocks_merge# the hashtag form.")]))
+    check("brief: a comment starting '**Blocks** #review_finding_blocks_merge#' is a blocking finding, counted by a "
           "count line carrying #review_blocking_finding_count#, and the brief keeps the mark as posted",
           code == 0 and "Blocking findings (1)" in out
-          and "**Blocks** #review_finding_blocks# the hashtag form." in out, err + out)
+          and "**Blocks** #review_finding_blocks_merge# the hashtag form." in out, err + out)
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head,
                              body="REQUEST_CHANGES\n\n**Blocking: 2** #review_blocking_finding_count#\n")],
-        comments=[comment("hook.py", "**Blocks** #review_finding_blocks# the hashtag form.")]))
+        comments=[comment("hook.py", "**Blocks** #review_finding_blocks_merge# the hashtag form.")]))
     check("brief: a count line carrying #review_blocking_finding_count# is checked against the marked comments",
           code == 1 and "says **Blocking: 2**" in err, err + out)
 

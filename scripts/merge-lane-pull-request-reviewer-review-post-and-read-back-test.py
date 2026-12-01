@@ -818,7 +818,7 @@ def merge_account_comment_review_cases(scratch):
           result.code == 0 and result.posted == {
               "commit_id": HEAD, "event": "COMMENT",
               "body": "REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
-              "comments": [{"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks# Finding on line 2."}]}
+              "comments": [{"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."}]}
           and "by ned-review-merge as COMMENT, verdict REQUEST_CHANGES" in result.stdout
           and "reads back as COMMENTED" in result.stdout, result.detail)
     if result.posted:
@@ -897,9 +897,9 @@ def merge_lane_cases(scratch):
               "commit_id": HEAD, "event": "REQUEST_CHANGES",
               "body": "REQUEST_CHANGES\n\n**Blocking: 2** #review_blocking_finding_count#\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
               "comments": [
-                  {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks# Finding on line 2."},
+                  {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."},
                   {"path": "scripts/thing.py", "line": 3, "body": "**fix-next** Finding on line 3."},
-                  {"path": "scripts/thing.py", "line": 4, "body": "**Blocks** #review_finding_blocks# Finding on line 4."},
+                  {"path": "scripts/thing.py", "line": 4, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 4."},
                   {"path": "scripts/thing.py", "line": 1,
                    "body": "**fix-in-maintenance** Finding on line 1."}]}
           and len(result.calls) == 4 and all(call["token"] == MERGE_TOKEN for call in result.calls)
@@ -961,8 +961,8 @@ def merge_lane_cases(scratch):
              "**Blocks**; this program writes that mark for each must-fix-now comment, so remove the mark "
              "from the start of its \"body\""),
             ("a finding opening with a hand-written blocking mark and its hashtag",
-             [finding(2, "must-fix-now", "**Blocks** #review_finding_blocks# b")], "REQUEST_CHANGES",
-             "already opens with the blocking mark **Blocks** #review_finding_blocks#;"),
+             [finding(2, "must-fix-now", "**Blocks** #review_finding_blocks_merge# b")], "REQUEST_CHANGES",
+             "already opens with the blocking mark **Blocks** #review_finding_blocks_merge#;"),
             ("a fix-next finding opening, after spaces, with a hand-written mark",
              [finding(3, "fix-next", "  **Blocks:** b")], "APPROVE",
              "already opens with the blocking mark **Blocks:**"),
@@ -1130,7 +1130,7 @@ def merge_lane_cases(scratch):
           "and the fix-round program briefs it beside the inline one",
           isinstance(found, list) and moved.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 2** #review_blocking_finding_count#\n\n")
           and [(item["path"], item["line"], item["body"]) for item in found]
-          == [("scripts/thing.py", 2, "**Blocks** #review_finding_blocks# Finding on line 2."), ("scripts/other.py", 1, "**Blocks** #review_finding_blocks# Outside.")],
+          == [("scripts/thing.py", 2, "**Blocks** #review_finding_blocks_merge# Finding on line 2."), ("scripts/other.py", 1, "**Blocks** #review_finding_blocks_merge# Outside.")],
           f"{found}\n{moved.detail}")
 
     marks = [load_posting_program().review_comment_opening_mark_for_finding_category(category)
@@ -1149,7 +1149,7 @@ def merge_lane_cases(scratch):
           with_nit.code == 0 and with_nit.posted is not None
           and with_nit.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n")
           and with_nit.posted["comments"] == [
-              {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks# Finding on line 2."},
+              {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."},
               {"path": "scripts/thing.py", "line": 3, "body": "**fix-in-maintenance, nit** #review_finding_fix_in_maintenance_nit# A misspelt name."},
               {"path": "scripts/thing.py", "line": 4, "body": "**fix-in-maintenance** Finding on line 4."}],
           with_nit.detail)

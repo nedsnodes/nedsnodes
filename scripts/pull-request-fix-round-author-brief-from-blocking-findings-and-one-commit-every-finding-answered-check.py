@@ -212,10 +212,10 @@ REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN = re.compile(
 # merge-lane-2 reviewed every pull request before the posting program wrote the line.
 MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE = "merge-lane-2"
 # Reviewers spell the mark several ways, such as "**Blocks.**", "**Blocks:**", "**Blocks**" or "**Blocks** (...)"; no instruction fixes one.
-# The posting program writes REVIEW_FINDING_BLOCKS_HASHTAG after the bold word; a posted comment cannot be
+# The posting program writes REVIEW_FINDING_BLOCKS_MERGE_HASHTAG after the bold word; a posted comment cannot be
 # rewritten, so the bold word alone is read too.
-REVIEW_FINDING_BLOCKS_HASHTAG = "#review_finding_blocks#"
-BLOCKING_MARKER_PATTERN = re.compile(r"\*\*Blocks\b[^*\n]*\*\*(?: #review_finding_blocks#)?")
+REVIEW_FINDING_BLOCKS_MERGE_HASHTAG = "#review_finding_blocks_merge#"
+BLOCKING_MARKER_PATTERN = re.compile(r"\*\*Blocks\b[^*\n]*\*\*(?: #review_finding_blocks_merge#)?")
 BLOCKING_MARKER_DESCRIPTION = "the bold word **Blocks**"
 # merge-lane-pull-request-reviewer-review-post-and-read-back.py writes the count as a line of its own after
 # the verdict line and a blank line; the same words anywhere else, such as a reviewer quoting them, are prose.

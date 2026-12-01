@@ -48,7 +48,7 @@ and nits by, using its NIT_MARK, and the category marks that
 pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py
 reads non-blocking findings by:
 - each comment is posted opening with review_comment_opening_mark_for_finding_category() of its
-  category: "**Blocks** #review_finding_blocks# " for must-fix-now, the
+  category: "**Blocks** #review_finding_blocks_merge# " for must-fix-now, the
   category in bold, as in "**fix-next** ", for the other three, and NIT_MARK,
   "**fix-in-maintenance, nit** #review_finding_fix_in_maintenance_nit# ", for
   a nit; a comment whose body already opens with a blocking mark, a category
@@ -195,7 +195,7 @@ BLOCKING_CATEGORY = "must-fix-now"
 # The only category a finding marked "nit" may have; the fix-round program carries its nits.
 NIT_CATEGORY = "fix-in-maintenance"
 BLOCKING_MARK_BOLD_WORD = "**Blocks**"
-BLOCKING_MARK = f"{BLOCKING_MARK_BOLD_WORD} {fix_round.REVIEW_FINDING_BLOCKS_HASHTAG} "
+BLOCKING_MARK = f"{BLOCKING_MARK_BOLD_WORD} {fix_round.REVIEW_FINDING_BLOCKS_MERGE_HASHTAG} "
 NON_BLOCKING_CATEGORY_MARK_FORMAT = "**{category}** "
 # Messages name the count by BLOCKING_COUNT_FORMAT; BLOCKING_COUNT_LINE_FORMAT is the line a review carries.
 BLOCKING_COUNT_FORMAT = "**Blocking: {count}**"
