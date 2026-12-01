@@ -378,6 +378,22 @@ def main():
                   and f"delete {field} from the entry, and this program fills it in" in completed.stdout,
                   detail)
 
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers,
+            [{**fix_round, "reviewed_before": git(checkout, "rev-parse", f"{head_reviewed_before}^{{tree}}")}],
+            "--head-commit-reviewed-before", head_reviewed_before)
+        detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+        check("a tree in the entry's reviewed_before exits 2 with git's error, naming the field, "
+              "--head-commit-reviewed-before's commit it should be, and which of the two to correct",
+              completed.returncode == 2 and calls == []
+              and "expected commit type" in completed.stdout
+              and "the brief specifications file's entry's reviewed_before," in completed.stdout
+              and f"it should be --head-commit-reviewed-before's commit, {head_reviewed_before}."
+                  in completed.stdout
+              and "Correct whichever of the two is wrong, the file's entry or the "
+                  "--head-commit-reviewed-before option" in completed.stdout,
+              detail)
+
         for position, step in enumerate(STEPS[:2], start=1):
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
                                               failing_step=step, failing_exit="5")
