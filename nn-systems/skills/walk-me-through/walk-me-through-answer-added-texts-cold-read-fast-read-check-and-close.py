@@ -2072,7 +2072,9 @@ LINKED_GHI_MD_NOT_FOUND = ("  GHI {number}: no GHI-MD found, as no file named {n
 LINKED_GHI_MD_UNREADABLE = ('  GHI {number}, {path}: could not be read, so read its "What is decided" section by '
                             "hand: {error}")
 TITLE_SEARCH_CACHE_NO_AGENT_SESSION = "{variable} is not set, so the agent-session that ran the step is not known."
-TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE = "a linked GHI-MD above could not be read, so the next run reads it again."
+TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE = (
+    "a linked GHI-MD above could not be read. Rerunning this step now would not help: read by hand the \"What is "
+    "decided\" section of each GHI-MD whose line above says it could not be read.")
 TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT = (
     "the search that ran, such as ned-box's copy run over ssh from the Mac, did not say \"{line}\", so it may be an "
     "older copy whose search finds less, and a saved copy would keep its result after that copy is updated.")
