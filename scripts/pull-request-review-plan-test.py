@@ -267,13 +267,22 @@ def run_unit_cases():
                 refusal = None
             except review_plan_module.ReviewPlanRefusal as error:
                 refusal = str(error)
+            try:
+                review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "#pull_**request**_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")
+                emphasis_refusal = None
+            except review_plan_module.ReviewPlanRefusal as error:
+                emphasis_refusal = str(error)
         finally:
             review_plan_module.MARKDOWN_PARSER_MODULE = real_module_path
         check("a description without the request hashtag asks for nothing even when the Markdown parser cannot be loaded",
               without_request == set(), without_request)
         check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",
               refusal is not None and "pip: no network" in refusal and "could not be loaded" in refusal, refusal)
+        check("a request hashtag split by emphasis refuses the plan, not skips it, when the Markdown parser cannot be loaded",
+              emphasis_refusal is not None and "could not be loaded" in emphasis_refusal, emphasis_refusal)
     for spelling, escaped_request in (
+            ("emphasis inside it", "#pull_**request**_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
             ("a backslash escape", "#pull\\_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
             ("a character reference", "&#35;pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
             ("a named character reference", "&num;pull&lowbar;request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")):

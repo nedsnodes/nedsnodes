@@ -679,13 +679,21 @@ def markdown_parser_or_refusal():
             "then run this again.") from error
 
 
-def description_text_lines_outside_block_quotes(description):
+def description_may_hold_markdown_code_review_request(description):
+    """Whether the hashtag's letters and digits appear in order with only other characters between them, once
+    escapes and character references are undone; wider than any spelling the parser reads as the hashtag."""
+    unescaped = html.unescape(MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or ""))
+    return (re.sub(r"[^0-9a-z]", "", MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG.lower())
+            in re.sub(r"[^0-9a-z]", "", unescaped.lower()))
+
+
+def description_text_lines_outside_block_quotes(description, parser):
     """Each line of the description's inline text outside block quotes, in any block, as the parser reads it:
     list markers and indentation removed, and each code span kept whole as `its text`, so a line holding or
     continuing a code span shows it from its opening backquote."""
     lines = []
     block_quote_depth = 0
-    for token in markdown_parser_or_refusal().parse(description or ""):
+    for token in parser.parse(description or ""):
         if token.type == "blockquote_open":
             block_quote_depth += 1
         elif token.type == "blockquote_close":
@@ -706,13 +714,17 @@ def description_text_lines_outside_block_quotes(description):
 
 def markdown_paths_whose_code_the_description_asks_to_review(description):
     """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
-    # Without the hashtag nothing is asked, so a python3 lacking markdown-it-py need not refuse the plan.
-    # Escapes are undone first, as the parser undoes them, so #pull\_request... still reaches the parser.
-    if MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG not in html.unescape(
-            MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or "")):
-        return set()
+    # Any check before parsing can read the hashtag more narrowly than the parser does, as #pull_**request**...
+    # shows, so every description is parsed. Only a python3 lacking markdown-it-py falls back to the wide check,
+    # and refuses whenever the description may hold a request, so it never skips one.
+    try:
+        parser = markdown_parser_or_refusal()
+    except ReviewPlanRefusal:
+        if not description_may_hold_markdown_code_review_request(description):
+            return set()
+        raise
     paths = set()
-    for line in description_text_lines_outside_block_quotes(description):
+    for line in description_text_lines_outside_block_quotes(description, parser):
         match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
         if match is None:
             continue
