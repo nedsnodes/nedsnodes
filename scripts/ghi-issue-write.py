@@ -2451,9 +2451,15 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         if number is None:
             number = filed_under
         if number is not None or title is not None:
-            # A file filed by its `issue:` line alone was never looked up,
-            # so its body may still be the placeholder: only a lookup that
-            # found the body linked says the filing finished.
+            # Only a lookup that found the body linked says the filing
+            # finished; a file filed by its `issue:` line alone is looked up
+            # here, and a lookup that fails leaves it unfinished.
+            if filed_under is not None and not body_found_linked:
+                try:
+                    body_found_linked = not issue_body_carries_pairing_key(
+                        repo, filed_under, runner)
+                except Exception:
+                    pass
             report_open_ruling_questions(
                 number, "filed", prefixes(number), runner, report,
                 finished=filed_under is not None and body_found_linked,
