@@ -4373,12 +4373,30 @@ program.TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS = 2
 program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS = 3
 sys.exit(program.main(arguments))
 '''
+# On a loaded machine the 3 s limit can run out before HANGS_WITH_A_CHILD has started its
+# child, so this driver holds each kill until child.pid is written, up to 300 s.
+TIME_LIMITS_SHORTENED_KILL_AFTER_CHILD_PID_DRIVER = TIME_LIMITS_SHORTENED_DRIVER.replace(
+    "sys.exit(program.main(arguments))", r'''
+import os, pathlib, time
+child_pid_file = pathlib.Path(os.environ["''' + RAN_FILE_VARIABLE + r'''"]).parent / "child.pid"
+kill = program.kill_test_suite_process_group_and_descendants
+def kill_once_child_pid_is_written(*arguments, **options):
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline and not (
+            child_pid_file.exists() and child_pid_file.read_text()):
+        time.sleep(0.05)
+    return kill(*arguments, **options)
+program.kill_test_suite_process_group_and_descendants = kill_once_child_pid_is_written
+sys.exit(program.main(arguments))''')
 # Starts a child that would outlive it, writes the child's process id down, then sleeps
 # past its limit. strace -f, when the recorder uses it, waits for the child too, so a run
-# whose kill does not work ends only when the child's 60 s sleep does.
+# whose kill does not work ends only when the child's 60 s sleep does; the child then
+# writes child-slept-out.
 HANGS_WITH_A_CHILD = (
     "import subprocess\n"
-    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import pathlib, sys, time; "
+    "time.sleep(60); pathlib.Path(sys.argv[1]).write_text(\"\")', "
+    "str(pathlib.Path(os.environ['" + RAN_FILE_VARIABLE + "']).parent / 'child-slept-out')])\n"
     "(pathlib.Path(os.environ['" + RAN_FILE_VARIABLE + "']).parent / 'child.pid')"
     ".write_text(str(child.pid))\n"
     "time.sleep(20)\n")
@@ -4404,20 +4422,20 @@ def process_gone_within(pid, seconds):
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     make_repo(root, {"hangs-test.py": HANGS_WITH_A_CHILD, "quick-test.py": PASSES})
-    first_started = time.monotonic()
-    first = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER)
+    first = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_KILL_AFTER_CHILD_PID_DRIVER)
     check("a suite past its limit, with no passing recording, is reported FAIL with TIMEOUT "
           "and the limit for no passing recording, and the run exits 1",
           first.returncode == 1 and any(
               re.match(r"FAIL hangs-test\.py TIMEOUT after \d+s \(limit 3s from no "
                        r"passing recording\)", line) for line in lines(first.stdout)),
           (first.returncode, first.stdout, first.stderr))
-    child_pid = int((root / "child.pid").read_text())
-    gone = process_gone_within(child_pid, 10)
+    child_pid_file = root / "child.pid"
+    child_pid = int(child_pid_file.read_text()) if child_pid_file.exists() else None
+    gone = child_pid is not None and process_gone_within(child_pid, 90)
     check("the child process a timed-out suite started is killed with it, before its own "
           "60 s sleep ends",
-          gone and time.monotonic() - first_started < 45,
-          (child_pid, gone, time.monotonic() - first_started))
+          gone and not (root / "child-slept-out").exists(),
+          (child_pid, gone, (root / "child-slept-out").exists(), first.stdout, first.stderr))
     check("the suite after a timed-out one still runs, under its own limit, and passes",
           ran_in_starting_order(root) == ["hangs-test.py", "quick-test.py"]
           and any(line.startswith("PASS quick-test.py") for line in lines(first.stdout)),
