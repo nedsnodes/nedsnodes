@@ -121,13 +121,16 @@ def test_saves_and_hands_over_the_brief():
         code, _, context, err = run(MERGE_MESSAGE, repository)
         check("the same block again gets the brief again", code == 0 and context == EXPECTED_BRIEF, repr(context) + err)
         answers = repository / SAVED.parent / f"pull-request-{NUMBER}-follow-up-finding-answers.json"
-        answers.mkdir()
-        (answers / "inside").write_text("x")
+        answers.write_text('{"answers": {}}\n')
+        # A non-empty directory where the answers would be set aside: os.replace cannot put a file there.
+        set_aside = answers.with_name(answers.name + ".set-aside-while-a-new-request-is-saved")
+        set_aside.mkdir()
+        (set_aside / "inside").write_text("x")
         changed = message(f"#follow_up_request pull request {NUMBER}\n1. a\n2. b\n3. c\n")
         code, _, context, err = run(changed, repository)
-        check("a changed block whose old answers cannot be removed is reported in the context",
+        check("a changed block whose old answers cannot be set aside is reported in the context",
               code == 0 and context is not None and "could not save the block, so" in context
-              and "could not remove" in context, repr(context) + err)
+              and "could not set aside" in context, repr(context) + err)
     finally:
         shutil.rmtree(root)
 
