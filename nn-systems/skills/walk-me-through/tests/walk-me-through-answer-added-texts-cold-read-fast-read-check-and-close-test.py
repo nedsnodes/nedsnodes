@@ -1688,6 +1688,19 @@ def test_the_waiting_item_read_step_refuses_and_saves_nothing_when_a_successful_
           and not title_search_cache_file(case).exists(), described(result))
 
 
+def test_the_waiting_item_read_step_saves_the_user_words_unaltered_when_it_inherits_a_latin_1_stdout_encoding():
+    # Latin-1 encodes "Keep \xc2\xa3.md." as the UTF-8 bytes of "Keep \xa3.md.", which a strict decode accepts.
+    words = "Keep \xc2\xa3.md."
+    case = Case(document=marks_document("The tests are still running.\n"))
+    session_dialog_with_its_transcript_write(case.log_store, "s1", [
+        "Shall I split the page?", words, "## Item 3 of 9: the opening sentence"])
+    case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
+    cache = title_search_cache_file(case)
+    saved = cache.read_text(encoding="utf-8") if cache.is_file() else f"no {cache}"
+    check("with a Latin-1 stdout encoding inherited, the search prints UTF-8, so the user's words are saved as typed",
+          f"  {words}" in saved and "Keep \xa3.md." not in saved, saved)
+
+
 def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_settled_without_being_shown():
     case = Case(document=marks_document("cold-read-research is offline.\n#not_asked_touches\n")
                 .replace("#case_against weak: the page grows.", "#case_against none."))
