@@ -147,7 +147,8 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     default one clean run on HEAD, and review_plan is the (exit code, stdout, stderr) of a stand-in review
     plan program, which by default fails, so that a case that should not read the plan shows it;
     findings_record_match maps the subcommands match and add of a stand-in findings record program to the
-    (exit code, stdout, stderr) each gives, and each one not given fails; review_text_written_by_review_plan
+    (exit code, stdout, stderr) each gives, and each one not given fails, and the subcommand that
+    FAKE_FINDINGS_RECORD_HANGS names hangs as FAKE_GH_HANGS's call does; review_text_written_by_review_plan
     replaces the review file's text while the stand-in review plan program runs; run.match_calls lists the
     (arguments, standard input as JSON) of each of its runs."""
     case = Path(tempfile.mkdtemp(dir=scratch))
@@ -180,9 +181,12 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
                    "add": (9, "", "the stand-in findings record program's add was not expected to run"),
                    **(findings_record_match or {})}
         match_program.write_text(
-            f"import json, sys\nwith open({str(case / 'match-calls.jsonl')!r}, 'a') as log:\n"
+            f"import json, os, sys, time\nwith open({str(case / 'match-calls.jsonl')!r}, 'a') as log:\n"
             f"    given = sys.stdin.read()\n"
             f"    log.write(json.dumps([sys.argv[1:], json.loads(given) if given else None]) + '\\n')\n"
+            f"if os.environ.get('FAKE_FINDINGS_RECORD_HANGS') == sys.argv[1]:\n"
+            f"    open(os.path.join(os.environ['FAKE_GH_STATE'], 'gh-hanging'), 'w').write(str(os.getpid()))\n"
+            f"    time.sleep(60)\n"
             f"code, out, err = {replies!r}[sys.argv[1]]\n"
             f"sys.stdout.write(out)\nsys.stderr.write(err)\nsys.exit(code)\n")
         arguments = (*arguments, "--merge-lane-worktrees-and-outputs-directory", str(case / "helpers"),
@@ -527,9 +531,9 @@ def findings_record_cases(scratch):
           "fixed" in (result.posted or {}).get("body", "")
           and f"possible regression: {main_id} matches fixed row 17" in result.stdout, result.detail)
 
-    new = (0, json.dumps({main_id: {"answer": "NEW", "record_id": None}}), "")
+    new = (0, json.dumps({main_id: {"answer": "NEW", "record_id": None, "state": None}}), "")
     result = posting(file([main_grade, pull_request_grade], [main_comment]), match=new,
-                     add=(0, json.dumps({main_id: {"record_id": 18, "possible_miss_of": [9]}}), ""))
+                     add=(0, json.dumps({main_id: {"record_id": 18, "possible_miss_of": [9], "state": "new"}}), ""))
     sent = result.match_calls[1] if len(result.match_calls) == 2 else None
     check("once the grades are accepted, a NEW finding goes to add with its grade, and the success line names "
           "the row it was added as and the possible miss",
@@ -546,7 +550,7 @@ def findings_record_cases(scratch):
           result.code == 2 and result.posted is None and main_id in result.stderr and "have no grade" in result.stderr
           and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
     result = posting(file([{**main_grade, "grade": "does-not-hold", "reason": "Unreachable."}, pull_request_grade]),
-                     match=new, add=(0, json.dumps({main_id: {"record_id": 19, "possible_miss_of": []}}), ""))
+                     match=new, add=(0, json.dumps({main_id: {"record_id": 19, "possible_miss_of": [], "state": "new"}}), ""))
     sent = result.match_calls[1][1][0] if len(result.match_calls) == 2 else {}
     check("a does-not-hold grade goes to add with its reason",
           result.code == 0 and sent.get("grade") == "does-not-hold" and sent.get("reason") == "Unreachable.",
@@ -645,16 +649,16 @@ def earlier_review_grade_cases(scratch):
     result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": 17}}), "")})
+                             {finding_id: {"answer": "NEW", "record_id": 17, "state": "new"}}), "")})
     check("a settled finding the findings record matches as NEW, since round 1 added its row at this head, "
           "posts without asking the findings record to add it again",
           result.code == 0 and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
     result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                             {finding_id: {"answer": "NEW", "record_id": None, "state": None}}), ""),
                                                 "add": (0, json.dumps(
-                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+                             {finding_id: {"record_id": 18, "possible_miss_of": [], "state": "new"}}), "")})
     sent = result.match_calls[1] if len(result.match_calls) == 2 else None
     check("a settled finding the findings record matches as NEW with no row, since round 1's report answered "
           "#defect_already_on_main no, goes to add with round 1's grade before the review posts",
@@ -664,7 +668,7 @@ def earlier_review_grade_cases(scratch):
     result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([[]]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": None}}), "")})
+                             {finding_id: {"answer": "NEW", "record_id": None, "state": None}}), "")})
     check("a NEW finding with no row and no grade in the file or an earlier review is refused before the add",
           result.code == 2 and result.posted is None and "1 Codex finding(s)" in result.stderr
           and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
@@ -672,9 +676,9 @@ def earlier_review_grade_cases(scratch):
     result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(5, does_not_hold_body)]]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                             {finding_id: {"answer": "NEW", "record_id": None, "state": None}}), ""),
                                                 "add": (0, json.dumps(
-                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+                             {finding_id: {"record_id": 18, "possible_miss_of": [], "state": "new"}}), "")})
     sent = result.match_calls[1] if len(result.match_calls) == 2 else None
     check("a finding an earlier review graded does-not-hold, which the findings record matches as NEW with no row, "
           "goes to add with that review's reason, and the body keeps the reason beside the earlier grade",
@@ -687,9 +691,9 @@ def earlier_review_grade_cases(scratch):
     result = run_program(scratch, approve, arguments=MERGE_LANE_ARGUMENTS, codex_runs=on_main_runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(6, inherited_body)]]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                             {finding_id: {"answer": "NEW", "record_id": None, "state": None}}), ""),
                                                 "add": (0, json.dumps(
-                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+                             {finding_id: {"record_id": 18, "possible_miss_of": [], "state": "new"}}), "")})
     sent = result.match_calls[1] if len(result.match_calls) == 2 else None
     check("a does-not-hold grade a later review inherited keeps its reason for the next round's add",
           result.code == 0 and sent is not None
@@ -700,9 +704,9 @@ def earlier_review_grade_cases(scratch):
     result = run_program(scratch, answered("settled"), arguments=MERGE_LANE_ARGUMENTS, codex_runs=no_then_yes,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]),
                          findings_record_match={"match": (0, json.dumps(
-                             {finding_id: {"answer": "NEW", "record_id": None}}), ""),
+                             {finding_id: {"answer": "NEW", "record_id": None, "state": None}}), ""),
                                                 "add": (0, json.dumps(
-                             {finding_id: {"record_id": 18, "possible_miss_of": []}}), "")})
+                             {finding_id: {"record_id": 18, "possible_miss_of": [], "state": "new"}}), "")})
     sent_texts = [entry["text"] for call in result.match_calls for entry in call[1]]
     check("when one report's entry answers #defect_already_on_main no and a later one yes, match and add are "
           "both sent the entry that answers yes",
@@ -924,8 +928,8 @@ def codex_finding_grade_cases(scratch):
         comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")],
         merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}])
     on_main_report = judged_report + "  #defect_already_on_main yes\n"
-    new_then_added = {"match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": None}}), ""),
-                      "add": (0, json.dumps({happened_id: {"record_id": 21, "possible_miss_of": []}}), "")}
+    new_then_added = {"match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": None, "state": None}}), ""),
+                      "add": (0, json.dumps({happened_id: {"record_id": 21, "possible_miss_of": [], "state": "new"}}), "")}
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                          codex_runs=((HEAD, 0, on_main_report),),
                          findings_record_match={**new_then_added, "decide": (0, "", "")})
@@ -935,61 +939,137 @@ def codex_finding_grade_cases(scratch):
           and [call[0] for call in result.match_calls if call[0][0] == "decide"] == [
               ["decide", "21", "--state", "decided-not-worth-fixing", "--decision",
                f"dropped as fix-in-maintenance by merge-lane-2's review of pull request 7 at {HEAD}"]], result.detail)
+    decide_calls = lambda result: [call[0] for call in result.match_calls if call[0][0] == "decide"]
+    not_decided = "The findings record is not confirmed to hold these rows as dropped by this review"
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                          codex_runs=((HEAD, 0, on_main_report),),
                          findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
-    check("a failing decide on a dropped finding's row stops the post and passes on what it printed",
-          result.code == 2 and result.posted is None and "decide exited 1 on row 21" in result.stderr
-          and "FAILED: no answer" in result.stderr, result.detail)
+    check("a decide that fails after the review stands, as when the service stored the decision but its reply was "
+          "lost, exits 2 naming the row as unconfirmed, not open, with the command that decides it, and says not to "
+          "post the review again",
+          result.code == 2 and result.posted is not None
+          and f"{not_decided}, though review 42 stands:\n- row 21 (Codex finding {happened_id}): decide exited 1 "
+              f"and printed: FAILED: no answer" in result.stderr
+          and " decide 21 --state decided-not-worth-fixing --decision " in result.stderr
+          and "reads as an open finding" not in result.stderr
+          and "Do not post the review again: review 42 is on pull request 7" in result.stderr, result.detail)
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
                          codex_runs=((HEAD, 0, on_main_report),),
                          findings_record_match={**new_then_added, "decide": (0, "", "")})
-    check("a review not posted after its dropped finding's row was decided, as when the merge account's token "
-          "cannot be read, says which rows the findings record already holds as dropped and what to do",
+    check("a review not posted, as when the merge account's token cannot be read, decides no dropped finding's row, "
+          "so nothing needs reopening",
           result.code == 2 and result.posted is None
-          and [call[0][0] for call in result.match_calls] == ["match", "add", "decide"]
-          and "review not posted:" in result.stderr
-          and f"already holds these rows as dropped by this review, though the review was not posted: row 21 "
-              f"(Codex finding {happened_id})" in result.stderr
-          and "tell merge-lane-2 with SendMessage the rows above" in result.stderr, result.detail)
-    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
-                         codex_runs=((HEAD, 0, on_main_report),),
-                         findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
-    check("a review not posted because a decide failed names no row as already dropped",
-          result.code == 2 and "already holds these rows" not in result.stderr, result.detail)
+          and [call[0][0] for call in result.match_calls] == ["match", "add"]
+          and "review not posted:" in result.stderr and not_decided not in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, interrupt=signal.SIGTERM,
+                         codex_runs=((HEAD, 0, on_main_report),), FAKE_GH_HANGS="author",
+                         findings_record_match={**new_then_added, "decide": (0, "", "")})
+    check("SIGTERM while the pull request's author is read, before the post, leaves a dropped finding's row "
+          "undecided and posts nothing",
+          result.code == 143 and result.posted is None and decide_calls(result) == [], result.detail)
     for name, replies, stated in (
-            ("GitHub's copy differs from what was asked for", {"FAKE_GH_READ_BACK_STATE": "PENDING"},
+            ("GitHub's copy reads back pending, not submitted", {"FAKE_GH_READ_BACK_STATE": "PENDING"},
              "review 42 was posted on pull request 7, but GitHub's copy differs"),
             ("reading it back fails", {"FAKE_GH_FAILS": "read-back"}, "review 42 was posted, but reading it back"),
-            ("mac-claude's review with the same verdict fails",
-             {"FAKE_GH_AUTHOR": "ned-review-merge", "FAKE_GH_EARLIER_REVIEWS": "[[]]",
-              "review_plan": CODEX_ONLY_PLAN, "FAKE_GH_FAILS": "second-post"},
-             "review 42 by ned-review-merge stands on pull request 7")):
+            ("its post fails", {"FAKE_GH_FAILS": "post"}, "review may or may not be posted")):
         result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                              codex_runs=((HEAD, 0, on_main_report),),
                              findings_record_match={**new_then_added, "decide": (0, "", "")}, **replies)
-        check(f"a review posted after its dropped finding's row was decided, when {name}, exits 2 and asks for no "
-              f"reopening of the row, since the review is on the pull request",
-              result.code == 2 and result.posted is not None and stated in result.stderr
-              and "already holds these rows" not in result.stderr and "merge-lane-2" not in result.stderr,
+        check(f"a review not confirmed to stand, when {name}, decides no dropped finding's row, exits 2, and gives "
+              f"the command that decides it should the review stand",
+              result.code == 2 and stated in result.stderr and decide_calls(result) == []
+              and f"{not_decided}, because they are decided only once the review is confirmed to stand, and it was "
+                  f"not:\n- row 21 (Codex finding {happened_id})\n" in result.stderr
+              and " decide 21 --state decided-not-worth-fixing --decision " in result.stderr
+              and "If the review is not on pull request 7, run nothing for these rows" in result.stderr,
               result.detail)
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                          codex_runs=((HEAD, 0, on_main_report),),
-                         findings_record_match={**new_then_added, "decide": (0, "", "")}, FAKE_GH_FAILS="post")
-    check("a review whose post failed after its dropped finding's row was decided says the review may or may not be "
-          "posted, and asks for the row's reopening only if it is not on the pull request",
-          result.code == 2 and "review may or may not be posted" in result.stderr
-          and f"already holds these rows as dropped by this review, which may or may not be posted: row 21 "
-              f"(Codex finding {happened_id})" in result.stderr
-          and "though the review was not posted" not in result.stderr
-          and "If the review is not on the pull request and you will not post it" in result.stderr, result.detail)
+                         findings_record_match={**new_then_added, "decide": (0, "", "")},
+                         FAKE_GH_AUTHOR="ned-review-merge", FAKE_GH_EARLIER_REVIEWS="[[]]",
+                         review_plan=CODEX_ONLY_PLAN, FAKE_GH_FAILS="second-post")
+    check("when only mac-claude's review with the same verdict fails, merge-lane-2's review stands, so the dropped "
+          "finding's row is decided and nothing asks for it to be reopened",
+          result.code == 2 and "review 42 by ned-review-merge stands on pull request 7" in result.stderr
+          and [call[1] for call in decide_calls(result)] == ["21"] and not_decided not in result.stderr,
+          result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, interrupt=signal.SIGTERM,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")},
+                         FAKE_FINDINGS_RECORD_HANGS="decide")
+    check("SIGTERM during a decide after the review stands exits 2 naming the row as unconfirmed, with its command, "
+          "and says not to post the review again",
+          result.code == 2 and result.posted is not None
+          and f"- row 21 (Codex finding {happened_id}): this command was interrupted" in result.stderr
+          and " decide 21 --state decided-not-worth-fixing --decision " in result.stderr
+          and "Do not post the review again: review 42 is on pull request 7" in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, interrupt=signal.SIGTERM,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")},
+                         FAKE_GH_AUTHOR="ned-review-merge", FAKE_GH_EARLIER_REVIEWS="[[]]",
+                         review_plan=CODEX_ONLY_PLAN, FAKE_FINDINGS_RECORD_HANGS="decide")
+    check("SIGTERM during a decide before mac-claude's review with the same verdict is posted says to run the same "
+          "command again, which posts only mac-claude's review",
+          result.code == 2 and len(result.posts) == 1
+          and "this command was interrupted" in result.stderr
+          and "Then run the same command again with the review file unchanged" in result.stderr
+          and "Do not post the review again" not in result.stderr, result.detail)
+    still_asked = graded(
+        comments=[dropped(2, f"The write fails (Codex finding {happened_id})."),
+                  finding(2, "fix-next", f"The write also loses the file (Codex finding {happened_id}).")],
+        merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}])
+    result = run_program(scratch, still_asked, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")})
+    check("a Codex finding that a dropped comment and a comment still asking for its fix both name keeps its row "
+          "undecided, so a later review does not read it as dropped",
+          result.code == 0 and result.posted is not None and decide_calls(result) == [], result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={
+                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21,
+                                                                    "state": "fixed"}}), ""),
+                             "add": (0, json.dumps({happened_id: {"record_id": 21, "possible_miss_of": [],
+                                                                  "state": "fixed"}}), ""),
+                             "decide": (0, "", "")})
+    check("a dropped finding whose own row was already decided, here fixed, keeps that decision, so a later match "
+          "still reads a possible regression",
+          result.code == 0 and result.posted is not None and decide_calls(result) == [], result.detail)
+    same_row = {"record_id": 17, "state": "new", "grade": "fix-next", "decision": None}
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={
+                             "match": (0, json.dumps({happened_id: {"answer": "SAME", "record": same_row,
+                                                                    "possible_regression": False}}), ""),
+                             "decide": (0, "", "")})
+    check("a dropped finding the match finds SAME as an open row an earlier round recorded has that row decided "
+          "once the review stands, so the posted drop and the row agree",
+          result.code == 0 and result.posted is not None and [call[1] for call in decide_calls(result)] == ["17"],
+          result.detail)
+    standing = {"id": 42, "commit_id": HEAD, "user": {"login": "ned-review-merge"}, "state": "COMMENTED",
+                "body": f"APPROVE\n\nThe review body.\n\n<!-- review file SHA-256: "
+                        f"{hashlib.sha256(on_main_dropped.encode()).hexdigest()} -->"}
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={
+                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21,
+                                                                    "state": "new"}}), ""),
+                             "add": (0, json.dumps({happened_id: {"record_id": 21, "possible_miss_of": [],
+                                                                  "state": "new"}}), ""),
+                             "decide": (0, "", "")},
+                         FAKE_GH_AUTHOR="ned-review-merge", FAKE_GH_EARLIER_REVIEWS=json.dumps([[standing]]),
+                         review_plan=CODEX_ONLY_PLAN)
+    check("a rerun that finds merge-lane-2's review already standing, only to post mac-claude's, decides no row, so "
+          "a row reopened since the first run keeps its state",
+          result.code == 0 and "stands and is not posted again" in result.stdout and decide_calls(result) == []
+          and len(result.posts) == 1, result.detail)
     earlier_graded = (f"REQUEST_CHANGES\n\n**Codex findings graded:**\n"
                       f"- {happened_id} (P2): fix-in-maintenance: {happened}")
     result = run_program(scratch, graded(comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")]),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, on_main_report),),
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(9, earlier_graded)]]),
                          findings_record_match={
-                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21}}), ""),
+                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21, "state": "new"}}), ""),
                              "decide": (0, "", "")})
     check("a rerun after a failed decide, whose match names the row an earlier attempt added for a dropped finding "
           "only an earlier review graded, decides that row before the review posts, adding nothing",

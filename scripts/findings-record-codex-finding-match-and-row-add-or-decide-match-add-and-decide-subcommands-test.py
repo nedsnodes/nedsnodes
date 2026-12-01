@@ -140,7 +140,7 @@ first = finding("aaaa00000001", "Filter terminal captures before deleting", capt
 
 code, answers, err = match([first])
 check("a finding the findings record holds nothing like is NEW with no judgment, and match adds no row",
-      code == 0 and answers == {"aaaa00000001": {"answer": "NEW", "record_id": None}}
+      code == 0 and answers == {"aaaa00000001": {"answer": "NEW", "record_id": None, "state": None}}
       and claude_calls() == [] and count("findings_record_row") == 0, (code, answers, err))
 
 graded = {**first, "grade": "fix-next"}
@@ -149,7 +149,8 @@ record_id = (added or {}).get("aaaa00000001", {}).get("record_id")
 row = db.execute("SELECT path, line, line_text, line_commit, main_has_it, this_pull_request_makes_it_happen, "
                  "shown_by, grade, state, statement FROM findings_record_row").fetchall()
 check("add makes a graded finding a row in state new, with its line's text at the head commit and its four "
-      "labelled lines without their code marks", code == 0 and isinstance(record_id, int) and row == [(
+      "labelled lines without their code marks, and answers that state", code == 0 and isinstance(record_id, int)
+      and added["aaaa00000001"]["state"] == "new" and row == [(
           "scripts/thing.py", 4, "    os.unlink(name)", HEAD, "yes", "no", "judged from the code only", "fix-next",
           "new", graded["heading"])], (code, added, err, row))
 hashtag_answers = program.fact_line_answers(
@@ -169,7 +170,8 @@ check("running the same add again adds no second row or sighting",
       and count("findings_record_row_sighting") == 1, (code, again, err))
 code, answers, err = match([first])
 check("matching a finding after its own row was added at this head commit answers NEW with that row, with no "
-      "judgment", code == 0 and answers == {"aaaa00000001": {"answer": "NEW", "record_id": record_id}}
+      "judgment, and that row's state", code == 0
+      and answers == {"aaaa00000001": {"answer": "NEW", "record_id": record_id, "state": "new"}}
       and claude_calls() == [], (code, answers, err))
 code, out, err = run(["--service-url", SERVICE_URL, "add", "--pull-request", "1", "--head-commit", HEAD],
                      json.dumps([first]))
@@ -202,6 +204,13 @@ check("decide records the state, decision and owner on the row",
 code, again, err = match([reworded], number=4019)
 check("a match to a fixed row is a possible regression",
       code == 0 and again["bbbb00000002"]["possible_regression"] is True, (code, again, err))
+code, own, err = match([first])
+check("matching a finding whose own row has since been decided answers NEW with that row's new state, so a "
+      "reviewer can leave a decided row as it is", code == 0
+      and own == {"aaaa00000001": {"answer": "NEW", "record_id": record_id, "state": "fixed"}}, (code, own, err))
+code, held_again, err = add([graded])
+check("adding a finding a row already holds answers that row's state",
+      code == 0 and held_again["aaaa00000001"]["state"] == "fixed", (code, held_again, err))
 code, out, err = run(["--service-url", SERVICE_URL, "decide", str(record_id), "--state", "wontfix",
                       "--decision", "x"])
 check("decide refuses a state that is not a findings record row state", code == 2, (code, out, err))
