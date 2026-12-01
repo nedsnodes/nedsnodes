@@ -6302,6 +6302,68 @@ def test_a_ruling_that_decides_some_parts_records_them_and_the_item_waits_for_th
           described(closed) + case.minutes.read_text())
 
 
+def test_a_held_ruling_on_some_parts_releases_only_those_parts_and_the_walk_returns_for_the_rest():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    case.run("check", "--already-decided", PARTS_RULING, "1=A")
+    document = walk_document(case).replace("## Item 4 of 9", unshown_item("the change a finding raised",
+                                                                           FIX_NEXT_LINE) + "## Item 4 of 9")
+    (case.checkout / "docs" / "walk" / f"{WALK_NAME}.md").write_text(document)
+    held = case.run("close", "--hold-answer-until-new-item-answered")
+    new_item = marker(case)[len("#next_to_present "):]
+    checked = case.run("check")
+    closed = case.run("close")
+    minutes = case.minutes.read_text()
+    check("approving the new item releases only part 1 of item 3, records no outcome for the whole item, and the "
+          "walk returns to item 3 for parts 2 and 3",
+          held.returncode == 0 and checked.returncode == 0 and closed.returncode == 0
+          and minutes.endswith(some_parts_ruled_line("item 3 of 9", "part 1 approved <accepted>")
+                               + "#next_to_present item 3 of 9\n")
+          and "item 3 of 9: already decided by" not in minutes
+          and f"item 3 of 9, whose ruling on some of its parts was held for {new_item}, has those parts recorded"
+              in closed.stdout,
+          described(held) + described(closed) + minutes)
+    again = case.run("check", "--part-answer", "2=A", "--part-answer", "3=D", reply="2 a 3 d")
+    closed = case.run("close")
+    check("the user's answers to the other parts then decide item 3, and the held ruling is not released again",
+          again.returncode == 0 and closed.returncode == 0
+          and case.minutes.read_text().count(some_parts_ruled_line("item 3 of 9", "part 1 approved <accepted>")) == 1
+          and "item 3 of 9: part 2 approved <accepted>, part 3 disapproved <rejected>;" in case.minutes.read_text(),
+          described(again) + described(closed) + case.minutes.read_text())
+
+
+def test_a_ruling_on_a_withdrawn_version_s_part_does_not_decide_the_re_planned_item_s_part():
+    walk_finder = load_program().load_walk_finder()
+    parser = walk_finder.markdown_parser()
+    ruled = ("# Minutes\n\nitem 3 of 9: part 1 approved <accepted> already decided by `walk x`; the walk shows the "
+             "user only its other parts. <open>\n")
+
+    def decided(document_text):
+        directory = Path(tempfile.mkdtemp())
+        document = directory / "walk.md"
+        document.write_text(document_text)
+        units = walk_finder.item_unit_spans(document_text, parser)
+        return walk_finder.approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(
+            ruled, parser, document, ["3"], "12", units)
+
+    replanned = ("# A walk\n\n## Withdrawn: Item 3 of 9: the old change\n\nPart 1. Old.\n\nPart 2. Old.\n\n"
+                 "## Item 3 of 12: the re-planned change\n\nPart 1. New.\n\nPart 2. New.\n")
+    recounted = "# A walk\n\n## Item 3 of 12: the change\n\nPart 1. One.\n\nPart 2. Two.\n"
+    check("a ruling recorded for the withdrawn `3 of 9` does not decide part 1 of the live `3 of 12`, while a "
+          "count-only change of M for the same heading still carries it",
+          decided(replanned) == set() and decided(recounted) == {1},
+          f"{decided(replanned)!r} {decided(recounted)!r}")
+
+
+def test_close_rehearsal_prints_nothing_for_a_ruling_on_some_parts():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    case.run("check", "--already-decided", PARTS_RULING, "1=A")
+    minutes_appended(case, copied_message_line(1, "item 4 of 9"), "#user_message_outcome 1 open")
+    closed = case.run("close")
+    check("the scratch-copy rehearsal close runs before a close prints nothing, so the some-parts lines appear once",
+          closed.returncode == 0 and closed.stdout.count("record item 3 of 9's part 1 as already decided") == 1,
+          described(closed))
+
+
 def test_already_decided_refuses_a_part_the_item_lacks_writing_nothing():
     for document, answers, expected in (
             (PARTS_DOCUMENT, ("4=A",), "--already-decided names part 4, but item 3 of 9 in "),
