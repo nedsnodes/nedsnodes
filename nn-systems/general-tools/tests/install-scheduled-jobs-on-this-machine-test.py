@@ -1719,6 +1719,7 @@ with tempfile.TemporaryDirectory() as temporary:
             code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
             check(f"{mode} names an unreadable plist and leaves it alone",
                   code == expected_code and str(unreadable_plist) in errors
+                  and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors)
                   and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
                   (code, output, errors))
     finally:
@@ -1740,7 +1741,8 @@ with tempfile.TemporaryDirectory() as temporary:
                 code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
                 check(f"{mode} reports that LaunchAgents could not be listed",
                       code == expected_code and str(blocked_dir) in errors
-                      and "Permission denied" in errors and "absent: no crontab line" not in output,
+                      and "Permission denied" in errors and "absent: no crontab line" not in output
+                      and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors),
                       (code, output, errors))
     finally:
         LAUNCH_AGENTS = saved_launch_agents
