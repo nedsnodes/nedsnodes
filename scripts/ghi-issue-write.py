@@ -2459,7 +2459,7 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
                     body_found_linked = not issue_body_carries_pairing_key(
                         repo, filed_under, runner)
                 except Exception:
-                    pass
+                    body_found_linked = False
             report_open_ruling_questions(
                 number, "filed", prefixes(number), runner, report,
                 finished=filed_under is not None and body_found_linked,
