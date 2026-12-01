@@ -16,6 +16,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import resource
 import shlex
 import shutil
@@ -55,38 +56,47 @@ def load_program():
 ADVISOR_FIX_ROUND_INSTRUCTION = load_program().ADVISOR_FIX_ROUND_INSTRUCTION
 
 
-def printed_commands(out, worktree):
-    """Each command the brief prints, as an argv list. The brief starts every command with cd <worktree> &&, and a
-    command runs to the end of its line, so the prose after it on that line is read as further arguments, up to
-    a quote that is never closed."""
+def printed_python_commands(out):
+    """Each python command the brief prints, as an argv list: from each word that names a python interpreter to the
+    end of its line or the first &&. Prose after a command on its line is read as further arguments, up to a quote
+    that is never closed, such as an apostrophe."""
     commands = []
     for line in out.splitlines():
-        for text in line.split(f"cd {shlex.quote(str(worktree))} && ")[1:]:
-            lexer = shlex.shlex(text, posix=True, punctuation_chars="&")
+        for start in PYTHON_INTERPRETER_WORD.finditer(line):
+            lexer = shlex.shlex(line[start.start():], posix=True, punctuation_chars="&")
             lexer.whitespace_split = True
-            words = []
+            command = []
             try:
-                words.extend(lexer)
+                for word in lexer:
+                    if word == "&&":
+                        break
+                    command.append(word)
             except ValueError:
                 pass
-            command = []
-            for word in [*words, "&&"]:
-                if word == "&&":
-                    commands.append(command)
-                    command = []
-                else:
-                    command.append(word)
-    return [command for command in commands if command]
+            commands.append(command)
+    return commands
 
 
-def runs_no_test_suites_of_its_own(out, worktree):
-    """The worktree and answers paths are printed unquoted in prose, so only the program word of each printed
-    command is read: a path holding spaces would otherwise split into words that name the suite runner."""
-    def program_word(command):
-        return command[1] if Path(command[0]).name.startswith("python") and len(command) > 1 else command[0]
-    return ("Run the affected nn-test-suites" not in out
-            and not any(Path(program_word(command)).parts[-2:] == ("scripts", "run-all-test-suites.py")
-                        for command in printed_commands(out, worktree)))
+PYTHON_INTERPRETER_WORD = re.compile(r"(?<!\S)(?:\S*/)?python[0-9.]*(?=\s)")
+FORMER_SUITE_RUN_INSTRUCTION = "Run the affected nn-test-suites"
+
+
+def runs_no_test_suites_of_its_own(out):
+    """Only the script operand of each printed python command, and the start of each step, are read: the worktree
+    and answers paths are printed unquoted in prose, and a path holding spaces would otherwise split into words
+    that name the suite runner or the instruction."""
+    def script_operand(command):
+        words = iter(command[1:])
+        for word in words:
+            if word in ("-X", "-W"):
+                next(words, None)
+            elif not word.startswith("-"):
+                return word
+        return ""
+    return (not any(re.sub(r"^\s*\d+\. ", "", line).startswith(FORMER_SUITE_RUN_INSTRUCTION)
+                    for line in out.splitlines())
+            and not any(Path(script_operand(command)).parts[-2:] == ("scripts", "run-all-test-suites.py")
+                        for command in printed_python_commands(out)))
 
 
 def words_absent_from_whole_brief(out, program):
@@ -483,7 +493,7 @@ def brief_cases(root, repository, base, frozen_head):
     check("brief: names the conflict check and then the check command, and no test run of its own, since "
           "the check runs the suites",
           out.index(f"branch-conflict-check.py --pull-request {NUMBER}") < out.index(f"{NUMBER} --check")
-          and runs_no_test_suites_of_its_own(out, repository)
+          and runs_no_test_suites_of_its_own(out)
           and "Before the push, the check runs the nn-test-suites" in out, out)
     check("brief: says what to do when the check refuses and when a step fails after the push",
           "git commit --amend is allowed before the push" in out
@@ -3595,11 +3605,11 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
           and "merge-lane-2" not in refusal, refusal)
 
 
-CHECKED_WORDS = "run-all-test-suites.py the advisor"
+CHECKED_WORDS = f"run-all-test-suites.py the advisor {FORMER_SUITE_RUN_INSTRUCTION}"
 
 
-def suite_runner_line(command_prefix):
-    return f"Run the nn-test-suites: {command_prefix}python3 scripts/run-all-test-suites.py --changed\n"
+def suite_runner_line(command_prefix, interpreter="python3"):
+    return f"Run the nn-test-suites: {command_prefix}{interpreter} scripts/run-all-test-suites.py --changed\n"
 
 
 def checkout_path_with_apostrophe_case(root, repository, _base, frozen_head):
@@ -3613,20 +3623,28 @@ def checkout_path_with_apostrophe_case(root, repository, _base, frozen_head):
                          program=copied_program)
     check("checkout path: the brief run from a checkout whose path holds an apostrophe prints its check command "
           "with that path, read back as one argument",
-          code == 0 and ["python3", str(copied_program), str(NUMBER), "--check"] in printed_commands(out, repository),
+          code == 0 and ["python3", str(copied_program), str(NUMBER), "--check"] in printed_python_commands(out),
           err + out)
     check("checkout path: that brief runs no test suites of its own and does not ask for the advisor",
-          runs_no_test_suites_of_its_own(out, repository) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
+          runs_no_test_suites_of_its_own(out) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
     check("checkout path: a search of the printed text for words fails on that correct brief",
           not words_absent_from_whole_brief(out, copied_program), out)
     in_worktree = f"cd {shlex.quote(str(repository))} && "
-    for runner_command_prefix in [in_worktree, f"{in_worktree}git fetch origin && "]:
+    for runner_command_prefix in [in_worktree, f"{in_worktree}git fetch origin && ", ""]:
         check(f"checkout path: a brief line that runs the suite runner after {runner_command_prefix!r} is found",
-              not runs_no_test_suites_of_its_own(out + suite_runner_line(runner_command_prefix), repository))
+              not runs_no_test_suites_of_its_own(out + suite_runner_line(runner_command_prefix)))
+    for interpreter in ["python3 -B", "/usr/bin/python3.12 -X dev"]:
+        check(f"checkout path: a brief line that runs the suite runner as {interpreter!r} is found",
+              not runs_no_test_suites_of_its_own(out + suite_runner_line(in_worktree, interpreter)))
     check("checkout path: a brief line that runs the suite runner by its absolute path is found",
           not runs_no_test_suites_of_its_own(
-              out + f"{in_worktree}python3 {shlex.quote(str(checkout / 'scripts' / 'run-all-test-suites.py'))}\n",
-              repository))
+              out + f"{in_worktree}python3 {shlex.quote(str(checkout / 'scripts' / 'run-all-test-suites.py'))}\n"))
+    check("checkout path: a step that tells the author to run the suites is found",
+          not runs_no_test_suites_of_its_own(out + f"7. {FORMER_SUITE_RUN_INSTRUCTION} before you push.\n"))
+    check("checkout path: a command whose line goes on with an apostrophe in prose is read up to that word",
+          printed_python_commands("Run: python3 scripts/x.py --check, then don't push\n")
+          == [["python3", "scripts/x.py", "--check,", "then"]],
+          printed_python_commands("Run: python3 scripts/x.py --check, then don't push\n"))
 
 
 def scratch_path_holding_checked_words_case(root, _repository, _base, _frozen_head):
@@ -3640,7 +3658,7 @@ def scratch_path_holding_checked_words_case(root, _repository, _base, _frozen_he
           code == 0 and f"cd {shlex.quote(str(repository))} && " in out
           and str(repository / ANSWERS_NAME) in out, err + out)
     check("scratch path: that brief runs no test suites of its own and does not ask for the advisor",
-          runs_no_test_suites_of_its_own(out, repository) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
+          runs_no_test_suites_of_its_own(out) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
     check("scratch path: a search of the printed text for words fails on that correct brief",
           not words_absent_from_whole_brief(out, PROGRAM), out)
 
