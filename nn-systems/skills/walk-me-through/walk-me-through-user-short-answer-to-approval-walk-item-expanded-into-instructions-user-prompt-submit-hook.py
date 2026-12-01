@@ -45,11 +45,17 @@ cannot be read, so the author is unknown, it gives
 WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES,
 which records nothing.
 
-A REPLY THAT MAY FOLLOW A SETTLED DISCUSSION. While an item waits, the text
-carries WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE, which holds the
-walk-me-through skill's sentence on a discussion that settles on another
-option, word for word, for an answer that gives A, AO or Aa, in any form above,
-since the user may type A right after such a discussion. The line comes right
+A REPLY THAT MAY FOLLOW A DISCUSSION THAT FOUND A BETTER WAY. While an item
+waits, the text carries
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE,
+which tells the agent to act on it only if the discussion of the waiting item
+found a better way than its recommendation, its alternative or an idea the
+item does not name, and then holds the walk-me-through skill's sentence on
+rewriting the item in the walk-document, word for word: its recommendation,
+alternative, heading, `#case_against` and `#new` and `#new_if_d` lines. A
+means approve the recommendation and D disapprove it, as the skill defines
+them. The text carries the line for an answer that gives A, AO or Aa, in any
+form above, since the user may type A right after such a discussion. The line comes right
 after the opening line, a refused answer's included, because it can override
 the lines after it. A numbered answer naming a number no item has, which
 the hook does not expand, counts as a reply in his own words. A reply in his own
@@ -318,7 +324,7 @@ AA_SKILL_TEXT = (
     "the item again, unapproved; the user may then answer A to approve it without the check."
 )
 # The walk-me-through skill's sentence, word for word; the hook's test checks SKILL.md still holds it.
-DISCUSSION_SETTLED_SKILL_TEXT = (
+DISCUSSION_FOUND_BETTER_WAY_SKILL_TEXT = (
     "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
     "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
     "recommendation and its heading as what A does under the new recommendation, update its `#case_against` to "
@@ -326,21 +332,21 @@ DISCUSSION_SETTLED_SKILL_TEXT = (
     "what A adds and `#new_if_d` what D adds, show the revised item, and record only an answer given to the "
     "revised item."
 )
-WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE = (
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE = (
     "Act on this line only if the discussion of the waiting approval-walk item found a better way than its "
-    "recommendation: " + DISCUSSION_SETTLED_SKILL_TEXT)
+    "recommendation: " + DISCUSSION_FOUND_BETTER_WAY_SKILL_TEXT)
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE = (
-    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
     "{item} of approval-walk {walk} is waiting for the user's answer, and his reply is in his own words.")
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE = (
-    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
     "The hook could not tell whether an approval-walk item is waiting for the user's answer, because reading the "
     "approval-walk state failed: {error}. Find out yourself: the last `#next_to_present` line in each of the "
     "checkout's docs/walk/*-minutes.md names its waiting item, and a value other than `none` or `closed` marks the "
     "approval-walk open, unless an `#approval_walk_paused` line follows that line, which means no item is waiting. "
     "If an item is waiting, the last line applies; if none is, it does not.")
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE = (
-    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+    "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
     "{item} of approval-walk {walk} is waiting for the user's answer.")
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE = (
     "The hook could not read the transcript {path}, so it could not tell who wrote this prompt: {error}. "
@@ -1401,7 +1407,7 @@ def answer_output_for(payload):
     if no_decision_context:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": no_decision_context}}
     # Right after the opening line, because it can override what the answer's own lines tell the agent to do.
-    settled_line = [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE] if (
+    settled_line = [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE] if (
         (walk is not None or walk_error is not None) and answer_approves(answer)) else []
     refusal = unseen_item_lines(answer, walk, payload.get("transcript_path"))
     if refusal:
@@ -1503,7 +1509,7 @@ def own_words_context(payload, opening, opening_author_unknown):
         lines = [opening_author_unknown,
                  WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(
                      path=payload.get("transcript_path"), error=repr(transcript_error))]
-    context = "\n".join([*lines, WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE])
+    context = "\n".join([*lines, WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE])
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
 

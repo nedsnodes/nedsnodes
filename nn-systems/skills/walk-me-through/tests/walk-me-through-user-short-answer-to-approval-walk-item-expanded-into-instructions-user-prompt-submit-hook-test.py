@@ -64,7 +64,7 @@ HOOK_MODULE = load_module_by_path("walk_me_through_short_answer_hook_under_test"
 ATTENDANCE_CHECK = load_module_by_path(
     "agent_session_unattended_by_user_check_common",
     CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
-SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE", "<the hook has no such line>")
+SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE", "<the hook has no such line>")
 
 # The hook must call no model, so the fake records each call and fails.
 FAKE_CLAUDE = """#!/usr/bin/env python3
@@ -2607,7 +2607,7 @@ def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_
           result.returncode == 0 and result.stdout == "", f"exit {result.returncode}, stdout {result.stdout!r}")
 
 
-OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
 APPROVED_SENTENCE = (
     "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
     "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
