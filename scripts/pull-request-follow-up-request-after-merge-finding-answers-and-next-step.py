@@ -264,6 +264,7 @@ FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN = re.com
 ISSUE_LINK_PATTERN = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/issues/\d+")
 # Open fix-later findings issues are few; a list this long would mean they are not being closed.
 OPEN_FIX_LATER_FINDINGS_ISSUES_LIST_LIMIT = 1000
+FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = 256
 # The author field of a merge-queue line written without the author's agent-seat.
 MERGE_QUEUE_LINE_AUTHOR_NOT_NAMED = "not-named"
 GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN = "Found already open"
@@ -1355,110 +1356,149 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
         f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}, then one line for each such finding, numbered "
         "from 1, such as: 1. fix-later: `<path>:<line>`: <the finding on one line>\n"
         "If merge-lane-2's reviews hold no such finding, write no block.")
-    findings = []
-    for review, review_comments in itertools.groupby(replaced_comments + comments,
-                                                     key=lambda comment: (comment["pull_request"], comment["review"])):
-        parsed = []
-        for comment in review_comments:
-            marked = posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
-            if marked is None:
-                raise Refused(
-                    f"{account}'s comment on {comment['path']}:{comment['line']} of pull request {comment['pull_request']} does not open "
-                    f"with a category mark, such as **fix-later**, so its category cannot be read and no "
-                    f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
-                    f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
-            category, text, _nit, dropped = marked
-            parsed.append({
-                "dropped": dropped,
-                "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
-                "compared": (category, comment["path"],
-                             " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
-                "codex_finding_ids": frozenset(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(text))})
-        earlier = [found for found in findings if found["review"] != review]
-        restates = [None] * len(parsed)
-
-        def same_finding(one, other):
-            return one["compared"] == other["compared"] and (
-                one["finding"] == other["finding"] or bool(one["codex_finding_ids"] & other["codex_finding_ids"]))
-
-        # A Codex finding id is a hash of the finding's priority and heading only, so a later comment under an
-        # earlier finding's id but worded differently may be that finding reworded or another defect with the
-        # same heading: refuse rather than guess. A comment with an earlier finding's own text and id is that
-        # finding on any line, however its siblings under the id are worded.
-        for comment in parsed:
-            if any(same_finding(comment, found) for found in earlier):
-                continue
-            for found in earlier:
-                if (comment["finding"][0] != posting.BLOCKING_CATEGORY
-                        and comment["compared"][:2] == found["compared"][:2] and comment["compared"] != found["compared"]
-                        and comment["codex_finding_ids"] & found["codex_finding_ids"]):
-                    category, path, _text = comment["compared"]
+    def block_lines(choose):
+        """The block's lines under one reading: at each comment that may restate an earlier finding or be a new one,
+        choose(count, refusal) picks reading 0, new, or reading n, a restatement of the nth candidate."""
+        findings = []
+        for review, review_comments in itertools.groupby(replaced_comments + comments,
+                                                         key=lambda comment: (comment["pull_request"], comment["review"])):
+            parsed = []
+            for comment in review_comments:
+                marked = posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
+                if marked is None:
                     raise Refused(
-                        f"{account}'s review {review[1]} of pull request {review[0]} holds a {category} finding on "
-                        f"{path}, line {comment['line']}, under the Codex finding id of an earlier finding, in "
-                        f"review {found['review'][1]} of pull request {found['review'][0]} on line {found['line']} "
-                        "of the same file, but worded differently, so whether it is that finding reworded or a new "
-                        f"one cannot be told, and no {FOLLOW_UP_REQUEST_LINE_START} block was printed.\n"
-                        f"This comment's text: {comment['finding'][2]}\nThe earlier finding's text: "
-                        f"{found['finding'][2]}\n"
-                        + write_block_by_hand)
-        # A later review restates each earlier finding at most once. A restatement that keeps the earlier
-        # text or Codex finding id is paired first, so that the order GitHub numbered the comments in cannot
-        # pair a new finding with the earlier one.
-        for index, comment in enumerate(parsed):
-            restates[index] = next((found for found in earlier if same_finding(comment, found)
-                                    and not any(paired is found for paired in restates)), None)
-        # A moved line range gives a restatement a new Codex finding id, and then nothing tells it from a new
-        # finding worded alike: refuse rather than guess. Only a comment or an earlier finding with no Codex
-        # finding id pairs by its text, when one earlier finding and one finding of this review are left with it.
-        for compared in dict.fromkeys(comment["compared"] for index, comment in enumerate(parsed)
-                                      if restates[index] is None):
-            free = [found for found in earlier if found["compared"] == compared
-                    and not any(paired is found for paired in restates)]
-            unpaired = [(index, comment) for index, comment in enumerate(parsed)
-                        if restates[index] is None and comment["compared"] == compared
-                        and not any(restates[other] is not None and (same_finding(comment, parsed[other])
-                                                                     or same_finding(comment, restates[other]))
-                                    for other in range(len(parsed)))]
-            distinct = []
-            for _index, comment in unpaired:
-                if not any(same_finding(comment, other) for other in distinct):
-                    distinct.append(comment)
-            if not free or not unpaired:
-                continue
-            if len(free) == 1 and len(distinct) == 1 and not (distinct[0]["codex_finding_ids"]
-                                                              and free[0]["codex_finding_ids"]):
-                restates[unpaired[0][0]] = free[0]
-                continue
-            category, path, text = compared
-            raise Refused(
-                f"{account}'s review {review[1]} of pull request {review[0]} holds {len(distinct)} {category} "
-                f"finding(s) on {path} worded as {len(free)} earlier finding(s) but with new Codex finding ids, "
-                "so which are restatements and which are new cannot be told, and no "
-                f"{FOLLOW_UP_REQUEST_LINE_START} block was printed. The text: {text}\n"
-                f"Its comments are on lines {', '.join(str(comment['line']) for _index, comment in unpaired)}; "
-                f"the earlier findings are on lines {', '.join(str(found['line']) for found in free)}.\n"
-                + write_block_by_hand)
-        # Within one review, a comment repeating another's text or naming one of its Codex finding ids is the
-        # same finding; two comments alike but for their Codex finding ids are two findings.
-        in_this_review = [found for found in restates if found is not None]
-        for index, comment in enumerate(parsed):
-            found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
-            if found is not None:
-                found["codex_finding_ids"] |= comment["codex_finding_ids"]
-                # The latest review's word holds: a finding it drops is asked of no one, though an earlier review
-                # listed it.
-                found["dropped"] = comment["dropped"]
-            elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
-                found = {**comment, "review": review}
-                findings.append(found)
-                in_this_review.append(found)
-    findings = [found for found in findings if not found["dropped"]]
-    if not findings:
+                        f"{account}'s comment on {comment['path']}:{comment['line']} of pull request {comment['pull_request']} does not open "
+                        f"with a category mark, such as **fix-later**, so its category cannot be read and no "
+                        f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
+                        f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
+                category, text, _nit, dropped = marked
+                parsed.append({
+                    "dropped": dropped,
+                    "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
+                    "compared": (category, comment["path"],
+                                 " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
+                    "codex_finding_ids": frozenset(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(text))})
+            earlier = [found for found in findings if found["review"] != review]
+            restates = [None] * len(parsed)
+
+            def same_finding(one, other):
+                return one["compared"] == other["compared"] and (
+                    one["finding"] == other["finding"] or bool(one["codex_finding_ids"] & other["codex_finding_ids"]))
+
+            def chosen(found):
+                return any(paired is found for paired in restates)
+
+            # A Codex finding id is a hash of the finding's priority and heading only, so a later comment under an
+            # earlier finding's id but worded differently may be that finding reworded or another defect with the
+            # same heading: both readings are taken. A comment with an earlier finding's own text and id is that
+            # finding on any line, however its siblings under the id are worded.
+            for index, comment in enumerate(parsed):
+                if comment["finding"][0] == posting.BLOCKING_CATEGORY or any(
+                        same_finding(comment, found) for found in earlier):
+                    continue
+                candidates = [found for found in earlier
+                              if comment["compared"][:2] == found["compared"][:2]
+                              and comment["compared"] != found["compared"]
+                              and comment["codex_finding_ids"] & found["codex_finding_ids"] and not chosen(found)]
+                if not candidates:
+                    continue
+                category, path, _text = comment["compared"]
+                found = candidates[0]
+                pick = choose(len(candidates) + 1, (
+                    f"{account}'s review {review[1]} of pull request {review[0]} holds a {category} finding on "
+                    f"{path}, line {comment['line']}, under the Codex finding id of an earlier finding, in "
+                    f"review {found['review'][1]} of pull request {found['review'][0]} on line {found['line']} "
+                    "of the same file, but worded differently, so whether it is that finding reworded or a new "
+                    f"one cannot be told, and no {FOLLOW_UP_REQUEST_LINE_START} block was printed.\n"
+                    f"This comment's text: {comment['finding'][2]}\nThe earlier finding's text: "
+                    f"{found['finding'][2]}\n"
+                    + write_block_by_hand))
+                if pick:
+                    restates[index] = candidates[pick - 1]
+            # A later review restates each earlier finding at most once. A restatement that keeps the earlier
+            # text or Codex finding id is paired first, so that the order GitHub numbered the comments in cannot
+            # pair a new finding with the earlier one.
+            for index, comment in enumerate(parsed):
+                if restates[index] is None:
+                    restates[index] = next((found for found in earlier
+                                            if same_finding(comment, found) and not chosen(found)), None)
+            # A moved line range gives a restatement a new Codex finding id, and then nothing tells it from a new
+            # finding worded alike: every pairing is taken. Only a comment or an earlier finding with no Codex
+            # finding id pairs by its text, when one earlier finding and one finding of this review are left with it.
+            for compared in dict.fromkeys(comment["compared"] for index, comment in enumerate(parsed)
+                                          if restates[index] is None):
+                free = [found for found in earlier if found["compared"] == compared and not chosen(found)]
+                unpaired = [(index, comment) for index, comment in enumerate(parsed)
+                            if restates[index] is None and comment["compared"] == compared
+                            and not any(restates[other] is not None and (same_finding(comment, parsed[other])
+                                                                         or same_finding(comment, restates[other]))
+                                        for other in range(len(parsed)))]
+                distinct = []
+                for index, comment in unpaired:
+                    if not any(same_finding(comment, other) for _other_index, other in distinct):
+                        distinct.append((index, comment))
+                if not free or not unpaired:
+                    continue
+                if len(free) == 1 and len(distinct) == 1 and not (distinct[0][1]["codex_finding_ids"]
+                                                                  and free[0]["codex_finding_ids"]):
+                    restates[unpaired[0][0]] = free[0]
+                    continue
+                category, path, text = compared
+                refusal = (
+                    f"{account}'s review {review[1]} of pull request {review[0]} holds {len(distinct)} {category} "
+                    f"finding(s) on {path} worded as {len(free)} earlier finding(s) but with new Codex finding ids, "
+                    "so which are restatements and which are new cannot be told, and no "
+                    f"{FOLLOW_UP_REQUEST_LINE_START} block was printed. The text: {text}\n"
+                    f"Its comments are on lines {', '.join(str(comment['line']) for _index, comment in unpaired)}; "
+                    f"the earlier findings are on lines {', '.join(str(found['line']) for found in free)}.\n"
+                    + write_block_by_hand)
+                for index, _comment in distinct:
+                    left = [found for found in free if not chosen(found)]
+                    pick = choose(len(left) + 1, refusal)
+                    if pick:
+                        restates[index] = left[pick - 1]
+            # Within one review, a comment repeating another's text or naming one of its Codex finding ids is the
+            # same finding; two comments alike but for their Codex finding ids are two findings.
+            in_this_review = [found for found in restates if found is not None]
+            for index, comment in enumerate(parsed):
+                found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
+                if found is not None:
+                    found["codex_finding_ids"] |= comment["codex_finding_ids"]
+                    # The latest review's word holds: a finding it drops is asked of no one, though an earlier review
+                    # listed it.
+                    found["dropped"] = comment["dropped"]
+                elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
+                    found = {**comment, "review": review}
+                    findings.append(found)
+                    in_this_review.append(found)
+        findings = [found for found in findings if not found["dropped"]]
+        if not findings:
+            return []
+        return [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [
+            f"{index}. {found['finding'][0]}: `{found['finding'][1]}:{found['line']}`: {found['finding'][2]}"
+            for index, found in enumerate(findings, 1)]
+
+    # Each reading is built on the final grades; when every reading prints the same block, which reading is
+    # right changes nothing, so the block is printed. Readings, each a pairing of comments to findings, are counted to keep the search bounded.
+    blocks, refusals, pending = set(), [], [[]]
+    while pending:
+        prefix, made = pending.pop(), []
+
+        def choose(count, refusal):
+            if len(made) < len(prefix):
+                made.append(prefix[len(made)])
+            else:
+                refusals.append(refusal)
+                pending.extend(made + [pick] for pick in range(1, count))
+                made.append(0)
+            return made[-1]
+
+        blocks.add(tuple(block_lines(choose)))
+        if len(blocks) > 1 or len(blocks) + len(pending) > FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT:
+            raise Refused(refusals[0])
+    lines = list(blocks.pop())
+    if not lines:
         return []
-    lines = [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [
-        f"{index}. {found['finding'][0]}: `{found['finding'][1]}:{found['line']}`: {found['finding'][2]}"
-        for index, found in enumerate(findings, 1)]
     block = "\n".join(lines) + "\n"
     try:
         read_back = [request.lines for request in parse_follow_up_request_blocks_from_message_text(block)]
