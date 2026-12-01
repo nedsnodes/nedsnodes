@@ -521,11 +521,14 @@ class RulingConflict:
 
 
 class Refused(Exception):
-    """A refusal the caller can act on. Carries its own exit code."""
+    """A refusal the caller can act on. Carries its own exit code, and, when
+    the refused file is already filed, the number of the issue it is filed
+    under."""
 
-    def __init__(self, message, code):
+    def __init__(self, message, code, filed_under=None):
         super().__init__(message)
         self.code = code
+        self.filed_under = filed_under
 
 
 def run(arguments, timeout=GH_TIMEOUT_SECONDS, cwd=None, check=True):
@@ -1062,7 +1065,8 @@ def validate(path: Path):
             f"{path} has no heading, so there is no title to generate from "
             "it. The issue's title is the file's first heading, after any "
             "frontmatter (user-ruled 2026-09-16).", 64)
-    if issue_number_in_file_name(path) is not None:
+    named_for = issue_number_in_file_name(path)
+    if named_for is not None:
         raise Refused(
             f"{path} is already named for an issue, so that issue exists. A "
             "filed GHI-MD carries its issue's number wherever it sits, so "
@@ -1075,7 +1079,7 @@ def validate(path: Path):
             "file in one of those two places instead.\n"
             "To file this material as a new issue of its own: run create "
             "again on a copy whose name carries no number and whose "
-            "frontmatter has no `issue:` line.", 64)
+            "frontmatter has no `issue:` line.", 64, filed_under=named_for)
     filed_under = issue_number_in_frontmatter(text)
     if filed_under is not None:
         raise Refused(
@@ -1086,7 +1090,8 @@ def validate(path: Path):
             "Anywhere else: run the edit operation on that issue's own "
             "file instead.\n"
             "To file this material as a new issue of its own: run create "
-            "again on a copy without the `issue:` line.", 64)
+            "again on a copy without the `issue:` line.", 64,
+            filed_under=filed_under)
     return text, title
 
 
@@ -2393,7 +2398,6 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         else:
             text, title = validate(path)
             key = pairing_key(text)
-            number = None
             issues = open_issues_with_bodies(repo, runner)
             existing = find_existing_pairing(issues, key)
             number = existing["number"] if existing else None
@@ -2433,11 +2437,18 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
             report(ghi_issue_write_result_line(number, opened))
             finished = destination is not None and link_body(
                 repo, number, repository_root, runner, report, destination)
-    except Exception:
+    # SystemExit too: a Bash tool timeout or TaskStop sends SIGTERM, which
+    # main raises as SystemExit(143).
+    except (Exception, SystemExit) as failure:
+        # validate refuses a file already filed, so that issue's filing
+        # finished; only this rerun was refused.
+        filed_under = getattr(failure, "filed_under", None)
+        if number is None:
+            number = filed_under
         if number is not None or title is not None:
             report_open_ruling_questions(
                 number, "filed", prefixes(number), runner, report,
-                finished=False,
+                finished=filed_under is not None,
                 filing_outcome_unknown=filing_tried and number is None)
         raise
     report_open_ruling_questions(number, "filed", prefixes(number), runner,
