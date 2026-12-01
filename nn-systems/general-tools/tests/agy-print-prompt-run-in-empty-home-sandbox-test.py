@@ -247,11 +247,10 @@ def cases_with_the_stand_in_sandbox(root, home):
           repr((result.returncode, result.stdout, result.stderr[-300:], len(received_line))))
 
     # agy cuts a prompt over AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES and still exits 0.
-    limit = program.load_cold_read_skill_agy_cell_launcher_program_module().AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
-    measured_on_version = (program.load_cold_read_skill_agy_cell_launcher_program_module()
-                           .AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
-    marker = (program.load_cold_read_skill_agy_cell_launcher_program_module()
-              .AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER)
+    agy_cell_launcher = program.load_cold_read_skill_agy_cell_launcher_program_module()
+    limit = agy_cell_launcher.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+    measured_on_version = agy_cell_launcher.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION
+    marker = agy_cell_launcher.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER
     for case, size in (("at-limit", limit), ("one-byte-over", limit + 1)):
         limit_recording = root / f"limit-recording-agy-{case}"
         limit_stdin_path = root / f"limit-recording-agy-{case}-stdin.txt"
