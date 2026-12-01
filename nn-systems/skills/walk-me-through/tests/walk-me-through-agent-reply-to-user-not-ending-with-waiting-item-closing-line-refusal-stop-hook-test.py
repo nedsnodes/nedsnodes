@@ -107,8 +107,12 @@ The poem page goes in the wiki, next to the glossary and the style guide, so tha
 
 **The strongest case for N:** a page in the wiki is one more document agents must be told to read. **Recommendation: Y.**"""
 
-# The closing line's answer letters; the answer hook's suite checks that the walk-me-through skill writes the same.
-LETTERS = "A approve · D disapprove · M more responses"
+# The closing line's answer letters for an item that states no recommendation; the answer hook's suite checks that
+# the walk-me-through skill writes the same.
+PLAIN_LETTERS = "A approve · D disapprove · M more responses"
+# The closing line names each item's recommendation after A; WALK_DOCUMENT's items recommend Y, but item 6 N.
+LETTERS = "A approve: Y · D disapprove · M more responses"
+ITEM_LETTERS = {6: "A approve: N · D disapprove · M more responses"}
 COUNT_IN_DOCUMENT = re.compile(r"Items?\s+(\d+(?:\.\d+)*(?:\s*(?:,|and|to|-)\s*\d+(?:\.\d+)*)*)\s+of\s+(\d+)")
 
 
@@ -119,9 +123,10 @@ def page(number):
 def closing(number, total=9, link="page", point="where the poem page lives"):
     """The walk-me-through skill's closing line for the item: with its page's link by default, or link, or none."""
     label = f"Item {number} of {total}" + (f", {point}" if point else "")
+    letters = ITEM_LETTERS.get(number, LETTERS)
     if link is None:
-        return f"{label} · {LETTERS}"
-    return f"[{label}]({page(number) if link == 'page' else link}) · {LETTERS}"
+        return f"{label} · {letters}"
+    return f"[{label}]({page(number) if link == 'page' else link}) · {letters}"
 
 
 def page_lines_for_every_item(document):
@@ -235,9 +240,6 @@ def test_a_reply_ending_with_the_closing_line_passes_and_one_without_it_is_sent_
             ("a reply of a short note and the closing line passes", "The background job finished.\n\n" + closing(2)),
             ("a reply of the closing line alone passes", closing(2)),
             ("a closing line followed by blank lines passes", closing(2) + "\n\n  \n"),
-            ("a closing line whose point holds escaped brackets passes",
-             "Recorded.\n\n" + closing(2, point="the \\[advisor\\] check")),
-            ("a closing line without a point passes", "Recorded.\n\n" + closing(2, point=None)),
             ("a closing line with another M passes, since M is display only", "Recorded.\n\n" + closing(2, 90))):
         case.reply(reply)
         check_silent(case_name, case.run())
@@ -283,11 +285,47 @@ def test_the_closing_lines_shown_are_the_ones_the_answer_hook_builds():
         case.walk_files(minutes="#next_to_present item 2 of 9.", pages=pages)
         case.reply("Recorded.")
         walk = answer_hook.WalkState(None, None, ["2"], 9, {}, None, points={"2": point},
-                                     pages={"2": link or answer_hook.load_walk_finder().ITEM_PAGE_PUBLISH_FAILED})
+                                     pages={"2": link or answer_hook.load_walk_finder().ITEM_PAGE_PUBLISH_FAILED},
+                                     choices={"2": ("Y", None)})
         expected = answer_hook.closing_line("2", walk)
         reason = blocked_reason(case.run()) or ""
         check(f"for {case_name}, the refusal shows the closing line the answer hook builds",
               f"\n{expected}\n" in reason + "\n", f"expected {expected!r} in {reason!r}")
+
+
+def test_a_closing_line_whose_words_differ_from_the_walk_document_is_sent_back_with_the_line_expected():
+    document = WALK_DOCUMENT.replace(
+        "**Recommendation: Y.**", "\n\nThe alternative: keep it in `docs/` [here](https://example.com/x).\n\n"
+        "Recommendation: put the [draft] page in the *wiki*.")
+    expected = (f"[Item 2 of 9, where the poem page lives]({page(2)}) · A approve: put the \\[draft\\] page in the *wiki*"
+                " · D disapprove: keep it in `docs/` here · M more responses")
+    case = Case()
+    case.walk_files(minutes="#next_to_present item 2 of 9.", document=document)
+    case.reply("Recorded.\n\n" + expected)
+    check_silent("the closing line that names both choices as the walk-document states them passes", case.run())
+    for case_name, line in (
+            ("a closing line whose recommendation holds a typo", expected.replace("put the", "putt the")),
+            ("a closing line whose alternative is shortened", expected.replace("keep it in `docs/` here", "keep it")),
+            ("a closing line whose choices are left out", closing(2).replace("A approve: Y", "A approve")),
+            ("a closing line with another point", expected.replace("where the poem page lives", "the page")),
+            ("a closing line with no point", expected.replace(", where the poem page lives", "")),
+            ("a closing line whose brackets are not escaped", expected.replace("\\", ""))):
+        case.reply("Recorded.\n\n" + line)
+        check_reminded(f"{case_name} is sent back with the line expected", case.run(),
+                       "the closing line for `Item 2 of 9` differs from the line built from the walk-document",
+                       f"\n{expected}\n")
+    case.walk_files(minutes="#next_to_present item 2 of 9.", document=document.replace("put the [draft]", "drop the"))
+    case.reply("Recorded.\n\n" + expected)
+    check_reminded("a closing line left stale after the item was rewritten is sent back with the new recommendation",
+                   case.run(), "differs from the line built", "· A approve: drop the page in the *wiki* ·")
+    case.walk_files(minutes="#next_to_present item 2 of 9.", document=document,
+                    pages="#item_page item 2 of 9 publish failed: the Artifact tool timed out\n")
+    unlinked = expected.replace(f"]({page(2)})", "")[1:]
+    case.reply("Recorded.\n\n" + unlinked)
+    check_silent("the same closing line without its link passes once the publish is recorded as failed", case.run())
+    case.reply("Recorded.\n\n" + unlinked.replace("put the", "putt the"))
+    check_reminded("a closing line without its link whose recommendation holds a typo is sent back", case.run(),
+                   "differs from the line built", f"\n{unlinked}\n")
 
 
 def test_the_turn_last_text_must_end_with_the_closing_line():
@@ -351,14 +389,15 @@ def test_items_waiting_together():
     check_reminded("a reply ending with neither of two waiting items' closing lines is sent back with both",
                    case.run(), "`Item 5 of 9` and `Item 6 of 9`", "no closing line for `Item 5 of 9` ends the reply; "
                    "no closing line for `Item 6 of 9` ends the reply",
-                   f"\n[Item 5 of 9, the hook]({page(5)}) · {LETTERS}\n[Item 6 of 9, the reviewer]({page(6)}) · {LETTERS}")
+                   f"\n[Item 5 of 9, the hook]({page(5)}) · {LETTERS}\n[Item 6 of 9, the reviewer]({page(6)}) · "
+                   f"{ITEM_LETTERS[6]}")
     case.reply("Recorded.\n\n" + closing(5))
     result = case.run()
     check_reminded("a reply ending with one of two waiting items' closing lines is sent back with the other",
                    result, "no closing line for `Item 6 of 9` ends the reply")
     check("the block does not fault the closing line that is right",
           "for `Item 5 of 9` ends" not in (blocked_reason(result) or ""), result.stdout)
-    case.reply(f"Recorded.\n\n{closing(5)}\n\n{closing(6)}")
+    case.reply(f"Recorded.\n\n{closing(5, point='the hook')}\n\n{closing(6, point='the reviewer')}")
     check_silent("a reply ending with both waiting items' closing lines passes", case.run())
     case.reply(f"{closing(5)}\n\nRecorded.\n\n{closing(6)}")
     check_reminded("a closing line above a line that is not one does not end the reply", case.run(),
@@ -367,7 +406,9 @@ def test_items_waiting_together():
     shared.walk_files(minutes="#next_to_present items 5 and 6 of 9.",
                       pages=f"#item_page item 5 of 9 {page(5)}\n#item_page item 6 of 9 {page(5)}\n")
     shared.reply("Recorded.\n\n" + closing("5 and 6", link=page(5)).replace("[Item 5 and 6", "[Items 5 and 6"))
-    check_silent("one closing line naming two items that share a page passes", shared.run())
+    check_reminded("one closing line naming two items that share a page is sent back, since it names neither's choices",
+                   shared.run(), "the closing line for `Item 5 of 9` differs from the line built from the walk-document",
+                   "the closing line for `Item 6 of 9` differs from the line built from the walk-document")
 
 
 def test_items_under_one_heading():
@@ -390,10 +431,12 @@ def test_item_added_by_re_planning_with_a_dotted_number():
                 "## Item 38 of 44: the next rule\n\nRecommendation: keep it.\n")
     case = Case()
     case.walk_files(minutes="#next_to_present item 37.2 of 44.", document=document)
+    dotted = (f"[Item 37.2 of 44, a case item 37 missed]({page('37.2')}) · A approve: add the filter · D disapprove · "
+              "M more responses")
     case.reply("**Item 37.2 of 44: a case item 37 missed**\n\nRecommendation: add the filter.\n\n"
-               + closing("37.2", 44))
+               + dotted)
     check_silent("a reply ending with a dotted item's closing line passes", case.run())
-    case.reply(closing("37.2", 4))
+    case.reply(dotted.replace("of 44", "of 4"))
     check_silent("a dotted item's closing line with another M passes", case.run())
     case.reply(closing(37, 44))
     check_reminded("a reply ending with the closing line of the item a dotted item follows is sent back", case.run(),
@@ -1191,12 +1234,15 @@ def test_an_item_whose_publish_failed_ends_with_the_closing_line_without_its_lin
 def test_the_closing_line_is_read_token_by_token():
     case = Case()
     case.walk_files(minutes="#next_to_present item 2 of 9.")
-    for case_name, reply in (
-            ("a closing line whose point ends in a code span passes", closing(2, point="the page for `docs/`")),
-            ("a closing line whose point holds a code span and more text passes",
-             closing(2, point="the `docs/` page lives here"))):
-        case.reply("Recorded.\n\n" + reply)
-        check_silent(case_name, case.run())
+    for case_name, point in (("ends in a code span", "the page for `docs/`"),
+                             ("holds a code span and more text", "the `docs/` page lives here")):
+        for page_kind, pages, link in (("with its link", None, "page"),
+                                       ("without its link", "#item_page item 2 of 9 publish failed: timed out\n", None)):
+            pointed = Case()
+            pointed.walk_files(minutes="#next_to_present item 2 of 9.", pages=pages,
+                               document=WALK_DOCUMENT.replace("where the poem page lives", point))
+            pointed.reply("Recorded.\n\n" + closing(2, link=link, point=point))
+            check_silent(f"a closing line {page_kind} whose point {case_name} passes", pointed.run())
     for case_name, reply in (
             ("the closing line's link alone, without its letters, is sent back",
              f"[Item 2 of 9, where the poem page lives]({page(2)})"),
@@ -1214,10 +1260,8 @@ def test_the_closing_line_is_read_token_by_token():
     case = Case()
     case.walk_files(minutes="#next_to_present item 2 of 9.",
                     pages="#item_page item 2 of 9 publish failed: the Artifact tool timed out\n")
-    case.reply("Recorded.\n\n" + closing(2, link=None, point="the page for `docs/`"))
-    check_silent("a closing line without its link whose point holds a code span passes", case.run())
     case.reply("Recorded.\n\n" + closing(2, link=None, point=None))
-    check_silent("a closing line without its link or a point passes", case.run())
+    check_reminded("a closing line without its link or its point is sent back", case.run(), "differs from the line built")
     case.reply("Recorded.\n\nItem 2 of 9, " + "the poem page lives in the wiki beside the glossary " * 3)
     check_reminded("a line naming the item without the answer letters is sent back", case.run(),
                    "no closing line for `Item 2 of 9` ends the reply")
@@ -1417,7 +1461,7 @@ def test_a_no_decision_sub_step_gets_only_the_next_line():
     case = Case()
     case.walk_files(minutes="#next_to_present item 4.1 of 9.", document=NO_DECISION_SUB_STEP_DOCUMENT,
                     pages=NO_DECISION_PAGES)
-    case.reply("Recorded.\n\n[Item 4.1 of 9, What a filter does](https://claude.ai/artifact/p41) · " + LETTERS)
+    case.reply("Recorded.\n\n[Item 4.1 of 9, What a filter does](https://claude.ai/artifact/p41) · " + PLAIN_LETTERS)
     result = case.run()
     check_reminded("an A, D and M closing line on a no-decision sub-step is sent back", result, NO_DECISION_LINE)
     check("the refusal for a no-decision sub-step offers no A, D or M",
@@ -1445,7 +1489,8 @@ def test_a_sub_step_that_asks_a_decision_keeps_a_d_and_m():
                     pages=NO_DECISION_PAGES)
     case.reply("Recorded.")
     check_reminded("the sub-step with a recommendation keeps its A, D and M line", case.run(),
-                   "[Item 4.2 of 9, The choice](https://claude.ai/artifact/p42) · " + LETTERS)
+                   "[Item 4.2 of 9, The choice](https://claude.ai/artifact/p42) · "
+                   "A approve: leave the filter out · D disapprove · M more responses")
     with_recommendation = NO_DECISION_SUB_STEP_DOCUMENT.replace(
         "A filter hides old rows.", "A filter hides old rows.\n\nRecommendation: keep it.")
     contradictory = Case()
@@ -1454,7 +1499,8 @@ def test_a_sub_step_that_asks_a_decision_keeps_a_d_and_m():
     contradictory.reply("Recorded.")
     check_reminded("a sub-step with both a recommendation and the no-decision line keeps A, D and M, since check "
                    "refuses to move on from it", contradictory.run(),
-                   "[Item 4.1 of 9, What a filter does](https://claude.ai/artifact/p41) · " + LETTERS)
+                   "[Item 4.1 of 9, What a filter does](https://claude.ai/artifact/p41) · "
+                   "A approve: keep it · D disapprove · M more responses")
 
 
 def main():

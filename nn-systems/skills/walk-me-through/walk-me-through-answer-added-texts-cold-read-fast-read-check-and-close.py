@@ -534,6 +534,18 @@ step exits 0 only when it hands the
 item over, or says, as above, that an item rated none is not to be shown. CHECK's reads of the texts an answer adds need no outcomes, and it
 prints no such command.
 
+CLOSING LINE. When the step hands the item over, it prints after the line that
+says to present it the item's finished closing line, for the agent to paste, so
+that no agent writes its point, recommendation, alternative or page link by
+hand. It is the line the short-answer hook's closing_line builds from the
+walk-document and the walk-minutes: with the link of the item's newest
+`#item_page` line, without a link when that line records a failed publish, and
+the no-decision line for a sub-step that asks for no decision. The item's page
+is published only after the step hands it over, so while the walk-minutes hold
+no `#item_page` line for a waiting item, the step prints in its place that the
+page is to be published and recorded and which command to run then: the same
+step, which reads nothing again while the text stands.
+
 USER'S EARLIER WORDS. For an item that is to be shown, the step then runs
 walk-me-through-approval-walk-item-title-search-user-messages-in-session-dialogs-and-lines-in-walk-minutes-print.py
 once, giving it the title of each heading that names a waiting item, in
@@ -1891,6 +1903,18 @@ ITEM_READ_LINES = (
     "Then present {item}{now_over_later_clause}",
 )
 ITEM_READ_NOT_RUN_NEXT = "Present {item}{now_over_later_clause}"
+ITEM_CLOSING_LINE_PASTE = (
+    "While {item} waits for the user's answer, end every message to him, the one that shows {item} included, with the "
+    "closing line below, copied as it stands, with nothing after it, so that it names what {item} says in the "
+    "walk-document; when several lines are below, put each on a line of its own. Write it as plain text, with no "
+    "backticks around it, since the user sees text between backticks as code.")
+ITEM_CLOSING_LINE_WAITS_FOR_PAGE_LINES = (
+    "The closing line to paste is not printed yet, because {minutes} holds no `#item_page` line for {unpublished}, "
+    "and the closing line links to the page that line records.",
+    "If you present {item}, first publish the page and add its `#item_page` line to {minutes}, or the line that "
+    "records a failed publish, as the walk-me-through skill says, then run `{command}`, which prints the closing "
+    "line, and reads {item} again only when you have changed it and your changes touch a fact.",
+)
 # The form scripts/agent-seat-due-task-raise-hook.py's parse_prerequisites reads.
 WAITING_ON_ITEM_PREREQUISITE_LINE = ("If a task waits on the user's decision on {item}, append this entry to the "
                                      "task's metadata.prerequisites list and give TaskUpdate the whole list, every "
@@ -3136,12 +3160,12 @@ def check(arguments):
                                                                        parser)
     rating = case_against_rating(lines, item, document, arguments, top)
     rated = CASE_AGAINST_HASHTAG.format(rating=rating.replace(" ", "_")) if rating else ""
-    recommendation = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(lines)
+    recommendation = walk_finder.approval_walk_item_text_of_last_line_with_recommendation_label_or_label_passed_in_from_item_lines(lines)
     if arguments.moved_on_no_decision and recommendation is not None:
         raise Failure(MOVED_ON_NO_DECISION_REFUSED.format(
             item=item, recommendation=recommendation,
             commands=answer_check_commands(top)))
-    hidden = (walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(tag_comments_kept)
+    hidden = (walk_finder.approval_walk_item_text_of_last_line_with_recommendation_label_or_label_passed_in_from_item_lines(tag_comments_kept)
               if arguments.moved_on_no_decision and recommendation is None else None)
     if hidden is not None:
         raise Failure(MOVED_ON_NO_DECISION_HIDDEN_RECOMMENDATION.format(
@@ -4728,7 +4752,8 @@ def waiting_item_read(arguments, sub_step_of=None):
                     item, latest[1]["report"], reads / f"{latest[0]}-outcome.json", arguments.fast_read_program,
                     command, command_reading_again)
                 rest = no_answer_rows + (withheld or [ITEM_READ_NOT_RUN_NEXT.format(
-                    item=item, now_over_later_clause=now_over_later_clause)]
+                    item=item, now_over_later_clause=now_over_later_clause),
+                    *item_closing_line_to_paste_lines(top, minutes, item, total, command)]
                     + waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser))
                 lines_printed_with_title_search_saved_after(
                     ITEM_READ_NOT_RUN.format(item=item, report=latest[1]["report"]), past_words, rest)
@@ -4757,10 +4782,22 @@ def waiting_item_read(arguments, sub_step_of=None):
             + [line.format(item=item, document=document, command=command,
                            now_over_later_clause=now_over_later_clause)
                for line in (ITEM_READ_LINES[:1] if withheld else ITEM_READ_LINES)]
-            + (withheld or waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser)))
+            + (withheld or item_closing_line_to_paste_lines(top, minutes, item, total, command)
+               + waiting_on_item_prerequisite_lines(walk_finder, minutes, numbers, total, parser)))
     lines_printed_with_title_search_saved_after(
         ITEM_READ_USED.format(item=item, how=how, report=outcome["report"], notes=notes), past_words, rest)
     return 1 if withheld else 0
+
+
+def item_closing_line_to_paste_lines(top, minutes, item, total, command):
+    """The lines giving the agent the waiting items' closing lines, as the docstring's CLOSING LINE says."""
+    hook = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE)
+    walk = hook.read_walk(top)
+    unpublished = [number for number in walk.numbers if number not in walk.pages]
+    if unpublished:
+        return [line.format(item=item, minutes=minutes, unpublished=items_named(unpublished, total), command=command)
+                for line in ITEM_CLOSING_LINE_WAITS_FOR_PAGE_LINES]
+    return [ITEM_CLOSING_LINE_PASTE.format(item=item), *(hook.closing_line(number, walk) for number in walk.numbers)]
 
 
 def items_shown_to_user(walk_finder, minutes, numbers, parser):

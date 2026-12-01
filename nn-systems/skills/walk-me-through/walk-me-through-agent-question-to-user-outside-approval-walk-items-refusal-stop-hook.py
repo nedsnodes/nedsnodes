@@ -703,19 +703,14 @@ def log_model_line_verdicts(environment, payload, walk, judged):
          "reason": reason, "failure": failure} for entry, ask, reason, failure in judged])
 
 
-def closing_lines(pages, name, document_text, units, waiting_units, parser, numbers, new_total):
-    """(each waiting item's closing line, once the walk's count M is new_total, built by the answer
-    hook's closing_line with the link of the item's newest `#item_page` line in pages, or NO_PAGE_LINK when the minutes
-    record no page for it; the numbers of the items the minutes record no page for)."""
-    pages = dict(pages)
-    without_page = [number for number in numbers if number not in pages]
-    pages.update(dict.fromkeys(without_page, NO_PAGE_LINK))
-    points = answer_hook.heading_points(document_text.split("\n"), waiting_units, parser)
-    no_decision_numbers = walk_finder.approval_walk_waiting_sub_step_numbers_whose_text_ends_with_no_decision_closing_line(
-        document_text, parser, waiting_units, numbers, units)
-    walk = answer_hook.WalkState(name, None, numbers, new_total, {}, None, pages=pages, points=points,
-                                 no_decision_numbers=no_decision_numbers)
-    return [answer_hook.closing_line(number, walk) for number in numbers], without_page
+def closing_lines(walk, new_total):
+    """(each waiting item's closing line, once the walk's count M is new_total, built by the answer hook's
+    closing_line from walk, its read_walk's WalkState, with the link of the item's newest `#item_page` line, or
+    NO_PAGE_LINK when the minutes record no page for it; the numbers of the items the minutes record no page for)."""
+    walk.total = new_total
+    without_page = [number for number in walk.numbers if number not in walk.pages]
+    return [answer_hook.closing_line(number, walk, walk.pages.get(number, NO_PAGE_LINK))
+            for number in walk.numbers], without_page
 
 
 def no_walk_in_checkout_refusal(payload, environment, top, walk_directory):
@@ -726,7 +721,7 @@ def no_walk_in_checkout_refusal(payload, environment, top, walk_directory):
         texts = turn_assistant_texts(current_item_hook.transcript_records(Path(payload["transcript_path"]).expanduser()))
         message = texts[-1] if texts else ""
     # Every closing line holds the answer letters, so a message without them needs no parser, and most lack them.
-    if answer_hook.ANSWER_LETTERS_TEXT not in message:
+    if not answer_hook.approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build().search(message):
         return None
     lines = [line for line in walk_finder.prose_lines(message, closing_line_parser()) if line.strip()]
     if not lines or walk_finder.approval_walk_closing_line_read(
@@ -827,11 +822,10 @@ def output_for(payload, environment, model=model_judgement):
     # Loaded only here, on the way to a refusal, so a reply that passes does not pay for it.
     check_and_close = load_module("walk_me_through_answer_added_texts_cold_read_fast_read_check_and_close",
                                   WALK_CHECK_PROGRAM)
-    closing, without_page = closing_lines(pages, name, document_text, units, waiting_units, parser, numbers,
-                                          new_total)
+    walk_state = answer_hook.read_walk(top)
+    closing, without_page = closing_lines(walk_state, new_total)
     # No item is added when the flagged text asks nothing, so that branch's closing line keeps the walk's count.
-    closing_no_item_added, _ = closing_lines(pages, name, document_text, units, waiting_units, parser, numbers,
-                                             total)
+    closing_no_item_added, _ = closing_lines(walk_state, total)
     values = {"walk": name, "waiting_whole_item": waiting.split(".")[0], "sentence": sentence, "decided": decided,
               "waiting": waiting_label,
               "document": document, "waits_on_tag": check_and_close.WALK_WAITS_ON_TAG,

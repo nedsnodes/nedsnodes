@@ -7531,11 +7531,12 @@ def test_close_reads_the_item_after_the_next_one_ahead_and_the_read_step_uses_it
           lines[0].startswith("item 3 of 5: its cold-read-fast-read, of its text as it stands, had to be run now: ")
           and lines[0].endswith("/cold-read-fast-read.md") and times_read(case, "## Item 3 of 5: three") == 1
           and lines[-1] == prerequisite_line(case, "item 3 of 5", "## Item 3 of 5: three")
-          and lines[-2] == ("Then present item 3 of 5, unless its only choice is whether to build something now or "
+          and lines[-3:-1] == closing_line_waits_for_page_lines(case, "item 3 of 5")
+          and lines[-4] == ("Then present item 3 of 5, unless its only choice is whether to build something now or "
                             "later and it recommends now: then run "
                             f"`{check_command_for(case, '--now-over-later-already-decided')}`, then the "
                             "close command it prints.")
-          and f"{WAITING_ITEM_READ} {AFTER_FIXES} --cwd" in lines[-3], described(first))
+          and f"{WAITING_ITEM_READ} {AFTER_FIXES} --cwd" in lines[-5], described(first))
     answered_and_closed(case)
     ahead = case.run(WAITING_ITEM_READ)
     check("the read step hands over the read ahead of an unchanged item without reading it again",
@@ -7721,10 +7722,11 @@ def test_a_fix_that_touches_no_fact_is_not_read_again():
           "over later",
           without_kept_lines(result.stdout).startswith(
               "item 3 of 5: no new cold-read-fast-read: your changes since its last one (")
-          and result.stdout.rstrip("\n").split("\n")[-2:] == [
+          and result.stdout.rstrip("\n").split("\n")[-4:] == [
               "Present item 3 of 5, unless its only choice is whether to build something now or later and it "
               f"recommends now: then run `{check_command_for(case, '--now-over-later-already-decided')}`, then the "
               "close command it prints.",
+              *closing_line_waits_for_page_lines(case, "item 3 of 5"),
               prerequisite_line(case, "item 3 of 5", "## Item 3 of 5: three")]
           and times_read(case, ITEM_3_HEADING) == 1, described(result))
     second = case.run(WAITING_ITEM_READ, AFTER_FIXES)
@@ -8931,9 +8933,9 @@ def prerequisite_lines(result):
     return [line for line in result.stdout.split("\n") if line.startswith("If a task waits on the user's decision on ")]
 
 
-def last_line_above_prerequisite_entries(result):
-    return [line for line in result.stdout.rstrip("\n").split("\n")
-            if not line.startswith("If a task waits on the user's decision on ")][-1]
+def present_line(result):
+    """The line that tells the agent to present the item, or '' when the step does not."""
+    return next((line for line in result.stdout.split("\n") if line.startswith(("Present ", "Then present "))), "")
 
 
 def prerequisite_entry(line):
@@ -9188,7 +9190,7 @@ def test_the_read_step_withholds_an_item_until_each_finding_of_its_read_has_an_o
     finding_outcomes_recorded(item_read_report(first))
     handed = case.run(WAITING_ITEM_READ)
     check("once every finding has its outcome, the step hands the item over, exit 0",
-          last_line_above_prerequisite_entries(handed).startswith("Then present item 3 of 5"),
+          present_line(handed).startswith("Then present item 3 of 5"),
           described(handed))
 
 
@@ -9208,8 +9210,172 @@ def test_after_fixes_with_no_read_withholds_the_item_until_its_latest_read_has_f
     finding_outcomes_recorded(item_read_report(first))
     handed = case.run(WAITING_ITEM_READ, AFTER_FIXES)
     check(f"{AFTER_FIXES} hands the item over once its latest read's findings have their outcomes",
-          last_line_above_prerequisite_entries(handed).startswith("Present item 3 of 5"),
+          present_line(handed).startswith("Present item 3 of 5"),
           described(handed))
+
+
+def read_step_after_fixes_command(case):
+    return (f"python3 {shlex.quote(str(PROGRAM))} {WAITING_ITEM_READ} {AFTER_FIXES} "
+            f"--cwd {shlex.quote(str(case.checkout.resolve()))}")
+
+
+def closing_line_waits_for_page_lines(case, item, unpublished=None):
+    minutes = case.minutes.resolve()
+    return [f"The closing line to paste is not printed yet, because {minutes} holds no `#item_page` line for "
+            f"{unpublished or item}, and the closing line links to the page that line records.",
+            f"If you present {item}, first publish the page and add its `#item_page` line to {minutes}, or the line "
+            f"that records a failed publish, as the walk-me-through skill says, then run "
+            f"`{read_step_after_fixes_command(case)}`, which prints the closing line, and reads {item} again only "
+            "when you have changed it and your changes touch a fact."]
+
+
+def closing_lines_to_paste(result, item):
+    """The closing lines the step printed for the agent to paste: the lines between its instruction to paste them
+    and the prerequisite entries; None when it printed no such instruction."""
+    lines = result.stdout.rstrip("\n").split("\n")
+    start = next((index for index, line in enumerate(lines) if line.startswith(
+        f"While {item} waits for the user's answer, end every message to him, the one that shows {item} included, "
+        "with the closing line below, copied as it stands, with nothing after it")), None)
+    if start is None:
+        return None
+    return [line for line in lines[start + 1:] if not line.startswith("If a task waits on the user's decision on ")]
+
+
+def minutes_lines_added(case, *lines):
+    with open(case.minutes, "a") as minutes:
+        minutes.write("".join(line + "\n" for line in lines))
+
+
+def closing_line_stop_hook_refusal_of_reply(case, reply):
+    """What the Stop hook that compares a reply's closing line with the walk-document prints on reply, '' when it
+    passes it."""
+    transcript = case.root / "transcript.jsonl"
+    transcript.write_text("".join(json.dumps(record) + "\n" for record in (
+        {"type": "user", "message": {"role": "user", "content": "y"}},
+        {"type": "assistant", "message": {"id": "m", "content": [{"type": "text", "text": reply}]}})))
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.startswith("CLAUDE_CODE") and name != "CLAUDECODE"}
+    environment["NEDSNODES_EMERGENCY_STOP_FOLDER"] = str(case.root / "no-emergency-stop")
+    result = subprocess.run(
+        [sys.executable, str(PROGRAM.parent / "walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-"
+                                              "closing-line-refusal-stop-hook.py")],
+        input=json.dumps({"hook_event_name": "Stop", "transcript_path": str(transcript), "cwd": str(case.checkout),
+                          "stop_hook_active": False}),
+        capture_output=True, text=True, env=environment, cwd=case.checkout)
+    if result.returncode:
+        return f"exit {result.returncode}: {result.stderr}"
+    return result.stdout
+
+
+CLOSING_LINE_DOCUMENT = ("# A walk\n\n## Item 3 of 9: keep `old` rows\n\nA filter hides rows.\n\n"
+                         "#case_against weak: the page grows.\n\n"
+                         "The alternative: Add the [filter](https://example.com/f) to `rows.py`.\n\n"
+                         "Recommendation: GHI 12 keeps the rows [all].\n\n## Item 4 of 9: four\n\n"
+                         "#case_against weak: more rows.\n\nRecommendation: Leave it.\n")
+ITEM_3_CLOSING_LINE_CHOICES = ("A approve: GHI 12 keeps the rows \\[all\\] · D disapprove: add the filter to `rows.py` · "
+                               "M more responses")
+
+
+def test_the_read_step_prints_the_finished_closing_line_once_the_item_page_is_recorded_and_the_stop_hook_passes_it():
+    case = Case(document=CLOSING_LINE_DOCUMENT)
+    first = case.run(WAITING_ITEM_READ)
+    lines = first.stdout.rstrip("\n").split("\n")
+    start = lines.index(present_line(first)) + 1
+    check("with no `#item_page` line, the step prints no closing line and no placeholder, and says to publish and "
+          "record the page and run the step again",
+          lines[start:start + 2] == closing_line_waits_for_page_lines(case, "item 3 of 9")
+          and closing_lines_to_paste(first, "item 3 of 9") is None and "A approve" not in first.stdout
+          and "<page link>" not in first.stdout, described(first))
+    minutes_lines_added(case, "#item_page item 3 of 9 https://claude.ai/artifact/Old",
+                        "#item_page item 3 of 9 https://claude.ai/artifact/New")
+    again = case.run(*shlex.split(read_step_after_fixes_command(case))[2:-2])
+    expected = f"[Item 3 of 9, keep `old` rows](https://claude.ai/artifact/New) · {ITEM_3_CLOSING_LINE_CHOICES}"
+    check("the command it gave then prints the finished closing line with the newest recorded link, naming both "
+          "choices, after the line that says to present the item, and runs no second fast read",
+          closing_lines_to_paste(again, "item 3 of 9") == [expected]
+          and "Then present item 3 of 9" in again.stdout.split("While item 3 of 9 waits")[0]
+          and times_read(case, "## Item 3 of 9") == 1, described(again))
+    refusal = closing_line_stop_hook_refusal_of_reply(case, f"Recorded.\n\n{expected}")
+    check("the Stop hook passes a reply ending with the printed line", refusal == "", refusal)
+    refusal = closing_line_stop_hook_refusal_of_reply(case, "Recorded.\n\n" + expected.replace("the rows", "rows"))
+    check("the Stop hook sends back the printed line with a word changed, printing the line it expected",
+          json.dumps(expected, ensure_ascii=False)[1:-1] in refusal and "differs from the line built" in refusal,
+          refusal)
+    minutes_lines_added(case, "#item_page item 3 of 9 publish failed: the Artifact tool timed out")
+    failed = case.run(WAITING_ITEM_READ)
+    unlinked = f"Item 3 of 9, keep `old` rows · {ITEM_3_CLOSING_LINE_CHOICES}"
+    check("when the newest line records a failed publish, the printed closing line has no link",
+          closing_lines_to_paste(failed, "item 3 of 9") == [unlinked], described(failed))
+    refusal = closing_line_stop_hook_refusal_of_reply(case, unlinked)
+    check("the Stop hook passes the printed line without its link", refusal == "", refusal)
+
+
+def test_the_read_step_prints_the_changed_closing_line_after_a_fix_it_does_not_read_again():
+    case = Case(document=CLOSING_LINE_DOCUMENT)
+    minutes_lines_added(case, "#item_page item 3 of 9 https://claude.ai/artifact/P3")
+    case.run(WAITING_ITEM_READ)
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_text(document.read_text().replace("## Item 3 of 9: keep `old` rows", "## Item 3 of 9: keep old rows"))
+    result = case.run(WAITING_ITEM_READ, AFTER_FIXES)
+    check("after a changed heading, the printed closing line holds the new point",
+          closing_lines_to_paste(result, "item 3 of 9")
+          == [f"[Item 3 of 9, keep old rows](https://claude.ai/artifact/P3) · {ITEM_3_CLOSING_LINE_CHOICES}"],
+          described(result))
+    document.write_text(document.read_text().replace("A filter hides rows.", "Some filter hides rows."))
+    before = case.calls.read_text()
+    result = case.run(WAITING_ITEM_READ, AFTER_FIXES)
+    check("after a wording fix it does not read again, the step prints the closing line too",
+          "no new cold-read-fast-read" in result.stdout and case.calls.read_text() == before
+          and closing_lines_to_paste(result, "item 3 of 9")
+          == [f"[Item 3 of 9, keep old rows](https://claude.ai/artifact/P3) · {ITEM_3_CLOSING_LINE_CHOICES}"],
+          described(result))
+
+
+def test_the_read_step_prints_each_waiting_items_closing_line_once_all_have_a_page():
+    case = Case(next_to_present="items 3 and 4 of 9", document=CLOSING_LINE_DOCUMENT)
+    minutes_lines_added(case, "#item_page item 3 of 9 https://claude.ai/artifact/P3")
+    one = case.run(WAITING_ITEM_READ)
+    check("with a page for one of two waiting items, the step prints no closing line and names the other",
+          all(line in one.stdout for line in closing_line_waits_for_page_lines(case, "items 3 and 4 of 9",
+                                                                               "item 4 of 9"))
+          and closing_lines_to_paste(one, "items 3 and 4 of 9") is None, described(one))
+    minutes_lines_added(case, "#item_page item 4 of 9 https://claude.ai/artifact/P4")
+    both = case.run(WAITING_ITEM_READ)
+    expected = [f"[Item 3 of 9, keep `old` rows](https://claude.ai/artifact/P3) · {ITEM_3_CLOSING_LINE_CHOICES}",
+                "[Item 4 of 9, four](https://claude.ai/artifact/P4) · A approve: leave it · D disapprove · "
+                "M more responses"]
+    check("with a page for each, the step prints each one's closing line, an item with no alternative keeping the "
+          "bare D", closing_lines_to_paste(both, "items 3 and 4 of 9") == expected, described(both))
+    refusal = closing_line_stop_hook_refusal_of_reply(case, "Recorded.\n\n" + "\n\n".join(expected))
+    check("the Stop hook passes a reply ending with both printed lines", refusal == "", refusal)
+
+
+def test_the_read_step_gives_a_sub_step_asking_for_no_decision_its_no_decision_line():
+    case = Case(next_to_present="item 1.1 of 2", document=SUB_STEPS_DOCUMENT.replace(
+        "one poem. No decision", "one poem.\n\nNo decision"))
+    case.minutes.write_text("# Minutes\n\n#item_page item 1.1 of 2 https://claude.ai/artifact/P11\n"
+                            "#next_to_present item 1.1 of 2\n")
+    result = case.run(WAITING_ITEM_READ)
+    expected = "[No decision here; type N or next to continue.](https://claude.ai/artifact/P11)"
+    check("a sub-step that asks for no decision keeps its no-decision line, which offers no A, D or M",
+          closing_lines_to_paste(result, "item 1.1 of 2") == [expected] and "A approve" not in result.stdout,
+          described(result))
+    refusal = closing_line_stop_hook_refusal_of_reply(case, expected)
+    check("the Stop hook passes the printed no-decision line", refusal == "", refusal)
+
+
+def test_the_read_step_prints_no_closing_line_for_an_item_it_does_not_hand_over():
+    case = Case(document=CLOSING_LINE_DOCUMENT)
+    minutes_lines_added(case, "#item_page item 3 of 9 https://claude.ai/artifact/P3")
+    withheld = case.run(WAITING_ITEM_READ, mode=FINDINGS_MODE, expected_exit=1)
+    check("an item withheld for its findings' outcomes gets no closing line and no word on its page",
+          closing_lines_to_paste(withheld, "item 3 of 9") is None and "closing line" not in withheld.stdout,
+          described(withheld))
+    case = Case(document=CLOSING_LINE_DOCUMENT.replace("#case_against weak: the page grows.", "#case_against none."))
+    settled = case.run(WAITING_ITEM_READ)
+    check("an item rated none, which is not to be shown, gets no closing line and no word on its page",
+          "is not to be shown to the user" in settled.stdout and "closing line" not in settled.stdout,
+          described(settled))
 
 
 def test_the_read_step_says_so_when_its_reads_report_cannot_be_read_for_finding_outcomes():
@@ -9230,7 +9396,7 @@ def test_the_read_step_says_so_when_its_reads_report_cannot_be_read_for_finding_
     read_again = case.run(WAITING_ITEM_READ)
     check("following that instruction, the step gives the item a new read and hands it over",
           "had to be run now" in read_again.stdout
-          and last_line_above_prerequisite_entries(read_again).startswith("Then present item 3 of 5")
+          and present_line(read_again).startswith("Then present item 3 of 5")
           and times_read(case, "## Item 3 of 5: three") == 2, described(read_again))
 
 

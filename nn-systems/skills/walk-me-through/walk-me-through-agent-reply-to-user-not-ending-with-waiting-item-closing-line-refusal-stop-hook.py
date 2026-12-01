@@ -96,15 +96,18 @@ closing line, with or without its link, is what WALK_FINDER_FILE's
 approval_walk_closing_line_read reads, as that module's docstring says, with
 the answer hook's ANSWER_LETTERS_TEXT after the link: `[Item 4 of 9, <the
 point>](<page link>) · A approve · ...`, or `Item 4 of 9, <the point> · A
-approve · ...` without its link. The point is not compared with the
-walk-document, so a point written with or without escapes passes. A line
-that is one code span around a closing line is read as that closing line in
-a code span, which shows the user code whose link cannot be clicked.
+approve · ...` without its link, A and D each naming its choice after a
+colon or not. A line that is one code span around a closing line is read as
+that closing line in a code span, which shows the user code whose link cannot
+be clicked.
 
 THE REPLY PASSES when, for every item the minutes name, the closing line
-nearest the reply's end that names the item, whatever M it gives, is not in
-a code span and links to the item's page, or, for an item whose publish
-failed, has no link.
+nearest the reply's end that names the item is not in a code span, links to
+the item's page, or, for an item whose publish failed, has no link, and is, word
+for word but for its M, the line the answer hook's closing_line builds from the
+walk-document, the line the answer program prints for the agent to paste. So a
+line whose point or choices were retyped, shortened or left stale after the
+item changed is sent back, and so is one line that names several waiting items.
 
 A WAITING SUB-STEP, an item with a dotted number such as `Item 4.1 of 9`, also
 passes when the reply holds a line that is `[No decision here; type N or next
@@ -129,7 +132,8 @@ OUTPUT: {"decision": "block", "reason": <message>}, which keeps the agent
 going with the message as its next instruction: when the walk-minutes hold no
 `#item_page` line for a waiting item, so it was never published; when the
 reply does not end with a waiting item's closing line, that line sits in a
-code span, or its link is not the item's page; or when the open walk's minutes line or walk-document
+code span, its link is not the item's page, or its words are not the
+walk-document's; or when the open walk's minutes line or walk-document
 cannot be used, so the waiting item is unknown. ON A
 FAULT, such as input that is not JSON or a file it cannot read, the hook
 prints one line naming it on stderr and exits 1: Claude Code records a Stop
@@ -220,6 +224,9 @@ LINK_AFTER_FAILED_PUBLISH_PROBLEM = (
 IN_CODE_SPAN_PROBLEM = (
     "the closing line for `Item {number} of {total}` sits between backticks, so the user sees it as code and cannot "
     "click its link")
+WORDS_DIFFER_PROBLEM = (
+    "the closing line for `Item {number} of {total}` differs from the line built from the walk-document, which is "
+    "below, so it can name a point, recommendation or alternative other than the one his answer decides")
 NO_DECISION_LINE_MISSING_PROBLEM = (
     "`Item {number} of {total}` asks for no decision, so its closing line is the no-decision line below, which "
     "offers only N or next, and no line offering A, D or M")
@@ -345,7 +352,7 @@ def closing_line_inside_code_span(line, parser, letters):
 
 def ending_closing_lines(reply, parser, letters):
     """The closing lines that end the reply, blank lines aside, as the module docstring says, the last line first,
-    each as (item numbers, M, link or None, whether it sits in a code span)."""
+    each as (item numbers, M, link or None, whether it sits in a code span, the line)."""
     found = []
     for line in reversed(reply.rstrip().split("\n")):
         if not line.strip():
@@ -356,25 +363,29 @@ def ending_closing_lines(reply, parser, letters):
             closing = closing_line_inside_code_span(line, parser, letters)
         if closing is None:
             break
-        found.append((*closing, in_code_span))
+        found.append((*closing, in_code_span, line.strip()))
     return found
 
 
-def closing_line_problems(numbers, total, closing_lines, pages, parser):
-    """For each waiting item, why the reply's closing lines do not end it right, if they do not."""
+def closing_line_problems(numbers, total, closing_lines, pages, parser, expected_lines):
+    """For each waiting item, why the reply's closing lines do not end it right, if they do not; expected_lines is
+    {item number: the closing line built from the walk-document}."""
+    without_totals = walk_finder.approval_walk_text_with_running_count_totals_removed
     problems = []
     for number in numbers:
         page = pages[number]
         expected = None if page == walk_finder.ITEM_PAGE_PUBLISH_FAILED else parser.normalizeLink(page)
         # Nearest the reply's end first, since that is the line the user reads.
-        nearest = [(link, in_code_span) for line_numbers, _, link, in_code_span in closing_lines
+        nearest = [(link, in_code_span, line) for line_numbers, _, link, in_code_span, line in closing_lines
                    if number in line_numbers]
-        written = [link for link, _ in nearest]
+        written = [link for link, _, _ in nearest]
         values = {"number": number, "total": total, "page": page}
         if nearest and nearest[0][1]:
             problems.append(IN_CODE_SPAN_PROBLEM.format(**values))
             continue
         if written and written[0] == expected:
+            if without_totals(nearest[0][2]) != without_totals(expected_lines[number]):
+                problems.append(WORDS_DIFFER_PROBLEM.format(**values))
             continue
         if not written:
             problems.append(NO_CLOSING_LINE_PROBLEM.format(**values))
@@ -457,24 +468,17 @@ def output_for(payload, environment):
         return block(UNUSABLE_OPENING_TEMPLATE, UNUSABLE_INSTRUCTIONS, problem=(
             f"its minutes' last `#next_to_present` line, `{value}`, {problem}."))
     try:
-        total, units = walk_finder.waiting_item_units(document, value, numbers, total, parser)
+        total, _ = walk_finder.waiting_item_units(document, value, numbers, total, parser)
     except walk_finder.UnusableRange as problem:
         return block(UNUSABLE_OPENING_TEMPLATE, UNUSABLE_INSTRUCTIONS, problem=str(problem))
-    pages = walk_finder.newest_item_page_link_per_item_from_walk_minutes(
-        minutes.read_text(encoding="utf-8"), parser)
     answer_hook = walk_finder.load_module(
         "walk_me_through_user_short_answer_to_approval_walk_item_expanded_into_instructions_user_prompt_submit_hook",
         ANSWER_HOOK_FILE)
-    letters = answer_hook.ANSWER_LETTERS_TEXT
-    document_text = document.read_text(encoding="utf-8")
-    points = answer_hook.heading_points(document_text.split("\n"), units, parser)
-    no_decision_numbers = walk_finder.approval_walk_waiting_sub_step_numbers_whose_text_ends_with_no_decision_closing_line(
-        document_text, parser, units, numbers)
+    walk_state = answer_hook.read_walk(top)
+    pages, no_decision_numbers = walk_state.pages, walk_state.no_decision_numbers
 
-    def closing_lines(lines_pages):
-        walk = answer_hook.WalkState(None, None, numbers, total, {}, None, pages=lines_pages, points=points,
-                                     no_decision_numbers=no_decision_numbers)
-        return "\n".join(answer_hook.closing_line(number, walk) for number in numbers)
+    def closing_lines(link=None):
+        return {number: answer_hook.closing_line(number, walk_state, pages.get(number, link)) for number in numbers}
 
     unpublished = [number for number in numbers if number not in pages]
     if unpublished:
@@ -483,7 +487,7 @@ def output_for(payload, environment):
                          [number for number in unpublished if number not in no_decision_numbers]),
                      named=" and ".join(f"`Item {number} of {total}`" for number in unpublished),
                      page_line=sub_step_page_line(unpublished, total),
-                     closing_lines=closing_lines({number: pages.get(number, "<page link>") for number in numbers}))
+                     closing_lines="\n".join(closing_lines("<page link>").values()))
     no_decision_links = {walk_finder.approval_walk_sub_step_no_decision_closing_line_page_link_or_none(line)
                          for line in reply.split("\n")}
     numbers_needing_closing_line = [number for number in numbers
@@ -495,8 +499,9 @@ def output_for(payload, environment):
     link_parser.validateLink = lambda url: True
     problems = [NO_DECISION_LINE_MISSING_PROBLEM.format(number=number, total=total) for number in numbers
                 if number in no_decision_numbers and pages[number] not in no_decision_links]
-    problems += closing_line_problems(numbers_needing_closing_line, total,
-                                      ending_closing_lines(reply, link_parser, letters), pages, link_parser)
+    problems += closing_line_problems(
+        numbers_needing_closing_line, total,
+        ending_closing_lines(reply, link_parser, answer_hook.ANSWER_LETTERS_TEXT), pages, link_parser, closing_lines())
     if not problems:
         return None
     return block(REPLY_LACKS_CLOSING_LINE_OPENING_TEMPLATE,
@@ -504,7 +509,7 @@ def output_for(payload, environment):
                  page_line=sub_step_page_line(numbers_needing_closing_line, total),
                  named=" and ".join(f"`Item {number} of {total}`" for number in numbers),
                  problems="; ".join(problems),
-                 closing_lines=closing_lines(pages))
+                 closing_lines="\n".join(closing_lines().values()))
 
 
 def main():

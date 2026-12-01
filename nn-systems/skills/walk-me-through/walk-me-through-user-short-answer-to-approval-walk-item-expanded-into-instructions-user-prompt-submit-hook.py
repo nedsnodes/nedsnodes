@@ -127,7 +127,9 @@ link, from the newest `#item_page` line for that item number in the minutes,
 as WALK_FINDER_FILE's docstring says, with the item's running count and point
 from its walk-document heading, any link in the point cut to its text and a
 deferred item's note `(deferred: moved to just before the summary item)` left out, then
-ANSWER_LETTERS_TEXT, as the walk-me-through skill writes it. The link opens
+ANSWER_LETTERS_TEXT, with the item's recommendation after `A approve:` and its
+alternative after `D disapprove:` where the item states them, as the
+walk-me-through skill writes it. The link opens
 the item's page, which shows the item in full on every screen the user reads.
 When the newest line records a failed publish, the closing line has no link,
 as the skill writes it then. For an item with no `#item_page` line, the agent
@@ -269,9 +271,12 @@ RESPONSE_LABELS = (("A", "approve"), ("AO", "approve as obvious"), ("Aa", "appro
                    ("D", "disapprove"), ("Z", "defer"), ("E", "explain"), ("O", "other options"),
                    ("M", "more responses"))
 CLOSING_LINE_RESPONSES = ("A", "D", "M")
-# The walk-me-through skill's closing line after its link, word for word; the hook's test checks SKILL.md holds it.
+# The walk-me-through skill's closing line after its link, without the choices A and D name; the hook's test checks
+# that SKILL.md writes it with them.
 ANSWER_LETTERS_TEXT = " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS
                                  if code in CLOSING_LINE_RESPONSES)
+# The responses whose closing-line words name what they do: A the item's recommendation, D its alternative.
+CLOSING_LINE_NAMED_CHOICES = ("A", "D")
 # What M shows: every response the closing line leaves out.
 MORE_RESPONSES_TEXT = " · ".join(f"{code} {label}" for code, label in RESPONSE_LABELS
                                  if code not in CLOSING_LINE_RESPONSES)
@@ -760,8 +765,10 @@ class WalkState:
 
     def __init__(self, name, item, numbers, total, recommendations, problem, recommendation_problems=None,
                  parts=None, pages=None, points=None, minutes=None, shown_texts=None, shown_text_problem=None,
-                 document=None, references=None, no_decision_numbers=None):
+                 document=None, references=None, no_decision_numbers=None, choices=None):
         self.name, self.item, self.numbers, self.total = name, item, numbers, total
+        # item number -> (its recommendation, its alternative) as its closing line names them, each None when absent
+        self.choices = choices or {}
         # the waiting sub-steps that ask for no decision, whose closing line offers only N or next
         self.no_decision_numbers = no_decision_numbers or set()
         # item number -> the item's text as approval_walk_item_text_as_shown_to_user gives it, for each waiting item
@@ -824,7 +831,7 @@ def read_walk(cwd):
     except walk_finder.UnusableRange as problem:
         shown_text_problem = f"the `#next_to_present` line, `{value}`, {problem}"
     stated = item_numbers_each_unit_states(spans, units, numbers)
-    recommendations, problems, parts = recommendations_in(
+    recommendations, problems, parts, alternatives = recommendations_in(
         walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser, tokens),
         spans, walk_finder, part_starts(tokens), stated)
     if total is None:
@@ -832,7 +839,29 @@ def read_walk(cwd):
     return WalkState(name, count[0], numbers, total, recommendations, None, problems, parts, pages,
                      heading_points(text.split("\n"), [(own, *unit[1:]) for own, unit in zip(stated, spans)], parser),
                      minutes, shown_texts, shown_text_problem,
-                     document, references, no_decision_numbers)
+                     document, references, no_decision_numbers,
+                     closing_line_choices(recommendations, alternatives, parser))
+
+
+def closing_line_choices(recommendations, alternatives, parser):
+    """{item number: (recommendation, alternative)} as a closing line names them after `A approve:` and `D
+    disapprove:`: links cut to their text, as in the point, and the first letter lower-cased when the second is
+    lower case, so that an initialism such as GHI keeps its case; None for a choice the item does not state."""
+    def named(text):
+        if not text:
+            return None
+        text = without_links(text, parser)
+        return text[:1].lower() + text[1:] if text[1:2].islower() else text
+    return {number: (named(recommendations.get(number)), named(alternatives.get(number)))
+            for number in recommendations.keys() | alternatives.keys()}
+
+
+@functools.cache
+def approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build():
+    """The answer letters after a closing line's link, as a compiled pattern that also matches them when A and
+    D name the item's recommendation and alternative; search it, since the named choices vary by item."""
+    pattern_text_build = load_walk_finder().approval_walk_closing_line_answer_letters_with_optional_named_choices_pattern_text_build
+    return re.compile(pattern_text_build(ANSWER_LETTERS_TEXT))
 
 
 def item_numbers_each_unit_states(spans, waiting_units, waiting_numbers):
@@ -902,9 +931,12 @@ def closing_line(number, walk, link=None):
         return words if failed else f"[{words}]({link})"
     point = walk.points.get(number)
     label = "Item " + item_count(number, walk)[len("item "):] + (f", {point}" if point else "")
+    named = dict(zip(CLOSING_LINE_NAMED_CHOICES, walk.choices.get(number, (None, None))))
+    letters = " · ".join(f"{code} {word}" + (f": {named[code]}" if named.get(code) else "")
+                         for code, word in RESPONSE_LABELS if code in CLOSING_LINE_RESPONSES)
     if failed:
-        return f"{label} · {ANSWER_LETTERS_TEXT}"
-    return f"[{label}]({link}) · {ANSWER_LETTERS_TEXT}"
+        return f"{label} · {letters}"
+    return f"[{label}]({link}) · {letters}"
 
 
 def part_starts(tokens):
@@ -934,14 +966,15 @@ def part_numbers(starts, first, end):
 def recommendations_in(lines, openings, spans, walk_finder, starts, stated):
     """Return ({item number: recommendation text or None} for every item of the walk-document, {item number:
     why its recommendation is None} for the items whose reason is not NO_RECOMMENDATION_PROBLEM, {item number:
-    its part numbers} for the items that hold parts), from its prose_lines, item_opening_lines and
-    part_starts. stated is item_numbers_each_unit_states' list for spans: a unit gives only the items it states, so a
-    number two headings name gets one heading's recommendation or, when neither is chosen, None.
+    its part numbers} for the items that hold parts, {item number: the text after its last `The alternative:`
+    or None}), from its prose_lines, item_opening_lines and part_starts. stated is item_numbers_each_unit_states' list
+    for spans: a unit gives only the items it states, so a number two headings name gets one heading's recommendation
+    and alternative or, when neither is chosen, None for both.
 
     Under a heading that names several items, every item's recommendation is None when any of them has no
     opening and either the heading holds more than one recommendation or that item's lines run over another
     item's opening, since an opening missed leaves the part before it running on into the next item's text."""
-    found, problems, parts = {}, {}, {}
+    found, problems, parts, alternatives = {}, {}, {}, {}
     for (numbers, unit_total, _, first, end), own_numbers in zip(spans, stated):
         ranges = {number: walk_finder.approval_walk_item_line_range_within_heading_shared_by_several_items(
             openings, first, end, number, numbers, unit_total) for number in numbers}
@@ -962,13 +995,16 @@ def recommendations_in(lines, openings, spans, walk_finder, starts, stated):
                 continue
         for number in own_numbers:
             part = lines[ranges[number][0]:ranges[number][1]]
-            found[number] = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(part)
+            last_text = walk_finder.approval_walk_item_text_of_last_line_with_recommendation_label_or_label_passed_in_from_item_lines
+            found[number] = last_text(part)
+            alternatives[number] = last_text(
+                part, walk_finder.APPROVAL_WALK_ITEM_ALTERNATIVE_TO_RECOMMENDATION_LINE_PATTERN)
             numbered = part_numbers(starts, *ranges[number])
             if numbered:
                 parts[number] = numbered
     # A waiting item with such a number never reaches its answer's lines: unseen_item_lines refuses the answer.
     found.update({number: None for unit in spans for number in unit[0] if number not in found})
-    return found, problems, parts
+    return found, problems, parts, alternatives
 
 
 def item_name(number, walk):
@@ -1231,7 +1267,8 @@ def item_shown_in_transcript(transcript_path, heading, parser, references):
             with_walk_document_references(env, references)
             for line in text.split("\n"):
                 # A closing line opens with the heading's words when the heading has no point, as `## Item 4 of 9`.
-                if (mentions_number.search(line) and ANSWER_LETTERS_TEXT not in line
+                if (mentions_number.search(line)
+                        and not approval_walk_closing_line_answer_letters_with_optional_named_choices_regex_build().search(line)
                         and f"{shown_words(line, parser, env)} ".startswith(f"{heading} ")):
                     return True
     return False
