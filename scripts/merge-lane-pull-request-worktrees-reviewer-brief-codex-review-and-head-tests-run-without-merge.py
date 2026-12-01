@@ -98,6 +98,7 @@ import argparse
 import importlib.util
 import json
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -305,14 +306,35 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
         env=run_all_test_suites.environment_without_git_redirecting_variables())
     what_ran = f"{shlex.join(command)} exited {completed.returncode}"
     if completed.returncode not in REVIEW_PLAN_PRINTED_EXIT_CODES:
+        plan_said = completed.stderr.strip()
+        host, exit_code = socket.gethostname(), completed.returncode
+        if plan_said:
+            raise RefusedBeforeAnyStep(
+                f"{what_ran}, so this round's review tier is not known. The review plan said: "
+                f"{plan_said}",
+                instruction=f"If the review plan's message, quoted above after \"The review "
+                            f"plan said:\", names a cause you can fix, fix it, then run this "
+                            f"program again once with the same arguments.\n"
+                            f"If it names no cause you can fix, or this program refuses this "
+                            f"way again after your fix, tell the user this text, adding "
+                            f"anything you already tried: \"On {host}, the review of pull "
+                            f"request {number} stopped before any step ran, because main's "
+                            f"scripts/{REVIEW_PLAN_SCRIPT} exited {exit_code}, so the review "
+                            f"tier is not known; the review cannot start until that failure "
+                            f"is fixed. It said: {plan_said}\"\n"
+                            f"If you are a subagent, pass that text, with anything you already "
+                            f"tried, to the agent that dispatched you instead of telling the "
+                            f"user.")
         raise RefusedBeforeAnyStep(
-            f"{what_ran}, so this round's review tier is not known. The review plan said: "
-            f"{completed.stderr.strip() or '(nothing on stderr)'}",
-            instruction="Do what the review plan's message, quoted above after \"The review "
-                        "plan said:\", asks, then run this program again with the same "
-                        "arguments.\n"
-                        "If the review plan said nothing, or its message names no cause you "
-                        "can fix, tell the user this message.")
+            f"{what_ran}, so this round's review tier is not known. The review plan said "
+            f"nothing on stderr.",
+            instruction=f"Tell the user this text: \"On {host}, the review of pull request "
+                        f"{number} stopped before any step ran, because main's "
+                        f"scripts/{REVIEW_PLAN_SCRIPT} exited {exit_code} and said nothing, so "
+                        f"the review tier is not known; the review cannot start until that "
+                        f"failure is fixed.\"\n"
+                        f"If you are a subagent, pass that text to the agent that dispatched "
+                        f"you instead of telling the user.")
     try:
         plan = json.loads(completed.stdout)
         plan_head = plan["head"]
