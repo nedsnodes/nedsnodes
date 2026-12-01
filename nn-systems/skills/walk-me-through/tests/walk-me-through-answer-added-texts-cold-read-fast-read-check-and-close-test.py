@@ -1890,7 +1890,7 @@ The walk could do the work an A needs before the answer.
 
 Recommendation: approve filing the requirement.
 
-#### Withdrawn version 1 of item 2.2
+#### Withdrawn version 1 of item 2
 
 ### An older sub-step under the withdrawn version
 
@@ -1922,6 +1922,83 @@ def test_close_numbers_and_names_an_unnumbered_sub_step_added_after_the_answered
           checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == document
           and marker(case) == "#next_to_present item 2.4 of 2",
           described(checked) + described(closed) + case.minutes.read_text())
+
+
+TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE = (
+    "# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+    "## Item 2 of 3: two\n\nLive.\n\n### Item 2.1 of 3: first\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n### Item 2.2 of 3: second\n\nLive second.\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+
+
+def trailing_unnumbered_sub_step_after_kept_version_document():
+    """Item 2 whose last numbered sub-step, 2.2, has a version kept below it, with a live unnumbered `###` sub-step
+    after that version, and an older version of item 2 kept under its own Withdrawn heading holding a `###` heading
+    of the same title."""
+    document = withdrawn_versions_inserted(TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE, "## Item 2 of 3: two",
+                                           ["An older body.\n\n### third\n\nOld third."], number="2")
+    document = withdrawn_versions_inserted(document, "### Item 2.2 of 3: second", ["An older second."],
+                                           number="2.2")
+    return document.replace("## Item 3 of 3: three", "### third\n\nThe live third.\n\n## Item 3 of 3: three")
+
+
+def test_close_numbers_and_names_a_sub_step_written_after_the_answered_sub_step_s_kept_version():
+    document = trailing_unnumbered_sub_step_after_kept_version_document()
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 passes over the version kept below 2.2, numbers the live `### third` after it "
+          "Item 2.3, leaves the `### third` of item 2's kept version as it is, and names sub-step 2.3 next",
+          "#### Withdrawn version 1 of item 2.2" in document and "#### Withdrawn version 1 of item 2\n" in document
+          and checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and after == document.replace("### third\n\nThe live third.", "### Item 2.3 of 3: third\n\nThe live third."),
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_numbers_and_names_a_sub_step_written_below_an_amendment_heading_of_its_item():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "## Item 2, amended: a later point\n\nMore.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 reads `## Item 2, amended: ...` as part of item 2, numbers the `### live third` "
+          "below it Item 2.3, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "\n### Item 2.3 of 3: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_that_releases_a_held_sub_step_numbers_and_names_a_sub_step_written_after_it():
+    document = ("# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 4 of 4: raised\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 4")
+                            + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "item 2.2 of 4: answer held: item 4 of 4, raised by a fast-read finding, waits for the "
+                              "user's answer. <open>\n"
+                            + "#next_to_present item 4 of 4\n")
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases sub-step 2.2's held answer, numbers the `### live third` after 2.2 "
+          "Item 2.3 and names item 2 next, whose read step shows 2.3, instead of counting item 2 as decided",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2 of 4"
+          and "\nitem 2 of 4:" not in case.minutes.read_text() and "\n### Item 2.3 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
 
 
 def test_close_refuses_to_number_a_sub_step_after_the_answered_one_with_a_count_another_heading_holds():
@@ -2250,52 +2327,6 @@ def test_a_live_unnumbered_heading_after_a_version_kept_below_a_sub_step_is_refu
     refused, shown = unnumbered_heading_refusal_result(document, ["### live middle"])
     check("a version kept below sub-step 2.1 ends at the next `###`, so a live unnumbered heading after it is refused",
           "#### Withdrawn version 1 of item 2.1" in document and refused, shown)
-
-
-TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE = (
-    "# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
-    "## Item 2 of 3: two\n\nLive.\n\n### Item 2.1 of 3: first\n\n#case_against none.\n\n"
-    "Recommendation: approve.\n\n### Item 2.2 of 3: second\n\nLive second.\n\n#case_against none.\n\n"
-    "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
-
-
-def trailing_unnumbered_sub_step_after_kept_version_document():
-    """Item 2 whose last numbered sub-step, 2.2, has a version kept below it, with a live unnumbered `###` sub-step
-    after that version, and an older version of item 2 kept under its own Withdrawn heading holding a `###` heading
-    of the same title."""
-    document = withdrawn_versions_inserted(TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE, "## Item 2 of 3: two",
-                                           ["An older body.\n\n### third\n\nOld third."], number="2")
-    document = withdrawn_versions_inserted(document, "### Item 2.2 of 3: second", ["An older second."],
-                                           number="2.2")
-    return document.replace("## Item 3 of 3: three", "### third\n\nThe live third.\n\n## Item 3 of 3: three")
-
-
-def test_a_live_unnumbered_sub_step_after_the_last_numbered_sub_step_s_kept_version_is_refused_beside_numbered_ones():
-    document = trailing_unnumbered_sub_step_after_kept_version_document()
-    case = Case(next_to_present="item 2 of 3", document=document)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + "#next_to_present item 2 of 3\n")
-    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1)
-    check("a live unnumbered `###` after the version kept below the last numbered sub-step is refused beside the "
-          "numbered sub-steps, and the `### third` inside item 2's kept version is not listed",
-          "#### Withdrawn version 1 of item 2.2" in document and "#### Withdrawn version 1 of item 2\n" in document
-          and result.returncode == 1 and "has numbered `###` sub-steps and also an unnumbered one" in result.stderr
-          and result.stderr.count("### third") == 1 and walk_document(case) == document,
-          described(result) + document)
-
-
-def test_the_close_after_the_last_numbered_sub_step_does_not_pass_over_a_live_unnumbered_sub_step_after_it():
-    document = trailing_unnumbered_sub_step_after_kept_version_document()
-    case = Case(next_to_present="item 2.2 of 3", document=document)
-    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
-                            + "#next_to_present item 2.2 of 3\n")
-    checked = case.run("check", "--disapproved")
-    before = case.minutes.read_text()
-    closed = case.run("close", expected_exit=1)
-    check("the close after sub-step 2.2 refuses, naming the live unnumbered `### third` after 2.2's kept version, "
-          "and writes nothing, instead of naming item 3",
-          closed.returncode == 1 and "### third" in closed.stderr and "run the close step again" in closed.stderr
-          and case.minutes.read_text() == before and walk_document(case) == document,
-          described(checked) + described(closed) + case.minutes.read_text())
 
 
 def test_a_live_unnumbered_heading_after_a_hand_written_three_mark_withdrawn_version_is_refused():
