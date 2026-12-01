@@ -63,7 +63,9 @@ def test_pages_are_written():
     home = (root / "docs/nedsnodes-wiki/nedsnodes-home.md").read_text()
     check("the home page links each owner page with its count", "[walk-master](index/walk-master.md) (3 files)" in home, home)
     check("the home page lists a tracked file the table lacks", "docs/drafts/new-draft.md" in home, home)
-    check("the home page names a listed file that is gone", "`docs/issues/99-gone.md`" in home, home)
+    table = json.loads((root / "docs/nedsnodes-wiki/nedsnodes-markdown-file-owners.json").read_text())
+    check("a listed file git no longer tracks is dropped from the table", "docs/issues/99-gone.md" not in table["files"]
+          and "docs/issues/3-first.md" in table["files"], table)
     check("--check passes right after a run", run(root, "--check").returncode == 0)
 
 
@@ -83,6 +85,23 @@ def test_unknown_owner_fails_and_writes_nothing():
     check("an owner the table does not describe exits 1 and names it",
           result.returncode == 1 and "nobody" in result.stderr, result.stderr)
     check("nothing is written after a failure", not (root / "docs/nedsnodes-wiki/nedsnodes-home.md").exists())
+
+
+def test_owner_name_that_is_not_a_plain_name_fails():
+    bad = {"owners": {"../x": "y"}, "files": {}}
+    root = repository(FILES, bad)
+    result = run(root)
+    check("an owner name with a slash exits 1 and names it", result.returncode == 1 and "../x" in result.stderr,
+          result.stderr)
+
+
+def test_tracked_file_missing_from_disk_fails_plainly():
+    root = repository(FILES, TABLE)
+    (root / "docs/issues/3-first.md").unlink()
+    result = run(root)
+    check("a tracked file missing from the working tree exits 1 with its path, not a traceback",
+          result.returncode == 1 and "docs/issues/3-first.md" in result.stderr and "Traceback" not in result.stderr,
+          result.stderr)
 
 
 def test_invalid_table_fails():

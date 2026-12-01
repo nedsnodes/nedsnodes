@@ -13,7 +13,7 @@ NedsNodes (NN) is a software development system run by code, AI agents and the u
 
 ## By owner
 
-Each owner is the agent-seat responsible for one part of the project; its page lists that part's wiki pages, GitHub issues and other Markdown files.
+Each owner but `project` is the agent-seat responsible for one part of the project; each owner's page lists that part's wiki pages, GitHub issues and other Markdown files.
 
 - [project](index/project.md) (20 files): The project as a whole: the README, CLAUDE.md, AGENTS.md, the project overview, founding principles and objectives.
 - [walk-master](index/walk-master.md) (30 files): Approval-walks, the /walk-me-through skill and its programs, walk-minutes, and how questions reach the user.
