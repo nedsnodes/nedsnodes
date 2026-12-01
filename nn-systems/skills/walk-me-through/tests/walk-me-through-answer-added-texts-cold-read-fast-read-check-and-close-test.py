@@ -1032,7 +1032,7 @@ def title_search_lines_printed(result):
     return lines[1:end + 1]
 
 
-TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([2, [[["the opening sentence"], ["3"]]]])
+TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([3, 1, [[["the opening sentence"], ["3"]]]])
 
 
 def test_the_waiting_item_read_step_prints_the_user_messages_of_an_agent_session_that_named_the_item_title():
@@ -1089,6 +1089,16 @@ def test_the_waiting_item_read_step_searches_again_when_the_saved_titles_differ_
     check("a file an older search saved, with the same titles but no cache format, searches, prints and saves again",
           title_search_lines_printed(result) == full
           and cache.read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE, described(result))
+    for saved, what in [([2, [[["the opening sentence"], ["3"]]]], "saved before the search's output format "
+                                                                   "version was in the first line"),
+                        ([3, 0, [[["the opening sentence"], ["3"]]]], "saved by a search of another output format "
+                                                                      "version")]:
+        cache.write_text(cache.read_text().replace(cache.read_text().split("\n")[0], json.dumps(saved), 1))
+        result = case.run(WAITING_ITEM_READ_STEP_NAME)
+        # A saved file wrongly matched prints no search, so its lines are looked for only once the search printed.
+        check(f"a file with the same titles {what} searches, prints and saves again",
+              "Walk-minutes lines naming the title:" in result.stdout and title_search_lines_printed(result) == full
+              and cache.read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE, described(result))
     cache.unlink()
     result = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("a missing file searches, prints and saves again",
