@@ -1307,11 +1307,15 @@ def starting_cases(scratch):
 
 def follow_up_program_subcommand_name_cases():
     # Every other case fakes the follow-up program, so only the real program's argparse can catch a renamed subcommand.
-    completed = subprocess.run([sys.executable, str(program.FOLLOW_UP_PROGRAM), "--help"], capture_output=True, text=True)
-    check("the real follow-up program's --help names the subcommand the merge batch runs",
-          completed.returncode == 0
-          and program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND
-          in completed.stdout, completed.stdout[-500:] + completed.stderr)
+    # A name that is only a substring of the help text, such as one cut short, still passes a text search, so argparse
+    # must accept the exact name: an unknown subcommand exits 2 with "invalid choice", and --help after it contacts no GitHub.
+    completed = subprocess.run(
+        [sys.executable, str(program.FOLLOW_UP_PROGRAM), "1",
+         program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND,
+         "--help"],
+        capture_output=True, text=True)
+    check("the real follow-up program's argparse accepts the exact subcommand the merge batch runs",
+          completed.returncode == 0, completed.stdout[-500:] + completed.stderr)
 
 
 def main():
