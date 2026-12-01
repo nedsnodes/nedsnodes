@@ -1390,3 +1390,19 @@ The claim check's evidence:
 >   - `scripts/launch-claude-mac:294-296`: the launch report names "the command that removes them ... removal stays a deliberate, separate call".
 > - Searches for `clean-worktrees\.py` over `scripts` and `nn-systems`, tests left out, found no other program that runs it. `scripts/resupervise-seat.py`, `nn-systems/cold-read/cold-read-record-ship.py` and `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py` only mention it.
 State: open
+
+## E117 — possible problem: an assertion of the overview is contradicted
+
+Claim: `nn-systems/handoff/uncommitted-work-snapshots.py`: the work-snapshot module that hook, the handoff-supervisor and `scripts/clean-worktrees.py` share; design in `nn-systems/handoff/handoff-uncommitted-work-snapshots-across-crashes.tool.design.md`.
+Found by: the overview claim check of 2026-12-01 against commit 329b3a3dc301917b488354a88d56bc57edc73764; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/c335e7dfb0670db321e2323186545a31fa023a87-2026-12-01T18-18-07-987239Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The three named programs do load the module: `scripts/uncommitted-work-snapshot-hook.py:31,44`; `nn-systems/handoff/handoff-supervisor.py:271-275`; `scripts/clean-worktrees.py:341-342`. The design file exists.
+> - The list of programs that share it is incomplete. Other programs, two of them in this system, also load it:
+>   - `scripts/worktree-owner-file-read-and-write.py:131-136` `load_uncommitted_work_snapshots_module_once` … `"uncommitted_work_snapshots", REPO_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py"`
+>   - `nn-systems/handoff/uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.py:110` `snapshots = module_loaded_by_path("uncommitted_work_snapshots", ...)`
+>   - `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py:334-335`
+>   - `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py:847-848`
+>   - `scripts/git-client-side-hooks-post-checkout-new-worktree-owner-file-write.py:98`
+State: open
