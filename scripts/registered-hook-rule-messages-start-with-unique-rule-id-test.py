@@ -54,6 +54,7 @@ HOOK_FAILED = "says the hook failed or could not check, and lets the act through
 NOT_A_RULE = "no message for a rule: text the hook hands on as data"
 COMMAND_MODE = "printed when an agent runs the file as a command, not when it runs as a hook"
 USER_ONLY_NOTICE = "a systemMessage Claude Code shows the user and not the agent"
+READ_FROM_A_FILE = "text the hook looks for in a file it reads, not text it writes"
 
 # (hook path, constant name): why the constant opens no message for a rule.
 CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
@@ -183,6 +184,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/agent-seat-due-task-raise-hook.py", "NEXT_ACTION_MORE_LINE"): LATER_PART,
     ("scripts/agent-seat-due-task-raise-hook.py", "NEXT_ACTION_STOP_AGAIN_LINE"): LATER_PART,
     ("scripts/agent-seat-due-task-raise-hook.py", "PREREQUISITES_CORRECTION_INSTRUCTION"): LATER_PART,
+    ("scripts/agent-seat-due-task-raise-hook.py", "SEAT_BRIEF_NO_NEXT_ACTION_PROMPT_LINE"): READ_FROM_A_FILE,
     ("scripts/bare-number-citation-in-markdown-and-agent-reply-warning-hook.py", "EXCERPT_HIT_LINE"): LATER_PART,
     ("scripts/bare-number-citation-in-markdown-and-agent-reply-warning-hook.py", "EXCERPT_TITLE_HIT_LINE"): LATER_PART,
     ("scripts/bare-number-citation-in-markdown-and-agent-reply-warning-hook.py", "LINK_TITLES_RECHECK_GH_FAILED_MESSAGE_LINES"): COMMAND_MODE,
