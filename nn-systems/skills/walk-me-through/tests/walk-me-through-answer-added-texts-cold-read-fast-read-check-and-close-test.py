@@ -808,6 +808,28 @@ def test_headings_inside_a_numbered_pair_are_the_pair_s_text_and_no_item():
           described(result))
 
 
+def test_a_setext_heading_on_a_pair_s_start_mark_and_a_zero_led_end_number_leave_the_pair_s_text_whole():
+    # A drafted SKILL.md opens with `---`, which makes the start mark above it a setext heading.
+    pairs = {"front matter": ("#new_start_4\n---\nname: arbitrate\ndescription: x\n---\n\n## When to load it\n\n"
+                              "Load it.\n#new_end_4\n", "#new_end_4"),
+             "an end number led by a zero": ("#new_start_3\n## When to load it\n\nLoad it.\n#new_end_03\n",
+                                             "#new_end_03")}
+    for name, (pair, end_mark) in pairs.items():
+        document = (marks_document(pair) + "\n## A later unnumbered item\n\n#approval_walk_item_first_entered "
+                    "2026-11-30\n\n#approval_walk_item_in_category_fix_next\n\n#case_against none.\n\n"
+                    "The alternative: x.\n\nRecommendation: y.\n")
+        finder = load_program().load_walk_finder()
+        spans = finder.item_unit_spans(document, finder.markdown_parser())
+        later = document.split("\n").index("## A later unnumbered item")
+        check(f"with {name}, the walk finder starts no unit inside the pair, so item 3 runs on to the later item",
+              [span[3] for span in spans] == [2, later], repr(spans))
+        case = Case(document=document)
+        result = case.run("check")
+        check(f"with {name}, check fast-reads the pair's whole text",
+              result.returncode == 0 and case.calls.read_text() == pair.split("\n", 1)[1].rsplit(end_mark, 1)[0],
+              described(result))
+
+
 def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
     pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
     tail = "\n#case_against none.\n\nRecommendation: approve.\n"

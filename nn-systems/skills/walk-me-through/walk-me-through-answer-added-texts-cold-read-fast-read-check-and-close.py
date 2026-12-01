@@ -3622,7 +3622,7 @@ def top_level_headings(walk_finder, tokens, lines):
     return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
             for index, token in enumerate(tokens)
             if token.type == "heading_open" and token.map is not None and token.level == 0
-            and token.map[0] not in in_pairs]
+            and in_pairs.isdisjoint(range(*token.map))]
 
 
 def versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number, line_count):
