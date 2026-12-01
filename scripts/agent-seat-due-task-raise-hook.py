@@ -144,6 +144,8 @@ work and build an approval-walk, when every one of these holds; otherwise it
 says nothing about it:
   - the payload names a session, a transcript that exists, and a cwd inside
     a git checkout that has docs/walk/;
+  - the seat-brief, the `CLAUDE.local.md` at the top of that git checkout,
+    has no line that reads exactly `#due_task_stop_hook_no_next_action_prompt`;
   - no walk-minutes there has an unclosed `#next_to_present` line, paused
     or not, as the walk-me-through finder module reads it;
   - neither the handoff hook's asked marker nor its deferred marker exists
@@ -992,6 +994,7 @@ WALK_ANSWER_PROGRAM_FILE = WALK_FINDER_FILE.with_name(
 HANDOFF_THRESHOLD_HOOK_FILE = _HOOK_DIRECTORY / "handoff-context-threshold-hook.py"
 TRANSCRIPT_RECORDS_FILE = _HOOK_DIRECTORY / "claude-code-session-transcript-records-read-backward-common.py"
 NEXT_ACTION_STATE_KEY = "next_action_prompt"
+SEAT_BRIEF_NO_NEXT_ACTION_PROMPT_LINE = "#due_task_stop_hook_no_next_action_prompt"
 OPEN_OUTCOME_MARK = "<open>"
 NEXT_ACTION_LISTED_TASKS_LIMIT = 40
 NEXT_ACTION_LISTED_OPEN_ITEMS_LIMIT = 15
@@ -1133,7 +1136,8 @@ def next_action_prompt_lines(payload: dict, tasks: dict, directory: Path, state:
     """The next-action prompt's lines, or None when the hook stays silent about it.
 
     Silent when the session cannot be told idle: no readable transcript, no
-    checkout with a walk directory, an approval-walk open or paused, a
+    checkout with a walk directory, a seat-brief holding
+    SEAT_BRIEF_NO_NEXT_ACTION_PROMPT_LINE, an approval-walk open or paused, a
     handoff asked or deferred, work in flight or work that cannot be counted,
     or no tool run since this hook last gave the prompt in this session.
     Records the prompt in `state` when it returns lines.
@@ -1151,6 +1155,10 @@ def next_action_prompt_lines(payload: dict, tasks: dict, directory: Path, state:
         WALK_FINDER_FILE)
     top = walk_finder.checkout_top(Path(cwd))
     if top is None or not (top / walk_finder.WALK_DIRECTORY).is_dir():
+        return None
+    seat_brief = top / "CLAUDE.local.md"
+    if seat_brief.is_file() and SEAT_BRIEF_NO_NEXT_ACTION_PROMPT_LINE in seat_brief.read_text(
+            encoding="utf-8", errors="replace").splitlines():
         return None
     walk_directory = top / walk_finder.WALK_DIRECTORY
     if walk_finder.unclosed_approval_walks_including_paused(

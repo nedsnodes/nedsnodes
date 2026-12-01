@@ -29,6 +29,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#declined_because#` — the cold-read approval-walk item line that gives the reason a finding was declined, opening with `cost` when cost is the only reason.
 - `#defect_already_on_main#` — a fact line ending each code finding of a pull request review: whether main's code at the merge base has the same defect, `yes`, `no` or `not checked`.
 - `#defect_evidence#` — a fact line ending each code finding of a pull request review: what shows the defect, `record`, `reproduction` or `judged from the code only`, with the record or the command and its output.
+- `#due_task_stop_hook_no_next_action_prompt` — a seat-brief line, read by `scripts/agent-seat-due-task-raise-hook.py`, that stops the hook from handing its agent-seat the next-action prompt at an idle stop; the hook still raises the seat's due tasks.
 - `#edit#` — a cold-read-fast-read finding tag: the finding is about sentences the edit added or changed, or a gap the removed text leaves.
 - `#emergency_stop_lift_handed_over#` — the emergency-stop file line that names the agent-seat that may lift the stop on the user's word; it does not lift the stop.
 - `#emergency_stop_lifted#` — the last line of an emergency-stop file once the stop is lifted, with the user's words.

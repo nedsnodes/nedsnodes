@@ -15,8 +15,9 @@ Fails, naming the hashtag and a file:
   - a hashtag listed but used in no tracked file other than the glossary, searching every one, test files included,
     because a program may write a hashtag it builds from parts, such as `#case_against_` and a rating, that only a
     test spells whole;
-  - a bullet not written `` - `#<name>#` — <definition> ``, a name listed twice, names out of alphabetical order, or a
-    one-word name other than those in use when hashtags came to take two or more words.
+  - a bullet not written `` - `#<name>#` — <definition> `` or `` - `#<name>` — <definition> ``, a name listed twice,
+    names out of alphabetical order, or a one-word name other than those in use when hashtags came to take two or
+    more words.
 """
 import importlib.util
 import re
@@ -43,7 +44,7 @@ NOT_AN_OPEN_HASHTAG_START = r"(?<![\w/.&;#(\]])"
 NAME = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
 CLOSED = re.compile(NOT_A_CLOSED_HASHTAG_START + rf"#({NAME})#")
 OPEN_OF_TWO_OR_MORE_WORDS = re.compile(NOT_AN_OPEN_HASHTAG_START + r"#([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w#<-])")
-BULLET = re.compile(rf"^- `#({NAME})#` — \S")
+BULLET = re.compile(rf"^- `#({NAME})#?` — \S")
 # The one-word hashtags in use when hashtags came to take two or more words; no other may be one word.
 ONE_WORD_HASHTAGS_KEPT = frozenset({"code", "data", "edit", "new", "prose", "reason", "rejected", "replaces"})
 OPEN_ONE_WORD_KEPT = re.compile(NOT_AN_OPEN_HASHTAG_START + "#(" + "|".join(sorted(ONE_WORD_HASHTAGS_KEPT))
@@ -59,15 +60,17 @@ def listed_names(glossary_text):
         bullet = BULLET.match(line)
         if bullet is None:
             problems.append(f"{GLOSSARY}:{number}: the bullet is not written "
-                            "`` - `#<name>#` — <definition> ``; write it so")
+                            "`` - `#<name>#` — <definition> `` or `` - `#<name>` — <definition> ``; "
+                            "write it so")
             continue
         names.append(bullet[1])
         if "_" not in bullet[1] and bullet[1] not in ONE_WORD_HASHTAGS_KEPT:
             problems.append(f"{GLOSSARY}:{number}: #{bullet[1]}# is one word, and a new hashtag takes two or more "
                             "words joined by underscores; name it with more words")
     if not names:
-        problems.append(f"{GLOSSARY} lists no hashtag in the form `` - `#<name>#` — <definition> ``, so nothing "
-                        "was checked; list each hashtag in that form")
+        problems.append(f"{GLOSSARY} lists no hashtag in the form `` - `#<name>#` — <definition> `` or "
+                        "`` - `#<name>` — <definition> ``, so nothing was checked; list each hashtag in one of "
+                        "those forms")
     for name in sorted({name for name in names if names.count(name) > 1}):
         problems.append(f"{GLOSSARY} lists #{name}# more than once; keep one bullet")
     for before, after in zip(names, names[1:]):
@@ -194,8 +197,11 @@ check("bullets out of alphabetical order fail", any("put the bullets in alphabet
       unordered)
 doubled = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_cause#` — again.\n"))
 check("a name listed twice fails", any("more than once" in p for p in doubled), doubled)
-malformed = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_causes` — no closing hash.\n"))
+malformed = problems_in(with_glossary(GOOD_GLOSSARY + "- #root_causes — no backticks.\n"))
 check("a bullet not in the listed form fails", any("is not written" in p for p in malformed), malformed)
+open_bullet = problems_in(with_texts({GLOSSARY: GOOD_GLOSSARY + "- `#walk_paused` — no closing hash.\n",
+                                      "docs/c.md": "#walk_paused for lunch\n"}))
+check("a bullet without the closing hash, whose hashtag is used, passes", open_bullet == [], open_bullet)
 one_word = problems_in(with_texts({GLOSSARY: GOOD_GLOSSARY + "- `#task#` — a new one-word hashtag.\n",
                                    "docs/c.md": "#task S1\n"}))
 check("a one-word hashtag not kept from before the two-word rule fails", any("is one word" in p for p in one_word),

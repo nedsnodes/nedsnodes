@@ -1019,6 +1019,26 @@ seat.minutes("second-walk", "#next_to_present item 2 of 4\n")
 check("next-action: silent while two approval-walks are unclosed", silent(seat.stop()))
 
 seat = IdleSeat()
+seat.task("9", metadata=MET, subject="Raised already")
+(seat.checkout / "CLAUDE.local.md").write_text(
+    "# A seat that waits\n\nWait for the next message.\n"
+    "#due_task_stop_hook_no_next_action_prompt\n")
+text = context_of(seat.stop()) or ""
+check("next-action: a seat-brief holding the line gets no prompt, and its due task is still raised",
+      text.startswith("[rule due-task-raise-when-prerequisites-met] Act on task 9 ")
+      and NEXT_ACTION_FIRST_LINE not in text, text)
+seat.append(tool_use_record("toolu_after_brief_raise"))
+result = seat.stop()
+check("next-action: a seat-brief holding the line stays silent at an idle stop, and records no prompt",
+      silent(result) and "next_action_prompt" not in json.loads(seat.state_path.read_text()),
+      result)
+(seat.checkout / "CLAUDE.local.md").write_text(
+    "Wait for the next message. #due_task_stop_hook_no_next_action_prompt\n")
+seat.append(tool_use_record("toolu_after_brief_change"))
+check("next-action: a seat-brief that names the hashtag only inside a line is still prompted",
+      (context_of(seat.stop()) or "").startswith(NEXT_ACTION_FIRST_LINE))
+
+seat = IdleSeat()
 handoffs = seat.home / ".claude" / "handoffs"
 handoffs.mkdir(parents=True)
 (handoffs / "idle-session-handoff-asked").write_text("40.0\n")
