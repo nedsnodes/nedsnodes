@@ -120,8 +120,8 @@ exec REAL_GIT "$@"
 # with FAKE_RUNNER_OPENER when set, as a runner from before the file-path opener does; the exit code stays the real
 # runner's, 1 when a suite failed. FAKE_RUNNER_LOCK_FILE names a file the fake flocks as the real runner flocks its
 # machine lock: held by another process, it exits 3 at once, or waits up to --wait-for-lock-seconds.
-# FAKE_RUNNER_WAITS_TO_BE_STOPPED prints its own value and the fake's process id, then sleeps far longer than a
-# case runs.
+# FAKE_RUNNER_WAITS_TO_BE_STOPPED prints its own value and the fake's process id, then a line every 0.1 s, as a
+# running runner prints, for far longer than a case runs, and keeps going once nothing reads its output.
 FAKE_SUITE_RUNNER = r'''import fcntl, json, os, sys, time
 from pathlib import Path
 checkout = Path(__file__).resolve().parents[1]
@@ -145,7 +145,12 @@ if os.environ.get("FAKE_RUNNER_LOCK_FILE"):
             time.sleep(0.05)
 if os.environ.get("FAKE_RUNNER_WAITS_TO_BE_STOPPED"):
     print(os.environ["FAKE_RUNNER_WAITS_TO_BE_STOPPED"], os.getpid(), flush=True)
-    time.sleep(3600)
+    for _ in range(36000):
+        time.sleep(0.1)
+        try:
+            print("fake suite runner still running", flush=True)
+        except BrokenPipeError:
+            pass
     sys.exit(0)
 if os.environ.get("FAKE_RUNNER_EXIT"):
     print("scripts/run-all-test-suites.py: could not run")
@@ -2782,7 +2787,8 @@ def stop_signal_cases(root, repository, _base, frozen_head):
         program = subprocess.Popen(command, cwd=repository, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True, env=environment)
         # The program passes a runner line on only from inside the loop that stops the runner on a stop signal,
-        # so a signal sent after the line arrives finds the runner started and the program ready to stop it.
+        # so a signal sent after the line arrives finds the runner started. A signal landing just before the
+        # program blocks reading the runner's output takes effect when the runner's next line arrives.
         out = ""
         for line in program.stdout:
             out += line
