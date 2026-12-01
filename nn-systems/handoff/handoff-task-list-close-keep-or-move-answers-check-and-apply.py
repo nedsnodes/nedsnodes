@@ -320,7 +320,11 @@ def ghi_md_with_tasks_added(text: str, sections: list) -> str:
     blank lines included, because that check refuses an edit that changes a line outside the
     section. Raises MoveFailed when that check cannot parse the GHI-MD or finds the heading more
     than once."""
-    insertion = "".join("\n" + section for section in sections).split("\n")[:-1]
+    insertion = "".join("\n" + section for section in sections).split("\n")
+    # The check counts blank lines at the insertion's end as outside the section, and a section
+    # whose description is empty ends in one.
+    while insertion and not insertion[-1].strip(" \t"):
+        insertion.pop()
     try:
         section = provisional_additions_check.provisional_section(
             provisional_additions_check.markdown_parser(), text, "tip of main")
