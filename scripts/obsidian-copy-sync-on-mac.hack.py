@@ -20,12 +20,14 @@ WHAT `sync` DOES, in one pass:
      commit message. All three are suggestions for the cleanup on ned-box, which may decline them.
      A page that still holds conflict markers is not sent, nor is a page whose earlier send still
      waits after main has moved, since its text would undo main's newer changes; the status page says why.
-  3. Refresh, when main has moved: every page the user has not changed takes main's version. A
+  3. Refresh, when main has moved or a sent page's edit branch is gone: every page the user has not changed takes main's version. A
      changed page main did not change is kept. A changed page main also changed is merged with
      `git merge-file` (base, his text, main); a merge that conflicts is written with git's conflict
      markers and a box that explains them. A sent page is left alone while its edit branch is on the
      remote, since main may not yet hold its cleaned version. Once the branch is gone from the remote,
-     because the cleanup has finished with it, the page takes main's version when he has not edited it
+     because the cleanup has finished with it: when the cleanup's answers (branch
+     `obsidian-edits-answers/<same time>`) say it did not land the page, the page keeps his text with a
+     box giving the reason; otherwise it takes main's version when he has not edited it
      since sending, and otherwise gets a box showing the lines he changed since then and asking
      `#take-cleaned` or `#keep-mine`.
   4. Status: `_obsidian-sync-status.md` at the vault's top, which git does not track, says when the
@@ -73,6 +75,7 @@ BACKUP_ROOT = Path.home() / ".local" / "state" / "nedsnodes" / "obsidian-sync-ba
 REMOTE = "origin"
 MAIN = "main"
 EDIT_BRANCH_PREFIX = "obsidian-edits/"
+ANSWERS_BRANCH_PREFIX = "obsidian-edits-answers/"
 STATUS_PAGE = "_obsidian-sync-status.md"
 STATE_FILE_NAME = "obsidian-sync-state.json"
 LOCK_FILE_NAME = "obsidian-sync.lock"
@@ -183,6 +186,23 @@ def remote_branch_exists(vault, branch):
     return bool(result.stdout.strip())
 
 
+def cleanup_outcome(vault, branch, path, cache):
+    """What the ned-box cleanup, scripts/obsidian-edits-cleanup-on-ned-box.hack.py, decided for the page:
+    {"state": CLEANED, QUESTION or DECLINED, "message": ...}, or None when it wrote no answers."""
+    answers_branch = ANSWERS_BRANCH_PREFIX + branch[len(EDIT_BRANCH_PREFIX):]
+    if answers_branch not in cache:
+        cache[answers_branch] = {}
+        if remote_branch_exists(vault, answers_branch):
+            git(vault, "fetch", "--quiet", REMOTE, f"refs/heads/{answers_branch}")
+            shown = git(vault, "show", "FETCH_HEAD:answers.json", check=False)
+            if shown.returncode == 0:
+                try:
+                    cache[answers_branch] = json.loads(shown.stdout.decode())
+                except json.JSONDecodeError:
+                    raise SyncFailed(f"the cleanup's answers on {answers_branch} are not valid JSON")
+    return cache[answers_branch].get(path)
+
+
 def settle_answers(vault, state, pages, report):
     for path, text in list(pages.items()):
         if text is None or BOX_START not in text:
@@ -263,10 +283,10 @@ def send_tagged_pages(vault, state, pages, report):
 def refresh(vault, state, report):
     base = state["base"]
     main = git_text(vault, "rev-parse", f"{REMOTE}/{MAIN}")
-    if main == base:
+    if main == base and not any(not remote_branch_exists(vault, sent["branch"]) for sent in state["sent"].values()):
         return
     pages = changed_pages(vault)
-    write_back, finished_sends, questions = {}, [], []
+    write_back, finished_sends, questions, outcomes = {}, [], [], {}
     for path, text in pages.items():
         base_text = file_at(vault, base, path)
         main_text = file_at(vault, main, path)
@@ -275,6 +295,17 @@ def refresh(vault, state, report):
             continue
         if sent and remote_branch_exists(vault, sent["branch"]):
             write_back[path] = text
+            continue
+        outcome = cleanup_outcome(vault, sent["branch"], path, outcomes) if sent else None
+        if outcome and outcome.get("state") != "CLEANED":
+            write_back[path] = box([
+                f"The cleanup on ned-box did not land this edit ({outcome.get('state')}):",
+                str(outcome.get("message") or "no reason given"), "",
+                "Your text is still here as an unsent draft: change it and #publish again,",
+                "or type #keep-mine to dismiss this box.",
+            ]) + strip_box(text)
+            finished_sends.append(path)
+            questions.append(path)
             continue
         if sent:
             if sha(strip_box(text)) == sent["content_sha"]:

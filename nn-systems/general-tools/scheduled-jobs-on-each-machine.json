@@ -265,6 +265,16 @@
       "on": {
         "mac": {"scheduler": "cron", "schedule": "*/2 * * * *"}
       }
+    },
+    {
+      "name": "obsidian-edits-cleanup-on-ned-box",
+      "owner": "ned-box-helper",
+      "program": "scripts/obsidian-edits-cleanup-on-ned-box.hack.py",
+      "arguments": ["run", "--failures-only"],
+      "output": ".claude/obsidian-edits-cleanup-on-ned-box.log",
+      "on": {
+        "ned-box": {"scheduler": "cron", "schedule": "*/5 * * * *"}
+      }
     }
   ]
 }
