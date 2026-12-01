@@ -3099,6 +3099,31 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
               "GHI 570 was not fully filed: this run stopped early;")
           and f"The question is entry E1 of {resumed_store / resumed_question}"
           in lines[-1], (outcome, lines[-1:]))
+    _, lookup_lines, lookup_outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue view 570": Completed("", returncode=1,
+                                              stderr="lookup failed")})
+    check("a create on a filed file whose resume lookup fails ends with "
+          "the open question an earlier run saved",
+          isinstance(lookup_outcome, tool.Refused)
+          and bool(lookup_lines)
+          and lookup_lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in lookup_lines[-1], (lookup_outcome, lookup_lines[-1:]))
+    _, linked_lines, linked_outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue view 570": issue_json(
+            "Handoff dialog: older words",
+            tool.links_body(REPO, [EDIT_RELATIVE]))})
+    check("a rerun of create on a filed file whose body is already linked, "
+          "which validate refuses, ends with the open question an earlier "
+          "run saved",
+          isinstance(linked_outcome, tool.Refused)
+          and linked_outcome.code == 64
+          and bool(linked_lines)
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in linked_lines[-1], (linked_outcome, linked_lines[-1:]))
     log_store_at(scratch / "resumed-filing-store-after")
     rerun, rerun_lines, rerun_outcome = numbered_run(
         "Handoff dialog: older words")
