@@ -739,11 +739,12 @@ NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or 
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
 OPTION_NUMBERS = (2, 3)
-EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search|prerequisite))"
+EVIDENCE_LINE = re.compile(LINE_OPENING_MARKERS + r"(#not_asked_(?:touches|branch|test|source|unused|rename|glossary_term|hashtag_marker|search|prerequisite|replaced_pull_request_and_replacement_links))"
                            rf"{MARKER_END}[*_`]*[:\s]*(.*)$")
-TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH, PREREQUISITE = (
+TOUCHES, BRANCH, TEST, SOURCE, UNUSED, RENAME, GLOSSARY_TERM, ADDED_HASHTAG_MARKER, SEARCH, PREREQUISITE, REPLACED_PULL_REQUEST = (
     f"#not_asked_{name}" for name in ("touches", "branch", "test", "source", "unused", "rename", "glossary_term",
-                                      "hashtag_marker", "search", "prerequisite"))
+                                      "hashtag_marker", "search", "prerequisite",
+                                      "replaced_pull_request_and_replacement_links"))
 NotAskedEvidence = collections.namedtuple("NotAskedEvidence",
                                           "value rating found touched tests lines marks top item")
 # unchecked: what the agent judges after settling by the row, when it differs from NOT_ASKED_UNCHECKED.
@@ -945,6 +946,34 @@ def deferral_problems(found):
     return problems
 
 
+PULL_REQUEST_LINK = r"<?https://github\.com/nedsnodes/nedsnodes/pull/(\d+)/?>?"
+REPLACED_PULL_REQUEST_LINE = re.compile(rf"{PULL_REQUEST_LINK}\s+by\s+{PULL_REQUEST_LINK}")
+REPLACED_PULL_REQUEST_CLOSER_COMMAND = "scripts/replaced-pr-close-with-linking-comment-and-branch-delete.py"
+NOT_ASKED_REPLACED_PULL_REQUEST_SHAPE_PROBLEM = (
+    "- its `{marker}` line `{value}` is not the older pull request's link, then `by` and the newer one's link, in the "
+    "form `https://github.com/nedsnodes/nedsnodes/pull/5373 by https://github.com/nedsnodes/nedsnodes/pull/5823`.")
+NOT_ASKED_REPLACED_PULL_REQUEST_ORDER_PROBLEM = (
+    "- its `{marker}` line names pull request {newer} as the newer of the two, but {older}, the one it closes, was "
+    "not opened before it, since GitHub numbers pull requests in the order they are opened; give the older one "
+    "first, then the newer one.")
+
+
+def replaced_pull_request_problems(found):
+    """Return why an item that closes a pull request a newer one replaces cannot settle on its
+    `#not_asked_replaced_pull_request_and_replacement_links` line: the line gives the older pull request's link, then `by` and the newer
+    one's link, the newer numbered higher. What GitHub says of the two is checked by the program REPLACED_PULL_REQUEST_CLOSER_COMMAND names."""
+    problems = rating_and_needed_lines_problems(found)
+    for value in found.found[REPLACED_PULL_REQUEST]:
+        links = REPLACED_PULL_REQUEST_LINE.fullmatch(value.replace("`", "").strip())
+        if not links:
+            problems.append(MalformedEvidenceLine(NOT_ASKED_REPLACED_PULL_REQUEST_SHAPE_PROBLEM.format(
+                marker=REPLACED_PULL_REQUEST, value=value)))
+        elif int(links[2]) <= int(links[1]):
+            problems.append(MalformedEvidenceLine(NOT_ASKED_REPLACED_PULL_REQUEST_ORDER_PROBLEM.format(
+                marker=REPLACED_PULL_REQUEST, older=links[1], newer=links[2])))
+    return problems
+
+
 NOT_ASKED_FLAG, ALREADY_DECIDED_FLAG = "--not-asked", "--already-decided"
 NOT_ASKED_ANY_RATING = (NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_WEAK)
 NOT_ASKED_ADDS_NOTHING = "adds-nothing"
@@ -1001,6 +1030,12 @@ NO_ANSWER_CASES = (
                  "or what the code does",
                  NOT_ASKED_ANY_RATING, (TOUCHES,), (rating_and_needed_lines_problems, touched_files_exist_problems),
                  "touches; every touched file exists", None, NOT_ASKED_FLAG),
+    NoAnswerCase(10, "kind 10", "closing a pull request that a newer pull request, open or merged, replaces, with a "
+                 "comment that links the newer one, and deleting the closed pull request's branch",
+                 NOT_ASKED_ANY_RATING, (REPLACED_PULL_REQUEST,), (replaced_pull_request_problems,),
+                 "a replaced-pull-request line, the older pull request's link, then `by` and the newer one's link; "
+                 f"the change is made by running {REPLACED_PULL_REQUEST_CLOSER_COMMAND} <older> <newer>, which checks "
+                 "both on GitHub", None, NOT_ASKED_FLAG, "whether the newer pull request replaces the older"),
     NoAnswerCase(NOT_ASKED_ADDS_NOTHING, NOT_ASKED_ADDS_NOTHING_LABEL,
                  "an item whose recommendation adds and changes nothing, such as leaving out a definition, a check or "
                  "a step that its alternative would add, whatever its case against is rated",
@@ -1719,6 +1754,7 @@ NOT_ASKED_WHY = {
     TEST: "name on it the test that fails before the fix and passes after it.",
     SOURCE: "cite on it the ruling, the merged code or the command that shows the fact.",
     RENAME: "give on it the old name, then the new name, each in backquotes when it holds a space.",
+    REPLACED_PULL_REQUEST: "give on it the link of the pull request to close, then `by` and the newer one's link.",
     SEARCH: ("give on it the search's first and last day, the count of cases found and the places searched, as in "
              "`#not_asked_search 2026-10-26 to 2026-11-25, 0 cases, places: the log-store's session dialogs and user "
              "messages and the commits on main`."),
