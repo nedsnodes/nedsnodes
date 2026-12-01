@@ -297,13 +297,20 @@ def refresh(vault, state, report):
             write_back[path] = text
             continue
         outcome = cleanup_outcome(vault, sent["branch"], path, outcomes) if sent else None
+        if sent and outcome is None:
+            outcome = {"state": "UNKNOWN", "message": "the cleanup finished with this page without saying what it decided"}
         if outcome and outcome.get("state") != "CLEANED":
-            write_back[path] = box([
-                f"The cleanup on ned-box did not land this edit ({outcome.get('state')}):",
-                str(outcome.get("message") or "no reason given"), "",
-                "Your text is still here as an unsent draft: change it and #publish again,",
-                "or type #keep-mine to dismiss this box.",
-            ]) + strip_box(text)
+            mine = strip_box(text)
+            merged, conflicted = (mine, False) if base_text == main_text else \
+                merge_three_ways(base_text or "", mine, main_text or "")
+            reason = " ".join(str(outcome.get("message") or "no reason given").replace(BOX_START, "").replace(BOX_END, "").split())[:500]
+            lines = [f"The cleanup on ned-box did not land this edit ({outcome.get('state')}): {reason}", "",
+                     "Your text is still here as an unsent draft, combined with main's newer changes:",
+                     "change it and #publish again, or type #keep-mine to dismiss this box."]
+            if conflicted:
+                lines += ["", "Main changed some of the same lines: between the `<<<<<<<` and `>>>>>>>` lines below,",
+                          "the first part is yours and the second is main's. Settle them before you publish again."]
+            write_back[path] = box(lines) + merged
             finished_sends.append(path)
             questions.append(path)
             continue

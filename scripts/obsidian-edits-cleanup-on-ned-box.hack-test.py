@@ -25,6 +25,11 @@ mode = os.environ.get("FAKE_CLAUDE_MODE", "clean")
 merged = prompt.split("THE PAGE WITH HIS EDIT, MERGED WITH TODAY'S MAIN:\n", 1)[1][:-1]
 if mode == "clean":
     answer = json.dumps({"state": "CLEANED", "text": merged.replace("rough", "Cleaned"), "message": "tidied"})
+elif mode == "fail":
+    print("API overloaded", file=sys.stderr); sys.exit(1)
+elif mode == "same":
+    base = prompt.split("THE PAGE ON MAIN BEFORE HIS EDIT:\n", 1)[1].split("\n\nTHE PAGE WITH HIS EDIT", 1)[0]
+    answer = json.dumps({"state": "CLEANED", "text": base, "message": "undid it"})
 elif mode == "decline":
     answer = json.dumps({"state": "DECLINED", "message": "it contradicts the code"})
 else:
@@ -45,6 +50,8 @@ if args[:2] == ["pr", "list"]:
     head = value("--head")
     print(json.dumps([{k: p[k] for k in ("number", "state", "url")} for p in state["prs"] if p["head"] == head]))
 elif args[:2] == ["pr", "create"]:
+    if os.environ.get("FAKE_GH_FAIL_CREATE"):
+        print("gh: HTTP 502 on create", file=sys.stderr); sys.exit(1)
     number = 100 + len(state["prs"])
     url = f"https://github.com/nedsnodes/nedsnodes/pull/{number}"
     state["prs"].append({"number": number, "state": "OPEN", "url": url, "head": value("--head"), "body": value("--body")})
@@ -194,7 +201,9 @@ def test_unusable_model_answer_is_a_question():
     w = World()
     w.edit("docs/a.md", "line 1\nrough #publish\nline 3\n")
     w.sync()
-    w.cleanup(FAKE_CLAUDE_MODE="garbage")
+    result = w.cleanup(FAKE_CLAUDE_MODE="garbage")
+    check("an unusable model answer makes the run exit 1 and say so", result.returncode == 1
+          and "UNUSABLE MODEL ANSWER" in result.stderr, result.stderr)
     answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
     check("a model answer that is not the JSON asked for becomes QUESTION",
           answers["docs/a.md"]["state"] == "QUESTION" and "no usable answer" in answers["docs/a.md"]["message"], answers)
@@ -209,6 +218,10 @@ def test_conflict_with_main_is_a_question_not_a_merge():
     answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
     check("an edit that conflicts with main becomes QUESTION and opens no pull request",
           answers["docs/a.md"]["state"] == "QUESTION" and w.gh_state()["prs"] == [], answers)
+    w.sync()
+    page = w.page("docs/a.md")
+    check("the Mac then shows his line and main's line between conflict markers",
+          "line 2 mine" in page and "line 2 main" in page and "<<<<<<<" in page, page)
 
 
 def test_delete_suggestion_goes_to_a_pull_request():
@@ -241,6 +254,68 @@ def test_failed_gh_exits_1_and_keeps_the_edit_branch():
     check("a failed gh call exits 1 and names the failure",
           result.returncode == 1 and "FAILED" in result.stderr, (result.returncode, result.stderr))
     check("a failed run deletes no edit branch", len(w.branches("obsidian-edits/")) == 1)
+
+
+def test_claude_failure_is_a_run_failure_and_the_branch_is_retried_then_given_up():
+    w = World()
+    w.edit("docs/a.md", "line 1\nrough #publish\nline 3\n")
+    w.sync()
+    first = w.cleanup(FAKE_CLAUDE_MODE="fail")
+    check("a claude that exits non-zero fails the run, naming the branch",
+          first.returncode == 1 and "obsidian-edits/" in first.stderr, first.stderr)
+    check("after one failed run the edit branch is kept and no answers are written",
+          len(w.branches("obsidian-edits/")) == 1 and w.branches("obsidian-edits-answers/") == [])
+    w.cleanup(FAKE_CLAUDE_MODE="fail")
+    w.cleanup(FAKE_CLAUDE_MODE="fail")
+    answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
+    check("after three failed runs the branch is given up with a QUESTION naming the failure",
+          w.branches("obsidian-edits/") == [] and "gave up" in answers["docs/a.md"]["message"], answers)
+
+
+def test_pr_create_failure_after_push_recovers_on_the_next_run():
+    w = World()
+    w.edit("docs/a.md", "line 1\nrough words #publish\nline 3\n")
+    w.sync()
+    failed = w.cleanup(FAKE_GH_FAIL_CREATE="1")
+    check("a failed pull request creation fails the run", failed.returncode == 1, failed.stderr)
+    again = w.cleanup()
+    check("the next run pushes the topic again and opens the pull request",
+          again.returncode == 0 and len(w.gh_state()["prs"]) == 1, (again.stderr, w.gh_state()))
+
+
+def test_cleaned_page_equal_to_main_lands_nothing_and_finishes():
+    w = World()
+    w.edit("docs/a.md", "line 1\nmine #publish\nline 3\n")
+    w.sync()
+    result = w.cleanup(FAKE_CLAUDE_MODE="same")
+    answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
+    check("a CLEANED page equal to main opens no pull request, exits 0 and deletes the edit branch",
+          result.returncode == 0 and w.gh_state()["prs"] == [] and w.branches("obsidian-edits/") == []
+          and "already on main" in answers["docs/a.md"]["message"], (result.stderr, answers))
+
+
+def test_agent_instructions_page_is_not_reworded_by_the_model():
+    w = World()
+    w.write_upstream({".claude/skills/x/SKILL.md": "step one\n"}, "a skill")
+    w.sync()
+    w.edit(".claude/skills/x/SKILL.md", "step one\nrough step two #publish\n")
+    w.sync()
+    w.cleanup()
+    prs = w.gh_state()["prs"]
+    check("an agent-instructions page goes to the pull request as he wrote it",
+          len(prs) == 1 and w.show(prs[0]["head"], ".claude/skills/x/SKILL.md") == "step one\nrough step two \n",
+          prs and w.show(prs[0]["head"], ".claude/skills/x/SKILL.md"))
+
+
+def test_rename_only_suggestion_is_handled():
+    w = World()
+    w.edit("docs/b.md", "bee\n#rename bee-page.md\n")
+    w.sync()
+    w.cleanup()
+    prs = w.gh_state()["prs"]
+    check("a rename with no text change opens a pull request that renames the page",
+          len(prs) == 1 and w.show(prs[0]["head"], "docs/bee-page.md") is not None
+          and w.show(prs[0]["head"], "docs/b.md") is None, prs)
 
 
 def main():
