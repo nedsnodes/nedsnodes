@@ -291,7 +291,15 @@ note out again when it records any other answer to the item, or a second
 deferral, which drops the item from the walk. On a first deferral, CLOSE
 leaves the heading as it is when it holds the note already, or when it names more items
 than the deferred ones, such as `Items 3 to 5 of 9`; for the second, CLOSE
-prints that it gave the heading no note. It then writes a `#next_to_present` line as the
+prints that it gave the heading no note. When the answer is to one sub-step, such as 3.2,
+CLOSE first writes `Item 3.3 of M: `, `Item 3.4 of M: ` and so on, M the sub-step's
+heading's, into each titled `###` heading with no running count that follows it, up to
+the next running count, a bold paragraph's or a superseded heading's included, the next
+heading above `###` or the next deeper Withdrawn heading, passing over a `###` Withdrawn
+heading's section, so that a sub-step added after the item was first shown is not passed
+over; it refuses, writing nothing, when another heading already holds one of those
+counts or the walk-minutes record an answer to one, and puts the headings back when a
+later check refuses before the walk-minutes take the answer. It then writes a `#next_to_present` line as the
 minutes' last line, naming the next item: walking the walk-document's items in
 order, unnumbered items included, a once-deferred item placed just before the
 summary item, from the item after the answered one, and round again from the
@@ -3997,6 +4005,111 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     return True
 
 
+def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
+                                                                                    answered_numbers, total, parser):
+    """Return (the walk-document, its text with `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on written into
+    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, M its heading's, the numbered
+    headings), or None when there is no such heading, so that a sub-step added under item K after the read step
+    numbered K's sub-steps is not passed over. The scan stops at the next running count
+    the walk finder starts a unit on, a bold paragraph's and a superseded heading's included, at a heading above
+    `###`, and at a deeper Withdrawn heading, such as `#### Withdrawn version 1 of item 2.2`; it passes over a `###`
+    Withdrawn heading's section, which ends at the next `###` heading or higher, as the read step bounds it. Refuses
+    when a count it would write is already another heading's or one the walk-minutes record an answer to."""
+    if len(answered_numbers) != 1 or "." not in answered_numbers[0]:
+        return None
+    document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
+    try:
+        text = document.read_text(encoding="utf-8")
+        all_units = walk_finder.item_unit_spans(text, parser)
+        unit = walk_finder.waiting_item_units(document, value, answered_numbers, total, parser, all_units)[1][0]
+    except (OSError, walk_finder.UnusableRange):
+        return None  # walk_document_items refuses it next, with its own message.
+    tokens = parser.parse(text)
+    lines = text.split("\n")
+    # A paragraph can start the next unit, so the stop is a line, not a heading.
+    stop = min([start[5] for start in walk_finder.item_unit_starts(tokens, lines) if start[5] > unit[3]]
+               + [len(lines)])
+    following, withdrawn_level = [], None
+    for line, _, level, content, markup in top_level_headings(walk_finder, tokens):
+        if line <= unit[3]:
+            continue
+        if line >= stop or level < 3:
+            break
+        if withdrawn_level is not None and level > withdrawn_level:
+            continue
+        withdrawn_level = None
+        if walk_finder.WITHDRAWN_HEADING.match(content):
+            if level > 3:
+                break
+            withdrawn_level = level
+            continue
+        parts = SUB_STEP_HEADING_PARTS.match(lines[line])
+        if markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP and parts and parts[2]:
+            following.append((line, parts))
+    if not following:
+        return None
+    answered_in_minutes = set().union(*minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser))
+    item, _, last = answered_numbers[0].rpartition(".")
+    for position, (line, parts) in enumerate(following, start=int(last) + 1):
+        number = f"{item}.{position}"
+        held = [each[3] for each in all_units if number in each[0]]
+        if held:
+            raise Failure(CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED.format(
+                number=number, heading=lines[line].strip(), line=line + 1, other=lines[held[0]].strip(),
+                other_line=held[0] + 1, sub_step=answered_numbers[0], total=unit[1] or total,
+                command=step_command_with_cwd(top, "close")))
+        if number in answered_in_minutes:
+            raise Failure(CLOSE_SUB_STEP_COUNT_ANSWERED_IN_MINUTES_REFUSED.format(
+                number=number, heading=lines[line].strip(), line=line + 1, sub_step=answered_numbers[0],
+                minutes=minutes, command=step_command_with_cwd(top, "close")))
+        lines[line] = NUMBERED_HEADING.format(marks=parts[1], number=number, total=unit[1] or total, title=parts[2])
+    return document, "\n".join(lines), [lines[line] for line, _ in following]
+
+
+CLOSE_NUMBERED_BEFORE_REFUSAL = (
+    "close numbered these sub-step headings in {document}, which stay as a successful close writes them, and a rerun "
+    "of close does not number them again: {headings}; nothing else written")
+
+
+def sub_step_headings_numbered_before_refusal(message, document, _, headings):
+    """Return a refusal's message with its "nothing written" made true of the sub-step headings close numbered."""
+    numbered = CLOSE_NUMBERED_BEFORE_REFUSAL.format(document=document,
+                                                    headings="; ".join(f"`{each.strip()}`" for each in headings))
+    if "nothing written" in message:
+        return message.replace("nothing written", numbered, 1)
+    return f"{numbered}.\n{message}"
+
+
+CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
+    "REFUSED: nothing written: after the answered sub-step {sub_step}, line {line} of the walk-document is the "
+    "`###` sub-step heading \"{heading}\", which has no running count. This close step writes a running count into "
+    "such a heading so that the walk shows that sub-step next instead of passing over it, and would make this one "
+    "Item {number}, but the heading at line {other_line}, \"{other}\", already holds Item {number}; with two headings "
+    "for Item {number}, this program could not tell which one the walk-minutes name.\n"
+    "If the heading at line {other_line} is a later sub-step of the same item: write `Item {number} of {total}: ` right "
+    "after the `### ` of the heading at line {line}; then, from the heading at line {other_line} on, add one to the "
+    "sub-step number, the N of `Item N of M`, in each sub-step heading of the item that the walk-minutes record no "
+    "answer to, leaving M, the walk's item count, as it is; then run `{command}` again.\n"
+    "If the heading at line {other_line} belongs to an earlier version of an item: put `Withdrawn: ` just before "
+    "`Item` in it, as in `### Withdrawn: Item {number} of <M>: <the point>`, so that no program counts it, then run "
+    "`{command}` again.\n"
+    "Otherwise, such as when it belongs to another item: ask the user which of the two headings keeps Item "
+    "{number}, quoting both, then take the branch above that his answer makes true; a subagent asks the agent "
+    "that dispatched it.\n"
+    "From now on, when you add a `###` sub-step under an item whose sub-steps have running counts, give it its "
+    "running count when you write it, and renumber the later unanswered sub-steps.")
+
+
+CLOSE_SUB_STEP_COUNT_ANSWERED_IN_MINUTES_REFUSED = (
+    "REFUSED: nothing written: after the answered sub-step {sub_step}, line {line} of the walk-document is the "
+    "`###` sub-step heading \"{heading}\", which has no running count. This close step writes a running count into "
+    "such a heading so that the walk shows that sub-step next instead of passing over it, and would make this one "
+    "Item {number}, but {minutes} already records an answer to Item {number}, given to a heading the walk-document "
+    "no longer holds; the heading at line {line} would take that answer without the user having seen its text.\n"
+    "Give the heading at line {line} the next sub-step count no heading holds and the walk-minutes record no answer "
+    "to, renumbering the later unanswered sub-steps, then run `{command}` again.")
+
+
 SUB_STEP_HEADING_WITHOUT_TITLE_REFUSED = (
     "REFUSED: nothing written: line {line} of the walk-document is a `###` heading with no title inside waiting item "
     "{item}, so the read step cannot number it as a sub-step.\n"
@@ -5451,58 +5564,69 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                   + [CLOSE_HELD_NEXT.format(item=item, new_item=waiting, command=read_step_command_with_cwd(top))])
         print("\n".join(output))
         return 0
-    count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers, total,
-                                                                parser, "close", top)
-    # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
-    # they stay waiting, so the walk shows them to the user.
-    held_outcome = None
-    if answered == MOVED_ON:
-        recorded, word = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item), RULING_GIVEN_MOVED_ON
-        output = [line.format(item=item) for line in CLOSE_MOVED_ON_LINES]
-    elif answered == DEFERRED:
-        _, deferrals = minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser)
-        decided = approval_walk_minutes_read_returning_decided_item_numbers(walk_finder, minutes, parser)
-        if any(deferrals[number] for number in answered_numbers):
-            recorded, lines = CLOSE_DEFERRED_AGAIN_MINUTES, CLOSE_DEFERRED_AGAIN_LINES
-        elif just_before_summary_item(order, summary, answered_numbers, decided, deferrals, placing):
-            recorded, lines = CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_MINUTES, CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_LINES
+    # Written before walk_document_items, so its order holds the sub-steps numbered here. A later refusal leaves them
+    # numbered, as a successful close writes them, and a rerun does not number them again; the refusal says so.
+    numbered = approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(
+        walk_finder, top, minutes, value, answered_numbers, total, parser)
+    if numbered:
+        numbered[0].write_text(numbered[1], encoding="utf-8")
+    try:
+        count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers,
+                                                                    total, parser, "close", top)
+        # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
+        # they stay waiting, so the walk shows them to the user.
+        held_outcome = None
+        if answered == MOVED_ON:
+            recorded, word = CLOSE_MOVED_ON_NO_DECISION_MINUTES.format(item=item), RULING_GIVEN_MOVED_ON
+            output = [line.format(item=item) for line in CLOSE_MOVED_ON_LINES]
+        elif answered == DEFERRED:
+            _, deferrals = minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser)
+            decided = approval_walk_minutes_read_returning_decided_item_numbers(walk_finder, minutes, parser)
+            if any(deferrals[number] for number in answered_numbers):
+                recorded, lines = CLOSE_DEFERRED_AGAIN_MINUTES, CLOSE_DEFERRED_AGAIN_LINES
+            elif just_before_summary_item(order, summary, answered_numbers, decided, deferrals, placing):
+                recorded, lines = CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_MINUTES, CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_LINES
+            else:
+                recorded, lines = CLOSE_DEFERRED_MINUTES, CLOSE_DEFERRED_LINES
+            recorded = recorded.format(item=item)
+            word = RULING_GIVEN_DEFERRED
+            # A walk with no summary item puts a deferred item last, where it needs no note; an item that leaves the
+            # walk takes out the note that says where it went.
+            noted = lines is CLOSE_DEFERRED_LINES and summary is not None
+            output = ([line.format(item=item) for line in lines]
+                      + deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted)
+                      + statuses)
+        elif answered.startswith(MOVED_ON_PREFIX):
+            recorded = CLOSE_MOVED_ON_MINUTES.format(item=item, reason=answered[len(MOVED_ON_PREFIX):])
+            word = RULING_GIVEN_MOVED_ON
+            output = [line.format(item=item) for line in (CLOSE_MOVED_ON_SHOWN_LINES
+                                                          if settled == CHECK_MOVED_ON_SHOWN_PREFIX
+                                                          else CLOSE_NOT_SHOWN_LINES)]
+        elif answer_is_already_decided(answered):
+            # The ruling comes last and may hold any words, so the answer is read only from before it.
+            ruled_answer, _, ruling = answered.partition(ALREADY_DECIDED_PREFIX)
+            against = ruled_answer.startswith(DISAPPROVED)
+            held_outcome = OUTCOMES[DISAPPROVED if against else APPROVED]
+            recorded = CLOSE_ALREADY_DECIDED_MINUTES.format(item=item, ruling=ruling, outcome=held_outcome)
+            change = CLOSE_ALREADY_DECIDED_AGAINST_CHANGE if against else CLOSE_ALREADY_DECIDED_CHANGE
+            output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [change]
+                      + list(CLOSE_TOOK_EFFECT_NEXT))
         else:
-            recorded, lines = CLOSE_DEFERRED_MINUTES, CLOSE_DEFERRED_LINES
-        recorded = recorded.format(item=item)
-        word = RULING_GIVEN_DEFERRED
-        # A walk with no summary item puts a deferred item last, where it needs no note; an item that leaves the
-        # walk takes out the note that says where it went.
-        noted = lines is CLOSE_DEFERRED_LINES and summary is not None
-        output = ([line.format(item=item) for line in lines]
-                  + deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted)
-                  + statuses)
-    elif answered.startswith(MOVED_ON_PREFIX):
-        recorded = CLOSE_MOVED_ON_MINUTES.format(item=item, reason=answered[len(MOVED_ON_PREFIX):])
-        word = RULING_GIVEN_MOVED_ON
-        output = [line.format(item=item) for line in (CLOSE_MOVED_ON_SHOWN_LINES
-                                                      if settled == CHECK_MOVED_ON_SHOWN_PREFIX
-                                                      else CLOSE_NOT_SHOWN_LINES)]
-    elif answer_is_already_decided(answered):
-        # The ruling comes last and may hold any words, so the answer is read only from before it.
-        ruled_answer, _, ruling = answered.partition(ALREADY_DECIDED_PREFIX)
-        against = ruled_answer.startswith(DISAPPROVED)
-        held_outcome = OUTCOMES[DISAPPROVED if against else APPROVED]
-        recorded = CLOSE_ALREADY_DECIDED_MINUTES.format(item=item, ruling=ruling, outcome=held_outcome)
-        change = CLOSE_ALREADY_DECIDED_AGAINST_CHANGE if against else CLOSE_ALREADY_DECIDED_CHANGE
-        output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [change]
-                  + list(CLOSE_TOOK_EFFECT_NEXT))
-    else:
-        parts = PART_IN_ANSWER.findall(answered)
-        if parts:
-            recorded = CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=item, parts=", ".join(
-                f"part {number} {word} {OUTCOMES[word]}" for number, word in parts))
-            word = RULING_GIVEN_PART_ANSWERS
-        else:
-            held_outcome = OUTCOMES[DISAPPROVED if answered == DISAPPROVED else APPROVED]
-            recorded = CLOSE_TOOK_EFFECT_MINUTES.format(item=item, answered=answered, outcome=held_outcome)
-        output = [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT)
-    if answered != DEFERRED:
-        deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted=False)
+            parts = PART_IN_ANSWER.findall(answered)
+            if parts:
+                recorded = CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=item, parts=", ".join(
+                    f"part {number} {word} {OUTCOMES[word]}" for number, word in parts))
+                word = RULING_GIVEN_PART_ANSWERS
+            else:
+                held_outcome = OUTCOMES[DISAPPROVED if answered == DISAPPROVED else APPROVED]
+                recorded = CLOSE_TOOK_EFFECT_MINUTES.format(item=item, answered=answered, outcome=held_outcome)
+            output = [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT)
+        if answered != DEFERRED:
+            deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted=False)
+    except Failure as problem:
+        if numbered:
+            problem.args = (sub_step_headings_numbered_before_refusal(problem.args[0], *numbered),) + problem.args[1:]
+        raise
     before = minutes.read_text(encoding="utf-8")
     sub_steps_of = approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(
         walk_finder, units or [], approval_walk_minutes_unit_each_item_number_was_last_presented_in(
