@@ -76,6 +76,7 @@ from pathlib import Path
 
 SCRIPTS_DIRECTORY = Path(__file__).resolve().parent
 PROGRAM_PATH_IN_REPOSITORY = f"scripts/{Path(__file__).name}"
+NED_BOX_CLONE = "/home/nedlern/Projects/nedsnodes"
 _defect_line_reader_spec = importlib.util.spec_from_file_location(
     "pull_request_description_defect_line_root_cause_status_and_follow_up_link_reader",
     SCRIPTS_DIRECTORY / "pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py")
@@ -545,6 +546,7 @@ def check_and_mark_ready(number, runner, lines_runner, output, platform):
                        "ready, only when main's failed suites record holds it at a main commit the "
                        "nn-head-commit holds")
     if status == TEST_RUNNER_EXIT_SOME_SUITE_FAILED and not platform.startswith("linux"):
+        ned_box_checkout = f"{NED_BOX_CLONE}/.claude/worktrees/ready-check-{number}-{head[:12]}"
         raise StepFailed(
             f"the test suites exited with status {status}, {stays_a_draft} The failing suites "
             f"are named above, and {logs_named}. {counts_as_mains}, and this run is on "
@@ -552,12 +554,13 @@ def check_and_mark_ready(number, runner, lines_runner, output, platform):
             "failing test case. So main's failures can be told from this pull request's own "
             "only in a run on ned-box.\n"
             "If each failing suite looks like one that fails on main too, as a suite that tests "
-            "nothing this pull request changes: run this command on ned-box instead. Log in with "
-            "ssh nedlern@ned-box; in its clone, /home/nedlern/Projects/nedsnodes, run python3 "
-            "scripts/agent-seat-worktree-create-with-owner-file.py "
-            f"{shlex.quote(pull_request['headRefName'])}, which prints the path of a checkout of "
-            f"the pull request's branch; in that checkout, run python3 {PROGRAM_PATH_IN_REPOSITORY} "
-            f"{number}.\n"
+            "nothing this pull request changes: run this command on ned-box instead, in a "
+            "checkout of the same nn-head-commit. Log in with ssh nedlern@ned-box, and run "
+            f"there, in turn: git -C {NED_BOX_CLONE} fetch origin "
+            f"{shlex.quote(pull_request['headRefName'])}; git -C {NED_BOX_CLONE} worktree add "
+            f"--detach {ned_box_checkout} {head}; cd {ned_box_checkout}; python3 "
+            f"{PROGRAM_PATH_IN_REPOSITORY} {number}. Once it has ended, run git -C "
+            f"{NED_BOX_CLONE} worktree remove {ned_box_checkout}.\n"
             "If any failing suite tests what this pull request changes: fix the cause of its "
             "failure and commit the fix; then push, and run this again: " + run_again_after_push)
     mains, why_not_every_failure_is_mains = [], None

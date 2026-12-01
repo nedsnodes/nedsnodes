@@ -826,11 +826,15 @@ def main():
               "but no failing test case. So main's failures can be told from this pull request's "
               "own only in a run on ned-box.\n",
               "\nIf each failing suite looks like one that fails on main too, as a suite that tests "
-              "nothing this pull request changes: run this command on ned-box instead. Log in with "
-              "ssh nedlern@ned-box; in its clone, /home/nedlern/Projects/nedsnodes, run python3 "
-              f"scripts/agent-seat-worktree-create-with-owner-file.py {BRANCH}, which prints the "
-              "path of a checkout of the pull request's branch; in that checkout, run python3 "
-              f"scripts/{PROGRAM_PATH.name} 77.\n",
+              "nothing this pull request changes: run this command on ned-box instead, in a "
+              "checkout of the same nn-head-commit. Log in with ssh nedlern@ned-box, and run "
+              "there, in turn: git -C /home/nedlern/Projects/nedsnodes fetch origin "
+              f"{BRANCH}; git -C /home/nedlern/Projects/nedsnodes worktree add --detach "
+              f"/home/nedlern/Projects/nedsnodes/.claude/worktrees/ready-check-77-{HEAD[:12]} "
+              f"{HEAD}; cd /home/nedlern/Projects/nedsnodes/.claude/worktrees/ready-check-77-"
+              f"{HEAD[:12]}; python3 scripts/{PROGRAM_PATH.name} 77. Once it has ended, run git -C "
+              "/home/nedlern/Projects/nedsnodes worktree remove /home/nedlern/Projects/nedsnodes/"
+              f".claude/worktrees/ready-check-77-{HEAD[:12]}.\n",
               "\nIf any failing suite tests what this pull request changes: fix the cause of its "
               "failure and commit the fix; then push, and run this again: it runs the test suites "
               "on the pushed fix",
