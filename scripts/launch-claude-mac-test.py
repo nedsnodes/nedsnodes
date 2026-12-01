@@ -570,9 +570,10 @@ def main() -> int:
 
         # The skipped launch above left its session marker and tmux argv; with
         # them, this launch would stop at "session already exists" and the
-        # check would read the first launch's argv.
-        (sandbox.captures / "tmux-session-created").unlink()
-        (sandbox.captures / "tmux-argv.txt").unlink()
+        # check would read the first launch's argv. A skipped launch that failed
+        # before tmux wrote neither, and its own check has already reported it.
+        (sandbox.captures / "tmux-session-created").unlink(missing_ok=True)
+        (sandbox.captures / "tmux-argv.txt").unlink(missing_ok=True)
         result = sandbox.run(str(root / "update-lock-bound-agents"),
                              update_timeout_seconds=30)
         check("update lock: a free lock runs the update and completes the launch",
