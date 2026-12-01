@@ -246,13 +246,22 @@ def refusal_has_expected_prefix(result):
 def run_unit_cases():
     with tempfile.TemporaryDirectory(prefix="pull-request-review-plan-parser-missing-") as directory:
         stand_in = Path(directory) / "markdown-parser-missing-stand-in.py"
+        load_log = Path(directory) / "markdown-parser-load-attempts.log"
         stand_in.write_text(
             "class MarkdownParserMissing(Exception):\n"
             "    def __init__(self, install_output):\n"
             "        super().__init__(install_output)\n"
             "        self.install_output = install_output\n"
             "def markdown_parser():\n"
+            f"    with open({str(load_log)!r}, 'a') as log:\n"
+            "        log.write('load\\n')\n"
             "    raise MarkdownParserMissing('pip: no network')\n")
+
+        def requested_or_refusal(description):
+            try:
+                return review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(description)
+            except review_plan_module.ReviewPlanRefusal as error:
+                return str(error)
         real_module_path = review_plan_module.MARKDOWN_PARSER_MODULE
         review_plan_module.MARKDOWN_PARSER_MODULE = stand_in
         try:
@@ -273,8 +282,20 @@ def run_unit_cases():
                 emphasis_refusal = None
             except review_plan_module.ReviewPlanRefusal as error:
                 emphasis_refusal = str(error)
+            load_attempts_before_empty_body = load_log.read_text().count("load") if load_log.exists() else 0
+            empty_body = requested_or_refusal("")
+            empty_body_load_attempts = (load_log.read_text().count("load") if load_log.exists() else 0) - load_attempts_before_empty_body
+            split_by_markup = {
+                spelling: requested_or_refusal(request) for spelling, request in (
+                    ("a link", "#pull_[request](x)_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+                    ("an inline HTML tag", "#pull_<b>request</b>_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"))}
         finally:
             review_plan_module.MARKDOWN_PARSER_MODULE = real_module_path
+        check("an empty description asks for nothing and tries to load no Markdown parser",
+              empty_body == set() and empty_body_load_attempts == 0, (empty_body, empty_body_load_attempts))
+        for spelling, outcome in split_by_markup.items():
+            check(f"a request hashtag split by {spelling} refuses the plan, not skips it, when the Markdown parser cannot be loaded",
+                  isinstance(outcome, str) and "could not be loaded" in outcome, outcome)
         check("a description without the request hashtag asks for nothing even when the Markdown parser cannot be loaded",
               without_request == set(), without_request)
         check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",

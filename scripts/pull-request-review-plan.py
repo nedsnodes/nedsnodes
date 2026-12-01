@@ -680,11 +680,12 @@ def markdown_parser_or_refusal():
 
 
 def description_may_hold_markdown_code_review_request(description):
-    """Whether the hashtag's letters and digits appear in order with only other characters between them, once
-    escapes and character references are undone; wider than any spelling the parser reads as the hashtag."""
-    unescaped = html.unescape(MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or ""))
-    return (re.sub(r"[^0-9a-z]", "", MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG.lower())
-            in re.sub(r"[^0-9a-z]", "", unescaped.lower()))
+    """Whether the hashtag's letters and digits appear in the description in order, with anything between them,
+    once escapes and character references are undone. Markup can only add characters between the letters, so
+    this is never false for a spelling the parser reads as the hashtag."""
+    remaining = iter(html.unescape(MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or "")).lower())
+    return all(character in remaining
+               for character in MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG.lower() if character.isalnum())
 
 
 def description_text_lines_outside_block_quotes(description, parser):
@@ -714,15 +715,9 @@ def description_text_lines_outside_block_quotes(description, parser):
 
 def markdown_paths_whose_code_the_description_asks_to_review(description):
     """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
-    # Any check before parsing can read the hashtag more narrowly than the parser does, as #pull_**request**...
-    # shows, so every description is parsed. Only a python3 lacking markdown-it-py falls back to the wide check,
-    # and refuses whenever the description may hold a request, so it never skips one.
-    try:
-        parser = markdown_parser_or_refusal()
-    except ReviewPlanRefusal:
-        if not description_may_hold_markdown_code_review_request(description):
-            return set()
-        raise
+    if not description_may_hold_markdown_code_review_request(description):
+        return set()
+    parser = markdown_parser_or_refusal()
     paths = set()
     for line in description_text_lines_outside_block_quotes(description, parser):
         match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
