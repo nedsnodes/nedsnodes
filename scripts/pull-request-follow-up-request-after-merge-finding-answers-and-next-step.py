@@ -163,6 +163,12 @@ replaces, by its description's #replaces lines followed as REPLACES_READER_FILE_
 pull request first, read the same way but with no approving review needed; a #replaces line that reader cannot
 follow is refused.
 
+When no block is saved for the pull request, as when the agent harness cancels the hook at its time limit, each
+subcommand that reads the saved block first builds the block as print-follow-up-request-block-from-merge-lane-2-reviews
+does, which is the block merge-lane-2's merge message carries, saves it as the hook does, and says so on stderr; it
+refuses when that builds no block. open-pull-request's second read of the block, after the ready-for-review program,
+builds none, and refuses when the block was removed while that program ran.
+
 A block that differs from the saved one is a new request: saving it removes
 the answers file, with its started findings and its finished mark, but keeps the topic branch records,
 which remove-topic-branches-and-worktrees still needs.
@@ -519,12 +525,33 @@ def save_follow_up_request_and_clear_answers_when_its_findings_changed(request, 
     return saved
 
 
-def saved_follow_up_request(states, number):
+def follow_up_request_built_from_merge_lane_2_reviews_and_saved(number):
+    """Build the block from merge-lane-2's reviews, as its merge message carries it, and save it; the text saved, or
+    None with the reason when there is no block to save."""
+    try:
+        lines = follow_up_request_block_lines_from_merge_lane_2_reviews(number)
+    except Refused as refusal:
+        return None, str(refusal).split("\n")[0]
+    if not lines:
+        return None, "merge-lane-2's reviews of it hold no fix-later finding to build one from"
+    [request] = parse_follow_up_request_blocks_from_message_text("\n".join(lines))
+    saved = save_follow_up_request_and_clear_answers_when_its_findings_changed(request)
+    print(f"No follow-up request for pull request {number} was saved, as the hook {FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH} "
+          f"saves it from merge-lane-2's message, so {saved} now holds the block built from merge-lane-2's reviews.",
+          file=sys.stderr)
+    return request.text, None
+
+
+def saved_follow_up_request(states, number, build_when_missing=True):
+    """The saved request; when none is saved and build_when_missing, the one built from merge-lane-2's reviews."""
     saved = state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, number)
     text = read_text_if_present(saved)
+    why = "it was removed while this subcommand ran"
+    if text is None and build_when_missing:
+        text, why = follow_up_request_built_from_merge_lane_2_reviews_and_saved(number)
     if text is None:
         raise Refused(f"No follow-up request from merge-lane-2 is saved for pull request {number}: "
-                      f"{saved} does not exist.\n"
+                      f"{saved} does not exist, and {why}.\n"
                       "If merge-lane-2's message for that pull request has no line "
                       f"\"#follow_up_request pull request {number}\", this program does not handle it: "
                       "follow up the message's findings by hand, as CLAUDE.md says.\n"
@@ -783,7 +810,7 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     # Read again: an answer or a new request can have been saved during the check, which can take an hour.
     try:
         record = read_json(answers_file, {})
-        request_now = saved_follow_up_request(states, number)
+        request_now = saved_follow_up_request(states, number, build_when_missing=False)
     except (StepFailed, Refused) as failure:
         raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure) from None
     if request_now.text != request.text:

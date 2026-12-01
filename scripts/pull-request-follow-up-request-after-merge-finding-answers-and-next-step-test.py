@@ -2,7 +2,8 @@
 """Tests for pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py.
 
 Each case runs the program in a scratch clone of a scratch bare origin, with the follow-up request
-saved by the program's own save_follow_up_request_and_clear_answers_when_its_findings_changed(), as the hook saves it.
+saved by the program's own save_follow_up_request_and_clear_answers_when_its_findings_changed(), as the hook saves it,
+or, where a case saves none, built by the program from the reviews the fake gh gives.
 next-step, start, open, record-finding-leave-out-reason and finish run in a second worktree of the clone, as the forked subagent
 runs them; remove-topic-branches-and-worktrees runs in the clone, as the author runs it, and once in a worktree it removes. A fake gh first on PATH stands in for
 GitHub; a pre-push hook in the clone injects a refused push.
@@ -77,6 +78,14 @@ arguments = sys.argv[2:]
 open(sys.argv[1], "w").write(arguments[arguments.index("--body") + 1])' "$FAKE_GH_LOG.issue-body" "$@" ;;
         "issue comment") [ -n "$FAKE_GH_ISSUE_COMMENT_FAILS" ] && { echo "HTTP 502: issue comment" >&2; exit 1; } ;;
         "issue close") [ -n "$FAKE_GH_ISSUE_CLOSE_FAILS" ] && { echo "HTTP 502: issue close" >&2; exit 1; } ;;
+    esac
+    exit 0
+fi
+if [ "$1" = "api" ]; then
+    [ -n "$FAKE_GH_API_FAILS" ] && { echo "HTTP 502: api" >&2; exit 1; }
+    case "$*" in
+        */reviews[?]*) printf '%s' "${FAKE_GH_REVIEWS-[[]]}" ;;
+        *) printf '%s' "${FAKE_GH_REVIEW_COMMENTS-[[]]}" ;;
     esac
     exit 0
 fi
@@ -381,6 +390,57 @@ def test_no_saved_block():
         code, out, err = case.run(case.repository, "remove-topic-branches-and-worktrees")
         check("remove-topic-branches-and-worktrees with nothing recorded removes nothing and exits 0",
               code == 0 and "No topic branch is recorded" in out, out + err)
+    finally:
+        case.close()
+
+
+APPROVING_REVIEWS = json.dumps([[{"id": 1, "user": {"login": "ned-review-merge"}, "state": "APPROVED",
+                                   "body": "APPROVE\n\nThe review body."}]])
+FIX_LATER_COMMENTS = json.dumps([[
+    {"id": 10, "pull_request_review_id": 1, "path": "scripts/thing.py", "line": 3, "body": "**fix-later** Rename it.",
+     "user": {"login": "ned-review-merge"}},
+    {"id": 11, "pull_request_review_id": 1, "path": "scripts/thing.py", "line": 9, "body": "**fix-later** File it.",
+     "user": {"login": "ned-review-merge"}}]])
+BLOCK_FROM_REVIEWS = (f"#follow_up_request pull request {NUMBER}\n"
+                      "1. fix-later: `scripts/thing.py:3`: Rename it.\n"
+                      "2. fix-later: `scripts/thing.py:9`: File it.\n")
+
+
+def test_no_saved_block_is_built_from_merge_lane_2_reviews():
+    # The hook saves nothing when the agent harness cancels it at its time limit.
+    saved = lambda case: case.states() / program.SAVED_FINDINGS_FILE_NAME_FORMAT.format(number=NUMBER)
+    case = Case()
+    try:
+        worktree = case.subagent_worktree()
+        code, out, err = case.run(worktree, "next-step", FAKE_GH_REVIEWS=APPROVING_REVIEWS,
+                                  FAKE_GH_REVIEW_COMMENTS=FIX_LATER_COMMENTS)
+        check("next-step with no saved block saves the block built from merge-lane-2's reviews, says so on stderr, "
+              "and prints the judging step for its findings",
+              code == 0 and saved(case).read_text() == BLOCK_FROM_REVIEWS
+              and err == (f"No follow-up request for pull request {NUMBER} was saved, as the hook "
+                          f"{program.FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH} saves it from merge-lane-2's message, so "
+                          f"{saved(case)} now holds the block built from merge-lane-2's reviews.\n")
+              and "Rename it." in out and "File it." in out, out + err)
+        api_calls = lambda: [call for call in case.gh_calls() if call.startswith("api ")]
+        built_with = api_calls()
+        code, out, err = case.run(worktree, "record-finding-leave-out-reason", "2", "--reason", "dropped")
+        check("a later subcommand reads the built block from the file, building nothing again",
+              code == 0 and err == "" and built_with and api_calls() == built_with
+              and case.answers()["answers"] == {"2": {"reason": "dropped"}}, out + err + repr(case.gh_calls()))
+    finally:
+        case.close()
+    case = Case()
+    try:
+        code, out, err = case.run(case.repository, "next-step", FAKE_GH_API_FAILS="1")
+        check("a gh call that fails while building the block is FAILED with exit 2, saving nothing",
+              code == 2 and err.startswith("FAILED: gh api --paginate exited 1: HTTP 502: api\n")
+              and not saved(case).exists(), out + err)
+        code, out, err = case.run(case.repository, "next-step", FAKE_GH_REVIEWS=APPROVING_REVIEWS)
+        check("reviews that approve with no fix-later finding build no block, and next-step refuses, saying so",
+              code == 1 and err.startswith(
+                  f"REFUSED: No follow-up request from merge-lane-2 is saved for pull request {NUMBER}: "
+                  f"{saved(case)} does not exist, and merge-lane-2's reviews of it hold no fix-later finding to "
+                  "build one from.\n") and not saved(case).exists(), out + err)
     finally:
         case.close()
 
@@ -1490,7 +1550,8 @@ def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
             ("the saved request emptied", program.SAVED_FINDINGS_FILE_NAME_FORMAT, ": > {}",
              "the saved follow-up request {}"),
             ("the saved request removed", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "rm {}",
-             "No follow-up request from merge-lane-2 is saved for pull request 1964: {} does not exist."),
+             "No follow-up request from merge-lane-2 is saved for pull request 1964: {} does not exist, and it was "
+             "removed while this subcommand ran."),
             ("the answers file emptied", program.FINDING_ANSWERS_FILE_NAME_FORMAT, ": > {}", "could not read {}"),
             ("the answers file made read-only", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "chmod 400 {}",
              "could not write {}")):
@@ -3066,7 +3127,8 @@ def test_tick_and_file():
 
 
 for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
-             test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
+             test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_no_saved_block_is_built_from_merge_lane_2_reviews,
+             test_start,
              test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
              test_new_shared_names_wait_for_the_dispatching_agent,
              test_open_pushes_the_checked_out_recorded_branch_not_the_last,
