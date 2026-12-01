@@ -926,6 +926,23 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a dequeue's fallback does not treat a later enqueue a remove took off the queue as a delivery candidate",
           never_read(path) == ["unread reply"], never_read(path))
 
+    path = write_transcript(workspace, "fallback-skips-no-later-enqueue-removed-after-a-later-dequeue.jsonl", [
+        *ordinary_records(), enqueue_record("unread reply"), enqueue_record(hop_chain_peer), dequeue_record(),
+        enqueue_record(delivered_peer.split("\n", 1)[1]), enqueue_record("later prompt"), dequeue_record(),
+        remove_record(delivered_peer.split("\n", 1)[1]),
+        user_record(delivered_peer), user_record("later prompt"), assistant_record("handled"),
+    ])
+    check("a dequeue's fallback does not treat a later enqueue a remove took off the queue after a later dequeue as a delivery candidate",
+          never_read(path) == ["unread reply"], never_read(path))
+
+    path = write_transcript(workspace, "remove-takes-the-copy-pending-before-the-dequeue.jsonl", [
+        *ordinary_records(), enqueue_record("unread reply"), enqueue_record("repeated prompt"), enqueue_record(hop_chain_peer),
+        dequeue_record(), enqueue_record("repeated prompt"), dequeue_record(), remove_record("repeated prompt"),
+        user_record(delivered_peer), user_record("repeated prompt"), assistant_record("handled"),
+    ])
+    check("a remove of a text pending before a dequeue and enqueued again after it takes the older copy",
+          never_read(path) == ["unread reply"], never_read(path))
+
     # Excerpts of three ned-box transcripts that lost or misreported a queued message, under
     # nedlern@ned-box:/home/nedlern/nedsnodes-logs/agent-session-files-by-machine/ned-box/projects/, each record cut to
     # the fields queue recovery reads and each message body to its first line; the comment gives the record's line.

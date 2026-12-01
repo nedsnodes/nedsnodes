@@ -529,11 +529,14 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
     Claude Code delivers some messages in another form than it queued them, such as a peer message without its hop-chain
     attribute, but never from another sender, so a stale message from another sender is not taken in their place. A record
     of context Claude Code adds, such as a command's output, delivers nothing, and a record showing a message enqueued after
-    this dequeue, still queued, and dequeued after that enqueue may deliver that later message, so neither is claimed. A later enqueue no
-    later dequeue follows cannot have been delivered yet, so a record matching only it delivers this dequeue's message.
+    this dequeue that a later dequeue may have taken may deliver that later message, so neither is claimed. To know which later
+    enqueues a later dequeue may have taken, the queue is replayed from this dequeue on, holding the messages pending at it:
+    "remove" takes the first copy of its text, an older one included, "popAll" empties it, and "dequeue" may take any later
+    enqueue still queued, which a "remove" after it shows it did not take. A later enqueue no later dequeue may have taken
+    cannot have been delivered yet, so a record matching only it delivers this dequeue's message.
     """
-    enqueued_later_then_dequeued = []
-    enqueued_later_not_yet_dequeued = []
+    # Each replayed entry is [text, may a later dequeue have taken it]; None marks a message pending at this dequeue.
+    replayed_queue = [[queued, None] for queued in pending]
     for index in range(operation_index + 1, len(events)):
         event = events[index]
         if event is None:
@@ -541,19 +544,23 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         if isinstance(event, dict):
             content = event["content"].strip() if isinstance(event["content"], str) else ""
             if event["operation"] == "enqueue" and content:
-                enqueued_later_not_yet_dequeued.append(content)
-            elif event["operation"] == "remove" and content in enqueued_later_not_yet_dequeued:
-                enqueued_later_not_yet_dequeued.remove(content)
+                replayed_queue.append([content, False])
+            elif event["operation"] == "remove":
+                position = next((position for position, (queued, _) in enumerate(replayed_queue) if queued == content), None)
+                if position is not None:
+                    del replayed_queue[position]
             elif event["operation"] == "popAll":
-                enqueued_later_not_yet_dequeued = []
+                replayed_queue = []
             elif event["operation"] == "dequeue":
-                enqueued_later_then_dequeued += enqueued_later_not_yet_dequeued
-                enqueued_later_not_yet_dequeued = []
+                for entry in replayed_queue:
+                    if entry[1] is False:
+                        entry[1] = True
             continue
         if type(event) is not list or index in claimed:
             continue
+        later_enqueues_a_later_dequeue_may_have_taken = [queued for queued, taken in replayed_queue if taken]
         if (event[0].startswith(CONTEXT_RECORD_TEXT_OPENINGS)
-                or first_pending_position_shown(enqueued_later_then_dequeued, event) is not None):
+                or first_pending_position_shown(later_enqueues_a_later_dequeue_may_have_taken, event) is not None):
             continue
         claimed.add(index)
         sender = queued_text_sender_kind(event[0])
