@@ -256,12 +256,21 @@ def run_unit_cases():
         real_module_path = review_plan_module.MARKDOWN_PARSER_MODULE
         review_plan_module.MARKDOWN_PARSER_MODULE = stand_in
         try:
-            review_plan_module.markdown_paths_whose_code_the_description_asks_to_review("text")
-            refusal = None
-        except review_plan_module.ReviewPlanRefusal as error:
-            refusal = str(error)
+            try:
+                without_request = review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "Fix a typo.")
+            except review_plan_module.ReviewPlanRefusal as error:
+                without_request = str(error)
+            try:
+                review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "#pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")
+                refusal = None
+            except review_plan_module.ReviewPlanRefusal as error:
+                refusal = str(error)
         finally:
             review_plan_module.MARKDOWN_PARSER_MODULE = real_module_path
+        check("a description without the request hashtag asks for nothing even when the Markdown parser cannot be loaded",
+              without_request == set(), without_request)
         check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",
               refusal is not None and "pip: no network" in refusal and "could not be loaded" in refusal, refusal)
     fence_source = "prose\n  ````python\nvalue\n```\n~~~~\n ```` \nend\n~~~sh\nlast\n"
