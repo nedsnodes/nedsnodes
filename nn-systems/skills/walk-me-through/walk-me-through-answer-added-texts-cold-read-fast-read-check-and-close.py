@@ -427,11 +427,15 @@ the new item approved, disapproved or already decided, it also writes the
 already-decided line, with the same outcome, for each item a held-answer line
 holds for it that no close line decides yet; after a deferral, a move on or
 answers to parts, the held item stays waiting, so the walk comes back to it.
-A held --already-decided ruling on some of an item's parts that leaves others
-undecided is recorded so at the hold, on its held-answer line; its release
-writes, with the same outcome, the line for parts a ruling decides for those
-parts alone, once for that held-answer line, and the walk comes back to the
-held item for its other parts.
+A held answer to parts, a ruling's or the user's, is recorded at the hold on
+its held-answer line, with each part's own answer and the item's parts it
+leaves; its release, once for that held-answer line, records those parts alone,
+each with its own answer when the new item is approved and disapproved when it
+is disapproved: when parts are left, as the line for parts a ruling decides,
+and the walk comes back to the held item for them, while its heading is still
+among the walk's items; when none are left, as the line that records the
+user's answers to parts, which decides the item and, like those answers,
+releases nothing held for it.
 When the new item has sub-steps, and the minutes decide every sub-step so that
 the new item counts as approved or disapproved, the first CLOSE that finds the
 new item so decided, and does not itself record a new hold, writes the
@@ -1317,11 +1321,14 @@ CLOSE_ALREADY_RECORDED = (
     "Run `{command}` first, with the flag for the user's answer as `--help` lists it, then close.\n"
     "If check failed, fix what it printed before running close.")
 CLOSE_HELD_MINUTES = "{item}: answer held: {new_item}, raised by a fast-read finding, waits for the user's answer. <open>"
-# Written at the hold, while the held item's heading is sure to be there, so the release needs no walk-document.
+# Written at the hold for every answer to parts, a ruling's or the user's, with each part's own answer, while the held
+# item's heading is sure to be there, so the release needs no walk-document and records those parts alone; {rest} is
+# "no parts" when the held parts complete the item.
 CLOSE_HELD_SOME_PARTS_MINUTES = ("{item}: answer held: {new_item}, raised by a fast-read finding, waits for the user's "
-                                 "answer; the held ruling decides only {parts}, and the walk asks the user about "
+                                 "answer; the held answer decides only {parts}, and the walk asks the user about "
                                  "{rest}. <open>")
-HELD_SOME_PARTS_IN_LINE = re.compile(r"; the held ruling decides only (.+?), and the walk asks the user about ")
+HELD_SOME_PARTS_IN_LINE = re.compile(r"; the held answer decides only (.+?), and the walk asks the user about (.+?)\. "
+                                     r"<open>\s*$")
 # Every line close writes to record an answer; only these mark the answer closed.
 CLOSE_RECORD_TEMPLATES = (CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_DEFERRED_MINUTES,
                           CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES, CLOSE_MOVED_ON_NO_DECISION_MINUTES,
@@ -1544,11 +1551,14 @@ GATHERING_WOULD_LOSE_AN_ITEM = (
     "by hand.")
 CLOSE_HELD_NEXT = ("Then run `{command}`, which gives {new_item} its cold-read-fast-read, do what it prints, and "
                    "present {new_item}. When the close step records the user's approval or disapproval of "
-                   "{new_item}, it records the same outcome for {item}; after a deferral, a move on or answers to "
-                   "parts, {item} stays waiting and the walk comes back to it.")
+                   "{new_item}, it records the same outcome for {item}, or, for an answer to parts, each held part's "
+                   "own answer on approval and every held part disapproved on disapproval; after a deferral, a move "
+                   "on or answers to parts, {item} stays waiting and the walk comes back to it.")
 CLOSE_HELD_DECIDED = "{held}, whose answer was held for {item}, is recorded with {item}'s outcome."
-CLOSE_HELD_SOME_PARTS_DECIDED = ("{held}, whose ruling on some of its parts was held for {item}, has those parts "
+CLOSE_HELD_SOME_PARTS_DECIDED = ("{held}, whose answer to some of its parts was held for {item}, has those parts "
                                  "recorded, and the walk returns to {held} for the user's answer to its other parts.")
+CLOSE_HELD_LAST_PARTS_DECIDED = ("{held}, whose answer to its last undecided parts was held for {item}, has those "
+                                 "parts recorded, which decides {held}.")
 HELD_RULING = "the user's answer to {new_item}, for which its answer was held"
 CASE_AGAINST_MISSING = (
     "nothing written: {item} in {document} has no `#case_against` line, and every answer records the item's "
@@ -5417,28 +5427,37 @@ def item_a_bump_suspended(walk_finder, minutes, parser, decided_numbers, order, 
     return []
 
 
-def ruled_parts_leaving_others(walk_finder, minutes, parser, item, answered):
-    """Return (the part numbers answered rules on, the item's other undecided parts) when answered is an
-    --already-decided ruling on some of item's parts that leaves others undecided, else None."""
-    if not answer_is_already_decided(answered):
-        return None
-    ruled = [int(number) for number, _ in PART_IN_ANSWER.findall(answered.partition(ALREADY_DECIDED_PREFIX)[0])]
-    if not ruled:
+def answer_parts(answered):
+    """Return [(each part number the walk-minutes answer answered decides, its answer)], empty for a whole-item answer:
+    the one reading of an answer's parts that close's hold and its record share."""
+    # A move on's reason and a ruling's own words are any text, so neither is read for parts.
+    if answered in (MOVED_ON, DEFERRED) or answered.startswith(MOVED_ON_PREFIX):
+        return []
+    return [(int(number), word) for number, word in PART_IN_ANSWER.findall(
+        answered.partition(ALREADY_DECIDED_PREFIX)[0] if answer_is_already_decided(answered) else answered)]
+
+
+def held_answer_parts(walk_finder, minutes, parser, item, answered):
+    """Return ([(each part number answered decides, its answer)], the item's other undecided parts, empty when
+    answered completes the item) when answered, a ruling's or the user's, answers parts of item, else None."""
+    parts = answer_parts(answered)
+    if not parts:
         return None
     try:
         numbers, total = walk_finder.parse_items(item)
     except walk_finder.UnusableRange as problem:
         raise Failure(f"the last answer line in {minutes}, `{item}`, {problem}.")
     _, item_parts, decided = waiting_item_parts(walk_finder, minutes, item, numbers, total, parser)
-    rest = sorted(set(item_parts) - set(decided) - set(ruled))
-    return (sorted(ruled), rest) if rest else None
+    return sorted(parts), sorted(set(item_parts) - set(decided) - {number for number, _ in parts})
 
 
 def held_answer_lines(walk_finder, minutes_text, parser):
-    """Return [(held items' text, their numbers, new items' text, their numbers, the parts a held ruling on some parts
-    decides or None, whether a line for those parts already released it)] for each held-answer line, in order. A
-    ruling on some parts is released by the line for parts a ruling decides that close writes for its held item
-    after that held-answer line and before the item's next one, so two holds on one item are released one each."""
+    """Return [(held items' text, their numbers, new items' text, their numbers, [(each part a held answer to parts
+    decides, its answer)] or None, whether a line for those parts already released it, whether those parts complete
+    the item)] for each held-answer line, in order. An answer to parts that leaves others is released by the line for
+    parts a ruling decides that close writes for its held item after that held-answer line and before the item's next
+    one, so two holds on one item are released one each; one that completes the item is released by the line that
+    decides the item."""
     entries = []
     for line in walk_finder.prose_lines(minutes_text, parser):
         match = HELD_ANSWER_LINE.match(line)
@@ -5450,7 +5469,8 @@ def held_answer_lines(walk_finder, minutes_text, parser):
                 continue
             parts = HELD_SOME_PARTS_IN_LINE.search(line)
             entries.append([match[1], held_numbers, match[2], new_numbers,
-                            [int(number) for number in re.findall(r"\d+", parts[1])] if parts else None, False])
+                            [(int(number), word) for number, word in PART_IN_ANSWER.findall(parts[1])]
+                            if parts else None, False, bool(parts) and parts[2] == parts_named([])])
             continue
         match = walk_finder.APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line)
         if match:
@@ -5481,7 +5501,7 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
     lines, progress = [], True
     while progress:
         progress = False
-        for index, (held_text, held_numbers, new_text, new_numbers, held_parts, _) in enumerate(holds):
+        for index, (held_text, held_numbers, new_text, new_numbers, held_parts, _, completes) in enumerate(holds):
             sources = {released.get(number) for number in new_numbers}
             if (None in sources or len({held_outcome for held_outcome, _ in sources}) != 1 or held_numbers <= decided
                     or index in parts_released):
@@ -5490,14 +5510,20 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
             source = source or new_text
             progress = True
             ruled_by = item if new_numbers <= set(answered_numbers) else new_text
-            # A held ruling on some parts takes the new item's outcome for those parts only: the item stays
-            # undecided, so nothing held for it is released, and the walk comes back to it for the rest.
+            # A held answer to parts records those parts alone, never the whole item: each its own answer when the new
+            # item is approved, and disapproved when it is disapproved. Like the user's own answers to parts, it
+            # releases nothing held for the item, and when it leaves parts the walk comes back for them.
             if held_parts is not None:
                 parts_released.add(index)
-                word = DISAPPROVED if held_outcome == OUTCOMES[DISAPPROVED] else APPROVED
-                lines.append((CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(
-                    item=held_text, parts=", ".join(f"part {number} {word} {OUTCOMES[word]}" for number in held_parts),
-                    ruling=HELD_RULING.format(new_item=ruled_by)), source))
+                named = ", ".join(f"part {number} {word} {OUTCOMES[word]}" for number, word in (
+                    [(number, DISAPPROVED) for number, _ in held_parts] if held_outcome == OUTCOMES[DISAPPROVED]
+                    else held_parts))
+                if completes:
+                    decided.update(held_numbers)
+                    lines.append((CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=held_text, parts=named), source))
+                else:
+                    lines.append((CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(
+                        item=held_text, parts=named, ruling=HELD_RULING.format(new_item=ruled_by)), source))
                 continue
             decided.update(held_numbers)
             released.update(dict.fromkeys(held_numbers, (held_outcome, source)))
@@ -5766,7 +5792,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
     except walk_finder.UnusableRange as problem:
         raise Failure(f"the last answer line in {minutes}, `{item}`, {problem}.")
     # Worked out before the walk-document is numbered or the minutes written, so a failed lookup changes nothing.
-    held_parts = (ruled_parts_leaving_others(walk_finder, minutes, parser, item, answered)
+    held_parts = (held_answer_parts(walk_finder, minutes, parser, item, answered)
                   if arguments.hold_answer_until_new_item_answered or not set(answered_numbers) <= set(waiting_numbers)
                   else None)
     if arguments.hold_answer_until_new_item_answered:
@@ -5781,8 +5807,8 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         if rehearsal:
             return False, []
         append_to_minutes(minutes, [
-            CLOSE_HELD_SOME_PARTS_MINUTES.format(item=item, new_item=waiting, parts=parts_named(held_parts[0]),
-                                                 rest=parts_named(held_parts[1]))
+            CLOSE_HELD_SOME_PARTS_MINUTES.format(item=item, new_item=waiting, parts=", ".join(
+                f"part {number} {word}" for number, word in held_parts[0]), rest=parts_named(held_parts[1]))
             if held_parts else CLOSE_HELD_MINUTES.format(item=item, new_item=waiting),
             NEXT_MARKER_LINE.format(value=value)])
         output = ([line.format(item=item, new_item=waiting) for line in CLOSE_HELD_LINES] + statuses
@@ -5829,13 +5855,12 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                                                           if settled == CHECK_MOVED_ON_SHOWN_PREFIX
                                                           else CLOSE_NOT_SHOWN_LINES)]
         elif answer_is_already_decided(answered):
-            # The ruling comes last and may hold any words, so the answer is read only from before it.
             ruled_answer, _, ruling = answered.partition(ALREADY_DECIDED_PREFIX)
-            parts = PART_IN_ANSWER.findall(ruled_answer)
+            parts = answer_parts(answered)
             if parts:
                 named_parts = ", ".join(f"part {number} {word} {OUTCOMES[word]}" for number, word in parts)
                 _, item_parts, decided = waiting_item_parts(walk_finder, minutes, value, waiting_numbers, total, parser)
-                rest = sorted(set(item_parts) - set(decided) - {int(number) for number, _ in parts})
+                rest = sorted(set(item_parts) - set(decided) - {number for number, _ in parts})
                 if rest:
                     append_to_minutes(minutes, [CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(
                         item=item, parts=named_parts, ruling=ruling), NEXT_MARKER_LINE.format(value=value)])
@@ -5859,7 +5884,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             output = ([line.format(item=item) for line in CLOSE_NOT_SHOWN_LINES] + [change]
                       + list(CLOSE_TOOK_EFFECT_NEXT))
         else:
-            parts = PART_IN_ANSWER.findall(answered)
+            parts = answer_parts(answered)
             if parts:
                 some_part_approved = any(part_word == APPROVED for _, part_word in parts)
                 recorded = CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=item, parts=", ".join(
@@ -5897,16 +5922,23 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         append_to_minutes(minutes, [line for line, _ in held])
     returned = None
     for line, ruled_by in held:
+        held_text, _, rest = line.partition(": ")
+        held_numbers, held_total = walk_finder.parse_items(held_text)
         if walk_finder.APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line):
-            output.append(CLOSE_HELD_SOME_PARTS_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
-            returned = returned or walk_finder.parse_items(line.split(": ")[0])
+            output.append(CLOSE_HELD_SOME_PARTS_DECIDED.format(item=ruled_by, held=held_text))
+            # The walk comes back to the held item only while its heading is still among the walk's items.
+            if all(number in order for number in held_numbers):
+                returned = returned or (held_numbers, held_total)
             continue
-        deferred_item_heading_noted(walk_finder, minutes, walk_finder.parse_items(line.split(": ")[0])[0], total,
-                                    parser, noted=False)
-        output.append(CLOSE_HELD_DECIDED.format(item=ruled_by, held=line.split(": ")[0]))
-        accepted += [line.split(": ")[0]] if line.endswith(OUTCOMES[APPROVED]) else []
-        rulings += [(number, RULING_GIVEN_WORDS[line.rsplit(" ", 1)[-1]])
-                    for number in walk_finder.parse_items(line.split(": ")[0])[0]]
+        deferred_item_heading_noted(walk_finder, minutes, held_numbers, total, parser, noted=False)
+        if DECIDING_LINES[1].match(rest):
+            output.append(CLOSE_HELD_LAST_PARTS_DECIDED.format(item=ruled_by, held=held_text))
+            accepted += [held_text] if f" {APPROVED} {OUTCOMES[APPROVED]}" in rest else []
+            rulings += [(number, RULING_GIVEN_PART_ANSWERS) for number in held_numbers]
+            continue
+        output.append(CLOSE_HELD_DECIDED.format(item=ruled_by, held=held_text))
+        accepted += [held_text] if line.endswith(OUTCOMES[APPROVED]) else []
+        rulings += [(number, RULING_GIVEN_WORDS[line.rsplit(" ", 1)[-1]]) for number in held_numbers]
     after = minutes.read_text(encoding="utf-8")
     words, _ = minutes_ruling_words(walk_finder, after, parser)
     unresolved = held_answers_unresolved(walk_finder, after, parser)
