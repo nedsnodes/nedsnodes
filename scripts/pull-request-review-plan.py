@@ -170,6 +170,7 @@ import difflib
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shlex
 import socket
@@ -256,7 +257,9 @@ GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
 MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
-MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(r"^\W*#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$", re.MULTILINE)
+# A request starts its line, after at most a list marker; a quoted, fenced or backquoted one only shows the line.
+MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(
+    r" {0,3}(?:[-*+]\s+|\d+[.)]\s+)?#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
 COMPONENTS_SECTION_HEADING_PATTERN = re.compile(r"^##\s+Components\s*$")
@@ -654,17 +657,35 @@ def hook_path_rule_reason(path, registered_paths):
 
 
 def markdown_paths_whose_code_the_description_asks_to_review(description):
-    """The repository-relative .md paths the description's #pull_request_review_plan_markdown_file_code_codex_review_tier_request lines name."""
+    """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
     paths = set()
-    for match in MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.finditer(description or ""):
-        path = match[1].strip().strip("`").strip()
-        if not path.endswith(".md") or " " in path:
+    fenced_lines = fenced_code_block_line_numbers_in_markdown(description)
+    for line_number, line in enumerate((description or "").splitlines(), 1):
+        match = None if line_number in fenced_lines else MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
+        if match is None:
+            continue
+        written = match[1].strip().strip("`").strip()
+        path = posixpath.normpath(written)
+        if (not written.endswith(".md") or " " in written or "," in written
+                or path.startswith(("/", "../")) or path == ".."):
             raise ReviewPlanRefusal(
-                f"the description's line {match[0].strip()!r} names no Markdown file.\n"
+                f"the description's line {line.strip()!r} names no Markdown file.\n"
                 "Write it as `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <repository-relative path ending in .md>`, "
                 "one file per line, and run this again.")
         paths.add(path)
     return paths
+
+
+def requested_markdown_paths_not_changed_refusal_message(requested_paths, changed_files):
+    """None when each requested path is a changed .md path; else the refusal, since that review would be lost unseen."""
+    changed_markdown_paths = {entry["path"] for entry in changed_files if entry["path"].endswith(".md")}
+    unchanged = sorted(set(requested_paths) - changed_markdown_paths)
+    if not unchanged:
+        return None
+    return (f"the description asks for a review of the code in {', '.join(unchanged)}, which this pull request does not change, "
+            "so that review would never happen.\n"
+            "Edit the pull request's description so that each such line names one Markdown file the pull request changes, "
+            "spelled as `git diff --name-only` lists it (docs/a.md, not ./docs/a.md), or remove the line; then run this again.")
 
 
 # Passed as code_review_markdown_paths, asks for the code of every changed Markdown file to be classed.
@@ -1256,6 +1277,9 @@ def compute_pull_request_review_plan(arguments):
     changed_files = changed_files_with_classes_and_tiers(
         repository, merge_base, head, hook_registration_old_revision=diff_base,
         code_review_markdown_paths=code_review_markdown_paths)
+    unchanged_request_refusal = requested_markdown_paths_not_changed_refusal_message(code_review_markdown_paths, changed_files)
+    if unchanged_request_refusal:
+        raise ReviewPlanRefusal(unchanged_request_refusal)
     # A merged pull request is past the gate; its plan is read only to see what it changed.
     if pull_request["state"] != "MERGED":
         checked_against_problems = architecture_overview_checked_against_commit_problems(repository, head, changed_files)

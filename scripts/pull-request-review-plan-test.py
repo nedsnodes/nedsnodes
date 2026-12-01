@@ -390,9 +390,38 @@ def run_classification_cases(fixture):
                                          description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request docs/review-note.md")
     check("a requested Markdown file whose change is only prose gets no-reviewer-tier",
           plan["tier"] == "no-reviewer-tier" and "only prose outside fenced code blocks" in plan["tier_decided_by"], plan)
-    plan = fixture.plan_for_changed_file("docs/other-note.md", "```\nprint('x')\n```\n",
-                                         description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request docs/review-note.md")
-    check("a request naming another Markdown file leaves this one at no-reviewer-tier", plan["tier"] == "no-reviewer-tier", plan)
+    request = "#pull_request_review_plan_markdown_file_code_codex_review_tier_request"
+    for name, description in [
+            ("spelled with ./", f"{request} ./docs/review-note.md"),
+            ("spelled with a doubled slash", f"{request} docs//review-note.md"),
+            ("in a list item", f"- {request} `docs/review-note.md`")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request {name} is read in git's spelling and gets codex-review-and-head-tests-tier",
+              plan["tier"] == "codex-review-and-head-tests-tier", plan)
+    for name, description in [
+            ("quoted with >", f"> {request} docs/review-note.md"),
+            ("in a fenced example", f"Write it like this:\n\n```\n{request} docs/review-note.md\n```\n"),
+            ("in a list item's code span", f"- `{request} docs/review-note.md`"),
+            ("in a code span inside a sentence", f"Add `{request} docs/review-note.md` to ask for it.")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request line {name} only shows the line, so the file stays at no-reviewer-tier",
+              plan["tier"] == "no-reviewer-tier" and "does not ask for a review of its code" in plan["tier_decided_by"], plan)
+    for name, description in [
+            ("in a fenced example showing <path>", f"```\n{request} <path>\n```\n"),
+            ("quoted with > and naming no file", f"> {request} the example above")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request line {name} is not refused", plan["tier"] == "no-reviewer-tier", plan)
+    for name, description, expected_text in [
+            ("naming a Markdown file the pull request does not change", f"{request} docs/review-note.md", "does not change"),
+            ("naming a mistyped path", f"{request} docs/reveiw-other-note.md", "does not change"),
+            ("joining two paths with a comma", f"{request} docs/other-note.md,docs/review-note.md", "names no Markdown file"),
+            ("naming a path outside the repository", f"{request} ../other-note.md", "names no Markdown file")]:
+        fixture.reset_fixture_to_base()
+        fixture.write_fixture_file("docs/other-note.md", "```\nprint('x')\n```\n")
+        fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/other-note.md"), description=description)
+        refused = fixture.run_review_plan()
+        check(f"a request {name} is refused with exit 1 and says why",
+              refused.returncode == 1 and expected_text in refused.stderr, (refused.returncode, refused.stdout, refused.stderr))
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file("docs/review-note.md", fenced_change)
     fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/review-note.md"),
