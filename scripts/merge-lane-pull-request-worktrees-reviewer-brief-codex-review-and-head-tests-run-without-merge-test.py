@@ -360,8 +360,23 @@ def main():
               completed.returncode == 2 and calls == []
               and "expected commit type" in completed.stdout
               and "is not a commit in" not in completed.stdout
-              and "If git's error says the value is not a commit, correct whichever" in completed.stdout
+              and "If git's error says the value is not a commit, correct "
+                  "--head-commit-reviewed-before" in completed.stdout
               and "If the message above names a cause you can fix" not in completed.stdout, detail)
+
+        for field, expected in (("head", head_commit), ("main", main_commit)):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers,
+                [{**first_round, field: git(checkout, "rev-parse", f"{expected}^{{tree}}")}])
+            detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+            check(f"a tree in the entry's {field} exits 2 with git's error, naming the field and "
+                  f"origin's {field} commit it should be",
+                  completed.returncode == 2 and calls == []
+                  and "expected commit type" in completed.stdout
+                  and f"the brief specifications file's entry's {field}," in completed.stdout
+                  and f"it should be origin's {field} commit, {expected}." in completed.stdout
+                  and f"delete {field} from the entry, and this program fills it in" in completed.stdout,
+                  detail)
 
         for position, step in enumerate(STEPS[:2], start=1):
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
