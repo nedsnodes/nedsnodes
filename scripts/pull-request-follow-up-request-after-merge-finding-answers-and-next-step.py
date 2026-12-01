@@ -6,16 +6,22 @@ Usage:
   PROGRAM <number> start-topic-branch <topic-branch> --finding-numbers <n>[,<n>...]
   PROGRAM <number> open-pull-request [--handled-finding-numbers <n>[,<n>...]] [--confirm-dispatching-agent-checked-new-shared-names]
   PROGRAM <number> record-finding-leave-out-reason <n> --reason "<why>"
+  PROGRAM <number> record-finding-declined-but-still-wanted <n> --reason "<why>"
   PROGRAM <number> record-finding-as-waiting-for-user-ruling <n> --what-it-would-change "<what>"
   PROGRAM <number> reopen-waiting-finding-with-user-ruling <n> --user-ruling "<his words>"
   PROGRAM <number> finish-and-print-merge-lane-2-message
   PROGRAM <number> remove-topic-branches-and-worktrees
   PROGRAM <number> print-follow-up-request-block-from-merge-lane-2-reviews
+  PROGRAM <number> tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue --author-agent-seat <agent-seat>
 
 merge-lane-2 ends a merge message that asks for follow-ups with the line
 "#follow_up_request pull request <number>", then each non-blocking finding on a
 numbered line of its own, "1. ", "2. " and so on, which
-print-follow-up-request-block-from-merge-lane-2-reviews prints for it. The hook
+tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue prints for it, with
+the link of the pull request's fix-later findings issue on the line after the block. The issue, titled
+FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT and labelled FIX_LATER_FINDINGS_ISSUE_LABEL, holds one box per finding,
+"- [ ] " followed by the finding's numbered line; it is the record that is ticked and closed, while the block
+is what the hook below saves for the author, since the author's steps below run on the saved block. The hook
 nn-systems/general-tools/pull-request-follow-up-request-from-merge-lane-2-message-save-and-forked-subagent-brief-hand-over-user-prompt-submit-hook.py
 saves that block word for word to SAVED_FINDINGS_FILE_NAME_FORMAT in
 PULL_REQUEST_FOLLOW_UP_REQUESTS_DIRECTORY_NAME under the git common directory,
@@ -62,8 +68,11 @@ ready-for-review program", run on the pull request, which runs the test suites a
 they pass, or, when it is already ready for review, exits 0 with no test run; print what it printed, its test runner's output left out; read
 FINDING_ANSWERS_FILE_NAME_FORMAT and the saved request again, since either can have been written while the
 ready-for-review program ran; refuse, recording nothing and keeping the title and description file, when the saved
-request is now another one, whose finding numbers can mean other findings; and record the pull
-request's link against each finding; a finding that got another answer meanwhile keeps that answer, which is printed,
+request is now another one, whose finding numbers can mean other findings; write the pull request's link at the end of
+each finding's box line on the fix-later findings issue, as
+FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT, in place of a link written there before; and
+record the pull request's link against each finding; a finding that got another answer meanwhile keeps that answer,
+which is printed,
 and the exit code is 1; then remove FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME, so the
 next topic branch's pull request cannot take this one's title and description, unless it no longer holds the text
 the pull request was given, when it is left, and that is printed. A gh pr create that fails, other than
@@ -85,8 +94,20 @@ hook saying it let the push through without one of its checks, is printed on std
 gets ends with the line "#follow_up_request pull request <number>", unless a line of it already is that line, so
 scripts/merge-lane-pull-request-reviewer-brief-compose-with-facts.py gives the reviewer this follow-up request's block.
 
-record-finding-leave-out-reason: record the reason against the finding; refuse a finding that does
-not exist or already has an answer other than waiting for the user's decision, and an empty reason.
+record-finding-leave-out-reason: tick the finding's box on the fix-later findings issue, then record the reason
+against the finding; refuse a finding that does not exist or already has an answer other than waiting for the user's
+decision, and an empty reason.
+
+record-finding-declined-but-still-wanted, for a finding the author declines to fix in this follow-up though it is
+still wanted: post the reason as a comment on the fix-later findings issue, leaving the finding's box open, then
+record the reason against the finding; refuse as record-finding-leave-out-reason does, and when the pull request has
+no open fix-later findings issue.
+
+The answers above write the fix-later findings issue before the local record, so that a failed gh call leaves the
+finding without an answer and the same command run again does both. A pull request with no open fix-later findings
+issue, such as one whose request was saved before this program filed issues, has no box to write: the answer is
+recorded all the same, with nothing said about the issue. When a tick leaves every box of the issue ticked, the issue
+is closed.
 
 record-finding-as-waiting-for-user-ruling: record the finding as waiting for the user's decision, with what it would
 change, an answer finish accepts; refuse a finding that does not exist or already has an answer, and empty text.
@@ -111,12 +132,23 @@ first git worktree list names, so the step works from any worktree of the
 checkout, one it removes included. Each worktree or branch left in place is printed with what the author should
 do, and the exit code is 1.
 
-print-follow-up-request-block-from-merge-lane-2-reviews, run by merge-lane-2 after the merge: read every
+tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue, run by the merge batch after
+each merge: tick every open box, on the open issues labelled FIX_LATER_FINDINGS_ISSUE_LABEL, whose line ends with the
+merged pull request's link as FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT writes it,
+closing each issue whose boxes are then all ticked, and say so on stderr; then print the block as
+print-follow-up-request-block-from-merge-lane-2-reviews does and, when it holds a finding, file the fix-later findings
+issue, naming --author-agent-seat, and print its link on the next line. The ticks come first, so that a block that
+is refused or fails still leaves them done. A box whose pull request closes unmerged stays open. When the label is
+missing it is made with gh label create first. An open issue already titled for the pull request, as after a run that
+failed past the filing, is not filed again; its link is printed.
+
+print-follow-up-request-block-from-merge-lane-2-reviews, which also gives the reviewer brief its block: read every
 review of the pull request that merge-lane-2's GitHub account posted, with its inline comments, replies left out, and
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
-mark that program opened it with; then print the request line and one numbered line for each fix-next,
-fix-in-maintenance or file-for-later finding, "<n>. <category>: `<path>:<line>`: <text>", its text joined onto one
-line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
+request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
+joined onto one line; a nit is a fix-later finding, so it is printed as one, whether or not a fix-round fixed it,
+since no record on GitHub says which findings a fix-round settled. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -209,12 +241,25 @@ PULL_REQUEST_READY_FOR_REVIEW_MARK_AFTER_TEST_SUITES_CHECK_PROGRAM_RELATIVE_PATH
 READY_FOR_REVIEW_PROGRAM_MESSAGE_START = "pull request ready for review: "
 READY_FOR_REVIEW_PROGRAM_TEST_RUN_MESSAGE_START = READY_FOR_REVIEW_PROGRAM_MESSAGE_START + "running, in a scratch worktree of "
 GH_PR_CREATE_OUTCOME_OPENED = "Opened"
+FIX_LATER_FINDINGS_ISSUE_LABEL = "follow-up"
+FIX_LATER_FINDINGS_ISSUE_LABEL_DESCRIPTION = "A merged pull request's fix-later findings, one box each"
+FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT = "Follow-ups of PR {number}"
+FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT = " (follow-up pull request {link})"
+FIX_LATER_FINDINGS_ISSUE_BOX_PATTERN = re.compile(r"^- \[([ xX])\] (\d+)\. ")
+FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN = re.compile(
+    r" \(follow-up pull request (https://github\.com/[^/\s]+/[^/\s]+/pull/\d+)\)$")
+ISSUE_LINK_PATTERN = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/issues/\d+")
+# Open fix-later findings issues are few; a list this long would mean they are not being closed.
+OPEN_FIX_LATER_FINDINGS_ISSUES_LIST_LIMIT = 1000
 GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN = "Found already open"
 START_ARGUMENTS = "start-topic-branch <topic-branch> --finding-numbers <n>[,<n>...]"
 LEAVE_OUT_ARGUMENTS = 'record-finding-leave-out-reason <n> --reason "<why>"'
+DECLINED_ARGUMENTS = 'record-finding-declined-but-still-wanted <n> --reason "<why>"'
 WAITING_ARGUMENTS = 'record-finding-as-waiting-for-user-ruling <n> --what-it-would-change "<what it would change>"'
 REOPEN_ARGUMENTS = 'reopen-waiting-finding-with-user-ruling <n> --user-ruling "<his words>"'
 WAITING_KEY = "waiting_for_user_ruling"
+DECLINED_KEY = "declined_but_still_wanted"
+TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND = "tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue"
 TITLE_AND_DESCRIPTION_FORM = "the pull request's title on the first line, a blank line, then the description"
 DO_NOT_COMMIT_LINE = "Do not commit it: it is never part of the pull request."
 SUBAGENT_LINE = "If you are a subagent, pass that sentence to the agent that dispatched you instead."
@@ -474,6 +519,9 @@ def answer_text(answer):
         return answer["link"]
     if WAITING_KEY in answer:
         return "Still open, waiting for the user's decision: it would change " + answer[WAITING_KEY]
+    if DECLINED_KEY in answer:
+        return ("Declined in this follow-up but still wanted, its box left open on the fix-later findings issue: "
+                + answer[DECLINED_KEY])
     return "Left out: " + answer["reason"]
 
 
@@ -724,12 +772,18 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     answered_meanwhile = [finding for finding in findings if answers.get(str(finding), answer) != answer]
     to_record = [finding for finding in findings if finding not in answered_meanwhile]
     if to_record:
+        try:
+            written = fix_later_findings_issue_box_lines_pull_request_link_write(number, to_record, link)
+        except StepFailed as failure:
+            raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure) from None
         answers.update({str(finding): answer for finding in to_record})
         record["answers"] = answers
         try:
             write_json(answers_file, record)
         except StepFailed as failure:
             raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure) from None
+        if written:
+            print(written)
         print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
               "request, and recorded it.")
     if answered_meanwhile:
@@ -912,10 +966,46 @@ def record_finding_leave_out_reason(number, finding, reason):
         raise Refused(f"--reason is empty, so nothing was recorded for finding {finding}.\n"
                       f"Run it again with the reason the finding is left out: "
                       f"{command(number, LEAVE_OUT_ARGUMENTS.replace('<n>', str(finding)))}")
+    ticked = fix_later_findings_issue_box_tick(number, finding)
     answers[str(finding)] = {"reason": " ".join(reason.split())}
     record["answers"] = answers
     write_json(answers_file, record)
+    if ticked:
+        print(ticked)
     print(f"Recorded finding {finding} of pull request {number}'s follow-up request as left out.")
+    print(still_unanswered_text(number, request, answers))
+
+
+def record_finding_declined_but_still_wanted(number, finding, reason):
+    states = state_directory()
+    request = saved_follow_up_request(states, number)
+    answers_file = state_file(states, FINDING_ANSWERS_FILE_NAME_FORMAT, number)
+    record = read_json(answers_file, {})
+    answers = record.get("answers", {})
+    refuse_unknown_or_answered(
+        number, request, {key: answer for key, answer in answers.items() if WAITING_KEY not in answer},
+        [finding], "nothing was recorded",
+        lambda answered: "Each finding takes one answer, so leave this one as it is and go on with the next.")
+    if not reason.strip():
+        raise Refused(f"--reason is empty, so nothing was recorded for finding {finding}.\n"
+                      f"Run it again with the reason the finding is declined in this follow-up: "
+                      f"{command(number, DECLINED_ARGUMENTS.replace('<n>', str(finding)))}")
+    reason = " ".join(reason.split())
+    found = open_fix_later_findings_issue_of_pull_request(number)
+    if found is None:
+        raise Refused(f"No open issue is titled \"{FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT.format(number=number)}\", so the reason "
+                      f"has no fix-later findings issue to go on, and nothing was recorded for finding {finding}.\n"
+                      f"Run {command(number, LEAVE_OUT_ARGUMENTS.replace('<n>', str(finding)))} with a reason that starts "
+                      "\"Declined in this follow-up but still wanted:\", so that merge-lane-2 reads it in the message "
+                      "finish-and-print-merge-lane-2-message prints.")
+    issue, _body = found
+    gh(["issue", "comment", str(issue), "--repo", REPOSITORY, "--body",
+        f"Finding {finding} is declined in this follow-up but still wanted, so its box stays open: {reason}"])
+    answers[str(finding)] = {DECLINED_KEY: reason}
+    record["answers"] = answers
+    write_json(answers_file, record)
+    print(f"Posted the reason on {issue_link(issue)} and recorded finding {finding} of pull request {number}'s "
+          "follow-up request as declined but still wanted; its box stays open.")
     print(still_unanswered_text(number, request, answers))
 
 
@@ -1055,6 +1145,8 @@ def next_step(number):
             *(["Do as the user decided on each finding that shows his decision; do not ask him again."]
               if any(str(index) in decisions for index in unanswered) else []),
             f"If a finding no longer holds, run: {command(number, LEAVE_OUT_ARGUMENTS)}",
+            f"If a finding holds and is still wanted, but you decline to fix it in this follow-up, run: "
+            f"{command(number, DECLINED_ARGUMENTS)}",
             f"If a finding would change a design or decision of the user's, run: {command(number, WAITING_ARGUMENTS)}",
             "Otherwise group it with the findings of its topic, one pull request per topic, and for one topic run: "
             f"{command(number, START_ARGUMENTS)}",
@@ -1187,7 +1279,9 @@ def replaced_pull_request_numbers(number, description):
         raise Refused(f"{error} No {FOLLOW_UP_REQUEST_LINE_START} block was printed.") from None
 
 
-def print_follow_up_request_block_from_merge_lane_2_reviews(number):
+def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
+    """The #follow_up_request block's lines, the request line first, built from merge-lane-2's reviews of the pull
+    request, or an empty list when they hold no fix-later finding."""
     # Loaded here, not at the top, so the hook, which loads this program for every merge-lane-2 message, does not load it.
     posting = load_script_beside_this_one(POSTING_PROGRAM_FILE_NAME)
     account = posting.MERGE_LANE_ACCOUNT
@@ -1216,11 +1310,11 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
     for replaced in replaced_pull_request_numbers(number, description):
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
     write_block_by_hand = (
-        "If merge-lane-2's reviews of the pull request hold a fix-next, fix-in-maintenance or file-for-later "
-        f"finding, write the block by hand at the end of {MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}: "
-        "the line "
+        "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
+        f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "
+        f"{MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}: the line "
         f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}, then one line for each such finding, numbered "
-        "from 1, such as: 1. fix-next: `<path>:<line>`: <the finding on one line>\n"
+        "from 1, such as: 1. fix-later: `<path>:<line>`: <the finding on one line>\n"
         "If merge-lane-2's reviews hold no such finding, write no block.")
     findings = []
     for review, review_comments in itertools.groupby(replaced_comments + comments,
@@ -1231,7 +1325,7 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
             if marked is None:
                 raise Refused(
                     f"{account}'s comment on {comment['path']}:{comment['line']} of pull request {comment['pull_request']} does not open "
-                    f"with a category mark, such as **fix-next**, so its category cannot be read and no "
+                    f"with a category mark, such as **fix-later**, so its category cannot be read and no "
                     f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                     f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
             category, text, _nit, dropped = marked
@@ -1322,7 +1416,7 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                 in_this_review.append(found)
     findings = [found for found in findings if not found["dropped"]]
     if not findings:
-        return
+        return []
     lines = [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [
         f"{index}. {found['finding'][0]}: `{found['finding'][1]}:{found['line']}`: {found['finding'][2]}"
         for index, found in enumerate(findings, 1)]
@@ -1336,7 +1430,150 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                          f"{FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH}, which saves the block from merge-lane-2's message for the author, would "
                          f"save something else: the block reads back as {read_back!r}.\n"
                          f"The block was not printed; write it by hand at the end of {MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}.")
-    print(block, end="")
+    return lines
+
+
+def print_follow_up_request_block_from_merge_lane_2_reviews(number):
+    lines = follow_up_request_block_lines_from_merge_lane_2_reviews(number)
+    if lines:
+        print("\n".join(lines))
+
+
+def issue_link(issue):
+    return f"https://github.com/{REPOSITORY}/issues/{issue}"
+
+
+def open_fix_later_findings_issues():
+    """(issue number, title, body) of each open issue labelled FIX_LATER_FINDINGS_ISSUE_LABEL."""
+    output = gh(["issue", "list", "--repo", REPOSITORY, "--label", FIX_LATER_FINDINGS_ISSUE_LABEL, "--state", "open",
+                 "--limit", str(OPEN_FIX_LATER_FINDINGS_ISSUES_LIST_LIMIT), "--json", "number,title,body"])
+    try:
+        return [(issue["number"], issue["title"], issue["body"]) for issue in json.loads(output)]
+    except (ValueError, TypeError, KeyError) as error:
+        raise StepFailed(f"gh issue list exited 0, but its output is not the JSON list of issues it prints: "
+                         f"{type(error).__name__}: {error}") from None
+
+
+def open_fix_later_findings_issue_of_pull_request(number):
+    """(issue number, body) of the pull request's open fix-later findings issue, or None when it has none."""
+    title = FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT.format(number=number)
+    return next(((issue, body) for issue, issue_title, body in open_fix_later_findings_issues() if issue_title == title), None)
+
+
+def fix_later_findings_issue_body_with_box_lines_edited(body, edit):
+    """body with each box line replaced by edit(line, finding number, whether its box is ticked)."""
+    lines = []
+    for line in ASCII_LINE_END_PATTERN.split(body):
+        box = FIX_LATER_FINDINGS_ISSUE_BOX_PATTERN.match(line)
+        lines.append(edit(line, int(box[2]), box[1] != " ") if box else line)
+    return "\n".join(lines)
+
+
+def box_line_ticked(line):
+    return "- [x]" + line[len("- [ ]"):]
+
+
+def fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, new_body):
+    """Write new_body onto the issue, when it differs from body, then close the issue when every box is ticked;
+    True when it was closed."""
+    if new_body != body:
+        gh(["issue", "edit", str(issue), "--repo", REPOSITORY, "--body", new_body])
+    boxes = [FIX_LATER_FINDINGS_ISSUE_BOX_PATTERN.match(line) for line in ASCII_LINE_END_PATTERN.split(new_body)]
+    if all(box[1] != " " for box in boxes if box):
+        gh(["issue", "close", str(issue), "--repo", REPOSITORY])
+        return True
+    return False
+
+
+def fix_later_findings_issue_box_tick(number, finding):
+    """Tick the finding's box on the pull request's open fix-later findings issue, and close the issue when every box is then
+    ticked; return the line that says what was done, or None when the pull request has no open fix-later findings
+    issue."""
+    found = open_fix_later_findings_issue_of_pull_request(number)
+    if found is None:
+        return None
+    issue, body = found
+    closed = fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, fix_later_findings_issue_body_with_box_lines_edited(
+        body, lambda line, box_finding, ticked: box_line_ticked(line) if box_finding == finding and not ticked else line))
+    return (f"Ticked finding {finding}'s box on {issue_link(issue)}"
+            + (", and closed the issue, since every box is ticked." if closed else "."))
+
+
+def fix_later_findings_issue_box_lines_pull_request_link_write(number, findings, link):
+    """Write link at the end of each finding's box line on the pull request's open fix-later findings issue, in place of a link
+    written there before; return the line that says what was done, or None when the pull request has no open fix-later
+    findings issue."""
+    found = open_fix_later_findings_issue_of_pull_request(number)
+    if found is None:
+        return None
+    issue, body = found
+    suffix = FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_FORMAT.format(link=link)
+    new_body = fix_later_findings_issue_body_with_box_lines_edited(
+        body, lambda line, finding, _ticked: FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.sub("", line) + suffix
+        if finding in findings else line)
+    if new_body != body:
+        gh(["issue", "edit", str(issue), "--repo", REPOSITORY, "--body", new_body])
+    return (f"Wrote {link} on the box of {findings_text(findings)} on {issue_link(issue)}; the merge batch ticks "
+            f"{'it' if len(findings) == 1 else 'them'} when {link} merges.")
+
+
+def fix_later_findings_issue_label_create_when_missing():
+    output = gh(["label", "list", "--repo", REPOSITORY, "--search", FIX_LATER_FINDINGS_ISSUE_LABEL, "--limit", "100",
+                 "--json", "name"])
+    try:
+        names = [label["name"] for label in json.loads(output)]
+    except (ValueError, TypeError, KeyError) as error:
+        raise StepFailed(f"gh label list exited 0, but its output is not the JSON list of labels it prints: "
+                         f"{type(error).__name__}: {error}") from None
+    if FIX_LATER_FINDINGS_ISSUE_LABEL in names:
+        return
+    try:
+        gh(["label", "create", FIX_LATER_FINDINGS_ISSUE_LABEL, "--repo", REPOSITORY, "--description",
+            FIX_LATER_FINDINGS_ISSUE_LABEL_DESCRIPTION])
+    except StepFailed as failure:
+        raise StepFailed(f"the label {FIX_LATER_FINDINGS_ISSUE_LABEL} is missing and making it failed, so no fix-later findings issue "
+                         f"was filed: {failure}") from None
+    print(f"Made the label {FIX_LATER_FINDINGS_ISSUE_LABEL}, which was missing.", file=sys.stderr)
+
+
+def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its_fix_later_findings_issue(number, author_agent_seat):
+    merged = f"https://github.com/{REPOSITORY}/pull/{number}"
+    issues = open_fix_later_findings_issues()
+
+    def ticked_when_merged(line, _finding, ticked):
+        suffix = FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.search(line)
+        return box_line_ticked(line) if not ticked and suffix and suffix[1] == merged else line
+    for issue, _title, body in issues:
+        new_body = fix_later_findings_issue_body_with_box_lines_edited(body, ticked_when_merged)
+        if new_body != body:
+            closed = fix_later_findings_issue_body_write_and_close_when_every_box_ticked(issue, body, new_body)
+            print(f"Ticked the boxes naming {merged} on {issue_link(issue)}"
+                  + (", and closed the issue, since every box is ticked." if closed else "."), file=sys.stderr)
+    lines = follow_up_request_block_lines_from_merge_lane_2_reviews(number)
+    if not lines:
+        return
+    # Printed before the filing, so that a failed filing still leaves the block in the merge notice.
+    print("\n".join(lines), flush=True)
+    title = FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT.format(number=number)
+    issue = next((issue for issue, issue_title, _body in issues if issue_title == title), None)
+    if issue is not None:
+        print(f"Fix-later findings issue: {issue_link(issue)}")
+        return
+    fix_later_findings_issue_label_create_when_missing()
+    body = "\n".join([
+        f"merge-lane-2 merged {merged}, by {author_agent_seat}. Each box is a fix-later finding of merge-lane-2's "
+        f"reviews of it, numbered as the {FOLLOW_UP_REQUEST_LINE_START} block of its merge notice numbers it. "
+        f"{PROGRAM} ticks a box when the author leaves its finding out, or when the pull request named at the end of "
+        "its line merges, and closes this issue once every box is ticked.",
+        "", *(f"- [ ] {line}" for line in lines[1:])]) + "\n"
+    output = gh(["issue", "create", "--repo", REPOSITORY, "--title", title, "--label", FIX_LATER_FINDINGS_ISSUE_LABEL,
+                 "--body", body])
+    links = ISSUE_LINK_PATTERN.findall(output)
+    if not links:
+        raise StepFailed(f"gh issue create exited 0 but printed no issue link: {output.strip()!r}",
+                         f"Look for an open issue titled \"{title}\". If there is one, put its link after the block in "
+                         f"{MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}; otherwise run the same command again.")
+    print(f"Fix-later findings issue: {links[-1]}")
 
 
 def finding_numbers(text):
@@ -1381,6 +1618,11 @@ def main(argv=None):
     leave_out_parser = subcommands.add_parser("record-finding-leave-out-reason", help="record why a finding is left out")
     leave_out_parser.add_argument("finding", type=int)
     leave_out_parser.add_argument("--reason", required=True)
+    declined_parser = subcommands.add_parser(
+        "record-finding-declined-but-still-wanted",
+        help="post why a finding still wanted is declined in this follow-up on its fix-later findings issue, and record it")
+    declined_parser.add_argument("finding", type=int)
+    declined_parser.add_argument("--reason", required=True)
     waiting_parser = subcommands.add_parser(
         "record-finding-as-waiting-for-user-ruling",
         help="record that a finding waits for the user's decision, because it would change a design or decision of his")
@@ -1398,12 +1640,20 @@ def main(argv=None):
     subcommands.add_parser("remove-topic-branches-and-worktrees", help="in the author's checkout, once the subagent has ended: "
                                             "remove each recorded worktree and topic branch")
     subcommands.add_parser("print-follow-up-request-block-from-merge-lane-2-reviews",
-                           help="after the merge: print the #follow_up_request block of the non-blocking findings in "
-                                "merge-lane-2's reviews, for the end of its merge message")
+                           help="print the #follow_up_request block of the fix-later findings in merge-lane-2's "
+                                "reviews")
+    tick_parser = subcommands.add_parser(
+        TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND,
+        help="after each merge: tick the fix-later findings issue boxes the merged pull request answers, file its own "
+             "fix-later findings issue, and print its #follow_up_request block and the issue's link")
+    tick_parser.add_argument("--author-agent-seat", required=True, help="the agent-seat that authored the pull request")
     arguments = parser.parse_args(argv)
     try:
         if arguments.subcommand == "print-follow-up-request-block-from-merge-lane-2-reviews":
             print_follow_up_request_block_from_merge_lane_2_reviews(arguments.number)
+        elif arguments.subcommand == TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND:
+            tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its_fix_later_findings_issue(arguments.number,
+                                                                              arguments.author_agent_seat)
         elif arguments.subcommand == "next-step":
             next_step(arguments.number)
         elif arguments.subcommand == "start-topic-branch":
@@ -1413,6 +1663,8 @@ def main(argv=None):
                                      arguments.confirm_dispatching_agent_checked_new_shared_names)
         elif arguments.subcommand == "record-finding-leave-out-reason":
             record_finding_leave_out_reason(arguments.number, arguments.finding, arguments.reason)
+        elif arguments.subcommand == "record-finding-declined-but-still-wanted":
+            record_finding_declined_but_still_wanted(arguments.number, arguments.finding, arguments.reason)
         elif arguments.subcommand == "record-finding-as-waiting-for-user-ruling":
             record_finding_as_waiting_for_user_ruling(arguments.number, arguments.finding, arguments.what_it_would_change)
         elif arguments.subcommand == "reopen-waiting-finding-with-user-ruling":

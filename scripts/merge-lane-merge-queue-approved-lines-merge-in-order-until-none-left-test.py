@@ -108,7 +108,7 @@ sys.exit(outcome["exit"])
 FAKE_FOLLOW_UP = r'''import os, sys
 if os.environ.get("FAKE_FOLLOW_UP_FAILS"):
     print("Traceback: no reviews"); sys.exit(1)
-print(f"#follow_up_request pull request {sys.argv[1]}\n1. fix-next: something")
+print(f"#follow_up_request pull request {sys.argv[1]}\n1. fix-later: something\nrun with: {' '.join(sys.argv[2:])}")
 '''
 
 failures = []
@@ -229,9 +229,11 @@ def merging_cases(scratch):
     check("the merge program is given the pull request and its queued nn-head-commit, and no time",
           calls == [["10", A], ["12", C]], calls)
     notices = case.notices()
-    check("each merge writes a MERGED notice naming the author, with the follow-up request",
+    check("each merge writes a MERGED notice naming the author, with what the follow-up program's tick-and-file "
+          "subcommand, given the author agent-seat, printed",
           notices.get(f"merged-10-{'10'.rjust(40, 'e')[:12]}.txt", "").startswith(
-              f"MERGED 10 {'10'.rjust(40, 'e')} author-seat\n#follow_up_request pull request 10"),
+              f"MERGED 10 {'10'.rjust(40, 'e')} author-seat\n#follow_up_request pull request 10\n1. fix-later: something\n"
+              f"run with: {program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND} --author-agent-seat author-seat\n"),
           notices)
     check("a merge that went on leaves no in-progress file",
           not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists())
@@ -281,8 +283,10 @@ def merging_cases(scratch):
                 {"10": pr(A), "11": pr(B)})
     case.run("merge-batch-run-in-queue-order", extra_environment={"FAKE_FOLLOW_UP_FAILS": "1"})
     notice = next(iter(case.notices().values()), "")
-    check("a follow-up program that fails is reported in the MERGED notice, and the batch goes on",
+    check("a follow-up program that fails is reported in the MERGED notice, with the command to run by hand, and the "
+          "batch goes on",
           "The follow-up program exited 1; run it by hand" in notice
+          and f" 10 {program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND} --author-agent-seat author-seat\n" in notice
           and "MERGED 11" in case.queue_text(), notice)
 
     case = Case(scratch, "merge-only", [approved(10, A), approved(11, B)],
