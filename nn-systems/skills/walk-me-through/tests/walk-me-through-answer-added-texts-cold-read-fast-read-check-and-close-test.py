@@ -1249,6 +1249,18 @@ def test_the_waiting_item_read_step_names_a_linked_ghi_md_it_cannot_read_and_goe
           and printed[2].startswith(f"  GHI 283, {ghi_283}: could not be read, so read its \"What is decided\" "
                                     f"section by hand: 'utf-8' codec can't decode")
           and printed[3].startswith("  GHI 284: no GHI-MD found"), described(result))
+    cache = title_search_cache_file(case)
+    check("a run that could not read a linked GHI-MD saves nothing, and says the next run reads it again",
+          not cache.exists()
+          and "The search for the user's words and the GHI-MD sections above was not saved in " in result.stdout
+          and "a linked GHI-MD above could not be read, so the next run reads it again." in result.stdout,
+          described(result))
+    ghi_282.rmdir()
+    ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED]) + "\n")
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the next run in the same agent-session reads the GHI-MD again and prints its section in full",
+          again.returncode == 0 and "printed in full by an earlier run" not in again.stdout
+          and ghi_md_lines_printed(again)[1:2] == [f"  GHI 282, {ghi_282}:3"], described(again))
 
 
 def test_the_waiting_item_read_step_refuses_when_the_search_for_the_user_earlier_words_fails():

@@ -2072,6 +2072,7 @@ LINKED_GHI_MD_NOT_FOUND = ("  GHI {number}: no GHI-MD found, as no file named {n
 LINKED_GHI_MD_UNREADABLE = ('  GHI {number}, {path}: could not be read, so read its "What is decided" section by '
                             "hand: {error}")
 TITLE_SEARCH_CACHE_NO_AGENT_SESSION = "{variable} is not set, so the agent-session that ran the step is not known."
+TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE = "a linked GHI-MD above could not be read, so the next run reads it again."
 TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT = (
     "the search that ran, such as ned-box's copy run over ssh from the Mac, did not say \"{line}\", so it may be an "
     "older copy whose search finds less, and a saved copy would keep its result after that copy is updated.")
@@ -4435,11 +4436,13 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
         format_line = exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE.format(version=exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION)
         if format_line not in stderr.split("\n"):
             other_output_format = TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT.format(line=format_line)
-    lines += linked_ghi_mds_what_is_decided_lines(top, linked_ghis, item)
+    ghi_md_lines, ghi_md_unreadable = linked_ghi_mds_what_is_decided_lines(top, linked_ghis, item)
+    lines += ghi_md_lines
     sections = TITLE_SEARCH_CACHE_NOT_SAVED_SECTIONS if linked_ghis else ""
-    if other_output_format:
-        return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(path=cache, sections=sections,
-                                                                   why=other_output_format)]
+    # A saved file is taken as every section printed in full, so one holding a read error would hide that section.
+    not_saved_why = other_output_format or (TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE if ghi_md_unreadable else None)
+    if not_saved_why:
+        return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(path=cache, sections=sections, why=not_saved_why)]
     if not session_id:
         return lines, lambda: [TITLE_SEARCH_CACHE_NOT_SAVED.format(
             path=minutes.parent / TITLE_SEARCH_CACHE_DIRECTORY_NAME, sections=sections,
@@ -4477,11 +4480,12 @@ def approval_walk_item_linked_ghi_numbers(text, parser):
 
 
 def linked_ghi_mds_what_is_decided_lines(top, linked_ghis, item):
-    """Return, for each GHI number of linked_ghis, the "What is decided" sections of its GHI-MD files in checkout top,
+    """Return (for each GHI number of linked_ghis, the "What is decided" sections of its GHI-MD files in checkout top,
     each after a line naming its file and line, or one line saying that it has no such section, no GHI-MD, or a file
-    that could not be read; none when linked_ghis is empty."""
+    that could not be read, none when linked_ghis is empty; whether any file could not be read)."""
     if not linked_ghis:
-        return []
+        return [], False
+    unreadable = False
     parser = load_walk_finder().markdown_parser()
     issues, systems = top / GHI_MD_DIRECTORY, top / SYSTEMS_DIRECTORY_NAME
     lines = [LINKED_GHI_MDS_WHAT_IS_DECIDED_HEADER.format(count=len(linked_ghis), item=item)]
@@ -4497,6 +4501,7 @@ def linked_ghi_mds_what_is_decided_lines(top, linked_ghis, item):
                 text = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as error:
                 lines.append(LINKED_GHI_MD_UNREADABLE.format(number=number, path=path, error=error))
+                unreadable = True
                 continue
             sections = ghi_md_what_is_decided_sections(text, parser)
             if not sections:
@@ -4506,7 +4511,7 @@ def linked_ghi_mds_what_is_decided_lines(top, linked_ghis, item):
                 lines += [f"    {line}".rstrip() for line in section]
         if len(without) == len(paths):
             lines.append(LINKED_GHI_MD_WITHOUT_WHAT_IS_DECIDED.format(number=number, paths=", ".join(without)))
-    return lines
+    return lines, unreadable
 
 
 def ghi_md_what_is_decided_sections(text, parser):
