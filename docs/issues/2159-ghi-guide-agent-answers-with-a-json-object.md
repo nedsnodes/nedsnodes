@@ -39,7 +39,7 @@ reboot-test tested `claude -p --json-schema` on 2026-10-23, record `nedlern@ned-
 
 ### Tests
 
-Each failure above is a test case: a hook's reply after the answer, a boundary reply, a `verdict: unrelated`. Add two for trap 1: a reply whose `structured_output` is null with exit 0, and one whose `structured_output` lacks a field or holds a value outside the schema; both must fail the ask with a message that says so. Trap 2 needs no test of its own while the prompt stays on stdin. Check the failure paths by mutation testing.
+Each failure above is a test case: a hook's reply after the answer, a boundary reply, a `verdict: unrelated`. Add two for trap 1: a reply whose `structured_output` is null with exit 0, and one whose `structured_output` lacks a field or holds a value outside the schema; both must fail the ask with a message that says so. Trap 2 needs no test of its own while the prompt stays on stdin.
 
 ## Next action
 
