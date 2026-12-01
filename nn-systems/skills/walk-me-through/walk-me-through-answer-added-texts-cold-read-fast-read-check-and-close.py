@@ -2073,8 +2073,11 @@ LINKED_GHI_MD_UNREADABLE = ('  GHI {number}, {path}: could not be read, so read 
                             "hand: {error}")
 TITLE_SEARCH_CACHE_NO_AGENT_SESSION = "{variable} is not set, so the agent-session that ran the step is not known."
 TITLE_SEARCH_CACHE_GHI_MD_UNREADABLE = (
-    "a linked GHI-MD above could not be read. Rerunning this step now would not help: read by hand the \"What is "
-    "decided\" section of each GHI-MD whose line above says it could not be read.")
+    "a linked GHI-MD above could not be read, and a saved copy would make the next run skip its section.\n"
+    "For each GHI-MD above that could not be read: if you can read it, read its \"What is decided\" section "
+    "yourself, then go on with the item.\n"
+    "If your read fails too, as it will for a permission error, ask the user to make the file readable, then rerun "
+    "this step.")
 TITLE_SEARCH_CACHE_OTHER_OUTPUT_FORMAT = (
     "the search that ran, such as ned-box's copy run over ssh from the Mac, did not say \"{line}\", so it may be an "
     "older copy whose search finds less, and a saved copy would keep its result after that copy is updated.")

@@ -1252,11 +1252,15 @@ def test_the_waiting_item_read_step_names_a_linked_ghi_md_it_cannot_read_and_goe
                                     f"section by hand: 'utf-8' codec can't decode")
           and printed[3].startswith("  GHI 284: no GHI-MD found"), described(result))
     cache = title_search_cache_file(case)
-    check("a run that could not read a linked GHI-MD saves nothing, and says to read its section by hand, not rerun",
+    check("a run that could not read a linked GHI-MD saves nothing, says to read its section yourself, and to rerun "
+          "or ask the user when that read fails too",
           not cache.exists()
           and "The search for the user's words and the GHI-MD sections above was not saved in " in result.stdout
-          and "a linked GHI-MD above could not be read. Rerunning this step now would not help: read by hand the "
-              "\"What is decided\" section of each GHI-MD whose line above says it could not be read." in result.stdout,
+          and "a linked GHI-MD above could not be read, and a saved copy would make the next run skip its section.\n"
+              "For each GHI-MD above that could not be read: if you can read it, read its \"What is decided\" section "
+              "yourself, then go on with the item.\n"
+              "If your read fails too, as it will for a permission error, ask the user to make the file readable, "
+              "then rerun this step." in result.stdout,
           described(result))
     ghi_282.rmdir()
     ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED]) + "\n")
