@@ -206,8 +206,8 @@ check("the returned local that holds the recovery note is found too, with each +
 check("a list the recovery note's f-string reads through a join call is not text", not any(
     entry[2].startswith("paths =") for entry in found), found)
 compose_kinds = {(entry["label"].split(" ")[0], entry["kind"]) for entry in entries(COMPOSE_SOURCE)}
-check("the recovery note and the prompt it is returned in are prompts, and the module instruction is a message",
-      compose_kinds == {("recovery_note", "prompt"), ("prompt", "prompt"), ("ITEMS_INSTRUCTION", "message")},
+check("the recovery note, the prompt it is returned in and the module instruction that prompt is built from are prompts",
+      compose_kinds == {("recovery_note", "prompt"), ("prompt", "prompt"), ("ITEMS_INSTRUCTION", "prompt")},
       compose_kinds)
 
 KINDS = (
@@ -227,6 +227,21 @@ KINDS = (
      'def main():\n    text = "Twice."\n    print(text)\n    print(text)\n', ["message"]),
     ("a local returned through a string literal's join from a function whose name holds prompt",
      'def build_prompt():\n    note = "Read the transcript."\n    return "\\n".join([note])\n', ["prompt"]),
+    ("a local returned in a + chain without a literal from a function whose name holds prompt",
+     'END = " Then stop."\ndef build_prompt():\n    instruction = "Read the old file."\n    return instruction + END\n',
+     ["prompt"]),
+    ("a local string that replaces a list, in a + chain without a literal",
+     'END = " Then stop."\ndef build_prompt():\n    note = ["a.md"]\n    note = "Read a.md."\n'
+     '    return note + END\n', ["prompt"]),
+    ("a local string in a + chain with a conditional operand, one of whose branches is a list",
+     'END = " Then stop."\ndef build_prompt(full):\n    note = "Read a.md."\n'
+     '    return note + (END if full else [])\n', ["prompt"]),
+    ("a local string formatted with a list, in a + chain without a literal",
+     'END = " Then stop."\ndef build_prompt():\n    note = "Read these files: %s."\n    note %= ["a.md"]\n'
+     '    return note + END\n', ["prompt"]),
+    ("a local named prompt in a + chain without a literal as a hook output value",
+     'import json\nEND = " Then stop."\ndef main():\n    prompt = "Read the old file."\n'
+     '    print(json.dumps({"additionalContext": prompt + END}))\n', ["message", "prompt"]),
     ("a string printed directly in a function whose name holds prompt",
      'def prompt_failure():\n    print("the prompt could not be built")\n', ["message"]),
 )
@@ -336,9 +351,15 @@ LOCAL_NAME_FORMS_NOT_RECOGNIZED = (
      'def build_prompt():\n    state = "internal data"\n    return "Resume" if state else "Stop"\n'),
     ("an empty local string that is printed", 'def main():\n    text = ""\n    print(text)\n'),
     ("a local string returned in a tuple", 'def main():\n    text = "tuple text"\n    return text, 1\n'),
+    ("a local string in a + chain with a list operand, which builds a list, as a command's arguments",
+     'FLAG = "--check"\ndef command(args, short):\n    cmd = "git status"\n    if short:\n        cmd = ["git"]\n'
+     '    return cmd + [FLAG] + args\n'),
+    ("a local string in a + chain with a tuple operand",
+     'FLAG = "--check"\ndef command(args):\n    cmd = "git status"\n    return cmd + (FLAG,)\n'),
+    ("a local string in a + chain with a list comprehension operand",
+     'def command(args):\n    cmd = "git status"\n    return cmd + [a for a in args]\n'),
     ("a local string returned only when a condition holds, as a name",
      'def main(flag):\n    text = "chosen text"\n    return text if flag else None\n'),
-    ("a string printed by name outside any function", 'text = "module text"\nprint(text)\n'),
     ("a local built with a string method other than join, such as format",
      'def main(n):\n    text = "{} failed".format(n)\n    print(text)\n'),
     ("a local built with a string method other than join, such as strip",
@@ -643,11 +664,11 @@ found = texts_as_agent_reads_them(
     '    raise SystemExit(f"This checkout is on {on}, not {quoted}: {NOTHING_CHANGED_LINE}\\n"\n'
     '                     "Run git worktree add <a new directory> {quoted}.\\n"\n'
     '                     + "".join(changed) + f"{len(changed)} change(s), stash@{{<n>}}.")\n')
-check("text as the agent reads it: an f-string field and a + chain operand become <source>, a module constant "
+check("text as the agent reads it: an f-string field and a + chain operand become <filled in: source>, unlike <a new directory>, which the message asks the agent to fill in; a module constant "
       "its value, with no Python quote, prefix or doubled brace",
-      found[-1:] == ["This checkout is on <on>, not <quoted>: Nothing was changed.\n"
+      found[-1:] == ["This checkout is on <filled in: on>, not <filled in: quoted>: Nothing was changed.\n"
                 "Run git worktree add <a new directory> {quoted}.\n"
-                "<''.join(changed)><len(changed)> change(s), stash@{<n>}."], found)
+                "<filled in: ''.join(changed)><filled in: len(changed)> change(s), stash@{<n>}."], found)
 
 found = texts_as_agent_reads_them(
     'HEAD_LINE = "head " + f"{NAME}"\n'
@@ -658,9 +679,9 @@ found = texts_as_agent_reads_them(
     '    print("plain {path}" + SEPARATOR)\n')
 check("text as the agent reads it: a module constant built with + resolves, through another constant in an f-string "
       "field; a field with a conversion or format spec, or a constant that is no string literal, f-string or + of "
-      "those, stays <source>",
-      found[-2:] == ["head text; <HEAD_LINE>; <HEAD_LINE>; <SEPARATOR>; <path>",
-                     "plain {path}<SEPARATOR>"], found)
+      "those, stays <filled in: source>",
+      found[-2:] == ["head text; <filled in: HEAD_LINE>; <filled in: HEAD_LINE>; <filled in: SEPARATOR>; <filled in: path>",
+                     "plain {path}<filled in: SEPARATOR>"], found)
 
 for case_name, source in (
         ("a constant naming itself after an import", 'from labels import A\nA = f"more {A}"\nprint(f"x {A}")\n'),
@@ -671,10 +692,10 @@ for case_name, source in (
         found = texts_as_agent_reads_them(source)
     except RecursionError as error:
         found = error
-    check(f"text as the agent reads it: {case_name} renders, the name being expanded staying <source>",
+    check(f"text as the agent reads it: {case_name} renders, the name being expanded staying <filled in: source>",
           isinstance(found, list) and len(found) == 1 and found[0].startswith("x ") and "<" in found[0], found)
 check("text as the agent reads it: two constants naming each other stop at the first name repeated",
-      texts_as_agent_reads_them('A = f"a {B}"\nB = f"b {A}"\nprint(f"x {A}")\n') == ["x a b <A>"])
+      texts_as_agent_reads_them('A = f"a {B}"\nB = f"b {A}"\nprint(f"x {A}")\n') == ["x a b <filled in: A>"])
 
 found = texts_as_agent_reads_them(
     'message = "default"\n'
@@ -694,9 +715,9 @@ found = texts_as_agent_reads_them(
     '        print(f"Method: {message}")\n'
     'print(f"Top: {message}")\n')
 check("text as the agent reads it: a module constant whose name the file also binds elsewhere, as a parameter, a "
-      "local, a global declaration or a class body's name, stays <source> everywhere, module level included",
-      found == ["Stopped: <message>", "Local: <message>", "other", "Global: <message>", "Class: <message>",
-                "Method: <message>", "Top: <message>"], found)
+      "local, a global declaration or a class body's name, stays <filled in: source> everywhere, module level included",
+      found == ["Stopped: <filled in: message>", "Local: <filled in: message>", "other", "Global: <filled in: message>", "Class: <filled in: message>",
+                "Method: <filled in: message>", "Top: <filled in: message>"], found)
 
 found = texts_as_agent_reads_them(
     'LABEL = "module"\n'
@@ -706,7 +727,7 @@ found = texts_as_agent_reads_them(
     '        global LABEL\n'
     '        print(f"Inner: {LABEL}")\n')
 check("text as the agent reads it: an inner function's global declaration of a constant an outer function rebinds "
-      "leaves it <source>", found == ["Inner: <LABEL>"], found)
+      "leaves it <filled in: source>", found == ["Inner: <filled in: LABEL>"], found)
 
 found = texts_as_agent_reads_them(
     'NOTE = "module"\n'
@@ -720,8 +741,8 @@ found = texts_as_agent_reads_them(
     'N = "module"\n'
     'def listing(xs):\n'
     '    print([f"L: {N}" for N in xs])\n')
-check("text as the agent reads it: a comprehension's target named as a module constant leaves it <source>",
-      found == ["L: <N>"], found)
+check("text as the agent reads it: a comprehension's target named as a module constant leaves it <filled in: source>",
+      found == ["L: <filled in: N>"], found)
 
 found = texts_as_agent_reads_them(
     'DETAIL = "now"\n'
@@ -732,7 +753,7 @@ found = texts_as_agent_reads_them(
     '    print(json.dumps({"reason": STOP}))\n'
     '    print(json.dumps({"reason": OTHER}))\n')
 check("text as the agent reads it: a module constant given as a hook output's value renders the constants it names, "
-      "except one the file binds elsewhere", found == ["stop now", "other <SHADOWED>"], found)
+      "except one the file binds elsewhere", found == ["stop now", "other <filled in: SHADOWED>"], found)
 
 for case_name, binding in (("a for loop's target", "for NAME in items:\n    pass\n"),
                            ("a del statement", "del NAME\n"),
@@ -749,8 +770,113 @@ for case_name, binding in (("a for loop's target", "for NAME in items:\n    pass
                            ("a ParamSpec type parameter", "def first[**NAME](items):\n    pass\n"),
                            ("a TypeVarTuple type parameter", "def first[*NAME](items):\n    pass\n")):
     found = texts_as_agent_reads_them(f'NAME = "module"\n{binding}print(f"x {{NAME}}")\n')
-    check(f"text as the agent reads it: a module constant also bound by {case_name} stays <source>",
-          found == ["x <NAME>"], found)
+    check(f"text as the agent reads it: a module constant also bound by {case_name} stays <filled in: source>",
+          found == ["x <filled in: NAME>"], found)
+
+MODULE_CONSTANT_NAMED_AT_A_FORM = (
+    ("by its bare name in a raise",
+     'GONE = "the file is gone"\ndef main():\n    raise Failure(GONE)\n', "the file is gone"),
+    ("with .format in a raise",
+     'MISSING = "{path} is missing"\ndef main(path):\n    raise Failure(MISSING.format(path=path))\n',
+     "{path} is missing"),
+    ("in a print", 'NOTE = "nothing to do"\ndef main():\n    print(NOTE)\n', "nothing to do"),
+    ("as a helper printer's argument",
+     'WARNING = "check the log"\ndef say(text):\n    print(text)\ndef main():\n    say(WARNING)\n', "check the log"),
+    ("in a followed return statement, as an argument of an exception class the file defines",
+     'REFUSED = "refused: {problem}"\nEMPTY = "is empty"\nclass Failure(Exception):\n    pass\n'
+     'def main():\n    def refused(problem):\n        return Failure(REFUSED.format(problem=problem))\n'
+     '    raise refused(EMPTY)\n', "refused: {problem}"),
+    ("bare in a raise of a dotted exception class",
+     'import argparse\nPROBLEM = "no answer"\ndef parse(value):\n    raise argparse.ArgumentTypeError(PROBLEM)\n',
+     "no answer"),
+    ("as a + operand in a print",
+     'ENDING = " Run it again."\ndef main(text):\n    print(text + ENDING)\n', " Run it again."),
+    ("as an element of a list joined by a string literal",
+     'START = "--- start ---"\nEND = "--- end ---"\ndef main(brief):\n'
+     '    print("\\n".join(["first"] + [START, *brief, END]))\n', "--- end ---"),
+    ("in a followed local name's binding",
+     'ENDING = " Run it again."\ndef main(text):\n    message = "failed: " + text + ENDING\n    print(message)\n',
+     " Run it again."),
+    ("with .format as an argument of a dotted exception class in a followed return statement",
+     'import argparse\nNOTE = "{value} is no answer"\ndef fail(value):\n'
+     '    return argparse.ArgumentTypeError(NOTE.format(value=value))\n'
+     'def parse(value):\n    raise fail(value)\n', "{value} is no answer"),
+    ("with .format as the argument of a function that returns it in an f-string's field",
+     'NOTE = "bad {v}"\ndef decorate(text):\n    return f"Error: {text}"\n'
+     'def main(v):\n    print(decorate(NOTE.format(v=v)))\n', "bad {v}"),
+    ("with .format in a raise of a dotted exception class",
+     'import argparse\nPROBLEM = "{value} is no answer"\ndef parse(value):\n'
+     '    raise argparse.ArgumentTypeError(PROBLEM.format(value=value))\n', "{value} is no answer"),
+    ("with .format as the argument of a function that returns it in a hook output value",
+     'NOTE = "the hook failed: {error}"\nimport json\ndef context_output(event, text):\n'
+     '    return json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}})\n'
+     'def main(event, error):\n    print(context_output(event, NOTE.format(error=error)))\n',
+     "the hook failed: {error}"),
+    ("in a print outside any function", 'text = "module text"\nprint(text)\n', "module text"),
+)
+for case_name, source, expected in MODULE_CONSTANT_NAMED_AT_A_FORM:
+    found = texts(source)
+    check(f"recognized: a module string constant named {case_name}", expected in found, found)
+
+found = entries('NOTE = "nothing to do"\nNOTE_LINE = "a line"\n'
+                'def main():\n    print(NOTE)\n    print(NOTE_LINE)\n    raise Failure(NOTE.format())\n')
+check("a module string constant named at several forms is one entry, labelled with its name, at its assignment",
+      [(entry["text"], entry["label"], entry["line"]) for entry in found]
+      == [("nothing to do", "NOTE =", 1), ("a line", "NOTE_LINE =", 2)], found)
+
+for case_name, source in (
+        ("only among .format's arguments", 'FLAG = "--force"\nUSAGE = "run {flag}"\nprint(USAGE.format(flag=FLAG))\n'),
+        ("that the file binds twice", 'TEXT = "first"\nTEXT = "second"\nprint(TEXT)\n'),
+        ("that a parameter of the same name hides", 'TEXT = "module text"\ndef main(TEXT):\n    print(TEXT)\n'),
+        ("bare among a printed call's arguments",
+         'CAUSE = "timed-out"\ndef main(program):\n    print(cause_line(program, CAUSE))\n'),
+        ("bare among a dotted call's arguments in a followed return",
+         'PROGRAM = "stale-check"\ndef lines(rerun):\n    return helpers.next_lines(rerun, PROGRAM)\n'
+         'def main(rerun):\n    print(lines(rerun))\n'),
+        ("bare among a bare-named call's arguments in a followed return",
+         'CAUSE = "timed-out"\ndef line(program):\n    return cause_line(program, CAUSE)\n'
+         'def main(program):\n    print(line(program))\n'),
+        ("as the argument a module function steers with, not returns",
+         'import re\nPATTERN = "stale-check"\ndef cleaned(pattern, text):\n    return re.sub(pattern, "", text)\n'
+         'def main(text):\n    print(cleaned(PATTERN, text))\n'),
+        ("bare in an f-string's field", 'FLAG = "--force"\ndef main():\n    print(f"run with {FLAG}")\n'),
+        ("bare in a comparison that is printed", 'MODE = "first"\ndef main(mode):\n    print(mode == MODE)\n')):
+    found = texts(source)
+    check(f"not recognized: a module string constant named {case_name}",
+          not ({"--force", "first", "second", "module text", "timed-out", "stale-check"} & set(found)), found)
+
+found = entries('NOTE = "nothing to do"\nimport json\n'
+                'def main():\n    print(NOTE)\n    print(json.dumps({"reason": NOTE}))\n')
+check("a module string constant printed and given as a hook output value is one entry, labelled with its name",
+      [(entry["text"], entry["label"]) for entry in found] == [("nothing to do", "NOTE =")], found)
+
+
+found = texts('FLAG = "--check"\ndef command(target):\n    words = ["python3", FLAG, target]\n'
+              '    return " ".join(words)\ndef main(target):\n    print(command(target))\n')
+check("not recognized: a local list of a command's words that holds a module string constant",
+      not ({"python3", "--check"} & set(found)), found)
+
+found = entries('NOTE = "try again"\nFINAL_MESSAGE = "Hint: " + NOTE\n')
+check("recognized: a module string constant in the value of a name ending in a suffix",
+      [(entry["text"], entry["label"]) for entry in found if entry["label"] == "NOTE ="]
+      == [("try again", "NOTE =")], found)
+
+
+found = texts('FLAG = "--check"\ndef command(args):\n    cmd = ["python3", FLAG] + args\n    return cmd\n'
+              'def main(args):\n    print(command(args))\n')
+check("not recognized: a local bound to a list + more words, returned and printed",
+      not ({"python3", "--check"} & set(found)), found)
+
+WALK_ME_THROUGH_CLOSE_PATH = (Path(__file__).resolve().parents[2] / "skills" / "walk-me-through"
+                              / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+labels = [entry["label"] for entry in collector.tool_message_to_agent_string_nodes_in_source(
+    WALK_ME_THROUGH_CLOSE_PATH.read_text())]
+expected_labels = [f"FRESH_AGENT_REWRITE_{name} =" for name in (
+    "REFUSED", "MISSING", "EMPTY", "SHARED_HEADING", "ITEMS_CHANGED", "WITHDRAWN_HEADING_NOT_READ", "TAG_LINE",
+    "HEADING")]
+check("every refusal constant the walk-me-through close step raises through refused() is found once",
+      all(labels.count(label) == 1 for label in expected_labels),
+      [(label, labels.count(label)) for label in expected_labels])
 
 check("source that does not parse yields no entries", texts('print("unclosed\n') == [])
 check("no source yields no entries", texts(None) == [])

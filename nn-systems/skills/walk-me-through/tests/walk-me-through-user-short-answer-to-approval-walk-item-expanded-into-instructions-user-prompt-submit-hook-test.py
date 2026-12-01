@@ -4,7 +4,11 @@ A, `approved`, `37.4 r` or `1 a 2 d`, into context naming what the answer
 means and the approval-walk item it answers.
 
 Each case runs the hook as a subprocess, its real stdin-to-stdout path, in a
-scratch checkout this suite made. The exit code is asserted on every case.
+scratch checkout this suite made, started through
+nn-systems/general-tools/python-program-run-as-main-from-cached-bytecode-test-launcher.py so it is compiled
+once; the case that runs it from outside the checkout starts it directly. The exit code is asserted on every case. The
+hook must call no model: a fake `claude` first on PATH records each call and
+exits 1, and the cases that assert no model call read its log.
 """
 
 import importlib.util
@@ -30,10 +34,15 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 
 HOOK_SCRIPT = (Path(__file__).resolve().parents[1]
                / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py")
+# Every case starts the hook; through this launcher its 1,900 lines are compiled once, not at every start.
+HOOK_START = [sys.executable, str(Path(__file__).resolve().parents[3] / "general-tools"
+                                  / "python-program-run-as-main-from-cached-bytecode-test-launcher.py"),
+              str(HOOK_SCRIPT)]
 SUITE_ROOT = Path(tempfile.mkdtemp(prefix="short-answer-expansion-hook-test-")).resolve()
 WALK_NAME = "reboot-test-older-open-items-2026-10-15"
 EXPANDED_RULE_ID_OPENING = "[rule walk-me-through-short-answer-expanded-into-instructions] "
 NOT_SHOWN_RULE_ID_OPENING = "[rule walk-me-through-short-answer-to-item-not-shown-discarded] "
+UNKNOWN_AUTHOR_RULE_ID_OPENING = "[rule walk-me-through-short-answer-discarded-because-prompt-author-unknown] "
 CHECKOUT = HOOK_SCRIPT.parents[3]
 CHECK = f"python3 {CHECKOUT}/nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check"
 ONE_ITEM_AT_A_TIME_LINE = (
@@ -42,6 +51,33 @@ ONE_ITEM_AT_A_TIME_LINE = (
     "walk-me-through skill has that line name one item, or one part such as `item 4.1 of 9`. Present the item "
     "that `close` names only after the last answer is recorded.")
 failures = []
+
+
+def load_module_by_path(name, path):
+    specification = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+HOOK_MODULE = load_module_by_path("walk_me_through_short_answer_hook_under_test", HOOK_SCRIPT)
+ATTENDANCE_CHECK = load_module_by_path(
+    "agent_session_unattended_by_user_check_common",
+    CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
+SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE", "<the hook has no such line>")
+
+# The hook must call no model, so the fake records each call and fails.
+FAKE_CLAUDE = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_CLAUDE_CALLS"], "a") as calls:
+    calls.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
+sys.exit(1)
+"""
+FAKE_BIN = SUITE_ROOT / "fake-bin"
+FAKE_BIN.mkdir()
+(FAKE_BIN / "claude").write_text(FAKE_CLAUDE)
+(FAKE_BIN / "claude").chmod(0o755)
+os.environ["PATH"] = f"{FAKE_BIN}{os.pathsep}{os.environ['PATH']}"
 
 WALK_DOCUMENT = """# A walk
 
@@ -76,6 +112,8 @@ NO_WALK_MEANINGS = {
     "later": "Z means defer: postpone your last question or proposal and record it as a task.",
     "R": "R asks to see your last question or proposal again: show it in full",
     "E": "E means explain: run the explain skill, ",
+    "M": "M asks for more responses: the user wants to see every response he can give your last question",
+    "more responses": "More responses asks for more responses: the user wants to see every response",
     "approved": "Approved means approve: the user agrees with your last recommendation or proposal.",
     "approve": "Approve means approve: the user agrees with your last recommendation or proposal.",
     "approve as obvious": "AO means approve as obvious: the user agrees with your last recommendation",
@@ -105,6 +143,31 @@ class OutputLines(list):
         return super().__getitem__(index)
 
 
+
+def is_at_most_the_own_words_message(result):
+    """Whether the hook exited 0 with no stderr, and printed nothing or only its message for a reply in the user's
+    own words, so that a crash, or a reply read as an answer, fails."""
+    if result.returncode == 0 and not result.stderr and not result.stdout.strip():
+        return True
+    return is_only_the_own_words_message(result)
+
+
+COPY_FAILED_RULE_OPENING = "[rule walk-me-through-user-message-copied-to-walk-minutes] "
+COPY_FAILED_LATER_LINES = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES", ("",))[1:]
+COPIED_LINE = re.compile(r"\n+#user_message_copied(?: needs_no_outcome)? [^\n]*")
+
+
+def without_copy_failed_lines(lines):
+    """lines with the hook's copy-failed message taken out, for cases about the answer's own message; the
+    test_every_typed_message_* cases check that message."""
+    return [line for line in lines if not line.startswith(COPY_FAILED_RULE_OPENING) and line not in COPY_FAILED_LATER_LINES]
+
+
+def minutes_without_copied_lines(text):
+    """The walk-minutes text with each line copying a user's message, and the blank line before it, taken out."""
+    return COPIED_LINE.sub("", text)
+
+
 class Case:
     """One case's own checkout and walk files."""
 
@@ -112,7 +175,9 @@ class Case:
 
     def __init__(self, next_to_present=None, document=WALK_DOCUMENT):
         Case.counter += 1
+        self.path = os.environ["PATH"]
         self.checkout = SUITE_ROOT / f"case-{Case.counter}" / "checkout"
+        self.calls = self.checkout.parent / "model-calls.jsonl"
         self.checkout.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
         self.walk = self.checkout / "docs" / "walk"
@@ -136,18 +201,25 @@ class Case:
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return path
 
-    def run(self, prompt=None, stdin_text=None, transcript_path=None):
+    def run(self, prompt=None, stdin_text=None, transcript_path=None, environment=None, process_cwd=None):
         """Run the hook. With no transcript_path, the transcript's one agent message shows the whole walk-document as
-        it now stands, so the hook's check that the user saw the waiting item passes."""
+        it now stands, so the hook's check that the user saw the waiting item passes. process_cwd, by default the
+        checkout, is the directory the hook process starts in, apart from the payload's cwd."""
         if transcript_path is None:
             document = self.walk / f"{WALK_NAME}.md"
             transcript_path = self.transcript(document.read_text() if document.is_file() else "")
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session",
                    "cwd": str(self.checkout), "prompt": prompt, "transcript_path": str(transcript_path)}
         return subprocess.run(
-            [sys.executable, str(HOOK_SCRIPT)],
+            HOOK_START,
             input=json.dumps(payload) if stdin_text is None else stdin_text,
-            capture_output=True, text=True, cwd=self.checkout)
+            capture_output=True, text=True, cwd=self.checkout if process_cwd is None else process_cwd,
+            env={**ATTENDANCE_CHECK.environment_without_agent_session_attendance_variables(os.environ),
+                 "PATH": self.path, "FAKE_CLAUDE_CALLS": str(self.calls), **(environment or {})})
+
+    def model_calls(self):
+        """The fake model's calls so far, oldest first, each as {"argv": ..., "stdin": ...}."""
+        return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.is_file() else []
 
     def lines(self, prompt, transcript_path=None):
         """The additionalContext's lines, or None when the hook printed nothing or failed."""
@@ -160,13 +232,15 @@ class Case:
                 or set(specific) != {"hookEventName", "additionalContext"}):
             return None
         context = specific["additionalContext"].replace(str(self.walk / f"{WALK_NAME}-minutes.md"), "<minutes>")
-        lines = context.split("\n")
+        lines = without_copy_failed_lines(context.split("\n"))
         # Most cases compare the answer's lines alone; the reply line every walk answer ends with is checked here.
         if lines[-1].startswith(USER_REPLY_LINE_OPENING):
             expected = USER_REPLY_LINE.format(reply=shlex.quote(" ".join(prompt.split())))
             check(f"{prompt!r} ends with the line giving check its reply", lines[-1] == expected,
                   f"{lines[-1]!r} != {expected!r}")
             lines = lines[:-1]
+        # Most cases compare an answer's own lines; the cases named test_settled_line_* check this line.
+        lines = [line for line in lines if line != SETTLED_LINE]
         return OutputLines(lines)
 
 
@@ -238,7 +312,11 @@ def test_a_hyphen_between_the_letters_of_ao_o2_and_o3_is_read_as_that_letter():
               and lines[1].startswith(f"\"{prompt}\" means AO to every item now waiting"), f"lines {lines!r}")
     for prompt in ("a-ok", "A-OK.", "O-ring", "a-one", "a-o-k", "a o", "o-4", "5 a-ok"):
         result = case.run(prompt)
-        check(f"the hyphenated word {prompt!r} is not read as an answer",
+        check(f"the hyphenated word {prompt!r} is not read as an answer, so an open walk gets only the settled line",
+              is_only_the_own_words_message(result),
+              f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+        result = Case().run(prompt)
+        check(f"the hyphenated word {prompt!r} with no approval-walk prints nothing",
               result.returncode == 0 and result.stdout == "" and result.stderr == "",
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     lines = case.lines("a - other text")
@@ -247,15 +325,37 @@ def test_a_hyphen_between_the_letters_of_ao_o2_and_o3_is_read_as_that_letter():
           and any(line.startswith("A means approve") for line in lines), f"lines {lines!r}")
 
 
-def test_retired_letters_o_and_other_prompts_print_nothing():
+def is_only_the_own_words_message(result):
+    """Whether the hook exited 0 and its context is the message for a reply in the user's own words, and no more.
+    Output that is not JSON holding a context is a no, so the case is reported as a FAIL with its prompt."""
+    if result.returncode != 0 or result.stderr or not result.stdout.strip():
+        return False
+    try:
+        lines = without_copy_failed_lines(json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return len(lines) == 2 and lines[0].startswith(OWN_WORDS_RULE_OPENING) and lines[1] == SETTLED_LINE
+
+
+def test_retired_letters_o_and_other_prompts_print_nothing_with_no_walk_and_only_the_settled_line_on_one():
     case = Case(next_to_present="item 3 of 9")
+    no_walk = Case()
     for prompt in ("y", "n", "N", "next", "c", "l", "L.", "1 l", "l, later", "Y.", "all o", "1 o2", "o4", "oo", "all y", "1 y 2 n", "5 n, 6 y", "y but quickly",
                    "yes", "a a", "aaa", "A..", "X", "", ".", "a lot of things to do", "I think a",
                    "4", "1a2d", "1 c", "1 ab", "explain", "repeater", "deferred", "aol"):
-        result = case.run(prompt)
-        check(f"{prompt!r} prints nothing",
+        result = no_walk.run(prompt)
+        check(f"{prompt!r} with no approval-walk prints nothing",
               result.returncode == 0 and result.stdout == "" and result.stderr == "", (
                   f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}"))
+        result = case.run(prompt)
+        if prompt.strip():
+            check(f"{prompt!r} while an item waits gets only the own-words message",
+                  is_only_the_own_words_message(result),
+                  f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+        else:
+            check("an empty prompt while an item waits prints nothing",
+                  result.returncode == 0 and result.stdout == "" and result.stderr == "",
+                  f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
 
 
 CLOSE_END = "then the close command it prints, and do what close prints; write nothing in the minutes by hand."
@@ -371,6 +471,64 @@ def test_o_with_a_condition_or_more_text():
         check(f"{prompt!r} is O with its condition or added text",
               lines is not None and lines[1] == first
               and any(line.startswith("O asks for other options") for line in lines), f"lines {lines!r}")
+
+
+MORE_RESPONSES = "AO approve as obvious · Aa approve after an advisor check · Z defer · E explain · O other options"
+
+
+def test_m_shows_the_responses_the_closing_line_leaves_out_and_records_nothing():
+    case = Case(next_to_present="item 4 of 9")
+    for prompt in ("m", "M.", "more responses"):
+        lines = case.lines(prompt)
+        check(f"{prompt!r} on an open walk hands the agent the responses the closing line leaves out",
+              lines is not None
+              and lines[1].endswith("asks for more responses: the user is not answering item 4 of 9 yet, and wants "
+                                    "to see the responses its closing line leaves out.")
+              and lines[2].endswith(": " + MORE_RESPONSES)
+              and not any(" check" in line and "--" in line for line in lines[:3]), f"lines {lines!r}")
+    lines = Case().lines("m")
+    check("M with no approval-walk shows every response but M, A and D included, since no closing line shows them",
+          lines is not None and lines[-1].endswith(": A approve · AO approve as obvious · Aa approve after an advisor "
+                                                   "check · D disapprove · Z defer · E explain · O other options"),
+          f"lines {lines!r}")
+    for prompt in ("m", "more responses"):
+        result = case.run(prompt)
+        check(f"{prompt!r} on an open walk gets no line about running the check step",
+              result.returncode == 0 and result.stdout and "--user-reply-as-typed" not in result.stdout
+              and "check step" not in result.stdout, f"stdout {result.stdout!r}")
+    for prompt in ("more responses 4", "more responses item 4", "More responses 4."):
+        result = case.run(prompt)
+        check(f"{prompt!r} is not read as a numbered answer, so the hook exits 0 with at most its own-words message",
+              is_at_most_the_own_words_message(result),
+              f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    several = Case(next_to_present="items 5 and 6 of 9")
+    several.minutes("#item_page item 5 of 9 https://claude.ai/artifact/PageOfItem5\n\n"
+                    "#item_page item 6 of 9 https://claude.ai/artifact/PageOfItem6\n\n"
+                    "#next_to_present items 5 and 6 of 9")
+    lines = several.lines("m")
+    check("M on two waiting items hands the agent each item's own closing line",
+          lines is not None and lines[2].endswith(": " + MORE_RESPONSES)
+          and lines[3:5] == [
+              "item 5 of 9's closing line: [Item 5 of 9, two small corrections]"
+              "(https://claude.ai/artifact/PageOfItem5) · A approve · D disapprove · M more responses",
+              "item 6 of 9's closing line: [Item 6 of 9, two small corrections]"
+              "(https://claude.ai/artifact/PageOfItem6) · A approve · D disapprove · M more responses"],
+          f"lines {lines!r}")
+    several.minutes("#item_page item 5 of 9 https://claude.ai/artifact/PageOfItem5\n\n"
+                    "#next_to_present items 5 and 6 of 9")
+    lines = several.lines("m")
+    check("M on two waiting items says to publish the one with no page, and gives its closing line to fill in",
+          lines is not None and lines[3].startswith("item 5 of 9's closing line: ")
+          and lines[4] == "The hook found no `#item_page` line for item 6 of 9 in the walk-minutes <minutes>."
+          and "`#item_page item 6 of 9 <page link>`" in lines[5]
+          and "`#item_page item 6 of 9 publish failed: <what the Artifact tool said>`" in lines[6]
+          and lines[7].startswith("Then give this closing line for item 6 of 9 in your reply")
+          and lines[7].endswith("[Item 6 of 9, two small corrections](<page link>) · A approve · D disapprove · "
+                                "M more responses"), f"lines {lines!r}")
+    check("every response is on the closing line or in M's list, once",
+          sorted((LETTERS_AFTER_LINK + " · " + MORE_RESPONSES).split(" · "))
+          == sorted(["A approve", "AO approve as obvious", "Aa approve after an advisor check", "D disapprove",
+                     "Z defer", "E explain", "O other options", "M more responses"]))
 
 
 def test_o2_and_o3_approve_an_option_through_the_check_step():
@@ -597,7 +755,7 @@ def test_r_on_an_open_walk_goes_to_the_agent_and_does_not_block():
               and lines[1:] == r_lines(word, "item 4 of 9", "a filter")
               and not any("leave the filter out" in line or "old rows" in line for line in lines),
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
-    check("R records nothing in the minutes", (case.walk / f"{WALK_NAME}-minutes.md").read_text() == before)
+    check("R records nothing in the minutes but its copy", minutes_without_copied_lines((case.walk / f"{WALK_NAME}-minutes.md").read_text()) == before)
     lines = Case(next_to_present="items 5 and 6 of 9").lines("r")
     check("R on items shown together and with no page tells the agent to publish each, in the one wording",
           lines is not None and lines[1:] == (r_lines("R", "item 5 of 9", "two small corrections")
@@ -616,8 +774,7 @@ def test_r_on_an_open_walk_goes_to_the_agent_and_does_not_block():
 
 PAGE_1 = "https://claude.ai/artifact/PageOfItem4Old"
 PAGE_2 = "https://claude.ai/artifact/PageOfItem4New"
-LETTERS_AFTER_LINK = ("A approve · AO approve as obvious · Aa approve after an advisor check · D disapprove · "
-                      "Z defer · E explain · O other options")
+LETTERS_AFTER_LINK = "A approve · D disapprove · M more responses"
 
 
 def page_line(answer, item, closing_line):
@@ -638,7 +795,7 @@ def test_r_hands_the_agent_the_closing_line_of_the_items_newest_page():
               not_blocked(result) and lines is not None
               and lines[1] == page_line(prompt[:1].upper() + prompt[1:], "item 4 of 9", closing)
               and not any(PAGE_1 in line for line in lines), f"lines {lines!r}")
-    check("R with a page records nothing in the minutes", minutes.read_text() == before)
+    check("R with a page records nothing in the minutes but its copy", minutes_without_copied_lines(minutes.read_text()) == before)
     lines = case.lines("3 r")
     check("a numbered R hands the agent the closing line of the item it names",
           lines is not None and page_line("3 R", "item 3 of 9",
@@ -821,12 +978,20 @@ def test_r_on_a_next_to_present_line_that_names_no_item_tells_the_agent_to_show_
 
 
 def test_r_whose_item_cannot_be_read_still_goes_to_the_agent():
-    for case, item in ((Case(next_to_present="item 7 of 9"), "item 7 of 9"),
-                       (Case(next_to_present="item 4 of 9", document=None), "item 4 of 9")):
-        result = case.run("r")
-        lines = case.lines("r")
-        check(f"R on {item}, whose walk-document holds no such item or does not exist, tells the agent to publish it",
-              not_blocked(result) and lines is not None and lines[1:] == r_lines("R", item), f"lines {lines!r}")
+    case = Case(next_to_present="item 7 of 9")
+    result = case.run("r")
+    lines = case.lines("r")
+    check("R on item 7 of 9, which its walk-document holds no heading for, says why it cannot be read, then tells "
+          "the agent to publish it",
+          not_blocked(result) and lines is not None
+          and lines[1].startswith("The hook could not read the text of item 7 of 9 from the walk-document ")
+          and "would refuse to build the item's page: the `#next_to_present` line" in lines[1]
+          and lines[2:] == r_lines("R", "item 7 of 9"), f"lines {lines!r}")
+    case = Case(next_to_present="item 4 of 9", document=None)
+    result = case.run("r")
+    lines = case.lines("r")
+    check("R on item 4 of 9, whose walk-document does not exist, tells the agent to publish it",
+          not_blocked(result) and lines is not None and lines[1:] == r_lines("R", "item 4 of 9"), f"lines {lines!r}")
 
 
 def test_numbered_answers():
@@ -891,7 +1056,7 @@ def test_numbered_r_alone_tells_the_agent_to_show_the_items_it_names_and_records
           and lines[1:9] == (numbered_r_lines("38", "item 38 of 9", "a second numbered item")
                              + numbered_r_lines("37.4", "item 37.4 of 9", "R with a number"))
           and not any("check step" in line or "`#next_to_present`" in line for line in lines), f"lines {lines!r}")
-    check("numbered R records nothing in the minutes", (case.walk / f"{WALK_NAME}-minutes.md").read_text() == before)
+    check("numbered R records nothing in the minutes but its copy", minutes_without_copied_lines((case.walk / f"{WALK_NAME}-minutes.md").read_text()) == before)
 
 
 ITEM_37_53_SECTION = """## Item 37.53 of 9: an item numbered 37.53
@@ -910,8 +1075,8 @@ def test_repeat_and_an_item_number_is_read_as_that_number_and_r():
               lines is not None and lines[1:5] == numbered_r_lines(number, f"item {number} of 9", point),
               f"lines {lines!r}")
     result = case.run("repeat 99")
-    check("'repeat 99' with no item 99 prints nothing",
-          result.returncode == 0 and result.stdout == "" and result.stderr == "",
+    check("'repeat 99' with no item 99 is a reply in the user's own words",
+          is_only_the_own_words_message(result),
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
 
 
@@ -940,11 +1105,10 @@ def test_an_answer_word_and_a_list_of_item_numbers_answers_each_when_each_names_
           lines is not None and lines[1:9] == (numbered_r_lines("5", "item 5 of 9", "two small corrections")
                                                + numbered_r_lines("6", "item 6 of 9", "two small corrections")),
           f"lines {lines!r}")
-    for prompt in ("approve 5 and 99", "repeat 5 99", "approve 5 and 6 then more", "a, 5", "approve item 5 too",
-                   "defer, 5 and 6"):
+    for prompt in ("approve 5 and 99", "repeat 5 99", "approve 5 and 6 then more", "a, 5", "approve item 5 too", "defer, 5 and 6"):
         result = case.run(prompt)
-        check(f"{prompt!r} prints nothing, so the prompt reaches the agent as typed",
-              result.returncode == 0 and result.stdout == "" and result.stderr == "",
+        check(f"{prompt!r} is no short answer, so it gets only the own-words message",
+              is_only_the_own_words_message(result),
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     lines = case.lines("approve 7")
     check("'approve 7', one number that names an item not waiting, is refused",
@@ -964,12 +1128,15 @@ def test_an_answer_word_and_a_list_of_item_numbers_answers_each_when_each_names_
 
 def test_numbered_r_on_a_number_no_item_has_passes_the_prompt_through():
     for case, prompt in ((Case(next_to_present="item 4 of 9"), "37.4 r"),
-                         (Case(next_to_present="items 5 and 6 of 9"), "5 a, 7 r"),
-                         (Case(), "6 r")):
+                         (Case(next_to_present="items 5 and 6 of 9"), "5 a, 7 r")):
         result = case.run(prompt)
-        check(f"{prompt!r} with no such item prints nothing",
-              result.returncode == 0 and result.stdout == "" and result.stderr == "",
+        check(f"{prompt!r} with no such item is a reply in the user's own words",
+              is_only_the_own_words_message(result),
               f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = Case().run("6 r")
+    check("'6 r' with no approval-walk prints nothing",
+          result.returncode == 0 and result.stdout == "" and result.stderr == "",
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
 
 
 def test_numbered_r_beside_other_numbered_answers():
@@ -1489,9 +1656,33 @@ def test_condition_and_rider():
         lines = case.lines(prompt)
         check(f"{prompt!r} applies the answer, then the rest",
               lines is not None and lines[1] == f"The user added to the answer: \"{rest}\"."
-              and lines[2] == "Act on the answer as the lines below say, then act on what he added."
+              and lines[2] == ("Act on the answer as the lines below say, then make what he added the next item, as the "
+                               "walk-me-through skill says.")
+              and lines[3] == "If what he added contradicts or limits the answer, ask him which he means before acting on either."
+              and lines[4] == "The answer itself means:"
               and any(line.startswith(meaning) for line in lines), f"lines {lines!r}")
 
+
+def test_added_words_with_no_walk_or_an_unknown_walk_are_not_made_a_walk_item():
+    next_item = ("Act on the answer as the lines below say, then make what he added the next item, as the "
+                 "walk-me-through skill says.")
+    lines = Case().lines("A, and also rename the flag")
+    check("with no approval-walk open, added words are acted on or recorded as a task, not made a walk item",
+          lines is not None and lines[0].endswith("no approval-walk is open.")
+          and lines[1] == "The user added to the answer: \"and also rename the flag\"."
+          and lines[2] == "Act on the answer as the lines below say, then act on what he added."
+          and "If what he added cannot be done this turn, record it as a task." in lines
+          and next_item not in lines, f"lines {lines!r}")
+    case = Case(next_to_present="item 3 of 9")
+    (case.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 3 of 9 \xff\xfe\n")
+    lines = case.lines("A, and also rename the flag")
+    walk_open, no_walk = (lines.index("If an approval-walk is open:"), lines.index("If no approval-walk is open:")) \
+        if lines is not None and "If an approval-walk is open:" in lines and "If no approval-walk is open:" in lines else (None, None)
+    check("when the walk state cannot be read, the next-item line is only under the open-walk branch",
+          walk_open is not None and walk_open < no_walk
+          and next_item in lines[walk_open:no_walk] and next_item not in lines[:walk_open] + lines[no_walk:]
+          and "Act on the answer as the lines below say, then act on what he added." in lines[no_walk:]
+          and "If what he added cannot be done this turn, record it as a task." in lines[no_walk:], f"lines {lines!r}")
 
 def test_e_points_at_the_explain_skill():
     lines = Case(next_to_present="item 3 of 9").lines("e")
@@ -1550,7 +1741,8 @@ def test_each_check_command_the_hook_names_runs_on_the_real_program():
     # Z's text names the check step and its flag, not the whole command.
     case = Case(next_to_present="item 3 of 9")
     lines = case.lines("z") or []
-    result = subprocess.run(CHECK.strip("`").split() + ["--deferred"] + reply_arguments(case, "z"),
+    result = subprocess.run(CHECK.strip("`").split() + ["--deferred", "--counts-log", str(case.checkout.parent / "z.tsv")]
+                            + reply_arguments(case, "z"),
                             capture_output=True, text=True, cwd=case.checkout)
     check("Z's text names --deferred, and the check step run with it records the answer as deferred",
           any("--deferred" in line for line in lines) and result.returncode == 0
@@ -1591,7 +1783,7 @@ def test_missing_walk_document_is_reported_for_a():
     check("a walk-document that is missing leaves an A uncounted, saying why, before anything else",
           lines is not None and lines[1].startswith(
               f"{ANSWER_DISCARDED}: it could not read the text of item 4 of 9 from the walk-document, so it cannot "
-              "check that the user was last shown the item as it now stands. Why it could not read the text: the "
+              "check that a message showed the item. Why it could not read the text: the "
               "walk-document ")
           and lines[1].endswith(" does not exist.")
           and lines[2:] == item_text_unreadable_instructions(case.walk / f"{WALK_NAME}.md"),
@@ -1659,25 +1851,13 @@ ITEM_4_CLOSING_LINE = f"[Item 4 of 9, a filter](https://claude.ai/artifact/x) ·
 
 def not_shown_lines(answer, reason):
     return [NOT_SHOWN_RULE_ID_OPENING + f"The user answered \"{answer}\" to item 4 of 9 of approval-walk {WALK_NAME}.",
-            f"{ANSWER_DISCARDED}, because the user may not have seen item 4 of 9 as the walk-document now has it.",
+            f"{ANSWER_DISCARDED}, because no message of yours showed item 4 of 9.",
             reason,
             "Record nothing in the walk-minutes and act on none of the answer.",
             "Show the user item 4 of 9 as the walk-document now has it, the text between the BEGIN and END lines "
             f"below, unchanged and not inside a code block, then end your message with {CLOSING_LINE_NAMED}, and "
             "wait for him to type his answer again, because only an answer typed after he has seen that text counts.",
             "BEGIN", *SHOWN_ITEM_TEXT.split("\n"), "END"]
-
-
-def shown_different_reason(minute, item="item 4 of 9"):
-    return (f"The words after the heading of {item} in your last message that showed it, written at "
-            f"2026-11-13T20:{minute:02}:00Z, do not hold the item's current walk-document text after its heading as "
-            "one unbroken run of words. Other words before or after that run are allowed and are not the fault. Either "
-            "that message misquoted the item, or the walk-document changed after that message. Only words, runs of "
-            "letters, digits and underscores, count, wherever they stand: in the text the user reads rendered, in code, in an image's alt text, in HTML, tags "
-            "included, and in `<!-- -->` comments. Punctuation, code's operators and HTML's angle brackets included, "
-            "letter case, whitespace, line breaks, Markdown markup, a link's target (its text counts), "
-            "`#approval_walk_item_` lines and the `of M` in a running count do not count, so a word changed, added or "
-            "dropped is a fault, but a comma made a full stop is not.")
 
 
 def never_shown_reason(item="item 4 of 9"):
@@ -1716,104 +1896,73 @@ def test_an_answer_counts_when_the_last_message_showing_the_item_holds_its_text_
           no_blank_line_after_heading != SHOWN_ITEM_TEXT and counted(lines), f"lines {lines!r}")
 
 
-def test_an_answer_to_an_item_revised_after_it_was_shown_is_not_counted_and_the_new_text_is_handed_over():
-    old_recommendation = SHOWN_DOCUMENT.replace("leave the filter out", "add the filter")
-    old_new_line = SHOWN_DOCUMENT.replace("older than a year", "older than a month")
-    for changed, shown in (("Recommendation", old_recommendation), ("#new", old_new_line)):
-        case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-        transcript = case.transcript(shown, ITEM_4_CLOSING_LINE)
-        for prompt in ("a", "AO", "Aa", "D"):
-            result = case.run(prompt, transcript_path=transcript)
-            context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if not_blocked(result) else ""
-            check(f"{prompt!r} after only the item's {changed} line changed is not counted, and the agent is handed "
-                  "the item's current text, with no check command and no reply line",
-                  context.split("\n") == not_shown_lines(prompt, shown_different_reason(0)),
-                  f"exit {result.returncode}, context {context!r}, stderr {result.stderr!r}")
+DECISION_ITEM = """## Item 4 of 9: a filter
 
+A filter would hide old rows. For example, a row from 2024 would vanish.
 
-# Item 47.2 of merge-lane-2's approval-walk, as its walk-document held it when the user answered "Ao".
-ITEM_47_2 = """### Item 47.2 of 68: The change
+#new Hide rows older than a year.
 
-Each message a hook prints for a rule, a refusal, warning or reminder, starts with that rule's ID, such as `[rule bash-guard-git-push-force]`; a test fails when a hook prints a message without one, or when two rules share one. A scheduled program, added as a job to [GHI 1058, "Regular maintenance"](https://github.com/nedsnodes/nedsnodes/issues/1058), counts each ID once a week in the transcripts of both machines, the Mac's through its mirror on ned-box. Its one weekly report lists the rules not seen since their IDs were added, each beside the agent-seat that wrote it, found from the pull request that added the rule, as candidates to question, not verdicts: a guard against a rare, permanent harm may rightly never fire. A rule written only in prose, such as in `CLAUDE.md`, is not covered.
+#new_if_d Show every row.
 
-[advisor] The advisor was called on this item; it changed the recommendation from a new shared log file to rule IDs counted in the transcripts.
+[advisor] #case_against weak: old rows confuse readers.
 
-#case_against medium: every hook's messages change in one sweep, counts start only at the merge, and a rule that only ever lets actions through is never seen.
+The alternative: add the filter.
 
-The alternative: every hook also writes a log line with the rule ID, agent-seat and time into one file in the log-store, and a weekly report reads that file.
+**Recommendation: leave the filter out.**"""
+DECISION_DOCUMENT = "# A walk\n\n" + DECISION_ITEM + """
 
-Recommendation: ask the agent-seat reboot-test, which owns the Bash guards, to add rule IDs to every hook's messages, other agent-seats' hooks included, and to build the weekly count as a GHI 1058 job, in one pull request."""
-ITEM_47_2_DOCUMENT = f"""# A walk
-
-## Item 47 of 68: Rule IDs
-
-### Item 47.1 of 68: What you asked for
-
-The user asked for rule IDs.
-
-[No decision here; type N or next to continue.](https://claude.ai/artifact/x)
-
-{ITEM_47_2}
-
-## Item 48 of 68: The next item
+## Item 5 of 9: the next item
 
 Recommendation: do the next thing.
 """
-# The message merge-lane-2 showed item 47.2 in. Against ITEM_47_2 it changes "`; a test"
-# to "`. A test", and "the rule, as candidates" to "the rule. These are candidates": "as" dropped, "These are" added.
-ITEM_47_2_REAL_SHOWING = """Session handed off after you moved on from 47.1 (no decision there); resuming at 47.2.
-
-### Item 47.2 of 68: The change
-
-Each message a hook prints for a rule, a refusal, warning or reminder, starts with that rule's ID, such as `[rule bash-guard-git-push-force]`. A test fails when a hook prints a message without one, or when two rules share one. A scheduled program, added as a job to [GHI 1058, "Regular maintenance"](https://github.com/nedsnodes/nedsnodes/issues/1058), counts each ID once a week in the transcripts of both machines, the Mac's through its mirror on ned-box. Its one weekly report lists the rules not seen since their IDs were added, each beside the agent-seat that wrote it, found from the pull request that added the rule. These are candidates to question, not verdicts: a guard against a rare, permanent harm may rightly never fire. A rule written only in prose, such as in `CLAUDE.md`, is not covered.
-
-[advisor] The advisor was called on this item; it changed the recommendation from a new shared log file to rule IDs counted in the transcripts.
-
-#case_against medium: every hook's messages change in one sweep, counts start only at the merge, and a rule that only ever lets actions through is never seen.
-
-The alternative: every hook also writes a log line with the rule ID, agent-seat and time into one file in the log-store, and a weekly report reads that file.
-
-Recommendation: ask the agent-seat reboot-test, which owns the Bash guards, to add rule IDs to every hook's messages, other agent-seats' hooks included, and to build the weekly count as a GHI 1058 job, in one pull request.
-
-[Item 47.2 of 68, The change](https://claude.ai/artifact/SXzwJaGtf7sXGpYVsH1eDr) · A approve · AO approve as obvious · Aa approve after an advisor check · D disapprove · Z defer · E explain · O other options"""
-ITEM_47_2_CLOSING_LINE = """[Item 47.2 of 68, The change](https://claude.ai/artifact/SXzwJaGtf7sXGpYVsH1eDr) · A approve · AO approve as obvious · Aa approve after an advisor check · D disapprove · Z defer · E explain · O other options"""
 
 
-def item_47_2_lines(prompt, shown_item):
-    case = Case(next_to_present="item 47.2 of 68", document=ITEM_47_2_DOCUMENT)
-    return case.lines(prompt, case.transcript(f"{shown_item}\n\n{ITEM_47_2_CLOSING_LINE}"))
+def test_a_bold_new_text_label_is_read_as_the_label_by_both_hooks():
+    hook = load_short_answer_hook_for_test()
+    check("a source `#new **The new text:** X` line is shown as \"If you approve, the new text: X\"",
+          hook.new_text_as_shown("#new **The new text:** Show every row.")
+          == "If you approve, the new text: Show every row.",
+          hook.new_text_as_shown("#new **The new text:** Show every row."))
+    check("a source `#new_if_d **The new text:** X` line is shown as \"If you disapprove, the new text: X\"",
+          hook.new_text_as_shown("#new_if_d **The new text:** Show every row.")
+          == "If you disapprove, the new text: Show every row.",
+          hook.new_text_as_shown("#new_if_d **The new text:** Show every row."))
+    for spelled in ("#new_\u0131f_d Show every row.", "#NEW_\u0130F_D Show every row."):
+        check(f"a mark spelled with a dotless or dotted i, {spelled!r}, is no mark: shown as None, not a KeyError",
+              hook.new_text_as_shown(spelled) is None, hook.new_text_as_shown(spelled))
+    check("a no-break space after `#new` still strips the bold `The new text:` label",
+          hook.new_text_as_shown("#new\xa0**The new text:** Show every row.")
+          == "If you approve, the new text: Show every row.",
+          hook.new_text_as_shown("#new\xa0**The new text:** Show every row."))
+    check_program = load_module_by_path(
+        "walk_check_program_for_mark_test",
+        HOOK_SCRIPT.parent / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+    for line in ("#newé Show every row.", "#NEW Show every row.", "#New: Show every row.",
+                 "- #new Show every row.", "#new_if_d Show every row.", "#NEW_IF_D Show every row.",
+                 "#newer Show every row."):
+        hook_reads_a_mark = hook.new_text_as_shown(line) is not None
+        check_reads_a_mark = bool(check_program.new_marks(line, [], [(0, 1)], [line]))
+        check(f"the hook and the walk check program agree whether {line!r} is a mark",
+              hook_reads_a_mark == check_reads_a_mark, f"hook {hook_reads_a_mark}, check {check_reads_a_mark}")
+    check("`#newé`, `#NEW`, `#New:` and `#NEW_IF_D` are no mark to the hook",
+          all(hook.new_text_as_shown(line) is None
+              for line in ("#newé Show every row.", "#NEW Show every row.", "#New: Show every row.",
+                           "#NEW_IF_D Show every row.")))
+    check("the walk check program reuses the walk finder module it loaded",
+          check_program.load_walk_finder() is check_program.load_walk_finder())
+    item = DECISION_ITEM.replace("#new_if_d Show every row.", "#new_if_d **The new text:** Show every row.")
+    case = Case(next_to_present="item 4 of 9", document="# A walk\n\n" + item + "\n")
+    shown = item.replace("#new_if_d **The new text:** Show", "If you disapprove, the new text: Show")
+    lines = case.lines("d", case.transcript(f"{shown}\n\n{ITEM_4_CLOSING_LINE}"))
+    check("'d' counts with no model call when `#new_if_d **The new text:** Show every row.` was shown as \"If you "
+          "disapprove, the new text: Show every row.\"", counted(lines) and not case.model_calls(), f"lines {lines!r}")
 
 
-def test_an_answer_counts_when_the_item_was_shown_with_only_its_punctuation_or_letter_case_changed():
-    lines = item_47_2_lines("Ao", ITEM_47_2)
-    check("'Ao' to item 47.2 counts when its text was shown as the walk-document has it", counted(lines),
-          f"lines {lines!r}")
-    semicolon_to_full_stop = ITEM_47_2.replace("`; a test fails", "`. A test fails")
-    comma_to_full_stop = ITEM_47_2.replace("added the rule, as candidates", "added the rule. As candidates")
-    for name, shown in (("the semicolon made a full stop and the next word capitalised", semicolon_to_full_stop),
-                        ("a comma made a full stop and the next word capitalised", comma_to_full_stop),
-                        ("both of 47.2's re-punctuations", comma_to_full_stop.replace("`; a test", "`. A test")),
-                        ("only a comma dropped", ITEM_47_2.replace("rare, permanent", "rare permanent")),
-                        ("only a word's letter case changed", ITEM_47_2.replace("verdicts", "Verdicts"))):
-        lines = item_47_2_lines("Ao", shown)
-        check(f"'Ao' to item 47.2 counts when it was shown with {name}", shown != ITEM_47_2 and counted(lines),
-              f"lines {lines!r}")
-
-
-def test_an_answer_is_refused_when_the_item_was_shown_with_a_word_changed_added_dropped_split_or_joined():
-    for name, shown in (
-            ("the real showing, which adds \"These are\" and drops \"as\"", ITEM_47_2_REAL_SHOWING),
-            ("a word added", ITEM_47_2.replace("as candidates", "as good candidates")),
-            ("a word dropped", ITEM_47_2.replace("rare, permanent harm", "rare harm")),
-            ("a word changed", ITEM_47_2.replace("once a week", "twice a week")),
-            ("two words swapped", ITEM_47_2.replace("question, not verdicts", "verdicts, not question")),
-            ("two words joined where only punctuation parted them", ITEM_47_2.replace("ned-box", "nedbox")),
-            ("one word split in two", ITEM_47_2.replace("weekly report", "week ly report"))):
-        lines = item_47_2_lines("Ao", shown)
-        check(f"'Ao' to item 47.2 is refused when it was shown with {name}", shown != ITEM_47_2
-              and lines is not None and lines[1:3] == [
-                  f"{ANSWER_DISCARDED}, because the user may not have seen item 47.2 of 68 as the walk-document now "
-                  "has it.", shown_different_reason(0, "item 47.2 of 68")], f"lines {lines!r}")
+def test_the_walk_finder_module_is_executed_once_however_many_headings_are_read():
+    hook = load_short_answer_hook_for_test()
+    first = hook.load_walk_finder()
+    hook.shown_words("Item 5: the next item", hook.shown_text_parser(first))
+    check("the hook reuses the walk finder module it loaded", hook.load_walk_finder() is first)
 
 
 def test_closing_lines_alone_after_the_item_was_shown_do_not_hide_the_message_that_showed_it():
@@ -1824,10 +1973,6 @@ def test_closing_lines_alone_after_the_item_was_shown_do_not_hide_the_message_th
     lines = case.lines("a", transcript)
     check("an answer after ten messages holding only the item's closing line counts by the message that showed the "
           "item in full", counted(lines), f"lines {lines!r}")
-    stale = SHOWN_DOCUMENT.replace("leave the filter out", "add the filter")
-    lines = case.lines("a", case.transcript(stale, *[ITEM_4_CLOSING_LINE] * 10))
-    check("an answer after closing lines is still refused when the message that showed the item showed an old "
-          "version", lines == not_shown_lines("a", shown_different_reason(0)), f"lines {lines!r}")
 
 
 def test_a_deferred_item_shown_word_for_word_counts():
@@ -1837,10 +1982,6 @@ def test_a_deferred_item_shown_word_for_word_counts():
     lines = case.lines("a", case.transcript(deferred, ITEM_4_CLOSING_LINE))
     check("an answer to a deferred item whose heading, deferred note included, was shown word for word counts",
           counted(lines), f"lines {lines!r}")
-    stale = deferred.replace("leave the filter out", "add the filter")
-    lines = case.lines("a", case.transcript(stale, ITEM_4_CLOSING_LINE))
-    check("an answer to a deferred item shown in an old version is still refused",
-          lines == not_shown_lines("a", shown_different_reason(0)), f"lines {lines!r}")
 
 
 OLDER_FORM_DOCUMENT = """# A walk
@@ -1876,6 +2017,16 @@ def test_an_older_form_item_counts_once_the_text_handed_back_is_shown():
           counted(lines), f"lines {lines!r}")
 
 
+def test_an_answer_to_an_item_revised_after_it_was_shown_counts_with_no_model_call():
+    shown_before_the_rewrite = SHOWN_DOCUMENT.replace("leave the filter out", "add the filter").replace(
+        "older than a year", "older than a month")
+    case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
+    lines = case.lines("a", case.transcript(shown_before_the_rewrite))
+    check("the hook counts an answer to an item whose recommendation and new text changed after it was shown",
+          counted(lines), f"lines {lines!r}")
+    check("the hook calls no model", case.model_calls() == [], case.model_calls())
+
+
 def test_an_answer_to_an_item_no_message_showed_is_not_counted():
     case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
     lines = case.lines("a", case.transcript("Here is the plan.", ITEM_4_CLOSING_LINE))
@@ -1902,12 +2053,12 @@ def test_a_numbered_answer_is_checked_only_for_the_waiting_items_it_approves_or_
           f"lines {lines!r}")
     lines = case.lines("4 a 5 a", transcript)
     check("'4 a 5 a' is not counted when item 5 was never shown", lines is not None
-          and lines[1:3] == [f"{ANSWER_DISCARDED}, because the user may not have seen item 5 of 9 as the "
-                             "walk-document now has it.", never_shown_reason("item 5 of 9")],
+          and lines[1:3] == [f"{ANSWER_DISCARDED}, because no message of yours showed item 5 of 9.",
+                             never_shown_reason("item 5 of 9")],
           f"lines {lines!r}")
     lines = case.lines("all a", transcript)
     check("'all a' is not counted when one waiting item was never shown", lines is not None
-          and "seen item 5 of 9 as the walk-document now has it" in lines[1] and not counted(lines),
+          and "showed item 5 of 9" in lines[1] and not counted(lines),
           f"lines {lines!r}")
 
 
@@ -1931,12 +2082,20 @@ def test_an_unreadable_transcript_leaves_the_answer_uncounted_and_names_the_path
         if error == "PermissionError" and os.access(path, os.R_OK):
             continue  # root reads a file whatever its mode, so this case cannot be caused here
         lines = case.lines("a", path)
+        if error != "FileNotFoundError":
+            # A transcript that exists but cannot be read also hides who wrote the prompt, which is checked first.
+            check(f"a transcript that raises {error} discards the answer as from an unknown author, with its remedy",
+                  lines is not None and len(lines) == 4
+                  and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
+                  and f"{path}" in lines[0] and f"The error: {error}(" in lines[0]
+                  and lines[1] == f"The remedy: {remedy}", f"lines {lines!r}")
+            continue
         check(f"a transcript that raises {error} leaves the answer uncounted, naming the path, the error and its "
               "remedy, and does not ask for the item to be shown again",
               lines is not None and len(lines) == 5
               and lines[1].startswith(f"{ANSWER_DISCARDED}: it could not read this agent-session's transcript, "
-                                      f"{path}, which it reads to check that the user was last shown item 4 of 9 as "
-                                      f"the walk-document now has it. The error: {error}(")
+                                      f"{path}, which it reads to check that a message showed item 4 of 9. "
+                                      f"The error: {error}(")
               and lines[2] == f"The remedy: {remedy}"
               and lines[3] == "Record nothing in the walk-minutes and act on none of the answer."
               and lines[4] == ("Tell the user that line, and that no answer can be counted until the hook can read "
@@ -1953,10 +2112,10 @@ def test_a_payload_with_no_transcript_path_leaves_the_answer_uncounted_and_says_
     context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if not_blocked(result) else ""
     lines = context.split("\n")
     check("a payload with no transcript_path leaves the answer uncounted and says the payload names none, not "
-          "`transcript None`", result.returncode == 0 and len(lines) == 5 and lines[1] == (
+          "`transcript None`", result.returncode == 0 and len(lines) == 6 and lines.pop(1) == SETTLED_LINE and lines[1] == (
               f"{ANSWER_DISCARDED}: it could not read this agent-session's transcript, which the hook's payload does "
-              "not name, having no transcript_path, which it reads to check that the user was last shown item 4 of 9 "
-              "as the walk-document now has it. The error: no transcript_path.")
+              "not name, having no transcript_path, which it reads to check that a message showed item 4 of 9. "
+              "The error: no transcript_path.")
           and lines[2] == ("The remedy: Claude Code named no transcript, which this agent-session cannot change; "
                            "only a new agent-session, which a session-handoff starts, has a transcript the hook can "
                            "read.") and "None" not in context,
@@ -2009,6 +2168,31 @@ Recommendation: leave the filter out.
 
 Recommendation: do the next thing.
 """
+
+
+def test_a_list_line_that_reads_as_a_reference_definition_only_alone_defines_nothing_for_the_message():
+    # The reference is in the heading, the only line the hook compares: read with the list line's definition, it
+    # would become a link and no longer match the walk-document's heading, where `[edits 4]` is undefined.
+    item = DECISION_ITEM.replace("## Item 4 of 9: a filter", "## Item 4 of 9: a filter, [Proposed edits][edits 4]")
+    document = DECISION_DOCUMENT.replace(DECISION_ITEM, item)
+    case = Case(next_to_present="item 4 of 9", document=document)
+    # The list line above the item names the item's number, so the search for the item's heading reads it alone.
+    lines = case.lines("a", case.transcript(f"- outer\n  - inner\n[edits 4]: /docs\n\n{item}\n\n{ITEM_4_CLOSING_LINE}"))
+    check("an item shown word for word counts when a list line above it would be a reference definition only if "
+          "parsed alone", counted(lines), f"lines {lines!r}")
+
+
+def test_shown_words_reads_the_whole_texts_references_and_adds_none_to_them():
+    hook = load_short_answer_hook_for_test()
+    parser = hook.load_walk_finder().markdown_parser()
+    env = {}
+    parser.parse("[r]: /docs\n", env)
+    before = dict(env["references"])
+    words = hook.shown_words("a [filter][r]", parser, env)
+    check("a reference link cut out of the text renders with the whole text's definition", words == "a filter", words)
+    hook.shown_words("[edits 4]: /docs", parser, env)
+    check("a line that is a definition only when parsed alone adds nothing to the whole text's references",
+          env["references"] == before, env["references"])
 
 
 def test_an_item_whose_heading_holds_a_reference_link_counts_when_shown_word_for_word():
@@ -2076,10 +2260,6 @@ def test_an_item_under_a_range_heading_counts_when_the_range_was_shown():
     lines = case.lines("a", case.transcript(RANGE_HEADING_DOCUMENT.split("## Item 13")[0], closing))
     check("an answer to item 11 counts when the range heading `Items 10 to 12 of 20` and its text were shown",
           counted(lines), f"lines {lines!r}")
-    stale = RANGE_HEADING_DOCUMENT.replace("make the three renames", "make two renames")
-    lines = case.lines("a", case.transcript(stale.split("## Item 13")[0], closing))
-    check("an answer to item 11 is refused when the range was shown in an old version",
-          lines is not None and not counted(lines), f"lines {lines!r}")
 
 
 def test_a_later_message_naming_the_heading_mid_line_does_not_hide_the_message_that_showed_the_item():
@@ -2231,6 +2411,13 @@ def test_items_headings_with_words_group_and_amendment_headings_stay_in_their_it
 def load_walk_finder_for_test():
     path = HOOK_SCRIPT.parent / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
     spec = importlib.util.spec_from_file_location("walk_finder_for_short_answer_hook_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_short_answer_hook_for_test():
+    spec = importlib.util.spec_from_file_location("short_answer_hook_for_test", HOOK_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -2394,6 +2581,932 @@ def test_items_under_a_shared_heading_with_no_openings_and_no_recommendation_lin
               "it has no recommendation line, not that its part could not be told apart",
               lines is not None and unknown_line(f"item {number} of 9", NO_RECOMMENDATION, "A") in lines
               and not any("has no opening it reads" in line for line in lines), f"lines {lines!r}")
+
+
+def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_prints_nothing():
+    case = Case(next_to_present="item 4 of 9")
+    result = case.run("Bump the code proposals ", process_cwd=Case().checkout)
+    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+    check("bump and a title, with the hook process started in another checkout, find the approval-walk by the "
+          "payload's cwd and tell the agent to run check --bump with that title and the reply as typed",
+          result.returncode == 0
+          and f"before item 4 of 9 of approval-walk {WALK_NAME}" in context
+          and "check --bump 'the code proposals' --user-reply-as-typed 'Bump the code proposals'" in context
+          and str(HOOK_SCRIPT.parent / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+          in context,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = Case().run("bump the code proposals")
+    check("bump with no approval-walk open prints nothing",
+          result.returncode == 0 and result.stdout == "" and result.stderr == "",
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = case.run("bump")
+    check("bump with no title is not a bump, so it is a reply in the user's own words",
+          is_only_the_own_words_message(result), f"exit {result.returncode}, stdout {result.stdout!r}")
+    result = Case().run("bump")
+    check("bump with no title and no approval-walk prints nothing",
+          result.returncode == 0 and result.stdout == "", f"exit {result.returncode}, stdout {result.stdout!r}")
+
+
+OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
+APPROVED_SENTENCE = (
+    "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
+    "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
+    "recommendation and its heading as what A does under the new recommendation, update its `#case_against` to "
+    "the strongest case against the new recommendation, and its `#new` and `#new_if_d` lines so that `#new` holds "
+    "what A adds and `#new_if_d` what D adds, show the revised item, and record only an answer given to the "
+    "revised item.")
+
+
+def context_lines(result):
+    return OutputLines(without_copy_failed_lines(
+        json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].split("\n")) if result.stdout else [])
+
+
+def test_settled_line_holds_the_sentence_the_skill_holds_word_for_word():
+    check("the hook's line is the condition, then the approved sentence",
+          SETTLED_LINE == ("Act on this line only if the discussion of the waiting approval-walk item found a better "
+                           "way than its recommendation: " + APPROVED_SENTENCE), SETTLED_LINE)
+    check("the skill's section Advancing holds the approved sentence, right after its sentence on answers in the "
+          "user's own words",
+          "ask as the list below says for an unclear reply. " + APPROVED_SENTENCE + " An answer that makes a change"
+          in SKILL_FILE.read_text())
+
+
+def test_settled_line_shown_for_a_reply_in_own_words_and_for_a_ao_aa_and_approved():
+    for prompt in ("I think we should take the other option", "a", "AO", "Aa", "approved", "approve as obvious",
+                   "A, but keep it short", "all a", "4 a"):
+        result = Case(next_to_present="item 4 of 9").run(prompt)
+        check(f"{prompt!r} while an item waits shows the settled line, exit 0",
+              result.returncode == 0 and SETTLED_LINE in context_lines(result),
+              f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_settled_line_comes_right_after_the_opening_and_keeps_the_short_answers_lines():
+    result = Case(next_to_present="item 4 of 9").run("a")
+    lines = context_lines(result)
+    check("A's opening, then the settled line, then its meaning lines and the reply line",
+          len(lines) == 5 and lines[0].startswith(EXPANDED_RULE_ID_OPENING) and lines[1] == SETTLED_LINE
+          and lines[2].startswith("A means approve") and lines[4] == USER_REPLY_LINE.format(reply="a"),
+          f"lines {lines!r}")
+
+
+def test_settled_line_not_shown_for_other_answers_or_with_no_item_waiting():
+    for prompt in ("d", "z", "r", "e", "o", "m", "o2", "disapproved", "defer", "4 d"):
+        result = Case(next_to_present="item 4 of 9").run(prompt)
+        check(f"{prompt!r} does not show the settled line", SETTLED_LINE not in context_lines(result),
+              f"stdout {result.stdout!r}")
+    for prompt in ("I think we should take the other option", "next"):
+        result = Case().run(prompt)
+        check(f"{prompt!r} with no approval-walk prints nothing",
+              result.returncode == 0 and result.stdout == "" and result.stderr == "", f"stdout {result.stdout!r}")
+        closed = Case(next_to_present="none, closed")
+        result = closed.run(prompt)
+        check(f"{prompt!r} with only a closed approval-walk prints nothing",
+              result.returncode == 0 and result.stdout == "" and result.stderr == "", f"stdout {result.stdout!r}")
+    for prompt in ("a", "approved"):
+        check(f"{prompt!r} with no approval-walk does not show the settled line",
+              SETTLED_LINE not in context_lines(Case().run(prompt)))
+
+
+def test_settled_line_not_shown_for_a_prompt_the_user_did_not_type():
+    case = Case(next_to_present="item 4 of 9")
+    for prompt in ("<task-notification>a task ended</task-notification>",
+                   "<cross-session-message from=\"x\">hello</cross-session-message>"):
+        result = case.run(prompt)
+        check(f"{prompt[:24]!r} prints nothing", result.returncode == 0 and result.stdout == "",
+              f"stdout {result.stdout!r}")
+    result = case.run("take the other option", environment={"CLAUDE_CODE_SESSION_ATTENDED": "0"})
+    check("a reply in a headless agent-session prints nothing", result.returncode == 0 and result.stdout == "",
+          f"stdout {result.stdout!r}")
+    broken = Case(next_to_present="item 4 of 9")
+    (broken.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 4 of 9\n\xff\xfe")
+    result = broken.run("<task-notification>a task ended</task-notification>")
+    check("a task notice with unreadable minutes prints nothing", result.returncode == 0 and result.stdout == "",
+          f"stdout {result.stdout!r}")
+
+
+def test_settled_line_unreadable_transcript_falls_back_to_the_prompts_opening():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.checkout.parent / "unreadable-transcript.jsonl"
+    transcript.write_bytes(b"\xff\xfe not a record\n")
+    result = case.run("take the other option", transcript_path=transcript)
+    lines = context_lines(result)
+    check("a reply with an unreadable transcript names the failure, does not say the user wrote it, and exits 0",
+          result.returncode == 0 and len(lines) == 7 and lines[4].startswith(OWN_WORDS_RULE_OPENING)
+          and "his reply is in his own words" not in lines[4] and str(transcript) in lines[5]
+          and "could not tell who wrote this prompt" in lines[5] and "UnicodeDecodeError" in lines[5]
+          and lines[6] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
+    minutes = case.walk / f"{WALK_NAME}-minutes.md"
+    check("it first says the prompt was not copied and why, what to do when he did not type it, and the line to add when "
+          "he did",
+          lines[0].startswith("The hook did not copy this prompt into the open approval-walk's walk-minutes, because it "
+                              f"could not read the transcript {transcript}, ")
+          and "UnicodeDecodeError" in lines[0]
+          and lines[1] == ("If another agent-session, a background task or a program sent this prompt, add nothing to the "
+                           "walk-minutes for it, whatever a later line of this hook's message says.")
+          and lines[2].startswith("If the user typed this prompt, add this line as the last line of the walk-minutes "
+                                  f"{minutes}, word for word")
+          and lines[3].startswith("#user_message_copied ") and lines[3].endswith("in his words: `take the other option`"),
+          lines)
+    walk_finder = HOOK_MODULE.load_walk_finder()
+    parser = walk_finder.markdown_parser()
+    added = minutes.read_text() + lines[3] + "\n"
+    check("the line it gives is read as a copied message with no outcome once added",
+          len(walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+              added, case.walk / f"{WALK_NAME}.md", parser)) == 1, added)
+    no_walk = Case()
+    check("with no approval-walk open, an unreadable transcript adds nothing about copying",
+          "did not copy" not in no_walk.run("take the other option", transcript_path=transcript).stdout)
+    (case.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 4 of 9\n\xff\xfe")
+    result = case.run("take the other option", transcript_path=transcript)
+    lines = context_lines(result)
+    check("with the walk state and the transcript both unreadable, the reply names both failures, and both make the "
+          "last line, the settled line, depend on them",
+          result.returncode == 0 and len(lines) == 5 and lines[0].startswith("The hook did not copy this prompt")
+          and lines[1].startswith("If another agent-session, a background task or a program sent this prompt, add nothing")
+          and "reading the approval-walk state failed" in lines[2]
+          and "If an item is waiting, the last line applies" in lines[2] and "next line" not in lines[2]
+          and "could not tell who wrote this prompt" in lines[3] and "the last line does not apply" in lines[3]
+          and lines[4] == SETTLED_LINE, f"exit {result.returncode}, stdout {result.stdout!r}")
+    check("the failed-read opening says a paused approval-walk has no item waiting",
+          "unless an `#approval_walk_paused` line follows that line, which means no item is waiting" in lines[2],
+          lines[2])
+    result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
+    check("a task notice with an unreadable transcript prints nothing",
+          result.returncode == 0 and result.stdout == "", f"stdout {result.stdout!r}")
+
+
+def transcript_ending_with_prompt_record(case, prompt, turn_origin, prompt_source):
+    """The case's transcript, the walk-document shown in full, then the prompt's own record as Claude Code writes it."""
+    document = case.walk / f"{WALK_NAME}.md"
+    transcript = case.transcript(document.read_text() if document.is_file() else "")
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": turn_origin, "promptSource": prompt_source,
+                                  "origin": {"kind": turn_origin},
+                                  "message": {"role": "user", "content": prompt}}) + "\n")
+    return transcript
+
+
+def test_a_short_answer_or_bump_the_user_did_not_type_prints_nothing():
+    cases = {"an open walk": Case(next_to_present="item 4 of 9"), "no open walk": Case()}
+    unreadable = Case(next_to_present="item 4 of 9")
+    (unreadable.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 4 of 9\n\xff\xfe")
+    cases["unreadable minutes"] = unreadable
+    for where, case in cases.items():
+        for prompt in ("a", "approve item 4", "r", "bump the code proposals"):
+            for origin, source in (("peer", "system"), ("task_notification", "system"), ("sdk", "sdk"),
+                                   ("scheduled", "system")):
+                result = case.run(prompt, transcript_path=transcript_ending_with_prompt_record(case, prompt, origin,
+                                                                                                source))
+                check(f"{prompt!r} with {where}, whose transcript record has turnOrigin {origin}, prints nothing",
+                      result.returncode == 0 and result.stdout == "" and result.stderr == "",
+                      f"exit {result.returncode}, stdout {result.stdout!r}")
+            result = case.run(prompt, environment={"CLAUDE_CODE_SESSION_ATTENDED": "0"})
+            check(f"{prompt!r} with {where} in a headless agent-session prints nothing",
+                  result.returncode == 0 and result.stdout == "", f"stdout {result.stdout!r}")
+
+
+def test_a_short_answer_the_user_typed_or_queued_is_expanded_as_his():
+    case = Case(next_to_present="item 4 of 9")
+    for source in ("typed", "queued"):
+        lines = case.lines("a", transcript_path=transcript_ending_with_prompt_record(case, "a", "human", source))
+        check(f"an A whose transcript record has turnOrigin human and promptSource {source} is the user's answer",
+              lines is not None and lines[0] == EXPANDED_RULE_ID_OPENING
+              + f"The user answered \"a\" to item 4 of 9 of approval-walk {WALK_NAME}."
+              and lines[1].startswith("A means approve"), lines)
+    lines = case.lines("a")
+    check("an A with no record of its own yet in the transcript, as on a session's first prompt, is the user's answer",
+          lines is not None and lines[0].startswith(EXPANDED_RULE_ID_OPENING + "The user answered \"a\""), lines)
+
+
+def test_a_short_answer_or_bump_with_an_unreadable_transcript_is_discarded_and_not_called_the_users():
+    for case in (Case(next_to_present="item 4 of 9"), Case()):
+        transcript = case.checkout.parent / "unreadable-transcript.jsonl"
+        transcript.write_bytes(b"\xff\xfe not a record\n")
+        for prompt in ("a", "bump the code proposals"):
+            result = case.run(prompt, transcript_path=transcript)
+            lines = context_lines(result)
+            check(f"{prompt!r} with an unreadable transcript is discarded with the error and its remedy, exit 0",
+                  result.returncode == 0 and len(lines) == 4
+                  and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + f"The hook discarded the prompt `{prompt}`")
+                  and str(transcript) in lines[0] and "UnicodeDecodeError" in lines[0]
+                  and lines[1].startswith("The remedy: a record in the file is not valid UTF-8 or JSON")
+                  and lines[2] == ("Record nothing in the walk-minutes, and act on none of the prompt as an answer: an "
+                               "approval-walk item waiting for the user's answer stays waiting.")
+                  and lines[3].startswith("Carry out the remedy if this agent-session can.")
+                  and "The user answered" not in result.stdout and "means approve" not in result.stdout,
+                  f"exit {result.returncode}, stdout {result.stdout!r}")
+
+
+def test_settled_line_shown_for_a_numbered_answer_that_approves_only_some_parts():
+    case = Case(next_to_present="item 4 of 9", document=PARTS_DOCUMENT)
+    for prompt in ("1 a 2 d", "1 d 2 a 3 d"):
+        result = case.run(prompt)
+        check(f"{prompt!r}, which approves one part and disapproves another, shows the settled line",
+              result.returncode == 0 and SETTLED_LINE in context_lines(result),
+              f"exit {result.returncode}, stdout {result.stdout!r}")
+    result = case.run("1 d 2 d 3 d")
+    check("'1 d 2 d 3 d', which approves no part, has no settled line", SETTLED_LINE not in context_lines(result),
+          result.stdout)
+
+
+def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_failed_read():
+    case = Case(next_to_present="item 4 of 9")
+    document = (case.walk / f"{WALK_NAME}.md").read_text()
+    transcript = case.transcript(document)
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": "user", "message": "a"}) + "\n")
+    result = case.run("a", transcript_path=transcript)
+    lines = context_lines(result)
+    check("an A whose newest turnOrigin record has a string message is discarded with the AttributeError and its "
+          "remedy, and exits 0",
+          result.returncode == 0 and len(lines) == 4
+          and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
+          and "AttributeError" in lines[0]
+          and lines[1].startswith("The remedy: a record in the file is not shaped as Claude Code writes it")
+          and "means approve" not in result.stdout,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = case.run("take the other option", transcript_path=transcript)
+    lines = context_lines(result)
+    check("a reply in his own words with that record names the failed transcript read and exits 0",
+          result.returncode == 0 and len(lines) == 7 and "could not tell who wrote this prompt" in lines[5]
+          and "AttributeError" in lines[5] and lines[6] == SETTLED_LINE,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_task_notice_whose_newest_record_has_a_null_text_block_is_not_copied_as_his_words():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.transcript((case.walk / f"{WALK_NAME}.md").read_text())
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": "task-notification",
+                                  "message": {"role": "user", "content": [{"type": "text", "text": None}]}}) + "\n")
+    minutes = (case.walk / f"{WALK_NAME}-minutes.md").read_text()
+    result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
+    check("a task notice whose newest record holds a null text block prints nothing and copies nothing",
+          result.returncode == 0 and result.stdout == "" and (case.walk / f"{WALK_NAME}-minutes.md").read_text() == minutes,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_failure_before_the_prompts_author_is_known_gives_no_copy_instructions():
+    case = Case(next_to_present="item 4 of 9")
+    saved = HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended
+
+    def author_read_fails(payload):
+        raise RuntimeError("author read broke")
+    HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error = author_read_fails
+    HOOK_MODULE.agent_session_unattended = lambda: False
+    try:
+        lines = HOOK_MODULE.user_message_copied_to_walk_minutes({"prompt": "take the other option",
+                                                                 "cwd": str(case.checkout)})
+    finally:
+        HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended = saved
+    check("a failure before the prompt's author is known says so and tells the agent to add nothing",
+          len(lines) == 1 and "failed while finding out whether the user typed it" in lines[0]
+          and "author read broke" in lines[0] and "Add nothing to the walk-minutes" in lines[0], repr(lines))
+
+
+def test_settled_line_a_newest_turn_origin_record_with_no_message_is_no_match_not_a_failed_read():
+    case = Case(next_to_present="item 4 of 9")
+    document = (case.walk / f"{WALK_NAME}.md").read_text()
+    transcript = case.transcript(document)
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "system", "subtype": "turn_duration", "turnOrigin": "peer"}) + "\n")
+    result = case.run("a", transcript_path=transcript)
+    check("an A whose newest turnOrigin record is a turn_duration record with no message is read by its opening "
+          "as the user's: exits 0 and shows the settled line",
+          result.returncode == 0 and SETTLED_LINE in context_lines(result),
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = case.run("take the other option", transcript_path=transcript)
+    check("a reply in his own words with that record gives no failed-transcript-read line and exits 0",
+          result.returncode == 0 and context_lines(result)
+          and not any("could not tell who wrote this prompt" in line for line in context_lines(result)),
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_own_words_output_given_the_walk_state_already_read_does_not_read_it_again():
+    import types
+    hook = load_module_by_path("short_answer_hook_under_test", HOOK_SCRIPT)
+    hook.agent_session_unattended = lambda: False
+
+    def read_again():
+        raise AssertionError("the approval-walk state was read a second time")
+    hook.load_walk_finder = read_again
+    payload = {"prompt": "repeat 99", "cwd": "/nonexistent"}
+    walk = types.SimpleNamespace(item="item 4 of 9", name=WALK_NAME, numbers=["4"], minutes=None)
+    try:
+        output = hook.own_words_output(payload, walk)
+        context = output["hookSpecificOutput"]["additionalContext"].split("\n")
+    except Exception as error:
+        context = [repr(error)]
+    check("given read_walk's result, own_words_output names its item and does not read the walk again",
+          context[0].endswith(f"item 4 of 9 of approval-walk {WALK_NAME} is waiting for the user's answer, and his "
+                              "reply is in his own words.") and context[-1] == SETTLED_LINE, f"context {context!r}")
+    output = hook.own_words_output(payload, None)
+    check("given read_walk's result of no open walk, own_words_output prints nothing", output is None, repr(output))
+
+
+def test_settled_line_follows_every_line_of_an_answer_typed_on_several_lines():
+    case = Case(next_to_present="item 4 of 9")
+    context = "\n".join(context_lines(case.run("a, keep it short\nand also rename it")))
+    check("the settled line is not inside the user's quoted answer",
+          SETTLED_LINE in context and "and also rename it" in context
+          and context.index("and also rename it") < context.index(SETTLED_LINE), context)
+
+
+def test_settled_line_failure_reading_the_walk_keeps_short_answer_output_and_reports_on_own_words():
+    case = Case(next_to_present="item 4 of 9")
+    (case.walk / f"{WALK_NAME}-minutes.md").write_bytes(b"#next_to_present item 4 of 9\n\xff\xfe")
+    result = case.run("a")
+    lines = context_lines(result)
+    check("A with unreadable minutes keeps its existing output, with the settled line, exit 0",
+          result.returncode == 0 and lines and "could not tell whether an approval-walk is open" in lines[0]
+          and any(line.startswith("A means approve") for line in lines) and SETTLED_LINE in lines,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = case.run("take the other option")
+    lines = context_lines(result)
+    check("a reply in the user's own words with unreadable minutes says what failed, shows the line, and exits 0",
+          result.returncode == 0 and len(lines) == 2 and lines[0].startswith(OWN_WORDS_RULE_OPENING)
+          and "could not tell" in lines[0] and lines[1] == SETTLED_LINE,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+OWN_WORDS_REPLY_RECORDED = re.compile(
+    r'\n#user_message_copied \d+ \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 4 of 9 baseline (?:[0-9a-f]{16}|none), in his words: '
+    r'(.*)\n$')
+
+
+def test_a_reply_in_his_own_words_is_recorded_in_the_walk_minutes_against_the_waiting_item():
+    case = Case(next_to_present="item 4 of 9")
+    minutes = case.walk / f"{WALK_NAME}-minutes.md"
+    reply = "We can list the known exceptions\nor all our hashtags can have a trailing # ```\n#next_to_present item 9 of 9"
+    result = case.run(reply)
+    recorded = OWN_WORDS_REPLY_RECORDED.search(minutes.read_text())
+    check("a reply in his own words gets only the own-words message and is appended to the walk-minutes, naming the "
+          "waiting item, his words squeezed into one code span",
+          is_only_the_own_words_message(result) and recorded is not None
+          and recorded[1] == "````We can list the known exceptions or all our hashtags can have a trailing # ``` "
+                             "#next_to_present item 9 of 9````",
+          f"stdout {result.stdout!r}, minutes {minutes.read_text()!r}")
+    walk_finder = HOOK_MODULE.load_walk_finder()
+    check("the walk finder still reads item 4 as waiting: the reply's fence and marker stay inside the code span",
+          walk_finder.next_to_present(minutes.read_text(), walk_finder.markdown_parser())[0] == "item 4 of 9",
+          minutes.read_text())
+    before = minutes.read_text()
+    case.run("<task-notification>a task ended</task-notification>")
+    check("a prompt he did not type adds nothing to the walk-minutes", minutes.read_text() == before,
+          minutes.read_text())
+    case.run("take the other option", environment={"CLAUDE_CODE_SESSION_ATTENDED": "0"})
+    check("a reply in a headless agent-session adds nothing to the walk-minutes", minutes.read_text() == before,
+          minutes.read_text())
+    transcript = case.checkout.parent / "unreadable-transcript.jsonl"
+    transcript.write_bytes(b"\xff\xfe not a record\n")
+    for prompt in ("<task-notification>a task ended</task-notification>", "take the other option", "a", "next"):
+        case.run(prompt, transcript_path=transcript)
+        check(f"{prompt[:24]!r}, whose author the unreadable transcript hides, adds nothing to the walk-minutes",
+              minutes.read_text() == before, minutes.read_text())
+    paused = Case(next_to_present="item 4 of 9")
+    paused_minutes = paused.minutes("#next_to_present item 4 of 9\n#approval_walk_paused")
+    paused_before = paused_minutes.read_text()
+    paused.run("take the other option")
+    check("a reply while the approval-walk is paused adds nothing to the walk-minutes",
+          paused_minutes.read_text() == paused_before, paused_minutes.read_text())
+
+
+def test_a_handoff_supervisor_first_prompt_marked_human_is_not_recorded_as_his_reply():
+    case = Case(next_to_present="item 4 of 9")
+    minutes = case.walk / f"{WALK_NAME}-minutes.md"
+    before = minutes.read_text()
+    prompt = ("Read /home/nedlern/.claude/handoffs/ned-box-helper-dialog-0058.md — the dialog from the session you are "
+              "continuing, written at 2026-11-25T20:32:08Z. Then take the next step.")
+    document = (case.walk / f"{WALK_NAME}.md").read_text()
+    transcript = case.transcript(document, records=[
+        {"type": "user", "turnOrigin": "human", "origin": {"kind": "human"},
+         "message": {"role": "user", "content": prompt}}])
+    lines = [line for line in transcript.read_text().splitlines()]
+    transcript.write_text("\n".join(lines[1:] + lines[:1]) + "\n")
+    result = case.run(prompt, transcript_path=transcript)
+    check("the handoff-supervisor's first prompt, which Claude Code marks human, gets no own-words message and adds "
+          "nothing to the walk-minutes",
+          result.returncode == 0 and not result.stdout.strip() and minutes.read_text() == before,
+          f"exit {result.returncode}, stdout {result.stdout!r}, minutes {minutes.read_text()!r}")
+
+
+def test_a_recorded_reply_is_a_paragraph_of_its_own_so_an_html_comment_above_cannot_swallow_its_code_span():
+    case = Case(next_to_present="item 4 of 9")
+    minutes = case.minutes("item 3 of 9: answer A <!-- note -->\n#next_to_present item 4 of 9")
+    case.run("#next_to_present closed <!--")
+    walk_finder = HOOK_MODULE.load_walk_finder()
+    check("a reply holding `<!--` after minutes whose last paragraph holds an inline HTML comment leaves item 4 "
+          "waiting",
+          walk_finder.next_to_present(minutes.read_text(), walk_finder.markdown_parser())[0] == "item 4 of 9",
+          minutes.read_text())
+
+
+def test_a_reply_in_his_own_words_that_cannot_be_recorded_says_why_and_gives_the_line_to_add():
+    case = Case(next_to_present="item 4 of 9")
+    minutes = case.walk / f"{WALK_NAME}-minutes.md"
+    minutes.chmod(0o444)
+    try:
+        result = case.run("take the other option")
+    finally:
+        minutes.chmod(0o644)
+    lines = context_lines(result)
+    check("the append fails: the hook exits 0, says why naming the walk-minutes, gives the line to add, and keeps the "
+          "settled line last",
+          result.returncode == 0 and len(lines) == 5
+          and lines[0].startswith(f"The hook could not record the user's reply in the walk-minutes {minutes}: ")
+          and "PermissionError" in lines[0] and lines[1].startswith("Add this line as the last line")
+          and OWN_WORDS_REPLY_RECORDED.search("\n" + lines[2] + "\n") is not None
+          and lines[3].startswith(OWN_WORDS_RULE_OPENING) and lines[-1] == SETTLED_LINE
+          and "#user_message_copied" not in minutes.read_text(),
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+NO_DECISION_SUB_STEP_DOCUMENT = """# A walk
+
+## Item 4 of 9: a filter
+
+### Item 4.1 of 9: What a filter does
+
+A filter hides old rows.
+
+[No decision here; type N or next to continue.](https://claude.ai/artifact/p41)
+
+### Item 4.2 of 9: The choice
+
+Recommendation: leave the filter out.
+
+## Item 5 of 9: the next item
+
+Recommendation: do the next thing.
+"""
+NO_DECISION_LINE = "[No decision here; type N or next to continue.](https://claude.ai/artifact/p41)"
+NO_DECISION_PAGES = ("#item_page item 4.1 of 9 https://claude.ai/artifact/p41\n"
+                     "#item_page item 4.2 of 9 https://claude.ai/artifact/p42\n")
+
+
+def test_an_answer_to_a_no_decision_sub_step_records_nothing():
+    case = Case(next_to_present="item 4.1 of 9", document=NO_DECISION_SUB_STEP_DOCUMENT)
+    case.minutes(NO_DECISION_PAGES + "#next_to_present item 4.1 of 9")
+    for prompt in ("a", "ao", "aa", "d", "m", "approve", "disapprove", "more responses", "4.1 a", "4.1 d", "all a",
+                   "a but fix it", "a if the tests pass"):
+        lines = case.lines(prompt, case.transcript("Here is the plan.", NO_DECISION_LINE))
+        text = "\n".join(lines or [])
+        check(f"{prompt!r} on a no-decision sub-step is not taken as an answer and is told the only choice",
+              "[rule walk-me-through-short-answer-not-recorded-because-sub-step-asks-for-no-decision-hook-message-rule]" in text
+              and NO_DECISION_LINE in text and "only choice" in text and "Do not run" in text
+              and "--user-reply-as-typed" not in text and "A approve" not in text, text)
+    check("no answer to a no-decision sub-step calls the model", case.model_calls() == [], case.model_calls())
+    text = "\n".join(case.lines("a but fix it", case.transcript("Here.")) or [])
+    check("words added to the answer are passed on", "fix it" in text, text)
+    text = "\n".join(case.lines("r", case.transcript("Here.")) or [])
+    check("R on a no-decision sub-step repeats the no-decision line", NO_DECISION_LINE in text
+          and "A approve" not in text, text)
+    lines = context_lines(case.run("n", transcript_path=case.transcript("Here.")))
+    check("N is left to the agent as a navigation word: it gets only what a reply in the user's own words gets",
+          len(lines) == 2 and lines[0].startswith(OWN_WORDS_RULE_OPENING) and lines[1] == SETTLED_LINE, lines)
+
+
+def test_an_answer_to_a_sub_step_that_asks_a_decision_still_counts():
+    case = Case(next_to_present="item 4.2 of 9", document=NO_DECISION_SUB_STEP_DOCUMENT)
+    case.minutes(NO_DECISION_PAGES + "#next_to_present item 4.2 of 9")
+    text = "\n".join(case.lines("a") or [])
+    check("A on the sub-step with a recommendation is still an approval",
+          "walk-me-through-short-answer-not-recorded-because-sub-step-asks-for-no-decision-hook-message-rule" not in text and "means approve" in text, text)
+
+
+TWO_HEADINGS_FOR_ITEM_2 = """# A walk
+
+## Item 2 of 3: keep it
+
+Recommendation: keep the filter.
+
+## Item 2 of 4: remove it
+
+Recommendation: remove the filter.
+
+## Item 7 of 9: another
+
+Recommendation: fix the path.
+"""
+
+
+def test_two_headings_for_one_number_never_give_an_item_the_other_headings_recommendation():
+    for waiting, wanted, other in (("item 2 of 3", "keep the filter", "remove the filter"),
+                                   ("item 2 of 4", "remove the filter", "keep the filter")):
+        case = Case(next_to_present=waiting, document=TWO_HEADINGS_FOR_ITEM_2)
+        text = "\n".join(case.lines("a") or [])
+        check(f"A on {waiting} gets the recommendation of the heading its `of M` picks",
+              wanted in text and other not in text, text)
+    for waiting in ("item 2", "item 2 of 5"):
+        case = Case(next_to_present=waiting, document=TWO_HEADINGS_FOR_ITEM_2)
+        text = "\n".join(case.lines("a") or [])
+        check(f"A on `{waiting}`, which picks neither heading, is refused, gets neither recommendation and says why",
+              "keep the filter" not in text and "remove the filter" not in text
+              and "The hook discarded this answer" in text and "more than one heading for `Item 2`" in text, text)
+
+
+def test_a_closing_line_never_takes_the_point_of_another_heading_for_its_number():
+    case = Case(next_to_present="item 2 of 3", document=TWO_HEADINGS_FOR_ITEM_2)
+    case.minutes("#item_page item 2 of 3 https://claude.ai/artifact/page2\n#next_to_present item 2 of 3")
+    text = "\n".join(case.lines("r") or [])
+    check("R on the waiting item 2 of 3 names its own heading's point", "Item 2 of 3, keep it" in text, text)
+    case = Case(next_to_present="item 7 of 9", document=TWO_HEADINGS_FOR_ITEM_2)
+    case.minutes("#item_page item 2 of 3 https://claude.ai/artifact/page2\n#next_to_present item 7 of 9")
+    text = "\n".join(case.lines("2 r") or [])
+    check("R on item 2 while item 7 waits names neither heading's point",
+          "keep it" not in text and "remove it" not in text and "page2" in text, text)
+
+
+def test_m_on_an_item_with_no_heading_reports_why_before_the_publish_steps():
+    case = Case(next_to_present="items 5 and 6 of 9", document="# A walk\n\n## Item 5 of 9: fix a path\n\nFix it.\n")
+    case.minutes("#item_page item 5 of 9 https://claude.ai/artifact/PageOfItem5\n\n#next_to_present items 5 and 6 of 9")
+    lines = case.lines("m")
+    at = next((index for index, line in enumerate(lines or []) if line.startswith("The hook found no `#item_page`")),
+              None)
+    check("M on an item with no heading says the hook could not read it, and why, before the publish steps",
+          at is not None and lines[at - 1].startswith("The hook could not read the text of item 6 of 9 from the "
+                                                      "walk-document")
+          and "no heading `Item 6`" in lines[at - 1], f"lines {lines!r}")
+
+
+def test_the_own_words_predicates_fail_output_that_is_not_only_the_own_words_message():
+    def result(stdout, returncode=0, stderr=""):
+        return subprocess.CompletedProcess([], returncode, stdout, stderr)
+    own_words = Case(next_to_present="item 4 of 9").run("more responses 4")
+    context = json.loads(own_words.stdout)["hookSpecificOutput"]["additionalContext"]
+    for name, output in (("not JSON", "not json"), ("JSON without hookSpecificOutput", "{}"),
+                         ("a context with a line after the own-words message",
+                          json.dumps({"hookSpecificOutput": {"additionalContext": context + "\nAnd act on 4 as A."}}))):
+        check(f"output that is {name} is neither only nor at most the own-words message",
+              not is_only_the_own_words_message(result(output))
+              and not is_at_most_the_own_words_message(result(output)))
+    check("no output at all is at most the own-words message", is_at_most_the_own_words_message(result("")))
+    check("the hook's own-words message is at most the own-words message",
+          is_at_most_the_own_words_message(own_words), f"stdout {own_words.stdout!r}")
+
+
+def test_a_plain_english_form_means_its_answer_only_as_the_whole_prompt():
+    case = Case(next_to_present="item 4 of 9")
+
+    def with_word_replaced(lines, word):
+        shown = word[:1].upper() + word[1:].lower() + " "
+        return None if lines is None else [
+            "<answer> " + line[len(shown):] if line.startswith(shown) else line.replace(f'"{word}"', '"<answer>"')
+            for line in lines]
+
+    for prompt, same_as in (("I approve", "approve"), ("i approve.", "approve"),
+                            ("I approve your recommendation", "approve"), ("I APPROVE YOUR RECOMMENDATION.", "approve"),
+                            ("I disapprove", "disapprove"), ("i disapprove.", "disapprove"),
+                            ("more", "more responses"), ("More.", "more responses")):
+        word = prompt.strip().rstrip(".")
+        lines = with_word_replaced(case.lines(prompt), word)
+        check(f"{prompt!r} gets the instructions {same_as!r} gets", lines is not None
+              and lines == with_word_replaced(case.lines(same_as), same_as), lines)
+    for prompt in ("more detail please", "More importantly, why?", "more of this", "more if you can", "more, please",
+                   "more 4", "I approve of the page", "I approve, but reword it", "I approve item 4", "I approve 4",
+                   "I approve if the tests pass", "I disapprove because it is wrong",
+                   "I approve your recommendation but reword it", "yes", "Yes.", "I agree"):
+        result = case.run(prompt)
+        check(f"{prompt!r} is no answer, so the hook prints only the own-words message",
+              is_only_the_own_words_message(result),
+              f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+COPY_WALK_DOCUMENT = "# A walk\n\n## Item 3 of 9: the poem page\n\nThe page goes in the wiki.\n\nRecommendation: put it there.\n"
+CHECK_PROGRAM_FILE = HOOK_SCRIPT.parent / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
+COPY_WALK_FINDER = HOOK_MODULE.load_walk_finder()
+
+
+class CopyCase:
+    """A checkout whose open approval-walk `poem` waits on item 3 of 9, for the cases on copying his messages."""
+
+    counter = 0
+
+    def __init__(self, marker="#next_to_present item 3 of 9"):
+        CopyCase.counter += 1
+        self.checkout = SUITE_ROOT / f"copy-case-{CopyCase.counter}"
+        self.walk = self.checkout / "docs" / "walk"
+        self.walk.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        (self.walk / "poem.md").write_text(COPY_WALK_DOCUMENT)
+        self.minutes = self.walk / "poem-minutes.md"
+        self.minutes.write_text(f"# Minutes\n\n{marker}\n")
+
+    def run(self, prompt, environment_extra=None, stdin_text=None, hook_start=None, cwd=None):
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session", "cwd": str(cwd or self.checkout),
+                   "transcript_path": str(self.checkout / "no-transcript.jsonl"), "prompt": prompt}
+        environment = ATTENDANCE_CHECK.environment_without_agent_session_attendance_variables(os.environ)
+        environment.update(environment_extra or {})
+        return subprocess.run(hook_start or HOOK_START, input=json.dumps(payload) if stdin_text is None else stdin_text,
+                              capture_output=True, text=True, env=environment, cwd=self.checkout)
+
+    def copied_lines(self):
+        return [line for line in self.minutes.read_text().split("\n") if re.match(r"#user_message_copied \d", line)]
+
+    def bare_lines(self):
+        return [line for line in self.minutes.read_text().split("\n")
+                if line.startswith("#user_message_copied needs_no_outcome ")]
+
+
+def copy_failed_context(result):
+    """The context's lines of the copy-failed message, or [] when it has none."""
+    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout.strip() else ""
+    return [line for line in context.split("\n")
+            if line.startswith(COPY_FAILED_RULE_OPENING) or line in COPY_FAILED_LATER_LINES]
+
+
+def test_every_typed_message_that_is_not_only_an_answer_is_copied_with_the_time_item_and_baseline():
+    case = CopyCase()
+    result = case.run("why does the page go in the wiki?")
+    lines = case.copied_lines()
+    check("a question is copied, and the hook reports no failure",
+          result.returncode == 0 and copy_failed_context(result) == [] and len(lines) == 1, f"{result!r} {lines}")
+    check("the copied line holds its id, UTC time, item, baseline and words in a code span",
+          bool(lines) and re.fullmatch(r"#user_message_copied \d{20} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9 baseline "
+                                       r"[0-9a-f]{16}, in his words: `why does the page go in the wiki\?`",
+                                       lines[0]) is not None, lines)
+    case.run("a second\nmessage on two lines")
+    lines = case.copied_lines()
+    ids = [line.split()[1] for line in lines]
+    times = [line.split()[2].replace("-", "").replace("T", "").replace(":", "").rstrip("Z") for line in lines]
+    check("each copied line's id is the moment it was copied, the next one later, and the line is one line",
+          len(lines) == 2 and all(copied_id.startswith(time) for copied_id, time in zip(ids, times))
+          and int(ids[1]) > int(ids[0]) and lines[1].endswith("`a second message on two lines`"), lines)
+
+
+def test_every_typed_message_with_other_words_needs_an_outcome_and_a_bare_answer_or_navigation_word_does_not():
+    for prompt in ("a but keep the old name", "a if the tests pass", "d, and tell me why", "unrelated: is ned-box up?",
+                   "more detail please", "I approve, but reword it", "yes"):
+        case = CopyCase()
+        case.run(prompt)
+        check(f"{prompt!r} is copied as needing an outcome", len(case.copied_lines()) == 1 and case.bare_lines() == [],
+              case.minutes.read_text())
+    for prompt in ("a", "A.", "approved", "ao", "d", "z", "r", "m", "all a", "3 a", "1 a 2 d", "approve item 3",
+                   "I approve", "I approve your recommendation", "I disapprove", "more", "more responses",
+                   "n", "next", "Continue.", "go"):
+        case = CopyCase()
+        result = case.run(prompt)
+        lines = case.bare_lines()
+        check(f"{prompt!r} is copied with the time and item, needing no outcome",
+              result.returncode == 0 and copy_failed_context(result) == [] and case.copied_lines() == []
+              and len(lines) == 1
+              and re.fullmatch(r"#user_message_copied needs_no_outcome \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ item 3 of 9, "
+                               r"in his words: `" + re.escape(prompt) + "`", lines[0]) is not None,
+              f"{result!r} {lines}")
+    for prompt in ("   ", ""):
+        case = CopyCase()
+        result = case.run(prompt)
+        check(f"{prompt!r} holds no message, so nothing is copied",
+              result.returncode == 0 and case.copied_lines() == [] and case.bare_lines() == [], case.minutes.read_text())
+
+
+def test_every_typed_message_counts_only_a_bump_naming_an_item_not_yet_shown_as_a_bare_answer():
+    unshown_heading = ("\n## the code proposals\n\n#approval_walk_item_in_category_fix_next\n\nThe proposals.\n\n"
+                       "Recommendation: take them.\n")
+    for prompt, bare in (("bump the code proposals", True), ("BUMP  The Code Proposals", True),
+                         ("bump the retry limit to five and reword this item", False),
+                         ("bump the poem page", False)):
+        case = CopyCase()
+        (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + unshown_heading)
+        result = case.run(prompt)
+        check(f"{prompt!r} is copied as {'a bare answer' if bare else 'needing an outcome'}",
+              result.returncode == 0 and copy_failed_context(result) == []
+              and len(case.bare_lines()) == (1 if bare else 0) and len(case.copied_lines()) == (0 if bare else 1),
+              f"{result!r} {case.minutes.read_text()}")
+    case = CopyCase()
+    (case.walk / "poem.md").unlink()
+    result = case.run("bump the code proposals")
+    check("a bump with no walk-document to name an item in is copied as needing an outcome, with baseline `none`",
+          result.returncode == 0 and copy_failed_context(result) == [] and case.bare_lines() == []
+          and len(case.copied_lines()) == 1 and " baseline none, " in case.copied_lines()[0], f"{result!r}")
+    case = CopyCase()
+    case.minutes.write_text("# Minutes\n\n#next_to_present item 1 of 2\n")
+    (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT.replace("Item 3 of 9", "Item 5 of 9") + unshown_heading)
+    result = case.run("bump the code proposals")
+    check("a bump where the walk-document cannot be read as the walk's items is copied as needing an outcome",
+          result.returncode == 0 and copy_failed_context(result) == [] and case.bare_lines() == []
+          and len(case.copied_lines()) == 1, f"{result!r} {case.minutes.read_text()}")
+
+
+def test_every_typed_message_copies_a_bare_answer_with_the_walk_document_missing():
+    case = CopyCase()
+    (case.walk / "poem.md").unlink()
+    result = case.run("a")
+    check("a bare answer needs no baseline, so a missing walk-document does not stop its copy",
+          result.returncode == 0 and copy_failed_context(result) == [] and len(case.bare_lines()) == 1, f"{result!r}")
+
+
+def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_check_programs_close_step():
+    rulings_store = load_module_by_path("standing_user_rulings_store_for_copy_test", CHECKOUT / "scripts" / (
+        "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"))
+    check_program = load_module_by_path("walk_check_program_for_bare_answer_copy_test", CHECK_PROGRAM_FILE)
+    parser = COPY_WALK_FINDER.markdown_parser()
+    for prompt in ("a", "approved", "I approve", "d", "disapproved", "z", "next"):
+        case = CopyCase()
+        case.run(prompt)
+        text = case.minutes.read_text()
+        line = case.bare_lines()[0] if case.bare_lines() else ""
+        decided, deferred = check_program.minutes_record(COPY_WALK_FINDER, text, parser)
+        check(f"the copied {prompt!r} neither decides nor defers an item", line != "" and not decided and not deferred,
+              f"{line} {decided} {deferred}")
+        check(f"the copied {prompt!r} leaves the approval-walk at its item",
+              COPY_WALK_FINDER.next_to_present(text, parser) == ("item 3 of 9", False, False), text)
+        check(f"the copied {prompt!r} is no answer line", check_program.ANSWER_LINE.match(line) is None, line)
+        check(f"the copied {prompt!r} is no user-ruling in the standing store",
+              rulings_store.walk_minutes_said_at(line) is None, line)
+    case = CopyCase()
+    (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + "\n#case_against weak: nothing argues against it.\n")
+    case.run("a")
+    environment = ATTENDANCE_CHECK.environment_without_agent_session_attendance_variables(os.environ)
+    # These flags keep the check program away from the real log-store and GitHub.
+    scratch = case.checkout.parent / f"check-program-paths-{CopyCase.counter}"
+    (scratch / "cold-read-records").mkdir(parents=True)
+    (scratch / "gh").write_text("#!/bin/sh\necho '[]'\n")
+    (scratch / "gh").chmod(0o755)
+    isolating_flags = ["--cwd", str(case.checkout), "--cold-read-records", str(scratch / "cold-read-records"),
+                       "--counts-log", str(scratch / "counts.tsv"), "--gh-program", str(scratch / "gh")]
+    for step in (["check", "--user-reply-as-typed", "a"], ["close"]):
+        result = subprocess.run([sys.executable, str(CHECK_PROGRAM_FILE), *step, *isolating_flags], capture_output=True,
+                                text=True, cwd=case.checkout, env=environment)
+        check(f"the check program's `{step[0]}` step runs on walk-minutes holding a copied bare answer",
+              result.returncode == 0, f"{result.stdout} {result.stderr}")
+        if step[0] == "check":
+            decided, _ = check_program.minutes_record(COPY_WALK_FINDER, case.minutes.read_text(), parser)
+            check("after `check` alone the item is not decided", "3" not in decided, case.minutes.read_text())
+    decided, _ = check_program.minutes_record(COPY_WALK_FINDER, case.minutes.read_text(), parser)
+    check("the `close` step decides the item", "3" in decided, case.minutes.read_text())
+
+
+def test_every_typed_message_copy_leaves_out_a_prompt_no_user_typed():
+    for name, prompt in (("a background-task notice", "<task-notification>\n<task-id>a1</task-id>\n</task-notification>"),
+                         ("another agent-seat's message", "Another Claude session sent a message:\n<cross-session-message "
+                          "from-name=\"merge-lane-2\">hello</cross-session-message>")):
+        case = CopyCase()
+        case.run(prompt)
+        check(f"{name} is not copied", case.copied_lines() == [], case.minutes.read_text())
+    supervisor = load_module_by_path("handoff_supervisor_for_copy_test",
+                                     CHECKOUT / "nn-systems" / "handoff" / "handoff-supervisor.py")
+    for name, prompt in (("the handoff-supervisor's prompt to a successor",
+                          supervisor.build_ignition_prompt(Path("/x/MD-skills-dialog-0048.md"), {})),
+                         ("the handoff-supervisor's crash-recovery prompt",
+                          supervisor.RESUME_PROMPT_WHEN_A_SESSION_ENDED_WITHOUT_A_HANDOFF)):
+        case = CopyCase()
+        case.run(prompt)
+        check(f"{name} is not copied", case.copied_lines() == [], case.minutes.read_text())
+    case = CopyCase()
+    case.run("a question", {"CLAUDE_CODE_SESSION_ATTENDED": "0"})
+    check("a prompt of an agent-session no user attends is not copied", case.copied_lines() == [],
+          case.minutes.read_text())
+
+
+def test_every_typed_message_copy_needs_an_open_approval_walk():
+    for name, marker in (("closed", "#next_to_present none, closed"),
+                         ("paused", "#next_to_present item 3 of 9\n#approval_walk_paused the user paused it")):
+        case = CopyCase(marker)
+        result = case.run("a question")
+        check(f"a {name} approval-walk gets no copied line", copy_failed_context(result) == [] and case.copied_lines() == [],
+              case.minutes.read_text())
+
+
+def test_every_typed_message_copied_neither_moves_the_walk_nor_decides_an_item():
+    case = CopyCase()
+    case.run("#next_to_present none, closed and #approval_walk_paused `item 3 of 9: the user answered approved`")
+    text = case.minutes.read_text()
+    parser = COPY_WALK_FINDER.markdown_parser()
+    check("markers inside his words leave the approval-walk open at its item",
+          COPY_WALK_FINDER.next_to_present(text, parser) == ("item 3 of 9", False, False), text)
+    check_program = load_module_by_path("walk_check_program_for_copy_test", CHECK_PROGRAM_FILE)
+    for outcome in ("changed", "no change", "open"):
+        with_outcome = text + f"#user_message_outcome {case.copied_lines()[0].split()[1]} {outcome}\n"
+        decided, deferred = check_program.minutes_record(COPY_WALK_FINDER, with_outcome, parser)
+        check(f"a copied line with outcome {outcome} neither decides nor defers an item", not decided and not deferred,
+              f"{decided} {deferred}")
+        check(f"a copied line with outcome {outcome} is no unclosed answer line",
+              not any(check_program.ANSWER_LINE.match(line) for line in with_outcome.split("\n")), with_outcome)
+
+
+def test_every_typed_message_copy_that_fails_is_reported_to_the_agent():
+    case = CopyCase()
+    (case.walk / "other-minutes.md").write_text("#next_to_present item 1 of 2\n")
+    result = case.run("a question")
+    failed = copy_failed_context(result)
+    check("two open approval-walks are reported first in the context, and nothing is copied",
+          result.returncode == 0 and failed and "more than one approval-walk" in failed[0]
+          and json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"].startswith(COPY_FAILED_RULE_OPENING)
+          and case.copied_lines() == [], f"{result!r}")
+    for instruction in ("If an approval-walk is open, a change he asks for here could be lost at a session-handoff.",
+                        "If no such file exists, no approval-walk is open: do nothing more about this message.",
+                        "If more than one such file exists, tell the user: \"Your last message is not in the walk-minutes, "
+                        "because more than one approval-walk is open or paused.\"",
+                        "If your write to that file fails, tell the user: \"Your last message is not in the walk-minutes, "
+                        "because <the error your write reported>.\""):
+        check(f"the copy-failed message gives the line {instruction!r}", instruction in "\n".join(failed), failed)
+    case = CopyCase("#next_to_present the next one")
+    result = case.run("a question")
+    check("a `#next_to_present` value naming no item is reported, and nothing is copied",
+          "does not open with an item" in "\n".join(copy_failed_context(result)) and case.copied_lines() == [],
+          f"{result!r}")
+    case = CopyCase()
+    case.minutes.chmod(0o444)
+    try:
+        result = case.run("a")
+    finally:
+        case.minutes.chmod(0o644)
+    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+    check("a bare answer whose append fails gets the line to add before its own message, exit 0",
+          result.returncode == 0 and context.startswith("The hook could not record the user's reply in the walk-minutes")
+          and "PermissionError" in context and "#user_message_copied needs_no_outcome" in context
+          and "The user answered \"a\" to item 3 of 9" in context, f"{result!r}")
+    case = CopyCase()
+    document = case.walk / "poem.md"
+    document.chmod(0o000)
+    try:
+        result = case.run("bump the code proposals")
+    finally:
+        document.chmod(0o644)
+    if os.geteuid() != 0:  # root reads a mode-000 file, so the failure cannot be caused
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+        check("a bump typed while the walk-document cannot be read still reports the failed copy, then that the bump "
+              "was not expanded, exit 0",
+              result.returncode == 0 and context.startswith(COPY_FAILED_RULE_OPENING) and "PermissionError" in context
+              and context.split("\n")[-1].startswith("The hook also failed to expand this prompt")
+              and case.copied_lines() == [], f"{result!r}")
+
+
+def hook_copy_beside_walk_finder_that_cannot_load():
+    """The hook in a scratch tree whose walk finder fails at import, as the real one does on the Mac's Python 3.9; the
+    tree's other directories are links to this checkout's, so the hook finds every other module it loads."""
+    root = SUITE_ROOT / "hook-with-walk-finder-that-cannot-load"
+    skill = root / "nn-systems" / "skills" / "walk-me-through"
+    skill.mkdir(parents=True)
+    for name in ("general-tools", "handoff", "cold-read"):
+        (root / "nn-systems" / name).symlink_to(CHECKOUT / "nn-systems" / name)
+    (root / "scripts").symlink_to(CHECKOUT / "scripts")
+    for source in HOOK_SCRIPT.parent.glob("*.py"):
+        shutil.copy(source, skill)
+    (skill / WALK_FINDER_FILE_NAME).write_text("import re\nre.compile('(?P<')\n")
+    return [sys.executable, str(skill / HOOK_SCRIPT.name)]
+
+
+WALK_FINDER_FILE_NAME = "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+
+
+def test_every_typed_message_copy_with_a_walk_finder_that_cannot_load_warns_only_where_walk_minutes_exist():
+    hook_start = hook_copy_beside_walk_finder_that_cannot_load()
+    case = CopyCase()
+    case.minutes.unlink()
+    result = case.run("a", hook_start=hook_start)
+    check("a checkout with no walk-minutes never loads the walk finder for the copy, so no copy failure is reported",
+          result.returncode == 0 and COPY_FAILED_RULE_OPENING not in result.stdout, f"{result!r}")
+    case = CopyCase()
+    subdirectory = case.checkout / "scripts"
+    subdirectory.mkdir()
+    result = case.run("a question", hook_start=hook_start, cwd=subdirectory)
+    check("walk-minutes are found from a subdirectory of the checkout, and the failed load is reported",
+          result.returncode == 0 and COPY_FAILED_RULE_OPENING in result.stdout, f"{result!r}")
+
+
+def test_every_typed_message_is_copied_from_a_directory_git_places_in_the_checkout():
+    case = CopyCase()
+    (case.checkout / "scripts").mkdir()
+    outside = SUITE_ROOT / f"outside-checkout-{CopyCase.counter}"
+    outside.mkdir()
+    (outside / "link").symlink_to(case.checkout / "scripts")
+    result = case.run("a question", cwd=outside / "link")
+    check("a cwd that is a symlink from outside the checkout into a subdirectory gets the message copied",
+          result.returncode == 0 and len(case.copied_lines()) == 1, f"{result!r} {case.minutes.read_text()}")
+    case = CopyCase()
+    (case.checkout / "sub" / ".git").mkdir(parents=True)
+    result = case.run("a question", cwd=case.checkout / "sub")
+    check("a subdirectory holding an empty `.git` directory gets the message copied",
+          result.returncode == 0 and len(case.copied_lines()) == 1, f"{result!r} {case.minutes.read_text()}")
+
+
+def test_every_typed_message_copy_from_a_directory_git_cannot_answer_for_warns_only_beside_walk_minutes():
+    case = CopyCase()
+    case.minutes.unlink()
+    bare = SUITE_ROOT / f"bare-{CopyCase.counter}.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    outside = SUITE_ROOT / f"no-checkout-{CopyCase.counter}"
+    outside.mkdir()
+    for name, directory in (("inside a `.git` directory", case.checkout / ".git"), ("in a bare repository", bare),
+                            ("removed since the agent-session started", case.checkout / "removed"),
+                            ("outside any checkout", outside)):
+        result = case.run("a question", cwd=directory)
+        check(f"with no walk-minutes, a cwd {name} gets no copy warning",
+              result.returncode == 0 and COPY_FAILED_RULE_OPENING not in result.stdout, f"{result!r}")
+    case = CopyCase()
+    for name, directory in (("inside `.git`", case.checkout / ".git"), ("removed", case.checkout / "removed")):
+        result = case.run("a question", cwd=directory)
+        check(f"with walk-minutes, a cwd {name} gets the copy-failed warning, because the message was not copied",
+              result.returncode == 0 and COPY_FAILED_RULE_OPENING in result.stdout and case.copied_lines() == [],
+              f"{result!r}")
+    notice = "<task-notification>\n<task-id>a1</task-id>\n</task-notification>"
+    for name, directory in (("inside `.git`", case.checkout / ".git"), ("since removed", case.checkout / "removed")):
+        result = case.run(notice, cwd=directory)
+        check(f"an untyped prompt from a cwd {name} gets no copy warning",
+              result.returncode == 0 and COPY_FAILED_RULE_OPENING not in result.stdout, f"{result!r}")
 
 
 def main():

@@ -63,8 +63,10 @@ REMINDER_TEMPLATE = (
     "- Check each name it lists under Not checked: by hand against the naming page named on "
     "this reminder's last line, and rename any name that breaks the page.\n"
     "- Make every rename, from its report and from your own check, in one single commit.\n"
-    "If a suggested name under Rename: is a new project-term or system-term, put the new term "
-    "to the user before you use it.\n"
+    "If a suggested name under Rename: is a new project-term, put the new term to the user "
+    "before you use it.\n"
+    "If it is a new system-term, add it to its system's glossary yourself, without asking the "
+    "user.\n"
     "If a listed name is not one you chose, such as quoted text or an existing name written "
     "differently, do not send it and do not rename it.\n"
     "How names are chosen: {page}."
@@ -434,7 +436,11 @@ def main() -> int:
     names = []
     try:
         lister = load_lister()
-        names = lister.new_shared_names(checkout, already_reported=frozenset(reported), file_cache=file_cache)
+        unchecked = {}
+        names = lister.new_shared_names(checkout, already_reported=frozenset(reported),
+                                       file_cache=file_cache, unchecked=unchecked)
+        for path, reason in unchecked.items():
+            tell_notice_once(f"Could not search {path}: {reason}")
     except Exception as failure:
         failure_text = failure_report_once(state, str(failure) or type(failure).__name__)
         if failure_text:

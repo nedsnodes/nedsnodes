@@ -183,7 +183,7 @@ def run_command_and_environment(root, repo, name, suite_watches_this_test):
     environment = dict(os.environ)
     environment.pop(module.SIGNAL_SANDBOX_INSIDE_VARIABLE, None)
     # In the checkout, which a suite run without any sandbox and this test share; inside
-    # an nc-test-sandbox the checkout is a copy-on-write overlay, so a sandboxed suite reports
+    # an nn-test-sandbox the checkout is a copy-on-write overlay, so a sandboxed suite reports
     # its start in its output instead.
     environment[STARTED_FILE_VARIABLE] = str(repo / f"{name}.started")
     environment[STOP_FILE_VARIABLE] = str(repo / "stop")
@@ -299,7 +299,7 @@ for refused_pid, why in ((1, "pid 1"), (0, "pid 0, the whole process group"),
 # The cases below read start times and ancestry from /proc, which only Linux has.
 not_linux = None if sys.platform.startswith("linux") else f"{sys.platform} is not Linux"
 if not_linux:
-    print(f"SKIP  the signal helper's descendant and start-time cases: {not_linux}, "
+    print(f"SKIP  [this machine cannot run it] the signal helper's descendant and start-time cases: {not_linux}, "
           f"so there is no /proc to read start times and ancestry from")
 else:
     try:
@@ -362,7 +362,7 @@ else:
         finally:
             (root / "stop").write_text("stop\n")
 
-# --- The launcher a suite outside an nc-test-sandbox starts under ----------------
+# --- The launcher a suite outside an nn-test-sandbox starts under ----------------
 _launcher_spec = importlib.util.spec_from_file_location(
     "suite_launcher", module.ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH)
 launcher = importlib.util.module_from_spec(_launcher_spec)
@@ -394,7 +394,7 @@ check("the launcher starts no suite, exits 125 and says why, when prctl refuses"
       and "was not started" in captured_stderr.getvalue(), captured_stderr.getvalue())
 
 if not_linux:
-    print(f"SKIP  the launcher's and the orphaned-descendant cases: {not_linux}, so there is "
+    print(f"SKIP  [this machine cannot run it] the launcher's and the orphaned-descendant cases: {not_linux}, so there is "
           f"no child subreaper")
 else:
     missing = subprocess.run([*LAUNCHER_COMMAND, "/nonexistent/suite-command"],
@@ -484,13 +484,14 @@ else:
               "timeout" in result and "is kept for any still running" in note
               and kept_directory is not None and pathlib.Path(kept_directory).is_dir(), note)
         if kept_directory and pathlib.Path(kept_directory).name.startswith(
-                module.SUITE_OUTSIDE_NC_TEST_SANDBOX_TEMPORARY_DIRECTORY_PREFIX):
+                module.SUITE_OUTSIDE_NN_TEST_SANDBOX_TEMPORARY_DIRECTORY_PREFIX):
             shutil.rmtree(kept_directory, ignore_errors=True)
 
 # --- A killed run's suite that still runs keeps its traces ---------------------
 not_runnable = not_linux or sandbox_starts()
 if not_runnable:
-    print(f"SKIP  every killed-run case: {not_runnable}")
+    marker = "[this machine cannot run it] " if not_linux else ""
+    print(f"SKIP  {marker}every killed-run case: {not_runnable}")
 else:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:

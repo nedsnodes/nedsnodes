@@ -39,7 +39,7 @@ create` after the push: the frozen head, rerun on it with a too-similar
 verdict standing, exited 65 having made no gh call at all, and with another
 seat's change landed on main under it, exited 66 — either way the branch
 stayed stranded, and the fixed tool opened its pull request without asking
-ghi-guide-agent anything. A file whose name carries a number no issue has: the
+ghi-guide anything. A file whose name carries a number no issue has: the
 frozen head pushed the branch and opened the pull request before learning
 that, then exited 1; the fixed tool exits 64 having run nothing but the
 read, and still exits 1 when gh fails for any other reason. gh's own words
@@ -97,11 +97,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import tokenize
 import traceback
 from pathlib import Path
 
@@ -151,6 +153,28 @@ def check(case_name, condition, detail=""):
     failures.append(case_name)
 
 
+def run_ruling_question_block_read_by_handoff_task_list_close_cases(_directory: Path):
+    """The handoff's task-list close program finds this tool's ruling-question
+    block by its first line; a deployed copy of it runs this tool from
+    origin/main, so the openings it matches must be the ones printed."""
+    caller_path = (Path(__file__).resolve().parent.parent / "nn-systems" / "handoff"
+                   / "handoff-task-list-close-keep-or-move-answers-check-and-apply.py")
+    caller_spec = TOOL.spec_from_file_location("handoff_task_list_close_for_contract", caller_path)
+    caller = TOOL.module_from_spec(caller_spec)
+    caller_spec.loader.exec_module(caller)
+    printed = []
+    tool.report_ruling_question(
+        12, "edited", ("x.md", f"{tool.GHI_GUIDE_ENTRY_HEADING_OPENING}it repeats GHI 9\n"
+                                f"{tool.GHI_GUIDE_OPEN_STATE_LINE}\n"),
+        printed.append)
+    first_line = "\n".join(printed).splitlines()[0] if printed else ""
+    check("the handoff's task-list close program finds the ruling-question block's first line",
+          bool(caller.RULING_QUESTION_BLOCK_FIRST_LINE.match(first_line)), first_line)
+    check("the handoff's task-list close program finds the unreadable-questions line",
+          bool(caller.RULING_QUESTION_BLOCK_FIRST_LINE.match(
+              f"{tool.RULING_QUESTIONS_UNREADABLE_OPENING} in the log-store, so an open one")))
+
+
 def run_group(group, directory: Path):
     """An exception a case does not catch fails its group by name, with the
     traceback that leads to the case, and the next group still runs."""
@@ -170,6 +194,13 @@ def run_group(group, directory: Path):
 MAIN_COMMIT = "5f0fd4c5ebc6a44d8d9acbf9cccf83a6b78de43d"
 MAIN_COMMIT_CALL = "git rev-parse --verify origin/main"
 GHI_MD_LISTING_CALL = f"git ls-tree -r --name-only -z {MAIN_COMMIT} docs/issues/"
+OPEN_ISSUES_CALL = "/issues?state=open"
+
+
+def listed_in_one_page(issues_json):
+    """The open-issue read's answer when every open issue fits one page:
+    `gh api --paginate --slurp` prints a JSON array of pages."""
+    return Completed("[" + issues_json + "]")
 
 
 class Completed:
@@ -213,7 +244,7 @@ class Recorder:
     still makes the call. A case that wants that resolution to fail passes
     its own answer under the same key.
 
-    The tool sends ghi-guide-agent its question in a file it deletes after the
+    The tool sends ghi-guide its question in a file it deletes after the
     call, so the recorder reads the file during the call and records its
     text as the call's last word, where a case looks for it."""
 
@@ -222,19 +253,36 @@ class Recorder:
         self.timeouts = []
         self.answers = {MAIN_COMMIT_CALL: Completed(MAIN_COMMIT + "\n"),
                         **(answers or {})}
+        self.last_shown = ""
 
     def __call__(self, arguments, timeout=None, cwd=None, check=True):
         self.calls.append(with_question_read(arguments))
         self.timeouts.append(timeout)
+        if ("--state" in arguments and "merged" in arguments
+                and not any("--state merged" in key for key in self.answers)):
+            # A resumed filing asks whether its filing pull request merged.
+            # A case that is not about that gets none, so a case's answer
+            # for open pull requests is not read as a merged one.
+            return Completed("[]")
         for prefix, answer in self.answers.items():
             if prefix in " ".join(arguments):
-                if isinstance(answer, Exception):
+                if isinstance(answer, BaseException):
                     raise answer
                 if check and answer.returncode != 0:
                     raise tool.Refused(
                         f"{' '.join(arguments[:3])} failed: "
                         f"{(answer.stderr or answer.stdout).strip()}", 1)
+                if arguments[:2] == ["git", "show"]:
+                    self.last_shown = answer.stdout or ""
                 return answer
+        if arguments[:2] == ["git", "show"]:
+            self.last_shown = ""
+        if arguments[-2:] == ["--json", "title"]:
+            # The title read just after step 5 reads main's copy, answered
+            # as that copy's heading, so a case that is not about the title
+            # sees it left alone.
+            return Completed(json.dumps(
+                {"title": tool.first_heading(self.last_shown)}))
         return Completed()
 
     def commands(self):
@@ -258,7 +306,7 @@ class Recorder:
 
 FILE_TEXT = "---\nstatus: draft\n---\n\n# A statusline that drops its branch name\n\nBody.\n"
 REPO = "nedsnodes/nedsnodes"
-ASK = "ghi-guide-agent-ask.py"   # how a case names the adjudication call
+ASK = "ghi-guide-ask.py"   # how a case names the adjudication call
 
 
 def written(scratch: Path, name="statusline-drops-branch.md", text=FILE_TEXT):
@@ -288,17 +336,36 @@ class StagedReader(Recorder):
         return super().__call__(arguments, timeout, cwd, check)
 
 
-_ghi_guide_agent_ask_spec = TOOL.spec_from_file_location(
-    "ghi_guide_agent_ask_for_ruling_messages",
-    Path(__file__).resolve().with_name("ghi-guide-agent-ask.py"))
-_ghi_guide_agent_ask = TOOL.module_from_spec(_ghi_guide_agent_ask_spec)
-_ghi_guide_agent_ask_spec.loader.exec_module(_ghi_guide_agent_ask)
+_ghi_guide_ask_spec = TOOL.spec_from_file_location(
+    "ghi_guide_ask_for_ruling_messages",
+    Path(__file__).resolve().with_name("ghi-guide-ask.py"))
+_ghi_guide_ask = TOOL.module_from_spec(_ghi_guide_ask_spec)
+_ghi_guide_ask_spec.loader.exec_module(_ghi_guide_ask)
 
 
-def ruling_stderr(sentence, leading=""):
-    """What ghi-guide-agent-ask.py prints for ghi-guide-agent's reply `sentence`."""
-    return leading + _ghi_guide_agent_ask.caller_message_for_passthrough_reply(
-        "ask-user-about-ruling: " + sentence)[0] + "\n"
+def ask_answer(exit_code=0, **fields):
+    """What ghi-guide-ask.py --print-answer-json --request-form
+    draft-verdict prints for an answer with these fields, checked against
+    that request form's schema, so a field or kind renamed or disallowed there
+    fails here rather than passing on stale words."""
+    answer, problem = (_ghi_guide_ask
+                       .ghi_guide_answer_extract_and_schema_check_from_claude_result(
+                           {"structured_output": fields},
+                           _ghi_guide_ask.GHI_GUIDE_ANSWER_KINDS_EACH_REQUEST_FORM_ALLOWS[
+                               _ghi_guide_ask.GHI_GUIDE_REQUEST_FORM_VALUE_ASKING_FOR_VERDICT_ON_DRAFT_ISSUE]))
+    assert answer is not None, problem
+    return Completed(json.dumps(answer) + "\n", returncode=exit_code)
+
+
+def verdict_answer(verdict, *issues):
+    return ask_answer(kind=_ghi_guide_ask.GHI_GUIDE_ANSWER_KIND_VERDICT,
+                      verdict=verdict, issues=list(issues))
+
+
+def ruling_answer(ruling_issue, sentence):
+    return ask_answer(_ghi_guide_ask.EXIT_RULING_QUESTION,
+                      kind=_ghi_guide_ask.GHI_GUIDE_ANSWER_KIND_ASK_USER_ABOUT_RULING,
+                      ruling_issue=ruling_issue, sentence=sentence)
 
 
 def comes_before(order, first, second):
@@ -321,9 +388,9 @@ def parsed_issue_value(frontmatter_line):
 
 
 def log_store_at(directory: Path) -> Path:
-    """Points the tool's log-store for ghi-guide-agent's questions at `directory`,
+    """Points the tool's log-store for ghi-guide's questions at `directory`,
     so no case writes to the real one."""
-    os.environ[tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE] = str(directory)
+    os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE] = str(directory)
     return directory
 
 
@@ -332,8 +399,8 @@ class SshRunsLocally(Recorder):
     this machine, so the remote reads and writes are tested for real."""
 
     def __call__(self, arguments, timeout=None, cwd=None, check=True):
-        if arguments[:len(tool.GHI_GUIDE_AGENT_LOG_STORE_SSH_COMMAND)] == \
-                tool.GHI_GUIDE_AGENT_LOG_STORE_SSH_COMMAND:
+        if arguments[:len(tool.GHI_GUIDE_LOG_STORE_SSH_COMMAND)] == \
+                tool.GHI_GUIDE_LOG_STORE_SSH_COMMAND:
             self.calls.append(list(arguments))
             completed = subprocess.run(
                 ["bash", "-c", arguments[-1]], capture_output=True,
@@ -345,15 +412,15 @@ class SshRunsLocally(Recorder):
         return super().__call__(arguments, timeout, cwd, check)
 
 
-def run_remote_ghi_guide_agent_log_store_cases(scratch: Path):
+def run_remote_ghi_guide_log_store_cases(scratch: Path):
     """The log-store reached over ssh, as from the Mac: the scripts the tool
     hands ssh, run here by bash."""
     remote_store = scratch / "remote-store"
-    original_store = tool.ghi_guide_agent_log_store
+    original_store = tool.ghi_guide_log_store
     original_date = tool.proposed_improvements_or_changes_file_date
-    saved_override = os.environ.pop(tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE,
+    saved_override = os.environ.pop(tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE,
                                     None)
-    tool.ghi_guide_agent_log_store = lambda: (tool.GHI_GUIDE_AGENT_LOG_STORE_HOST,
+    tool.ghi_guide_log_store = lambda: (tool.GHI_GUIDE_LOG_STORE_HOST,
                                        str(remote_store))
     tool.proposed_improvements_or_changes_file_date = lambda: "2026-10-03"
     try:
@@ -375,7 +442,7 @@ def run_remote_ghi_guide_agent_log_store_cases(scratch: Path):
               (first, second))
         (remote_store / "570-ab-proposed-improvements-or-changes-ghi-guide-agent-"
          "2026-10-03.md").write_text("another GHI-MD's\n")
-        read_back = tool.ghi_guide_agent_files_in_log_store("570-a", runner)
+        read_back = tool.ghi_guide_files_in_log_store("570-a", runner)
         check("over ssh, the files read back are this GHI-MD's, each with "
               "its text exactly, a text long enough that GNU base64 wraps it",
               sorted(name for name, _ in read_back) == sorted([first, second])
@@ -383,17 +450,17 @@ def run_remote_ghi_guide_agent_log_store_cases(scratch: Path):
               and len(written_text.encode("utf-8")) > 57, read_back)
         check("over ssh, an earlier question about the same text is found "
               "by its key",
-              tool.ghi_guide_agent_file_for_reviewed_text(
+              tool.ghi_guide_file_for_reviewed_text(
                   "570-a", tool.pairing_key(text), runner, quiet)
               == (first, written_text))
-        tool.ghi_guide_agent_log_store = lambda: (tool.GHI_GUIDE_AGENT_LOG_STORE_HOST,
+        tool.ghi_guide_log_store = lambda: (tool.GHI_GUIDE_LOG_STORE_HOST,
                                            str(scratch / "no-store-yet"))
         check("over ssh, a store with no directory yet reads as no file",
-              tool.ghi_guide_agent_files_in_log_store("570-a", SshRunsLocally())
+              tool.ghi_guide_files_in_log_store("570-a", SshRunsLocally())
               == [])
         check("the citation of a file names the host, so it opens from "
               "either machine",
-              tool.ghi_guide_agent_log_store_citation(first)
+              tool.ghi_guide_log_store_citation(first)
               == ("nedlern@ned-box:/home/nedlern/nedsnodes-logs/"
                   "ghi-guide-agent-proposed-improvements-or-changes/" + first))
         unreachable = Recorder({"ssh": Completed(
@@ -401,40 +468,56 @@ def run_remote_ghi_guide_agent_log_store_cases(scratch: Path):
             "No route to host")})
         unreachable_lines = []
         check("a log-store that cannot be read is reported and read as "
-              "holding no earlier question, so ghi-guide-agent is asked",
-              tool.ghi_guide_agent_file_for_reviewed_text(
+              "holding no earlier question, so ghi-guide is asked",
+              tool.ghi_guide_file_for_reviewed_text(
                   "570-a", "k", unreachable, unreachable_lines.append) is None
               and len(unreachable_lines) == 1
               and unreachable_lines[0].startswith(
-                  "could not read ghi-guide-agent's earlier questions in the "
-                  "log-store, so ghi-guide-agent is asked:")
+                  "could not read ghi-guide's earlier questions in the "
+                  "log-store, so ghi-guide is asked:")
               and "No route to host" in unreachable_lines[0],
               unreachable_lines)
     finally:
-        tool.ghi_guide_agent_log_store = original_store
+        tool.ghi_guide_log_store = original_store
         tool.proposed_improvements_or_changes_file_date = original_date
         if saved_override is not None:
-            os.environ[tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE] = \
+            os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE] = \
                 saved_override
-    saved_override = os.environ.pop(tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE,
+    saved_override = os.environ.pop(tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE,
                                     None)
     original_hostname = tool.socket.gethostname
     try:
         tool.socket.gethostname = lambda: "ned-box.local"
-        on_ned_box = tool.ghi_guide_agent_log_store()
+        on_ned_box = tool.ghi_guide_log_store()
         tool.socket.gethostname = lambda: "neds-mac"
-        on_the_mac = tool.ghi_guide_agent_log_store()
+        on_the_mac = tool.ghi_guide_log_store()
     finally:
         tool.socket.gethostname = original_hostname
         if saved_override is not None:
-            os.environ[tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY_VARIABLE] = \
+            os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE] = \
                 saved_override
     check("on ned-box the store is the log-store directory itself, reached "
           "with no ssh; elsewhere it is reached through ssh to ned-box",
-          on_ned_box == (None, tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY)
+          on_ned_box == (None, tool.GHI_GUIDE_LOG_STORE_DIRECTORY)
           and on_the_mac == ("nedlern@ned-box",
-                             tool.GHI_GUIDE_AGENT_LOG_STORE_DIRECTORY),
+                             tool.GHI_GUIDE_LOG_STORE_DIRECTORY),
           (on_ned_box, on_the_mac))
+    saved_override = os.environ.get(tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE)
+    os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE] = "relative/store"
+    try:
+        relative_store = tool.ghi_guide_log_store()
+        relative_citation = tool.ghi_guide_log_store_citation("a-file.md")
+    finally:
+        if saved_override is None:
+            del os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE]
+        else:
+            os.environ[tool.GHI_GUIDE_LOG_STORE_DIRECTORY_VARIABLE] = saved_override
+    absolute_store = os.path.join(os.getcwd(), "relative/store")
+    check("a relative store override resolves to an absolute path, so a process "
+          "in another directory, such as ghi-guide-agent, reads the same store",
+          relative_store == (None, absolute_store)
+          and relative_citation == os.path.join(absolute_store, "a-file.md"),
+          (relative_store, relative_citation))
 
 
 def run_cases(scratch: Path):
@@ -547,7 +630,7 @@ def run_cases(scratch: Path):
           repr(word_ending_at_limit_slug))
     log_store_name = (f"99999-{long_slug}"
                       f"{tool.PROPOSED_IMPROVEMENTS_OR_CHANGES_INFIX}"
-                      f"{tool.PROPOSED_IMPROVEMENTS_OR_CHANGES_SOURCE_GHI_GUIDE_AGENT}"
+                      f"{tool.PROPOSED_IMPROVEMENTS_OR_CHANGES_SOURCE_GHI_GUIDE}"
                       "-2026-11-02-99.md")
     check("the longest log-store name built on a slug fits a file name",
           len(log_store_name.encode("utf-8")) <= 255, len(log_store_name))
@@ -555,7 +638,23 @@ def run_cases(scratch: Path):
           tool.pairing_key(FILE_TEXT) == tool.pairing_key(FILE_TEXT)
           and tool.pairing_key(FILE_TEXT) != tool.pairing_key(FILE_TEXT + "x"))
     check("the placeholder body carries the key, so a rerun can find it",
-          tool.pairing_key(FILE_TEXT) in tool.placeholder_body(tool.pairing_key(FILE_TEXT)))
+          tool.pairing_key(FILE_TEXT) in tool.placeholder_body(tool.pairing_key(FILE_TEXT), REPO))
+    # The body's rerun command is read back as the shell would split it, so a
+    # filing run with --repo tells its rerun to file into the same repository.
+    for repo, expected_tail in ((REPO, []),
+                                ("someone/fork", ["--repo", "someone/fork"])):
+        body = tool.placeholder_body(tool.pairing_key(FILE_TEXT), repo)
+        command = body.split("`")[1] if body.count("`") >= 2 else body
+        check(f"the placeholder body of a filing run against {repo} tells "
+              "the rerun that --repo",
+              shlex.split(command) == ["scripts/ghi-issue-write.py", "create"]
+              + expected_tail, command)
+    forked = Recorder({"gh issue create": Completed(
+        "https://github.com/someone/fork/issues/7\n")})
+    tool.file_issue("someone/fork", "Widget", "ghipairabc", forked, quiet)
+    check("and step 3 gives the placeholder body the --repo the run used",
+          forked.ran("create --repo someone/fork` on the file"),
+          forked.calls)
     check("the body is links and nothing else, in filename order",
           tool.links_body(REPO, ["docs/issues/9-b.md", "docs/issues/9-a.md"])
           == ("- [9-a.md](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/9-a.md)\n"
@@ -648,7 +747,7 @@ def run_cases(scratch: Path):
 
     titled = written(scratch, "titled.md",
                      "# Stamp the launch time (user-ruled 2026-08-27)\n\nBody.\n")
-    refusing = Recorder({"gh issue list": Completed("[]")})
+    refusing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
     try:
         tool.create(titled, REPO, scratch, refusing, quiet)
         check("create refuses a dated heading before filing anything",
@@ -665,7 +764,7 @@ def run_cases(scratch: Path):
     # goes on to file it. The stubs run out past that point.
     pathed = written(scratch, "pathed.md",
                      "# Group the components under nn-systems/\n\nBody.\n")
-    pathed_run = Recorder({"gh issue list": Completed("[]")})
+    pathed_run = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
     try:
         tool.create(pathed, REPO, scratch, pathed_run, quiet)
         pathed_refusal = ""
@@ -689,7 +788,7 @@ def run_cases(scratch: Path):
     dated_file_text = FILE_TEXT.replace(
         "A statusline that drops its branch name", DATED)
     dated_in_flight = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "' + DATED + '", '
             '"body": "Filing in progress, pairing key ghipairOTHER."}]'),
         "gh pr list": Completed(
@@ -709,7 +808,7 @@ def run_cases(scratch: Path):
 
     dated_landed_path = f"docs/issues/570-{tool.slug(DATED)}.md"
     dated_landed = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(dated_landed_path + "\0"),
         "git show": Completed(
             tool.with_issue_frontmatter(dated_file_text, REPO, 570, DATED)),
@@ -762,7 +861,7 @@ def run_cases(scratch: Path):
                    + KEY + '"}]')
 
     first = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -807,9 +906,21 @@ def run_cases(scratch: Path):
     check_failed_worktree_removal_is_printed(
         "a filing", lambda runner: tool.create(source, REPO, scratch, runner,
                                                quiet), first.answers)
+    first_lines = []
+    tool.create(source, REPO, scratch, Recorder(first.answers),
+                first_lines.append)
+    check("a create that stops at step 4 prints its result line, naming the "
+          "pull request gh pr create opened, before the rerun line, which "
+          "stays its last line",
+          "ghi-issue-write result: issue 570 pull request 9" in first_lines
+          and first_lines[-1].startswith(
+              "Once the pull request from step 4 merges, pull main and rerun: ")
+          and first_lines.index("ghi-issue-write result: issue 570 pull "
+                                "request 9") < len(first_lines) - 1,
+          first_lines)
 
     second = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed(STAGED),
         "git ls-tree": Completed(LANDED + "\0"),
     })
@@ -830,8 +941,32 @@ def run_cases(scratch: Path):
           and not second.ran("git commit")
           and not second.ran("gh pr create"), str(second.commands()))
 
+    # Four pages of 100: the placeholder sits at position 351, past where a
+    # fixed listing limit of 300 stopped, and a pull request ahead of it
+    # carries the same key, as the issues endpoint returns pull requests too.
+    others = [{"number": 1000 + index, "title": f"other {index}",
+               "body": "unrelated"} for index in range(399)]
+    others.insert(350, json.loads(PLACEHOLDER)[0])
+    others.insert(0, {"number": 9, "title": "t", "body": "cites " + KEY,
+                      "pull_request": {"url": "https://example.invalid/9"}})
+    pages = [others[start:start + 100] for start in range(0, 400, 100)]
+    deep = Recorder({
+        OPEN_ISSUES_CALL: Completed(json.dumps(pages)),
+        "git show": Completed(STAGED),
+        "git ls-tree": Completed(LANDED + "\0"),
+    })
+    number, finished = tool.create(source, REPO, scratch, deep, quiet)
+    check("a rerun finds its placeholder past the 300th open issue, on the "
+          "fourth page, and files no second issue",
+          number == 570 and finished is True
+          and deep.count("gh issue create") == 0, str(deep.commands()))
+    check("and the open-issue read asks for every page",
+          any("--paginate" in call and "--slurp" in call
+              for call in deep.calls if OPEN_ISSUES_CALL in " ".join(call)),
+          str(deep.calls))
+
     stale = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("---\nissue: [x](https://example.invalid/1)\n"
                               "---\n\n# Someone else's file\n"),
         "git ls-remote": Completed(""),
@@ -929,7 +1064,7 @@ def run_cases(scratch: Path):
 
     source = written(scratch, "for-frontmatter.md")
     reader = Reader({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         # A file main has under a filed name, and not this source. Read
@@ -955,7 +1090,7 @@ def run_cases(scratch: Path):
     # --- Step 4 is a move, not a copy -------------------------------------
 
     tracked = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -969,7 +1104,7 @@ def run_cases(scratch: Path):
           tracked.ran("git rm"), str(tracked.commands()))
 
     untracked = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -986,7 +1121,7 @@ def run_cases(scratch: Path):
     # and the document lands at two paths. git's own exit code for
     # ls-tree given a revision that does not exist is 128.
     failed_tracking = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
         "git show": Completed("", returncode=1),
@@ -1011,7 +1146,9 @@ def run_cases(scratch: Path):
     # --- Resuming: the property the design promises -----------------------
 
     resumed = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
+        f"git show {MAIN_COMMIT}:docs/issues/570-a.md": Completed(
+            "# Another file for the issue\n"),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed(""),
         "git ls-tree": Completed("docs/issues/570-a.md\0"),
@@ -1020,13 +1157,16 @@ def run_cases(scratch: Path):
     tool.create(source, REPO, scratch, resumed, quiet)
     check("a rerun never files a second issue for one file",
           resumed.count("gh issue create") == 0, str(resumed.commands()))
-    check("and it does not ask ghi-guide-agent again either",
+    check("and it does not ask ghi-guide again either",
           not resumed.ran(ASK), str(resumed.commands()))
 
     open_branch = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
+        "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
+        "git ls-tree -r --name-only -z abc123": Completed(
+            "docs/issues/570-a-statusline-that-drops-its-branch-name.md\0"),
         "gh pr list": Completed(
             '[{"number": 9, "title": "GHI-MD for issue 570", '
             '"url": "https://github.com/x/y/pull/9"}]'),
@@ -1044,9 +1184,12 @@ def run_cases(scratch: Path):
     # this state. Reported as a pull request waiting for merge-lane, it
     # would be reported that way forever, because nothing else opens one.
     pushed_only = Recorder({
-        "gh issue list": Completed(PLACEHOLDER),
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
         "git show": Completed("", returncode=1),
         "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
+        "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
+        "git ls-tree -r --name-only -z abc123": Completed(
+            "docs/issues/570-a-statusline-that-drops-its-branch-name.md\0"),
         "gh pr list": Completed("[]"),
         "git ls-tree": Completed(""),
         "gh pr create": Completed("https://github.com/x/y/pull/10\n"),
@@ -1058,8 +1201,28 @@ def run_cases(scratch: Path):
           not pushed_only.ran("git worktree add")
           and not pushed_only.ran("git push"), str(pushed_only.commands()))
 
+    two_on_branch = Recorder({
+        OPEN_ISSUES_CALL: listed_in_one_page(PLACEHOLDER),
+        "git show": Completed("", returncode=1),
+        "git ls-remote": Completed("abc123\trefs/heads/ghi-570-a\n"),
+        "git rev-parse --verify refs/remotes/origin/": Completed("abc123\n"),
+        "git ls-tree -r --name-only -z abc123": Completed(
+            "docs/issues/570-a.md\0docs/issues/570-b.md\0"),
+        "git ls-tree": Completed(""),
+    })
+    try:
+        tool.create(source, REPO, scratch, two_on_branch, quiet)
+        two_refusal = None
+    except tool.Refused as refused:
+        two_refusal = refused
+    check("a pushed filing branch holding two files for its issue stops the "
+          "run with exit 1, naming both, before step 5",
+          two_refusal is not None and two_refusal.code == 1
+          and "570-a.md, docs/issues/570-b.md" in str(two_refusal)
+          and not two_on_branch.ran("gh issue edit"), str(two_refusal))
+
     unlanded = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
         "git show": Completed("", returncode=1),
@@ -1083,7 +1246,7 @@ def run_cases(scratch: Path):
                + "docs/issues/queue/statusline-drops-branch.md\0")
 
     already_landed = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(LISTING),
         "git show": Completed(STAGED),
     })
@@ -1097,7 +1260,7 @@ def run_cases(scratch: Path):
         check("and the refusal names the landed path and the edit operation",
               LANDED in str(refusal) and "edit operation" in str(refusal),
               str(refusal))
-        check("and it files nothing, lands nothing and asks ghi-guide-agent nothing",
+        check("and it files nothing, lands nothing and asks ghi-guide nothing",
               not already_landed.ran("gh issue create")
               and not already_landed.ran("git worktree add")
               and not already_landed.ran(ASK),
@@ -1125,7 +1288,7 @@ def run_cases(scratch: Path):
     old_name_copy = STAGED.replace(f"github.com/{REPO}/",
                                    f"github.com/{tool.repository_names.OLD_REPOSITORY}/")
     landed_before_rename = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "git ls-tree": Completed(LISTING),
         "git show": Completed(old_name_copy),
     })
@@ -1149,9 +1312,10 @@ def run_cases(scratch: Path):
         f"github.com/{REPO}/", f"github.com/{tool.repository_names.OLD_REPOSITORY}/")
     land_lines = []
     landed_on_main_before_rename = Recorder({
-        f"git show origin/main:{land_destination}": Completed(land_old_name_copy),
+        GHI_MD_LISTING_CALL: Completed(land_destination + "\0"),
+        f"git show {MAIN_COMMIT}:{land_destination}": Completed(land_old_name_copy),
     })
-    returned = tool.land_file(REPO, 570, land_title, source, scratch,
+    returned, _ = tool.land_file(REPO, 570, land_title, source, scratch,
                               landed_on_main_before_rename, land_lines.append)
     check("land_file finds step 4 done when main's copy names the repository's name before the project rename",
           land_old_name_copy != land_staged and returned == land_destination
@@ -1161,11 +1325,69 @@ def run_cases(scratch: Path):
           and not landed_on_main_before_rename.ran("gh pr create"),
           (land_lines, landed_on_main_before_rename.commands()))
 
+    # A design keeps its `.<kind>.design` ending once filed, whatever its
+    # heading says, so the guard and the fast read still class it as a design.
+    design_source = source.with_name("widget.tool.design.md")
+    design_source.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    design_title = "Widget design"
+    design_destination = "docs/issues/9001-widget-design.tool.design.md"
+    design_staged = tool.with_issue_frontmatter(design_source.read_text(encoding="utf-8"),
+                                                REPO, 9001, design_title)
+    design_lines = []
+    design_landed = Recorder({
+        f"git show origin/main:{design_destination}": Completed(design_staged),
+    })
+    design_returned, _ = tool.land_file(REPO, 9001, design_title, design_source, scratch,
+                                     design_landed, design_lines.append)
+    check("create lands a design named <name>.tool.design.md under a name ending .tool.design.md",
+          design_returned == design_destination
+          and tool.create_ghi_landing_path_for_ghi_md(9001, "Widget.tool.design", "widget.system.design.md")
+          == "docs/issues/9001-widget-tool-design.system.design.md"
+          and tool.create_ghi_landing_path_for_ghi_md(570, land_title, "statusline-drops-branch.md") == land_destination,
+          (design_returned, design_lines))
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        code = tool.main(["create", str(design_source), "--dry-run", "--repo", REPO])
+    land_line = [line for line in printed.getvalue().splitlines()
+                 if line.startswith("would land at: ")]
+    check("create --dry-run of a design names the landed path with its .tool.design.md ending",
+          code == 0 and len(land_line) == 1
+          and land_line[0].startswith("would land at: docs/issues/<number>-")
+          and land_line[0].endswith(".tool.design.md"),
+          (code, printed.getvalue()))
+    design_source.unlink()
+
+    # The longest name built on a slug is a ruling question's log-store file,
+    # named after the GHI-MD's landed name, which for a design carries its ending.
+    budget_store = log_store_at(scratch / "design-name-budget-store")
+    longest_title = " ".join(["word"] * 60)
+    for ending in (".tool.design", ".system.design"):
+        stem = tool._landed_name_without_number(longest_title, f"widget{ending}.md")
+        landed_name = Path(tool.create_ghi_landing_path_for_ghi_md(99999, longest_title,
+                                                                   f"widget{ending}.md")).name
+        edit_prefix = tool.ghi_guide_prefixes(landed_name, 99999)[0]
+        longest_log_store_name = (f"{tool.ghi_guide_file_name_head(edit_prefix)}"
+                                  "2026-11-02-99.md")
+        try:
+            written_name = tool.write_ghi_guide_file_to_log_store(
+                edit_prefix, "question\n", "2026-11-02", Recorder({}))
+            write_failure = None
+        except OSError as failure:
+            written_name, write_failure = None, failure
+        check(f"a design's longest ruling-question log-store name fits a file name, for {ending}",
+              stem.endswith(ending)
+              and len(stem) <= tool.GHI_MD_FILE_NAME_SLUG_CHARACTER_LIMIT
+              and longest_title.replace(" ", "-").startswith(stem[:-len(ending)] + "-")
+              and len(longest_log_store_name.encode("utf-8")) <= 255
+              and write_failure is None and (budget_store / written_name).is_file(),
+              (len(stem), len(longest_log_store_name), write_failure))
+
     # The comparison is computed under the number the PATH carries. The same
     # content landed under a different issue is a different file, and must
     # not stop this one being filed.
     landed_elsewhere = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(LISTING),
@@ -1184,7 +1406,7 @@ def run_cases(scratch: Path):
     # belong to no issue. Read as filed, one would be compared under a
     # number that does not exist.
     queue_only = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed("docs/issues/queue/statusline.md\0"),
@@ -1205,7 +1427,7 @@ def run_cases(scratch: Path):
     # stood on 2026-09-22 — and this source would be refused under a number
     # no file on main holds it under.
     nested_number = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(
@@ -1229,7 +1451,7 @@ def run_cases(scratch: Path):
     # 2026-09-22 — it differs from what this source would become, the loop
     # goes on, and the run files the second issue this check exists to stop.
     unreadable = Recorder({
-        "gh issue list": Completed("[]"),
+        OPEN_ISSUES_CALL: listed_in_one_page("[]"),
         "gh issue create": Completed(
             "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
         "git ls-tree": Completed(LISTING),
@@ -1264,7 +1486,7 @@ def run_cases(scratch: Path):
                      FILE_TEXT.replace("Body.", "Body, edited."))
 
     in_flight = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed(
             '[{"number": 9, "title": "GHI-MD for issue 570: ' + TITLE + '", '
             '"url": "https://github.com/x/y/pull/9"}]'),
@@ -1290,14 +1512,14 @@ def run_cases(scratch: Path):
               and not in_flight.ran("git worktree add")
               and not in_flight.ran(ASK),
               str(in_flight.commands()))
-    check("and the check costs no issue list of its own",
-          in_flight.count("gh issue list") == 1,
+    check("and the check costs no open-issue read of its own",
+          in_flight.count(OPEN_ISSUES_CALL) == 1,
           str(in_flight.commands()))
 
     # A run that died between step 3 and its push leaves the issue in flight
     # with no pull request on it. The refusal still has to instruct.
     no_pull_request = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed("[]"),
     })
     try:
@@ -1314,7 +1536,7 @@ def run_cases(scratch: Path):
     # nobody looked up and sends the author to wait for a pull request that
     # may already be open.
     lookup_failed = Recorder({
-        "gh issue list": Completed(IN_FLIGHT),
+        OPEN_ISSUES_CALL: listed_in_one_page(IN_FLIGHT),
         "gh pr list": Completed("", returncode=1,
                                 stderr="gh: could not authenticate"),
     })
@@ -1335,7 +1557,7 @@ def run_cases(scratch: Path):
     # fails open, so two open issues can carry one title, and the design
     # rejected title matching for exactly that reason.
     finished_same_title = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "' + TITLE + '", '
             '"body": "- [570-a.md](https://github.com/x/y/blob/main/a.md)"}]'),
         "gh issue create": Completed(
@@ -1353,7 +1575,7 @@ def run_cases(scratch: Path):
           refused_wrongly or str(finished_same_title.commands()))
 
     other_heading = Recorder({
-        "gh issue list": Completed(
+        OPEN_ISSUES_CALL: listed_in_one_page(
             '[{"number": 570, "title": "Some other heading", '
             '"body": "Filing in progress, pairing key ghipairOTHER."}]'),
         "gh issue create": Completed(
@@ -1376,6 +1598,9 @@ def run_cases(scratch: Path):
     landed = written(scratch, "570-a-statusline-that-drops-its-branch-name.md",
                      STAGED)
     moved = Recorder({
+        "gh issue view 570 --repo nedsnodes/nedsnodes --json title":
+            Completed(json.dumps({"title": TITLE})),
+        f"git show origin/main:{LANDED}": Completed(STAGED),
         "gh issue view": Completed('{"body": "in progress ' + KEY + '"}'),
         "git ls-tree": Completed(LANDED + "\0"),
     })
@@ -1456,11 +1681,11 @@ def run_cases(scratch: Path):
 
     # --- Adjudication: refuses, fails open, and the reconsider marker -----
 
-    ask = scratch / "scripts" / "ghi-guide-agent-ask.py"
+    ask = scratch / "scripts" / "ghi-guide-ask.py"
     ask.parent.mkdir(exist_ok=True)
     ask.write_text("# stands in for the real one; never executed\n")
 
-    refusing = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    refusing = Recorder({ASK: verdict_answer("too-similar", 13)})
     try:
         tool.adjudicate(REPO, "t", FILE_TEXT, scratch, refusing, quiet)
         check("a too-similar verdict refuses the write", False, "it proceeded")
@@ -1471,148 +1696,110 @@ def run_cases(scratch: Path):
               tool.RECONSIDER_LINE in str(refusal))
 
     for case_name, answers in [
-            ("ghi-guide-agent answering nothing lets the write proceed",
+            ("ghi-guide answering nothing lets the write proceed",
              {ASK: Completed("", returncode=1)}),
-            ("a reply with no verdict line lets the write proceed",
-             {ASK: Completed("I could not tell.\n")}),
-            ("ghi-guide-agent raising lets the write proceed",
+            ("a reply that is not JSON lets the write proceed",
+             {ASK: Completed("verdict: too-similar #13\n")}),
+            ("a JSON reply that is not an object lets the write proceed",
+             {ASK: Completed("[13]\n")}),
+            ("ghi-guide raising lets the write proceed",
              {ASK: RuntimeError("box unreachable")})]:
+        lines = []
         try:
             tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(answers),
-                            quiet)
-            check(case_name, True)
+                            lines.append)
+            check(case_name, lines and lines[0].startswith(
+                "adjudication skipped: ghi-guide did not answer"), lines)
         except tool.Refused as refusal:
             check(case_name, False, f"refused: {refusal}")
 
-    # ghi-guide-agent-ask.py exits 2, message on stderr, when ghi-guide-agent replies
-    # not-about-issues instead of a list. The write fails open as for any
-    # missing verdict, and the report says what ghi-guide-agent said instead of
-    # "did not answer". Exit 3, the ruling question, has its own cases below.
-    for case_name, exit_code, first_line in [
-            ("a not-about-issues reply lets the write proceed and says so", 2,
-             "Not a question about GitHub issues: ghi-guide-agent reports which "
-             "issues relate to a subject.")]:
+    recorder = Recorder({ASK: verdict_answer("unrelated")})
+    tool.adjudicate(REPO, "t", FILE_TEXT, scratch, recorder, quiet)
+    ask_call = next((call for call in recorder.calls if ASK in " ".join(call)), [])
+    check("the ask is run with --print-answer-json and --request-form draft-verdict",
+          "--print-answer-json" in ask_call
+          and ask_call[ask_call.index("--request-form") + 1:][:1] == ["draft-verdict"],
+          ask_call)
+    check("the request form the writer names is one the ask program has",
+          "draft-verdict" in _ghi_guide_ask.GHI_GUIDE_ANSWER_KINDS_EACH_REQUEST_FORM_ALLOWS)
+
+    # The exit code is not read: an argument error exits 2 as
+    # not-about-issues does.
+    for case_name, completed, expected in [
+            ("an exit 2 with nothing on stdout is a failed ask, not an answer",
+             Completed("", returncode=2, stderr="usage: ghi-guide-ask.py\n"),
+             "adjudication skipped: ghi-guide did not answer: usage: "
+             "ghi-guide-ask.py")]:
         lines = []
-        replied = Recorder({ASK: Completed(
-            "", returncode=exit_code,
-            stderr=first_line + "\nsecond line of the message\n")})
         try:
-            tool.adjudicate(REPO, "t", FILE_TEXT, scratch, replied,
-                            lines.append)
-            check(case_name,
-                  lines == [f"adjudication skipped: ghi-guide-agent gave no "
-                            f"verdict: {first_line}"], lines)
+            tool.adjudicate(REPO, "t", FILE_TEXT, scratch,
+                            Recorder({ASK: completed}), lines.append)
+            check(case_name, lines == [expected], lines)
         except tool.Refused as refusal:
             check(case_name, False, f"refused: {refusal}")
 
     # Any other failing exit carries the ask's last stderr line, which says
-    # why, and the bare report stands when the ask printed nothing.
+    # why, and the bare report stands when the ask printed nothing. An
+    # unusable answer's line is followed by an instruction for agents, so
+    # that line is carried instead of the last.
+    check("the not-usable opening this program looks for is the ask program's own",
+          tool.GHI_GUIDE_ASK_ANSWER_NOT_USABLE_STDERR_LINE_OPENING_TO_MATCH
+          == _ghi_guide_ask.GHI_GUIDE_ANSWER_NOT_USABLE_MESSAGE_OPENING)
     for case_name, stderr, expected in [
+            ("an unusable answer's line is carried into the report, not the "
+             "instruction after it",
+             "ghi-guide-ask: refreshed the seat checkout 1 commit(s) to origin/main\n"
+             + "ghi-guide-ask: " + _ghi_guide_ask
+             .GHI_GUIDE_ANSWER_NOT_USABLE_MESSAGE_TEMPLATE.format(
+                 problem="the verdict answer lacks its verdict field: {}") + "\n",
+             "adjudication skipped: ghi-guide did not answer: ghi-guide-ask: "
+             "ghi-guide's answer is not usable: the verdict answer lacks its "
+             "verdict field: {}"),
             ("a failing ask's last stderr line is carried into the report",
-             "ghi-guide-agent-ask: a progress line\nghi-guide-agent-ask: ned-box cannot "
+             "ghi-guide-ask: a progress line\nghi-guide-ask: ned-box cannot "
              "be reached\n",
-             "adjudication skipped: ghi-guide-agent did not answer: ghi-guide-agent-ask: "
+             "adjudication skipped: ghi-guide did not answer: ghi-guide-ask: "
              "ned-box cannot be reached"),
             ("a failing ask that printed nothing gets the bare report", "",
-             "adjudication skipped: ghi-guide-agent did not answer")]:
+             "adjudication skipped: ghi-guide did not answer")]:
         lines = []
         tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder({ASK: Completed(
             "", returncode=1, stderr=stderr)}), lines.append)
         check(case_name, lines == [expected], lines)
 
-    # On the locked path ghi-guide-agent-ask.py writes its seat-checkout refresh line
-    # or its reincarnation line to stderr before the message, and the Mac
-    # relay copies them through; the report still carries the message.
-    for leading_line in [
-            "ghi-guide-agent-ask: refreshed the seat checkout 1 commit(s) to "
-            "origin/main",
-            "ghi-guide-agent-ask: reincarnating the session — 40 closes since birth"]:
-        for exit_code, first_line in [
-                (2, "Not a question about GitHub issues: ghi-guide-agent reports "
-                    "which issues relate to a subject.")]:
-            case_name = (f"exit {exit_code} after the line "
-                         f"{leading_line[:40]!r} reports the message")
-            lines = []
-            replied = Recorder({ASK: Completed(
-                "", returncode=exit_code,
-                stderr=leading_line + "\n" + first_line +
-                "\nsecond line of the message\n")})
-            try:
-                tool.adjudicate(REPO, "t", FILE_TEXT, scratch, replied,
-                                lines.append)
-                check(case_name,
-                      lines == [f"adjudication skipped: ghi-guide-agent gave no "
-                                f"verdict: {first_line}"], lines)
-            except tool.Refused as refusal:
-                check(case_name, False, f"refused: {refusal}")
-
-    ask_spec = TOOL.spec_from_file_location(
-        "ghi_guide_agent_ask_for_exit_codes",
-        Path(__file__).resolve().with_name("ghi-guide-agent-ask.py"))
-    ask_module = TOOL.module_from_spec(ask_spec)
-    ask_spec.loader.exec_module(ask_module)
-    check("the tool's copy of ghi-guide-agent-ask.py's two no-list exit codes "
-          "matches that program's",
-          tool.GHI_GUIDE_AGENT_ASK_REPLIED_WITHOUT_A_LIST_EXIT_CODES
-          == (ask_module.EXIT_NOT_ABOUT_ISSUES,
-              ask_module.EXIT_RULING_QUESTION),
-          tool.GHI_GUIDE_AGENT_ASK_REPLIED_WITHOUT_A_LIST_EXIT_CODES)
-    check("the tool's copy of ghi-guide-agent-ask.py's two messages' openings "
-          "matches that program's",
-          tool.GHI_GUIDE_AGENT_ASK_NO_LIST_MESSAGE_OPENINGS
-          == (ask_module.NOT_ABOUT_ISSUES_MESSAGE.splitlines()[0].split(
-                  ":")[0] + ":",
-              ask_module.RULING_QUESTION_MESSAGE_TEMPLATE.split(
-                  "{sentence}")[0].rstrip()),
-          tool.GHI_GUIDE_AGENT_ASK_NO_LIST_MESSAGE_OPENINGS)
-
-    check("the tool's copy of the ruling question's exit code and of the "
-          "line after its sentence match ghi-guide-agent-ask.py's",
-          tool.GHI_GUIDE_AGENT_ASK_RULING_QUESTION_EXIT_CODE
-          == ask_module.EXIT_RULING_QUESTION
-          and ask_module.RULING_QUESTION_MESSAGE_TEMPLATE.split(
-              "{sentence}\n")[1].startswith(
-                  tool.GHI_GUIDE_AGENT_ASK_RULING_QUESTION_SENTENCE_END),
-          tool.GHI_GUIDE_AGENT_ASK_RULING_QUESTION_SENTENCE_END)
-    held_in_783 = tool.GHI_GUIDE_AGENT_ASK_RULING_QUESTION_RULING_GHI_NUMBER_SUFFIX_PATTERN.search(
-        "a sentence" + ask_module.RULING_QUESTION_RULING_GHI_NUMBER_SUFFIX_TEMPLATE.format(
-            number=783))
-    check("the tool's pattern for the issue number after the ruling "
-          "question's sentence reads ghi-guide-agent-ask.py's",
-          held_in_783 is not None and held_in_783.group(1) == "783"
-          and held_in_783.start() == len("a sentence"),
-          ask_module.RULING_QUESTION_RULING_GHI_NUMBER_SUFFIX_TEMPLATE)
+    for case_name, completed, expected in [
+            ("a related verdict is reported with its issues",
+             verdict_answer("related", 3, 4), "ghi-guide: verdict: related #3,#4"),
+            ("an unrelated verdict is reported alone",
+             verdict_answer("unrelated"), "ghi-guide: verdict: unrelated")]:
+        lines = []
+        tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder({ASK: completed}),
+                        lines.append)
+        check(case_name, lines == [expected], lines)
 
     # --- A ruling question: the write goes ahead and records it ----------
 
-    check("the request offers ghi-guide-agent the numbered ruling question",
-          "ask-user-about-ruling: #<issue>" in " ".join(
+    check("the request offers ghi-guide the ruling question",
+          "kind `ask-user-about-ruling`" in " ".join(
               " ".join(call) for call in (lambda r: (tool.adjudicate(
                   REPO, "t", FILE_TEXT, scratch, r, quiet), r.calls)[1])(
-                      Recorder({ASK: Completed("verdict: unrelated\n")}))))
+                      Recorder({ASK: verdict_answer("unrelated")}))))
 
-    for case_name, stderr, expected_issue, expected_sentence in [
-            ("a numbered ruling question is returned, number and sentence "
-             "apart",
-             ruling_stderr("#46 the 2026-09-19 ruling may not hold"),
+    for case_name, completed, expected_issue, expected_sentence in [
+            ("a ruling question is returned, number and sentence apart",
+             ruling_answer(46, "the 2026-09-19 ruling may not hold"),
              46, "the 2026-09-19 ruling may not hold"),
-            ("after a refresh line, the question is still found",
-             ruling_stderr("#46 the ruling may not hold",
-                           "ghi-guide-agent-ask: refreshed the seat checkout 1 "
-                           "commit(s) to origin/main\n"),
-             46, "the ruling may not hold"),
-            ("a question naming no issue is returned with no number",
-             ruling_stderr("the ruling on frozen issues may not hold"),
-             None, "the ruling on frozen issues may not hold"),
-            ("a sentence over two lines arrives whole",
-             ruling_stderr("#783 closed issues are frozen,\nbut this one "
+            ("a sentence over two lines arrives whole, on one line",
+             ruling_answer(783, "closed issues are frozen,\nbut this one "
                            "was reopened"),
-             783, "closed issues are frozen, but this one was reopened")]:
+             783, "closed issues are frozen, but this one was reopened"),
+            ("two spaces in a row within a line are kept",
+             ruling_answer(783, "run printf 'a  b'\nto see it"),
+             783, "run printf 'a  b' to see it")]:
         lines = []
         try:
             got = tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(
-                {ASK: Completed("", returncode=3, stderr=stderr)}),
-                lines.append)
+                {ASK: completed}), lines.append)
             check(case_name,
                   got is not None and got.ruling_issue == expected_issue
                   and got.sentence == expected_sentence,
@@ -1620,27 +1807,28 @@ def run_cases(scratch: Path):
         except tool.Refused as refusal:
             check(case_name, False, f"refused: {refusal}")
 
-    lost = Recorder({ASK: Completed("", returncode=3, stderr="")})
-    lost_lines = []
-    check("an exit 3 whose message is lost fails open and says so",
-          tool.adjudicate(REPO, "t", FILE_TEXT, scratch, lost,
-                          lost_lines.append) is None
-          and lost_lines == ["adjudication skipped: ghi-guide-agent gave no "
-                             "verdict: no detail"], lost_lines)
+    two_line_conflict = tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(
+        {ASK: ruling_answer(783, "closed issues are frozen,\nbut this one was reopened")}), quiet)
+    check("a question over two lines is read back whole from the file it is saved in",
+          tool.ruling_question_lines(tool.proposed_improvements_or_changes_file_text(
+              REPO, two_line_conflict, "Closed issues are frozen", "2026-10-03",
+              "filed", "t", "ghipair1234"))[1]
+          == "closed issues are frozen, but this one was reopened",
+          two_line_conflict)
 
     original_date = tool.proposed_improvements_or_changes_file_date
     tool.proposed_improvements_or_changes_file_date = lambda: "2026-10-03"
     try:
         conflict_46 = tool.RulingConflict(46, "the ruling may not hold")
-        check("a file from ghi-guide-agent is one entry, E1, in rule 1's entry form, "
+        check("a file from ghi-guide is one entry, E1, in rule 1's entry form, "
               "naming the GHI-MD, citing the ruling's GHI by title and link, "
               "carrying the reviewed text's key, and saying who settles it",
               tool.proposed_improvements_or_changes_file_text(
                   REPO, conflict_46, "Closed issues are frozen",
                   "2026-10-03", "filed", "A statusline", "ghipair1234")
-              == ("# Proposed improvements or changes from ghi-guide-agent, "
+              == ("# Proposed improvements or changes from ghi-guide, "
                   "2026-10-03\n\n"
-                  "ghi-guide-agent reviewed the GHI-MD \"A statusline\" when "
+                  "ghi-guide reviewed the GHI-MD \"A statusline\" when "
                   "scripts/ghi-issue-write.py filed it. The agent that ran "
                   "the tool dispatches a forked subagent to settle each "
                   "entry in this file by rules 3 to 7 of § The design in "
@@ -1664,7 +1852,7 @@ def run_cases(scratch: Path):
               .is_file(),
               tool.PROPOSED_IMPROVEMENTS_OR_CHANGES_SETTLING_RULES_GHI_MD)
         check("a question naming no GHI says so in the file",
-              "may go against a user-ruling for which ghi-guide-agent named no "
+              "may go against a user-ruling for which ghi-guide named no "
               "GHI\n" in tool.proposed_improvements_or_changes_file_text(
                   REPO, tool.RulingConflict(None, "the ruling may not hold"),
                   None, "2026-10-03", "edited", "t", "k"))
@@ -1707,13 +1895,13 @@ def run_cases(scratch: Path):
             except tool.Refused as refusal:
                 lines_out = str(refusal).splitlines()
                 check(failure_name,
-                      lambda: (refusal.code == 1 and len(lines_out) == 4
+                      lambda: (refusal.code == 1 and len(lines_out) == 4  # noqa: F821 check() runs this lambda inside the except, while refusal is bound
                       and lines_out[0].startswith(
-                          "Nothing was filed: ghi-guide-agent raised a question "
+                          "Nothing was filed: ghi-guide raised a question "
                           "about a ruling of the user's, and writing that "
                           "question to the log-store failed:")
                       and detail in lines_out[0]
-                      and lines_out[1] == ("ghi-guide-agent's question: the ruling "
+                      and lines_out[1] == ("ghi-guide's question: the ruling "
                                            "may not hold")
                       and lines_out[2] == ("Run the same scripts/ghi-issue-write.py "
                                            "command again now; the user need not "
@@ -1721,7 +1909,7 @@ def run_cases(scratch: Path):
                       and lines_out[3] == (
                           "If this message appears again, do not rerun: tell "
                           "the user what failed, that this draft may conflict "
-                          "with a ruling of his, and give him ghi-guide-agent's "
+                          "with a ruling of his, and give him ghi-guide's "
                           "question.")
                       and (not store.is_dir() or not any(store.iterdir()))),
                       lines_out)
@@ -1739,10 +1927,10 @@ def run_cases(scratch: Path):
         conflicting_source = written(draft_dir, name="frozen-issue-reopened.md",
                                      text=conflicting_text)
         failing_create = StagedReader({
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -1754,11 +1942,25 @@ def run_cases(scratch: Path):
                       "log-store before filing, puts nothing beside the "
                       "draft and nothing but the GHI-MD in the commit, and "
                       "nothing is lost when landing fails")
+        failing_create_lines = []
         try:
             tool.create(conflicting_source, REPO, scratch, failing_create,
-                        quiet)
+                        failing_create_lines.append)
             check(first_name, False, "the failed push reported success")
-        except tool.Refused:
+        except tool.Refused as refusal:
+            failing_create_code = refusal.code
+            check("a create whose push is refused after saving a ruling "
+                  "question ends with that question's block, saying the "
+                  "filing did not finish, and still exits nonzero",
+                  lambda: (failing_create_code != 0
+                  and bool(failing_create_lines)
+                  and failing_create_lines[-1].startswith(
+                      "GHI 571 was not fully filed: this run stopped early;")
+                  and "closed issues are frozen" in failing_create_lines[-1]
+                  and f"The question is entry E1 of {create_store / proposed_name}"
+                  in failing_create_lines[-1]
+                  and "Dispatch a forked subagent now" in failing_create_lines[-1]),
+                  failing_create_lines[-1:])
             check(first_name,
                   lambda: ((create_store / proposed_name).is_file()
                   and "closed issues are frozen" in (
@@ -1779,11 +1981,10 @@ def run_cases(scratch: Path):
             check(first_name, False, f"escaped unreported: {other!r}")
 
         # The rerun finds its issue by the pairing key and the question by
-        # the reviewed text's key, asks ghi-guide-agent nothing, and is the run that
-        # tells the agent to dispatch the subagent, since the run that wrote
-        # the file stopped before its last lines.
+        # the reviewed text's key, asks ghi-guide nothing, and tells the
+        # agent again to dispatch the subagent, since the entry is still open.
         resumed_create = StagedReader({
-            "gh issue list": Completed(json.dumps([{
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 571, "title": "t",
                 "body": "in progress " + tool.pairing_key(
                     conflicting_text)}])),
@@ -1813,29 +2014,71 @@ def run_cases(scratch: Path):
             check(resumed_name, False,
                   f"{other!r}; {resumed_create.commands()}")
 
+        # A design's question is saved under the name the design lands
+        # under, `<slug>.tool.design`, so the run's last lines find it.
+        design_store = log_store_at(scratch / "design-question-store")
+        design_dir = scratch / "design-draft-dir"
+        design_dir.mkdir()
+        design_question_source = written(
+            design_dir, name="frozen-issue-reopened.tool.design.md",
+            text=conflicting_text)
+        design_create = StagedReader({
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
+            "gh issue view 46": Completed("Closed issues are frozen\n"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
+            "gh issue create": Completed(
+                "https://github.com/nedsnodes/nedsnodes/issues/573\n"),
+            "git show": Completed("", returncode=1),
+            "git ls-remote": Completed(""),
+            "git ls-tree": Completed(""),
+            "gh pr create": Completed("https://github.com/x/y/pull/13\n"),
+        })
+        design_question_lines = []
+        design_question_name = ("create of a design with a ruling question "
+                                "saves it under the landed name and reports "
+                                "it in the run's last lines")
+        try:
+            tool.create(design_question_source, REPO, scratch, design_create,
+                        design_question_lines.append)
+            check(design_question_name,
+                  lambda: (sorted(design_create.staged)
+                  == [f"docs/issues/573-{draft_slug}.tool.design.md"]
+                  and sorted(item.name for item in design_store.iterdir())
+                  == [f"{draft_slug}.tool.design-proposed-improvements-or-"
+                      "changes-ghi-guide-agent-2026-10-03.md"]
+                  and design_question_lines[-1].startswith("Filed GHI 573.")
+                  and "Dispatch a forked subagent now"
+                  in design_question_lines[-1]),
+                  lambda: (sorted(item.name for item in design_store.iterdir()),
+                           design_question_lines[-1:]))
+        except Exception as other:                    # noqa: BLE001
+            check(design_question_name, False,
+                  f"{other!r}; {design_create.commands()}")
+
         # A first run that wrote the file and then failed to file the issue:
         # the rerun finds no issue, so it would adjudicate, but the log-store
-        # holds ghi-guide-agent's question about this same text.
+        # holds ghi-guide's question about this same text.
         unfiled_store = log_store_at(scratch / "unfiled-store")
         unfiled_dir = scratch / "unfiled-draft-dir"
         unfiled_dir.mkdir()
         unfiled_source = written(unfiled_dir, name="frozen-issue-reopened.md",
                                  text=conflicting_text)
         unfiled_first = StagedReader({
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed("", returncode=1,
                                          stderr="HTTP 502"),
             "git show": Completed("", returncode=1),
             "git ls-tree": Completed(""),
         })
         unfiled_rerun = StagedReader({
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/572\n"),
             "git show": Completed("", returncode=1),
@@ -1843,21 +2086,40 @@ def run_cases(scratch: Path):
             "git ls-tree": Completed(""),
             "gh pr create": Completed("https://github.com/x/y/pull/12\n"),
         })
+        unfiled_first_lines = []
+        unfiled_first_name = ("a create refused at filing after saving a "
+                              "ruling question ends with that question's "
+                              "block, saying whether a GHI was filed is "
+                              "unknown, and still exits nonzero")
+        try:
+            tool.create(unfiled_source, REPO, scratch, unfiled_first,
+                        unfiled_first_lines.append)
+            check(unfiled_first_name, False,
+                  "the failed filing reported success")
+        except tool.Refused as refusal:
+            unfiled_first_code = refusal.code
+            check(unfiled_first_name,
+                  lambda: (unfiled_first_code != 0
+                  and bool(unfiled_first_lines)
+                  and unfiled_first_lines[-1].startswith(
+                      "Whether this run filed a GHI is unknown: it stopped "
+                      "early;")
+                  and (f"The question is entry E1 of "
+                       f"{unfiled_store / proposed_name}, in the log-store"
+                       in unfiled_first_lines[-1])),
+                  unfiled_first_lines[-1:])
+        except Exception as other:                    # noqa: BLE001
+            check(unfiled_first_name, False, f"escaped unreported: {other!r}")
         unfiled_lines = []
-        unfiled_name = ("a create rerun after filing failed asks ghi-guide-agent "
+        unfiled_name = ("a create rerun after filing failed asks ghi-guide "
                         "nothing, says why, writes no second file, and ends "
                         "with the dispatch line citing the first")
         try:
-            try:
-                tool.create(unfiled_source, REPO, scratch, unfiled_first,
-                            quiet)
-            except tool.Refused:
-                pass
             tool.create(unfiled_source, REPO, scratch, unfiled_rerun,
                         unfiled_lines.append)
             check(unfiled_name,
                   lambda: (not unfiled_rerun.ran(ASK)
-                  and ("ghi-guide-agent already raised a question about this same "
+                  and ("ghi-guide already raised a question about this same "
                        f"text, in {unfiled_store / proposed_name}, so it is "
                        "not asked again") in unfiled_lines
                   and sorted(item.name for item in unfiled_store.iterdir())
@@ -1878,10 +2140,10 @@ def run_cases(scratch: Path):
         clean_source = written(clean_dir, name="frozen-issue-reopened.md",
                                text=conflicting_text)
         clean_create = StagedReader({
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -1890,7 +2152,7 @@ def run_cases(scratch: Path):
             "gh pr create": Completed("https://github.com/x/y/pull/10\n"),
         })
         clean_name = ("create with a ruling question lands only the GHI-MD "
-                      "and ends the run with what conflicts, ghi-guide-agent's "
+                      "and ends the run with what conflicts, ghi-guide's "
                       "question, where the entry is, and to dispatch the "
                       "subagent now")
         try:
@@ -1901,7 +2163,7 @@ def run_cases(scratch: Path):
                   == [f"docs/issues/571-{draft_slug}.md"]
                   and "This GHI has proposed improvements" not in "".join(
                       clean_create.staged.values())
-                  and ("wrote ghi-guide-agent's ruling question to "
+                  and ("wrote ghi-guide's ruling question to "
                        f"{clean_store / proposed_name}") in create_lines
                   and create_lines[-1] == (
                       "Filed GHI 571. ghi-guide-agent thinks the GHI-MD's proposal "
@@ -1924,7 +2186,7 @@ def run_cases(scratch: Path):
         except Exception as other:                    # noqa: BLE001
             check(clean_name, False, f"escaped unreported: {other!r}")
 
-        # A settled entry about the same text: ghi-guide-agent is not asked again,
+        # A settled entry about the same text: ghi-guide is not asked again,
         # and nothing is left to dispatch. The entry is built from the first
         # create's file, so when that create wrote none, this case fails by
         # name and the group goes on.
@@ -1943,9 +2205,9 @@ def run_cases(scratch: Path):
             settled_dir.mkdir()
             settled_lines = []
             settled_create = StagedReader({
-                ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                    "#46 closed issues are frozen")),
-                "gh issue list": Completed("[]"),
+                ASK: ruling_answer(
+                46, "closed issues are frozen"),
+                OPEN_ISSUES_CALL: listed_in_one_page("[]"),
                 "gh issue create": Completed(
                     "https://github.com/nedsnodes/nedsnodes/issues/575\n"),
                 "git show": Completed("", returncode=1),
@@ -1966,8 +2228,8 @@ def run_cases(scratch: Path):
 
         quiet_store = log_store_at(scratch / "quiet-store")
         quiet_create = StagedReader({
-            ASK: Completed("verdict: unrelated\n"),
-            "gh issue list": Completed("[]"),
+            ASK: verdict_answer("unrelated"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/574\n"),
             "git show": Completed("", returncode=1),
@@ -1990,11 +2252,11 @@ def run_cases(scratch: Path):
         tool.proposed_improvements_or_changes_file_date = original_date
         log_store_at(scratch / "default-log-store")
 
-    run_remote_ghi_guide_agent_log_store_cases(scratch)
+    run_remote_ghi_guide_log_store_cases(scratch)
 
     marker = scratch / tool.RECONSIDERED_MARKER_NAME
     marker.write_text("I checked #13 and it is a different matter.\n")
-    passed = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    passed = Recorder({ASK: verdict_answer("too-similar", 13)})
     tool.adjudicate(REPO, "t", FILE_TEXT, scratch, passed, quiet)
     check("the reconsidered marker passes one write",
           not passed.ran(ASK), str(passed.commands()))
@@ -2003,7 +2265,7 @@ def run_cases(scratch: Path):
 
     # --- The refusal that must not leave a half-made issue ----------------
 
-    nothing_written = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    nothing_written = Recorder({ASK: verdict_answer("too-similar", 13)})
     try:
         tool.create(written(scratch, "refused-create.md"), REPO, scratch,
                     nothing_written, quiet)
@@ -2057,6 +2319,21 @@ def run_cases(scratch: Path):
                          LANDED) is False
           and not nothing_filed.ran("gh issue edit"),
           str(nothing_filed.commands()))
+
+    # The rerun line is read back as the shell would split it, so a path
+    # with a space and a --repo other than the default both survive it.
+    for repo, expected_tail in ((REPO, []),
+                                ("someone/fork", ["--repo", "someone/fork"])):
+        told = []
+        tool.link_body(repo, 570, scratch,
+                       Recorder({"git ls-tree": Completed("")}),
+                       told.append, "docs/issues/570 my widget.md")
+        rerun = told[-1].split("rerun: ", 1)[1]
+        check(f"step 5's rerun line, run against {repo}, is a command the "
+              "shell splits into create, the path whole, and that --repo",
+              shlex.split(rerun) == ["scripts/ghi-issue-write.py", "create",
+                                     "docs/issues/570 my widget.md"]
+              + expected_tail, rerun)
 
     # --- Where the checkout is looked for ---------------------------------
     # Through the shared `run`, so that function's docstring is true of this
@@ -2458,26 +2735,26 @@ def ran_with(recorder, *fragments):
                for call in recorder.calls)
 
 
-GHI_GUIDE_AGENT_HEAD = (f"{EDIT_NAME[:-len('.md')]}-proposed-improvements-or-changes-"
+GHI_GUIDE_HEAD = (f"{EDIT_NAME[:-len('.md')]}-proposed-improvements-or-changes-"
                  "ghi-guide-agent-")
 
 
-def ghi_guide_agent_file(question, state="State: open"):
-    """A file from ghi-guide-agent as an older tool landed it beside a GHI-MD."""
-    return ("# Proposed improvements or changes from ghi-guide-agent, 2026-10-19\n\n"
+def ghi_guide_file(question, state="State: open"):
+    """A file from ghi-guide as an older tool landed it beside a GHI-MD."""
+    return ("# Proposed improvements or changes from ghi-guide, 2026-10-19\n\n"
             "## E1 — possible problem: the GHI-MD's proposal may go against "
             "a user-ruling\n"
             f"ghi-guide-agent's question: {question}\n{state}\n")
 
 
-def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
-    """Files from ghi-guide-agent that an older version of the tool landed on main
+def run_old_ghi_guide_files_on_main_cases(scratch: Path):
+    """Files from ghi-guide that an older version of the tool landed on main
     beside a GHI-MD."""
     one_link = tool.links_body(REPO, [EDIT_RELATIVE])
-    old_file = f"docs/issues/{GHI_GUIDE_AGENT_HEAD}2026-10-19.md"
-    old_file_2 = f"docs/issues/{GHI_GUIDE_AGENT_HEAD}2026-10-19-2.md"
+    old_file = f"docs/issues/{GHI_GUIDE_HEAD}2026-10-19.md"
+    old_file_2 = f"docs/issues/{GHI_GUIDE_HEAD}2026-10-19-2.md"
     listing = Completed(f"{EDIT_RELATIVE}\0{old_file}\0{old_file_2}\0")
-    check("a file from ghi-guide-agent beside a GHI-MD is not one of the issue's "
+    check("a file from ghi-guide beside a GHI-MD is not one of the issue's "
           "files",
           tool.ghi_md_paths_for_issue(570, scratch, Recorder(
               {"git ls-tree": listing}), MAIN_COMMIT) == [EDIT_RELATIVE])
@@ -2485,20 +2762,20 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
     source = filed_ghi_md(scratch)
     store = log_store_at(scratch / "old-files-store")
     store.mkdir()
-    settled_name = f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md"
-    (store / settled_name).write_text(ghi_guide_agent_file(
+    settled_name = f"{GHI_GUIDE_HEAD}2026-10-19.md"
+    (store / settled_name).write_text(ghi_guide_file(
         "does ruling one still hold?", "State: settled, not worth doing"))
     answers = {
         f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}": Completed("# Older\n"),
         f"git show {MAIN_COMMIT}:{old_file}": Completed(
-            ghi_guide_agent_file("does ruling two still hold?")),
+            ghi_guide_file("does ruling two still hold?")),
         f"git show {MAIN_COMMIT}:{old_file_2}": Completed(
-            ghi_guide_agent_file("does ruling one still hold?")),
+            ghi_guide_file("does ruling one still hold?")),
         "git merge-base": Completed(BASE_REVISION + "\n"),
         f"git show {BASE_REVISION}:{EDIT_RELATIVE}": Completed("# Older\n"),
         "git ls-remote": Completed(""),
         "gh pr create": Completed("pr\n"),
-        ASK: Completed("verdict: unrelated\n"),
+        ASK: verdict_answer("unrelated"),
         "gh issue view": issue_json("Older", one_link),
         "git ls-tree": listing,
     }
@@ -2506,12 +2783,12 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
     lines = []
     tool.edit(source, REPO, scratch, renaming, lines.append)
     check("a heading change still renames an issue whose only other files "
-          "on main are from ghi-guide-agent, and the body still links the GHI-MD "
+          "on main are from ghi-guide, and the body still links the GHI-MD "
           "alone",
           ran_with(renaming, "gh issue edit", "--title", EDIT_TITLE)
           and not ran_with(renaming, "gh issue edit", "--body"),
           str(renaming.commands()))
-    copied = store / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19-2.md"
+    copied = store / f"{GHI_GUIDE_HEAD}2026-10-19-2.md"
     check("an open question on main that the log-store lacks is copied in "
           "under the next free name, and one the log-store already settled "
           "is not",
@@ -2555,7 +2832,7 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
 
     unread_store = log_store_at(scratch / "old-files-unread")
     unread_store.mkdir()
-    held = unread_store / f"{GHI_GUIDE_AGENT_HEAD}2026-10-18.md"
+    held = unread_store / f"{GHI_GUIDE_HEAD}2026-10-18.md"
     held.write_text("held\n")
     held.chmod(0)
     unread_lines = []
@@ -2573,10 +2850,10 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
 
     settled_answers = dict(answers)
     settled_answers[f"git show {MAIN_COMMIT}:{old_file}"] = Completed(
-        ghi_guide_agent_file("does ruling two still hold?",
+        ghi_guide_file("does ruling two still hold?",
                       "State: settled, not worth doing"))
     settled_answers[f"git show {MAIN_COMMIT}:{old_file_2}"] = Completed(
-        ghi_guide_agent_file("does ruling three still hold?",
+        ghi_guide_file("does ruling three still hold?",
                       "State: settled, done"))
     settled_unwritable = log_store_at(scratch / "settled-unwritable")
     settled_unwritable.mkdir()
@@ -2598,7 +2875,7 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
           and not any("copying it into the log-store failed" in line
                       for line in settled_lines), settled_lines)
 
-    check("a file from ghi-guide-agent named for an issue is not a filed GHI-MD "
+    check("a file from ghi-guide named for an issue is not a filed GHI-MD "
           "on main",
           tool.ghi_md_paths_on_main(MAIN_COMMIT, scratch, Recorder(
               {"git ls-tree": listing})) == [EDIT_RELATIVE],
@@ -2606,13 +2883,13 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
               {"git ls-tree": listing}))))
 
     left = []
-    tool.report_ghi_guide_agent_files_left_at_moved_from(
+    tool.report_ghi_guide_files_left_at_moved_from(
         MOVED_RELATIVE, EDIT_RELATIVE, MAIN_COMMIT, scratch,
         Recorder({"git ls-tree": listing}), left.append)
-    check("files from ghi-guide-agent left beside the path a GHI-MD moved from "
+    check("files from ghi-guide left beside the path a GHI-MD moved from "
           "are each reported, with where to copy them",
           len(left) == 2 and old_file in left[0] and old_file_2 in left[1]
-          and all(EDIT_RELATIVE in line and GHI_GUIDE_AGENT_HEAD in line
+          and all(EDIT_RELATIVE in line and GHI_GUIDE_HEAD in line
                   for line in left), left)
 
     moved_store = log_store_at(scratch / "moved-from-store")
@@ -2625,13 +2902,13 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
         f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}": Completed(FILE_TEXT),
         f"git show {BASE_REVISION}:{EDIT_RELATIVE}": Completed(FILE_TEXT),
         f"git show {MAIN_COMMIT}:{old_file}": Completed(
-            ghi_guide_agent_file("does ruling two still hold?")),
+            ghi_guide_file("does ruling two still hold?")),
         f"git show {MAIN_COMMIT}:{old_file_2}": Completed(
-            ghi_guide_agent_file("does ruling one still hold?")),
+            ghi_guide_file("does ruling one still hold?")),
         "git merge-base": Completed(BASE_REVISION + "\n"),
         "git ls-remote": Completed(""),
         "gh pr create": Completed("pr\n"),
-        ASK: Completed("verdict: unrelated\n"),
+        ASK: verdict_answer("unrelated"),
         "gh issue view": issue_json(EDIT_TITLE, one_link),
         # Before the catch-all listing: the Recorder answers the first key
         # found in the command, so these two tell the directories apart.
@@ -2646,13 +2923,13 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
               moved_lines.append)
     moved_left = [line for line in moved_lines
                   if "the path this GHI-MD moved from" in line]
-    check("an edit that moves a GHI-MD reports each file from ghi-guide-agent "
+    check("an edit that moves a GHI-MD reports each file from ghi-guide "
           "left beside the path it moved from",
           len(moved_left) == 2 and old_file in moved_left[0]
           and old_file_2 in moved_left[1], moved_lines)
 
-    (moved_store / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md").write_text(
-        ghi_guide_agent_file("does ruling two still hold?"))
+    (moved_store / f"{GHI_GUIDE_HEAD}2026-10-19.md").write_text(
+        ghi_guide_file("does ruling two still hold?"))
     rerun_lines = []
     tool.edit(moved_source, REPO, scratch, Recorder(moved_answers),
               rerun_lines.append)
@@ -2665,13 +2942,13 @@ def run_old_ghi_guide_agent_files_on_main_cases(scratch: Path):
 
 
 def run_saved_question_on_resume_cases(scratch: Path):
-    """A run that saved ghi-guide-agent's question and stopped before its last
-    lines: the rerun takes a path that asks ghi-guide-agent nothing, and must still
+    """A run that saved ghi-guide's question and stopped before its last
+    lines: the rerun takes a path that asks ghi-guide nothing, and must still
     show the question."""
     store = log_store_at(scratch / "resume-store")
     store.mkdir()
-    saved = store / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md"
-    saved.write_text(ghi_guide_agent_file("does the ruling still hold?"))
+    saved = store / f"{GHI_GUIDE_HEAD}2026-10-19.md"
+    saved.write_text(ghi_guide_file("does the ruling still hold?"))
     source = filed_ghi_md(scratch)
     staged = staged_form()
     for landing_name, extra in (
@@ -2697,7 +2974,7 @@ def run_saved_question_on_resume_cases(scratch: Path):
         except tool.Refused as refusal:
             lines.append(f"refused: {refusal}")
         check(f"an edit rerun on the {landing_name} path shows the question "
-              "an earlier run saved, without asking ghi-guide-agent",
+              "an earlier run saved, without asking ghi-guide",
               not resumed.ran(ASK) and bool(lines)
               and lines[-1].startswith("Edited GHI 570.")
               and str(saved) in lines[-1]
@@ -2707,10 +2984,10 @@ def run_saved_question_on_resume_cases(scratch: Path):
     created_name = "a-statusline-that-drops-its-branch-name"
     created_saved = store / (f"{created_name}-proposed-improvements-or-"
                              "changes-ghi-guide-agent-2026-10-19.md")
-    created_saved.write_text(ghi_guide_agent_file("may the filing go ahead?"))
+    created_saved.write_text(ghi_guide_file("may the filing go ahead?"))
     numbered = Recorder({
         "gh issue view 570": Completed(json.dumps(
-            {"body": tool.placeholder_body(tool.pairing_key(FILE_TEXT))})),
+            {"title": "", "body": tool.placeholder_body(tool.pairing_key(FILE_TEXT), REPO)})),
         "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
     })
     lines = []
@@ -2727,8 +3004,8 @@ def run_saved_question_on_resume_cases(scratch: Path):
 
     unreadable = log_store_at(scratch / "resume-unreadable")
     unreadable.mkdir()
-    (unreadable / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md").write_text("x")
-    (unreadable / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md").chmod(0)
+    (unreadable / f"{GHI_GUIDE_HEAD}2026-10-19.md").write_text("x")
+    (unreadable / f"{GHI_GUIDE_HEAD}2026-10-19.md").chmod(0)
     lines = []
     try:
         tool.edit(source, REPO, scratch, Recorder({
@@ -2737,21 +3014,422 @@ def run_saved_question_on_resume_cases(scratch: Path):
                                         tool.links_body(REPO, [EDIT_RELATIVE])),
             "git ls-tree": Completed(EDIT_RELATIVE + "\0")}), lines.append)
     finally:
-        (unreadable / f"{GHI_GUIDE_AGENT_HEAD}2026-10-19.md").chmod(0o600)
+        (unreadable / f"{GHI_GUIDE_HEAD}2026-10-19.md").chmod(0o600)
     check("a log-store that cannot be read at the end of a run is reported, "
           "with where to look and what to dispatch",
           any(line.startswith("could not read ghi-guide-agent's questions in the "
                               "log-store, so an open one may be missing")
-              and GHI_GUIDE_AGENT_HEAD in line
+              and GHI_GUIDE_HEAD in line
               and "dispatch a forked subagent" in line for line in lines),
           lines[-2:])
+    log_store_at(scratch / "default-log-store")
+
+
+def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
+    """The landing pull request changed the heading after the issue was
+    filed under the old one, so step 5 sets the title to main's heading in
+    the same call that links the body."""
+    log_store_at(scratch / "title-store").mkdir()
+    local = FILE_TEXT.replace(f"# {EDIT_TITLE}", "# Local unmerged heading")
+    source = filed_ghi_md(scratch, text=local)
+    placeholder = tool.placeholder_body(tool.pairing_key(local), REPO)
+    title_view = f"gh issue view 570 --repo {REPO} --json title"
+    main_copy = f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}"
+
+    def numbered_run(title, landed=True, extra=None):
+        answers = {title_view: Completed(json.dumps({"title": title})),
+                   "gh issue view 570": issue_json(title, placeholder),
+                   main_copy: Completed(FILE_TEXT)}
+        if landed:
+            answers["git ls-tree"] = Completed(EDIT_RELATIVE + "\0")
+        answers.update(extra or {})
+        recorder = Recorder(answers)
+        lines = []
+        try:
+            outcome = tool.create(source, REPO, scratch, recorder, lines.append)
+        except (tool.Refused, KeyError) as raised:
+            outcome = raised
+        return recorder, lines, outcome
+
+    def one_edit_with_title(recorder, title):
+        return [call for call in recorder.calls
+                if call[:3] == ["gh", "issue", "edit"]
+                and "--body" in call
+                and (("--title" in call and title in call) if title
+                     else "--title" not in call)]
+
+    for name, title, landed, renamed in (
+            ("a title the heading changed from", "Handoff dialog: older words",
+             True, True),
+            ("a title that is main's heading already", EDIT_TITLE, True, False),
+            ("a file not yet on main", "Handoff dialog: older words", False,
+             False)):
+        recorder, lines, _ = numbered_run(title, landed)
+        check(f"a create resumed on its landed file with {name} "
+              + ("sets the title to main's heading in the body's edit"
+                 if renamed else "leaves the title alone"),
+              (len(one_edit_with_title(recorder,
+                                       EDIT_TITLE if renamed else None)) == 1
+               if landed else not recorder.ran("gh issue edit"))
+              and (f"title is now: {EDIT_TITLE}" in lines) == renamed,
+              (recorder.calls, lines))
+
+    recorder, lines, _ = numbered_run("Handoff dialog: older words")
+    check("the title comes from main's copy, not from a checkout whose "
+          "heading never merged",
+          not any("Local unmerged heading" in " ".join(call)
+                  for call in recorder.calls), (recorder.calls, lines))
+
+    # A question an earlier run saved is still shown when this resumed run
+    # stops on an error.
+    resumed_store = log_store_at(scratch / "resumed-filing-store")
+    resumed_question, _ = tool.record_ruling_question(
+        source.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(local), Recorder({}), quiet, "filed")
+    failing, lines, outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue edit": Completed("", returncode=1,
+                                          stderr="title write failed")})
+    check("a resumed create that stops on an error ends with the open "
+          "question an earlier run saved, saying the filing did not finish",
+          isinstance(outcome, tool.Refused) and outcome.code != 0
+          and bool(lines)
+          and lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in lines[-1], (outcome, lines[-1:]))
+    _, lookup_lines, lookup_outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue view 570": Completed("", returncode=1,
+                                              stderr="lookup failed")})
+    check("a create on a filed file whose resume lookup fails ends with "
+          "the open question an earlier run saved",
+          isinstance(lookup_outcome, tool.Refused)
+          and bool(lookup_lines)
+          and lookup_lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in lookup_lines[-1], (lookup_outcome, lookup_lines[-1:]))
+    _, linked_lines, linked_outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue view 570": issue_json(
+            "Handoff dialog: older words",
+            tool.links_body(REPO, [EDIT_RELATIVE]))})
+    check("a rerun of create on a filed file whose body is already linked, "
+          "which validate refuses, ends with the open question an earlier "
+          "run saved",
+          isinstance(linked_outcome, tool.Refused)
+          and linked_outcome.code == 64
+          and bool(linked_lines)
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in linked_lines[-1], (linked_outcome, linked_lines[-1:]))
+    check("a refused rerun of create on a filed file whose body is already "
+          "linked says the issue is filed, not that the filing is unfinished",
+          bool(linked_lines) and linked_lines[-1].startswith("Filed GHI 570. "),
+          linked_lines[-1:])
+    stopped_lines = []
+    try:
+        tool.create(source, REPO, scratch, Recorder({
+            title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+            "gh issue view 570": SystemExit(143)}), stopped_lines.append)
+        stopped = None
+    except SystemExit as raised:
+        stopped = raised
+    check("a create on a filed file stopped by SIGTERM, raised as "
+          "SystemExit(143), ends with the open question an earlier run "
+          "saved and keeps the exit code",
+          stopped is not None and stopped.code == 143
+          and bool(stopped_lines)
+          and stopped_lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in stopped_lines[-1], (stopped, stopped_lines[-1:]))
+    design = scratch / "landed-design.feature.design.md"
+    design.write_text(tool.with_issue_frontmatter(FILE_TEXT, REPO, 571, EDIT_TITLE),
+                      encoding="utf-8")
+    design_question, _ = tool.record_ruling_question(
+        design.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
+    design_lines = []
+    try:
+        tool.create(design, REPO, scratch, Recorder({}), design_lines.append)
+        design_outcome = None
+    except tool.Refused as raised:
+        design_outcome = raised
+    check("create on a landed design whose name carries no number, refused "
+          "by validate for its issue: line, ends with the open question an "
+          "earlier edit saved, and, with no lookup of the issue's body, does "
+          "not call the filing finished",
+          design_outcome is not None and design_outcome.code == 64
+          and bool(design_lines)
+          and design_lines[-1].startswith("GHI 571 was not fully filed")
+          and f"The question is entry E1 of {resumed_store / design_question}"
+          in design_lines[-1], (design_outcome, design_lines[-1:]))
+    headless = scratch / "headless-landed-design.feature.design.md"
+    headless.write_text(tool.with_issue_frontmatter(
+        "Body text whose heading a local edit removed.\n", REPO, 572,
+        EDIT_TITLE), encoding="utf-8")
+    headless_question, _ = tool.record_ruling_question(
+        headless.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
+    headless_lines = []
+    try:
+        tool.create(headless, REPO, scratch, Recorder({}),
+                    headless_lines.append)
+        headless_outcome = None
+    except tool.Refused as raised:
+        headless_outcome = raised
+    check("create on a landed design with an issue: line but no heading, "
+          "refused by validate for its heading, ends with the open question "
+          "an earlier edit saved",
+          headless_outcome is not None and headless_outcome.code == 64
+          and "has no heading" in str(headless_outcome)
+          and bool(headless_lines)
+          and f"The question is entry E1 of {resumed_store / headless_question}"
+          in headless_lines[-1], (headless_outcome, headless_lines[-1:]))
+    log_store_at(scratch / "resumed-filing-store-after")
+    rerun, rerun_lines, rerun_outcome = numbered_run(
+        "Handoff dialog: older words")
+    check("a failed title write leaves the body's pairing key, so a rerun "
+          "sets the title and links the body",
+          isinstance(outcome, tool.Refused)
+          and failing.count("gh issue edit") == 1
+          and rerun_outcome == (570, True)
+          and len(one_edit_with_title(rerun, EDIT_TITLE)) == 1,
+          (outcome, failing.calls, rerun_outcome, rerun.calls))
+
+    empty, lines, outcome = numbered_run(
+        "unused", extra={title_view: Completed("{}")})
+    check("a title read that answers no title raises, and nothing is edited",
+          isinstance(outcome, KeyError) and not empty.ran("gh issue edit"),
+          (outcome, empty.calls))
+
+    several, lines, _ = numbered_run(
+        "Handoff dialog: older words",
+        extra={"git ls-tree": Completed(
+            EDIT_RELATIVE + "\0docs/issues/570-another-file.md\0")})
+    check("an issue with several GHI-MDs on main keeps its title",
+          len(one_edit_with_title(several, None)) == 1
+          and not several.ran(title_view), (several.calls, lines))
+
+    original = written(scratch)
+    key = tool.pairing_key(FILE_TEXT)
+    from_original = Recorder({
+        OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
+            "number": 570, "title": "Handoff dialog: older words",
+            "body": tool.placeholder_body(key, REPO)}])),
+        title_view: Completed(json.dumps(
+            {"title": "Handoff dialog: older words"})),
+        main_copy: Completed(tool.with_issue_frontmatter(
+            FILE_TEXT, REPO, 570, EDIT_TITLE)),
+        "git show": Completed(tool.with_issue_frontmatter(
+            FILE_TEXT, REPO, 570, EDIT_TITLE)),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
+    })
+    lines = []
+    outcome = tool.create(original, REPO, scratch, from_original, lines.append)
+    check("a rerun on the original source whose filing merged sets the "
+          "title in the body's edit too",
+          outcome == (570, True)
+          and len(one_edit_with_title(from_original, EDIT_TITLE)) == 1,
+          (from_original.calls, lines))
+
+    moved, lines, outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={f"git show origin/main:{EDIT_RELATIVE}": Completed(
+            "", returncode=1, stderr="path not in origin/main")})
+    check("step 5 reads main's copy at the commit it listed the files from, "
+          "so a fetch that moves origin/main in between stops nothing",
+          outcome == (570, True)
+          and len(one_edit_with_title(moved, EDIT_TITLE)) == 1,
+          (outcome, moved.calls, lines))
+
+    class MainMovesAfterTheRead(Recorder):
+        """Another worktree's fetch moves origin/main, to a commit that
+        renamed the issue's file, once step 5 has read main's copy."""
+
+        def __call__(self, arguments, timeout=None, cwd=None, check=True):
+            if (" ".join(arguments) == MAIN_COMMIT_CALL
+                    and any(" ".join(call) == main_copy
+                            for call in self.calls)):
+                self.calls.append(list(arguments))
+                self.timeouts.append(timeout)
+                return Completed("9" * 40 + "\n")
+            return super().__call__(arguments, timeout, cwd, check)
+
+    moved_on = MainMovesAfterTheRead({
+        title_view: Completed(json.dumps(
+            {"title": "Handoff dialog: older words"})),
+        "gh issue view 570": issue_json("Handoff dialog: older words",
+                                        placeholder),
+        main_copy: Completed(FILE_TEXT),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0")})
+    lines = []
+    outcome = tool.create(source, REPO, scratch, moved_on, lines.append)
+    check("when origin/main moves after step 5 read main's copy, the body "
+          "keeps its placeholder and the run says step 5 was not done and why",
+          not moved_on.ran("gh issue edit")
+          and any(line.startswith("step 5 not done: origin/main moved from "
+                                  f"{MAIN_COMMIT}") for line in lines),
+          (outcome, moved_on.calls, lines))
+
+    dated_text = FILE_TEXT.replace(f"# {EDIT_TITLE}",
+                                   f"# {EDIT_TITLE} on 2026-11-26")
+    dated, lines, outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={main_copy: Completed(dated_text)})
+    check("a heading that gained a date in review is not made the title, "
+          "the body is linked, and the run says how to clear the date",
+          outcome == (570, True)
+          and len(one_edit_with_title(dated, None)) == 1
+          and any("title left as it is" in line and "2026-11-26" in line
+                  for line in lines)
+          and any(f"scripts/ghi-issue-write.py edit {EDIT_RELATIVE}" in line
+                  for line in lines),
+          (outcome, dated.calls, lines))
+
+    other_repo = "owner/repo"
+    other_placeholder = tool.placeholder_body(tool.pairing_key(local),
+                                              other_repo)
+    elsewhere = Recorder({
+        f"gh issue view 570 --repo {other_repo} --json title": Completed(
+            json.dumps({"title": "Handoff dialog: older words"})),
+        "gh issue view 570": issue_json("Handoff dialog: older words",
+                                        other_placeholder),
+        main_copy: Completed(dated_text),
+        "git ls-tree": Completed(EDIT_RELATIVE + "\0")})
+    lines = []
+    outcome = tool.create(source, other_repo, scratch, elsewhere, lines.append)
+    check("a dated heading in another repository is told to clear the date "
+          "with an edit command that carries that repository's --repo",
+          outcome == (570, True)
+          and any(f"scripts/ghi-issue-write.py edit {EDIT_RELATIVE} "
+                  f"--repo {other_repo}" in line for line in lines),
+          (outcome, elsewhere.calls, lines))
+
+    reviewed_heading = "Handoff dialog: words review chose"
+    reviewed = tool.with_issue_frontmatter(
+        FILE_TEXT.replace(f"# {EDIT_TITLE}", f"# {reviewed_heading}"),
+        REPO, 570, reviewed_heading)
+
+    def rerun_on_original_after_review_renamed(merged,
+                                               on_main=(EDIT_RELATIVE,)):
+        answers = {
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
+                "number": 570, "title": EDIT_TITLE,
+                "body": tool.placeholder_body(key, REPO)}])),
+            title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+            "git show": Completed(reviewed),
+            "git ls-tree": Completed("".join(f"{path}\0" for path in on_main)),
+            "git ls-remote": Completed(""),
+            "gh pr create": Completed("pr\n"),
+        }
+        if merged:
+            answers["--state merged"] = Completed(json.dumps([{"number": 5}]))
+        recorder = Recorder(answers)
+        lines = []
+        outcome = tool.create(original, REPO, scratch, recorder, lines.append)
+        return recorder, lines, outcome
+
+    renamed, lines, outcome = rerun_on_original_after_review_renamed(True)
+    check("a rerun on the original source whose filing pull request merged "
+          "with a heading review changed, its branch deleted, lands nothing "
+          "again and sets the title to main's heading",
+          outcome == (570, True)
+          and not renamed.ran("git worktree add")
+          and not renamed.ran("gh pr create")
+          and len(one_edit_with_title(renamed, reviewed_heading)) == 1,
+          (outcome, renamed.calls, lines))
+    second_file = "docs/issues/570-another-file.md"
+    two_files, lines, outcome = rerun_on_original_after_review_renamed(
+        True, on_main=(EDIT_RELATIVE, second_file))
+    edits = one_edit_with_title(two_files, None)
+    check("a rerun whose filing pull request merged, with two files on main "
+          "for the issue, lands nothing again and links both",
+          outcome == (570, True)
+          and not two_files.ran("git worktree add")
+          and not two_files.ran("gh pr create")
+          and len(edits) == 1
+          and edits[0][edits[0].index("--body") + 1]
+          == tool.links_body(REPO, [EDIT_RELATIVE, second_file]),
+          (outcome, two_files.calls, lines))
+    class MergedIntoStaging(Recorder):
+        """gh, asked for merged pull requests from the filing branch,
+        finds one merged into a staging branch, and none into main."""
+
+        def __call__(self, arguments, timeout=None, cwd=None, check=True):
+            joined = " ".join(arguments)
+            if "gh pr list" in joined and "--state merged" in joined:
+                self.calls.append(list(arguments))
+                self.timeouts.append(timeout)
+                if "--base main" in joined:
+                    return Completed("[]")
+                return Completed(json.dumps([{"number": 7}]))
+            return super().__call__(arguments, timeout, cwd, check)
+
+    staging = MergedIntoStaging({
+        OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
+            "number": 570, "title": EDIT_TITLE,
+            "body": tool.placeholder_body(key, REPO)}])),
+        title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+        "git show": Completed(reviewed),
+        "git ls-tree": Completed(""),
+        "git ls-remote": Completed(""),
+        "gh pr create": Completed("pr\n")})
+    lines = []
+    try:
+        outcome = tool.create(original, REPO, scratch, staging, lines.append)
+    except tool.Refused as raised:
+        outcome = raised
+    check("a filing pull request merged into a base other than main is not "
+          "taken for the filing, so the rerun lands the file",
+          staging.ran("git worktree add")
+          and not isinstance(outcome, tool.Refused),
+          (outcome, staging.calls, lines))
+    emptied, lines, outcome = rerun_on_original_after_review_renamed(
+        True, on_main=())
+    check("a rerun whose filing pull request merged, with no file for the "
+          "issue left on main, says main holds none, prints no rerun "
+          "command, and lands and links nothing",
+          outcome == (570, False)
+          and any("main holds no file for issue 570" in line
+                  for line in lines)
+          and not any("rerun" in line.lower() and "ghi-issue-write.py create"
+                      in line for line in lines)
+          and not emptied.ran("git worktree add")
+          and not emptied.ran("gh pr create")
+          and not emptied.ran("gh issue edit"),
+          (outcome, emptied.calls, lines))
+    asked_prefixes = []
+    reporting = tool.report_open_ruling_questions
+    tool.report_open_ruling_questions = (
+        lambda number, done, prefixes, runner, report:
+        asked_prefixes.append(list(prefixes)))
+    try:
+        rerun_on_original_after_review_renamed(
+            True, on_main=(second_file, EDIT_RELATIVE))
+    finally:
+        tool.report_open_ruling_questions = reporting
+    filed_stem = Path(EDIT_RELATIVE).stem
+    check("a rerun whose filing pull request merged, with another file for "
+          "the issue listed first on main, looks for ruling questions under "
+          "the filed GHI-MD's name",
+          asked_prefixes == [[filed_stem, filed_stem[len("570-"):]]],
+          asked_prefixes)
+    unmerged, lines, outcome = rerun_on_original_after_review_renamed(False)
+    check("and with no merged filing pull request the rerun lands the file "
+          "as before",
+          unmerged.ran("git worktree add"), (outcome, unmerged.calls, lines))
     log_store_at(scratch / "default-log-store")
 
 
 def run_remote_read_failure_cases(scratch: Path):
     """The read over ssh tells a store with no directory yet from one it
     could not read."""
-    original_store = tool.ghi_guide_agent_log_store
+    original_store = tool.ghi_guide_log_store
     remote = scratch / "remote-unreadable"
     remote.mkdir()
     blocked = remote / "570-a-proposed-improvements-or-changes-ghi-guide-agent-2026-10-03.md"
@@ -2761,7 +3439,7 @@ def run_remote_read_failure_cases(scratch: Path):
     (remote / "570-a-proposed-improvements-or-changes-ghi-guide-agent-"
      "2026-10-04.md").write_text("readable\n")
     try:
-        tool.ghi_guide_agent_log_store = lambda: (tool.GHI_GUIDE_AGENT_LOG_STORE_HOST,
+        tool.ghi_guide_log_store = lambda: (tool.GHI_GUIDE_LOG_STORE_HOST,
                                            str(remote))
         for name, change, undo in (
                 ("a file in it that cannot be read",
@@ -2770,7 +3448,7 @@ def run_remote_read_failure_cases(scratch: Path):
                  lambda: remote.chmod(0), lambda: remote.chmod(0o700))):
             change()
             try:
-                tool.ghi_guide_agent_files_in_log_store("570-a", SshRunsLocally())
+                tool.ghi_guide_files_in_log_store("570-a", SshRunsLocally())
                 check(f"over ssh, a store with {name} is refused, not read "
                       "as empty", False, "it read as a store")
             except tool.Refused:
@@ -2782,11 +3460,11 @@ def run_remote_read_failure_cases(scratch: Path):
             finally:
                 undo()
     finally:
-        tool.ghi_guide_agent_log_store = original_store
+        tool.ghi_guide_log_store = original_store
 
 
 def run_edit_cases(scratch: Path):
-    ask = scratch / "scripts" / "ghi-guide-agent-ask.py"
+    ask = scratch / "scripts" / "ghi-guide-ask.py"
     ask.parent.mkdir(parents=True, exist_ok=True)
     ask.write_text("# stands in for the real one; never executed\n")
 
@@ -2835,6 +3513,21 @@ def run_edit_cases(scratch: Path):
                            directory="nn-systems/statusline"),
               scratch)[2] == 570)
 
+    # nn-systems/general-tools/reusable-prompt-file-recognized-by-name-ending-
+    # and-not-ghi-md-common.py takes a GHI-MD by issue_number_in_file_name, so
+    # validate_edit must ask the same function or the two can disagree.
+    original_rule = tool.issue_number_in_file_name
+    tool.issue_number_in_file_name = lambda path: 572
+    try:
+        check("validate_edit takes a file's issue number from "
+              "issue_number_in_file_name, the rule the reusable-prompt rule "
+              "asks",
+              lambda: tool.validate_edit(
+                  filed_ghi_md(scratch, name="v2-follows-the-shared-rule.md"),
+                  scratch)[2] == 572)
+    finally:
+        tool.issue_number_in_file_name = original_rule
+
     for case_name, target in [
             ("a file not named for an issue is refused",
              filed_ghi_md(scratch, name="notes.md")),
@@ -2882,7 +3575,7 @@ def run_edit_cases(scratch: Path):
 
     check("a link list is a body the tool wrote", tool.is_derived_body(one_link))
     check("so is the placeholder create leaves between its steps",
-          tool.is_derived_body(tool.placeholder_body(tool.pairing_key(FILE_TEXT))))
+          tool.is_derived_body(tool.placeholder_body(tool.pairing_key(FILE_TEXT), REPO)))
     check("an empty body is not prose to protect", tool.is_derived_body(""))
     check("prose is not a body the tool wrote",
           not tool.is_derived_body("This issue is about the statusline.\n"))
@@ -2930,7 +3623,7 @@ def run_edit_cases(scratch: Path):
     MAIN_TREE = (
         "docs/issues/18-write-test-plan-riders-and-test-evidence-rules.md\0"
         "docs/issues/3-credential-work-measured-state-and-rulings.md\0"
-        "docs/issues/3-dismiss-stale-reviews-experiment-design.md\0"
+        "docs/issues/3-dismiss-stale-reviews-experiment.tool.design.md\0"
         "docs/issues/3-main-gatekeeper-build-slice-plan.md\0"
         "docs/issues/3-slice-6-review-evidence-not-built.md\0"
         "docs/issues/45-remote-named-agent-launch-and-reattach.md\0"
@@ -2940,14 +3633,14 @@ def run_edit_cases(scratch: Path):
         "docs/issues/queue/3-checks-note-still-waiting-in-the-queue.md\0"
         "docs/issues/queue/45-inventory-still-waiting-in-the-queue.md\0"
         "docs/issues/queue/45-riders-still-waiting-in-the-queue.md\0"
-        "nn-systems/main-gatekeeper/main-gatekeeper-design.md\0")
+        "nn-systems/main-gatekeeper/main-gatekeeper.system.design.md\0")
 
     main_tree = Recorder({"git ls-tree": Completed(MAIN_TREE)})
     check("issue 3's files are the four directly under docs/issues/, which "
           "is the count the ruling's own worked example gives",
           tool.ghi_md_paths_for_issue(3, scratch, main_tree) == [
               "docs/issues/3-credential-work-measured-state-and-rulings.md",
-              "docs/issues/3-dismiss-stale-reviews-experiment-design.md",
+              "docs/issues/3-dismiss-stale-reviews-experiment.tool.design.md",
               "docs/issues/3-main-gatekeeper-build-slice-plan.md",
               "docs/issues/3-slice-6-review-evidence-not-built.md"],
           str(tool.ghi_md_paths_for_issue(3, scratch, main_tree)))
@@ -3013,6 +3706,17 @@ def run_edit_cases(scratch: Path):
     check_failed_worktree_removal_is_printed(
         "an edit", lambda runner: tool.edit(source, REPO, scratch, runner,
                                             quiet), landing.answers)
+    edit_lines = []
+    tool.edit(source, REPO, scratch, Recorder(landing.answers),
+              edit_lines.append)
+    check("an edit prints its result line, naming the pull request gh pr "
+          "create opened, before the line that says to rerun, which stays "
+          "its last line",
+          "ghi-issue-write result: issue 570 pull request 11" in edit_lines
+          and edit_lines[-1].endswith("rerun this command then")
+          and edit_lines.index("ghi-issue-write result: issue 570 pull "
+                               "request 11") < len(edit_lines) - 1,
+          edit_lines)
     check("the edit lands the file on a pull request of its own",
           edited_number == 570 and landing.ran("git worktree add")
           and landing.ran("gh pr create"), str(landing.commands()))
@@ -3071,8 +3775,8 @@ def run_edit_cases(scratch: Path):
     proposed_in_store = edit_store / proposed_name
     try:
         conflicting_edit_answers = {
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
             f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}": Completed("# Older\n"),
             "git merge-base": Completed(BASE_REVISION + "\n"),
@@ -3091,10 +3795,24 @@ def run_edit_cases(scratch: Path):
                       "log-store before pushing, leaves the author's file as "
                       "it was, commits only the GHI-MD, and nothing is lost "
                       "when the push fails")
+        failing_edit_lines = []
         try:
-            tool.edit(source, REPO, scratch, failing_edit, quiet)
+            tool.edit(source, REPO, scratch, failing_edit,
+                      failing_edit_lines.append)
             check(first_name, False, "the failed push reported success")
-        except tool.Refused:
+        except tool.Refused as refusal:
+            failing_edit_code = refusal.code
+            check("an edit whose push is refused after saving a ruling "
+                  "question ends with that question's block, saying the "
+                  "edit did not finish, and still exits nonzero",
+                  lambda: (failing_edit_code != 0
+                  and bool(failing_edit_lines)
+                  and failing_edit_lines[-1].startswith(
+                      "GHI 570 was not fully edited: this run stopped early;")
+                  and f"The question is entry E1 of {proposed_in_store}, "
+                  in failing_edit_lines[-1]
+                  and "Dispatch a forked subagent now" in failing_edit_lines[-1]),
+                  failing_edit_lines[-1:])
             check(first_name,
                   lambda: (proposed_in_store.is_file()
                   and "closed issues are frozen" in proposed_in_store.read_text()
@@ -3110,7 +3828,7 @@ def run_edit_cases(scratch: Path):
 
         rerun = StagedReader(dict(conflicting_edit_answers))
         rerun_lines = []
-        rerun_name = ("the rerun after the failed push asks ghi-guide-agent nothing, "
+        rerun_name = ("the rerun after the failed push asks ghi-guide nothing, "
                       "writes no second file, lands only the GHI-MD, and "
                       "ends with the dispatch line")
         try:
@@ -3150,10 +3868,10 @@ def run_edit_cases(scratch: Path):
             check(lookup_name, False, "it reported success")
         except tool.Refused as refusal:
             check(lookup_name,
-                  lambda: (refusal.code == 1
-                  and str(refusal).startswith("Nothing was edited:")
+                  lambda: (refusal.code == 1  # noqa: F821 check() runs this lambda inside the except, while refusal is bound
+                  and str(refusal).startswith("Nothing was edited:")  # noqa: F821 check() runs this lambda inside the except, while refusal is bound
                   and "Run the same scripts/ghi-issue-write.py command again "
-                  "now; the user need not answer anything first." in str(refusal)
+                  "now; the user need not answer anything first." in str(refusal)  # noqa: F821 check() runs this lambda inside the except, while refusal is bound
                   and not failing_lookup.ran("git push")
                   and not lookup_store.exists()
                   and source.read_text() == FILE_TEXT),
@@ -3164,7 +3882,7 @@ def run_edit_cases(scratch: Path):
         quiet_store = log_store_at(scratch / "edit-quiet-store")
         quiet_rerun = StagedReader({
             **conflicting_edit_answers,
-            ASK: Completed("verdict: unrelated\n"),
+            ASK: verdict_answer("unrelated"),
         })
         quiet_rerun_lines = []
         tool.edit(source, REPO, scratch, quiet_rerun, quiet_rerun_lines.append)
@@ -3185,8 +3903,8 @@ def run_edit_cases(scratch: Path):
           str(landing.commands()))
     check("the worktree is removed even though the run succeeded",
           landing.ran("git worktree remove"), str(landing.commands()))
-    check("the question to ghi-guide-agent says which issue to leave out",
-          ran_with(landing, "ghi-guide-agent-ask.py", "edit of issue #570",
+    check("the question to ghi-guide says which issue to leave out",
+          ran_with(landing, "ghi-guide-ask.py", "edit of issue #570",
                    "leave that issue out"), "the ask carried no exclusion")
 
     class Reader(Recorder):
@@ -3520,7 +4238,7 @@ def run_edit_cases(scratch: Path):
 
     # A draft the conflict refusal rejects must leave no file behind, ruling
     # question or not: the refusals run before the question is written, so
-    # a rerun after the author's hand-merge asks ghi-guide-agent about the new
+    # a rerun after the author's hand-merge asks ghi-guide about the new
     # content rather than taking a stale file for an earlier run's.
     for case, extra in (
             ("a file that moved on main", {}),
@@ -3534,8 +4252,8 @@ def run_edit_cases(scratch: Path):
         rejected_with_question = Recorder({
             **extra,
             **conflicted.answers,
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
         })
         rejected_store = log_store_at(scratch / f"rejected-store-{len(case)}")
@@ -3546,7 +4264,7 @@ def run_edit_cases(scratch: Path):
             check(rejected_case, False, "it proceeded")
         except tool.Refused as refusal:
             check(rejected_case,
-                  lambda: (refusal.code == 66
+                  lambda: (refusal.code == 66  # noqa: F821 check() runs this lambda inside the except, while refusal is bound
                   and rejected_with_question.ran(ASK)
                   and not rejected_with_question.ran("gh issue view 46")
                   and not rejected_store.exists()
@@ -3857,7 +4575,7 @@ def run_edit_cases(scratch: Path):
           "however far the title is from it",
           not ran_with(resumed, "gh issue edit", "--title"),
           str(resumed.commands()))
-    check("and the rerun does not spend a model call asking ghi-guide-agent again",
+    check("and the rerun does not spend a model call asking ghi-guide again",
           not resumed.ran(ASK), str(resumed.commands()))
 
     # --- The pull request is already open --------------------------------
@@ -3872,7 +4590,7 @@ def run_edit_cases(scratch: Path):
             '"url": "https://github.com/x/y/pull/11"}]'),
         "gh issue view": issue_json("Older", one_link),
         "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
-        ASK: Completed("verdict: too-similar #13\n"),
+        ASK: verdict_answer("too-similar", 13),
     })
     still_waiting, waiting_refusal = False, None
     try:
@@ -3885,7 +4603,7 @@ def run_edit_cases(scratch: Path):
           f"refused {getattr(waiting_refusal, 'code', None)}: "
           f"{str(waiting_refusal)[:160]}" if waiting_refusal
           else str(waiting.commands()))
-    check("nor does a rerun whose pull request is already open ask ghi-guide-agent "
+    check("nor does a rerun whose pull request is already open ask ghi-guide "
           "again, or get refused for an edit it already landed",
           waiting_refusal is None and not waiting.ran(ASK),
           f"refused: {str(waiting_refusal)[:160]}" if waiting_refusal
@@ -3911,7 +4629,7 @@ def run_edit_cases(scratch: Path):
         # Standing over that state, the verdict that refused the first run.
         # The question is the same draft with the same exclusion, so this is
         # the answer every rerun gets.
-        ASK: Completed("verdict: too-similar #13\n"),
+        ASK: verdict_answer("too-similar", 13),
     })
     stranded_refusal = None
     try:
@@ -3923,7 +4641,7 @@ def run_edit_cases(scratch: Path):
           f"refused {getattr(stranded_refusal, 'code', None)}: "
           f"{str(stranded_refusal)[:160]}" if stranded_refusal
           else str(pushed_only.commands()))
-    check("and it asks ghi-guide-agent nothing, this content being pushed already: "
+    check("and it asks ghi-guide nothing, this content being pushed already: "
           "a rerun that only opens the missing pull request has nothing new "
           "to adjudicate",
           not pushed_only.ran(ASK), str(pushed_only.commands()))
@@ -4018,7 +4736,7 @@ def run_edit_cases(scratch: Path):
         "gh pr create": Completed("pr\n"),
         "gh issue view": issue_json("Older", one_link),
         "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
-        ASK: Completed("verdict: too-similar #13\n"),
+        ASK: verdict_answer("too-similar", 13),
     })
     try:
         tool.edit(source, REPO, scratch, new_to_land, quiet)
@@ -4027,7 +4745,7 @@ def run_edit_cases(scratch: Path):
     except tool.Refused as refusal:
         check("an edit with new content to land is adjudicated still",
               refusal.code == 65 and new_to_land.ran(ASK),
-              f"code {refusal.code}, asked ghi-guide-agent: "
+              f"code {refusal.code}, asked ghi-guide: "
               f"{new_to_land.ran(ASK)}")
     check("and the verdict stops it before anything is pushed or opened",
           not new_to_land.ran("git worktree add")
@@ -4048,7 +4766,7 @@ def run_edit_cases(scratch: Path):
         "git ls-remote": Completed(""),
         "gh issue view": issue_json(EDIT_TITLE, one_link),
         "git ls-tree": Completed(EDIT_RELATIVE + "\0"),
-        ASK: Completed("verdict: too-similar #13\n"),
+        ASK: verdict_answer("too-similar", 13),
     })
     try:
         tool.edit(filed_ghi_md(scratch, directory="nn-systems/statusline"),
@@ -4060,7 +4778,7 @@ def run_edit_cases(scratch: Path):
         check("and so is a move, which main has nothing at the author's "
               "path to compare with",
               refusal.code == 65 and moved_to_land.ran(ASK),
-              f"code {refusal.code}, asked ghi-guide-agent: "
+              f"code {refusal.code}, asked ghi-guide: "
               f"{moved_to_land.ran(ASK)}")
     check("and nothing of that move is staged, removed or pushed",
           not moved_to_land.ran("git worktree add")
@@ -4329,7 +5047,7 @@ def run_edit_cases(scratch: Path):
 
     # --- Adjudication, in the shape the design gives for an edit ---------
 
-    refusing = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    refusing = Recorder({ASK: verdict_answer("too-similar", 13)})
     try:
         tool.adjudicate(REPO, "t", FILE_TEXT, scratch, refusing, quiet,
                         exclude_issue=570)
@@ -4344,7 +5062,38 @@ def run_edit_cases(scratch: Path):
               "#570, the issue you were editing" in str(refusal)
               and "Superseded-by: #13" in str(refusal), str(refusal))
 
-    creating = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    for verdict in ["too-similar", "related"]:
+        case_name = (f"a {verdict} verdict naming only #570, the issue being "
+                     "edited, is reported as adjudication skipped")
+        lines = []
+        try:
+            tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(
+                {ASK: verdict_answer(verdict, 570)}), lines.append,
+                exclude_issue=570)
+            check(case_name, lines == [
+                "adjudication skipped: ghi-guide's verdict names only #570, the "
+                "issue being edited, which the question told it to leave out"], lines)
+        except tool.Refused as refusal:
+            check(case_name, False, f"refused: {refusal}")
+
+    try:
+        tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(
+            {ASK: verdict_answer("too-similar", 570, 13)}), quiet, exclude_issue=570)
+        check("a too-similar verdict naming the issue being edited and #13 "
+              "still refuses, for #13", False, "it proceeded")
+    except tool.Refused as refusal:
+        check("a too-similar verdict naming the issue being edited and #13 "
+              "still refuses, for #13",
+              "#13 already covers this ground" in str(refusal), str(refusal)[:160])
+
+    lines = []
+    tool.adjudicate(REPO, "t", FILE_TEXT, scratch, Recorder(
+        {ASK: verdict_answer("related", 13, 570)}), lines.append, exclude_issue=570)
+    check("a related verdict naming #13 and the issue being edited is "
+          "reported with #13 alone",
+          lines == ["ghi-guide: verdict: related #13"], lines)
+
+    creating = Recorder({ASK: verdict_answer("too-similar", 13)})
     try:
         tool.adjudicate(REPO, "t", FILE_TEXT, scratch, creating, quiet)
         check("a create's refusal carries no such paragraph", False,
@@ -4379,6 +5128,7 @@ def run_main_dispatch_cases(scratch: Path):
     def operation_recorder(name):
         def recorded(path, repo, root, runner, report, **keywords):
             calls.append((name, path, repo, root, runner, keywords))
+            return 55, True
         return recorded
 
     def close_recorder(path, reason_words, repo, root, runner, report):
@@ -4434,8 +5184,10 @@ def run_main_dispatch_cases(scratch: Path):
                  ["edit", str(source), "--repo", "someone/elsewhere"],
                  "edit", "someone/elsewhere", {"why": None})]:
             calls.clear()
+            printed = io.StringIO()
             try:
-                code = tool.main(argv)
+                with contextlib.redirect_stdout(printed):
+                    code = tool.main(argv)
             except Exception as crash:  # the dispatch itself broke
                 check(case_name, False, f"{type(crash).__name__}: {crash}")
                 continue
@@ -4445,6 +5197,24 @@ def run_main_dispatch_cases(scratch: Path):
                   code == 0 and called == [(operation, source.resolve(), repo,
                                             scratch, tool.run, keywords)],
                   f"code {code}, {calls}")
+        check("the result line is found anywhere in stdout, and one naming "
+              "no pull request reads as none",
+              tool.issue_and_pull_request_from_result_line(
+                  "https://github.com/x/y/pull/88\n"
+                  + tool.ghi_issue_write_result_line(55, 77)
+                  + "\nruling question: see https://github.com/x/y/pull/99\n"
+                  "Once the pull request from step 4 merges, pull main and "
+                  "rerun: x") == (55, 77)
+              and tool.issue_and_pull_request_from_result_line(
+                  tool.ghi_issue_write_result_line(12, None)) == (12, None))
+        check("stdout with no result line reads as None",
+              tool.issue_and_pull_request_from_result_line(
+                  "https://github.com/x/y/pull/3\nmore") is None
+              and tool.issue_and_pull_request_from_result_line("") is None)
+        check("the pull request number is read from what gh pr create printed",
+              tool.pull_request_number_gh_printed(
+                  "https://github.com/x/y/pull/4242\n") == 4242
+              and tool.pull_request_number_gh_printed("") is None)
     finally:
         (tool.repository_root_of, tool.create, tool.edit,
          tool.close_ghi_after_its_outcome_edit_merges_to_main) = saved
@@ -4627,7 +5397,7 @@ def run_stop_signal_cleanup_cases(scratch: Path):
 
         previous = signal.signal(stop_signal, sentinel)
         recorder = StopSignalOnPush(stop_signal, {
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/570\n"),
             "git show": Completed("", returncode=1),
@@ -4678,8 +5448,8 @@ def run_stop_signal_cleanup_cases(scratch: Path):
 # below are the first such move, nn-systems/handoff/docs/, and the shape a
 # subsystem's takes, nn-systems/skills/cold-read/docs/.
 
-LANDED_DESIGN = "nn-systems/handoff/docs/handoff-recover-crashed-seats-design.md"
-SUBSYSTEM_DESIGN = "nn-systems/skills/cold-read/docs/cold-read-design.md"
+LANDED_DESIGN = "nn-systems/handoff/docs/handoff-recover-crashed-seats.tool.design.md"
+SUBSYSTEM_DESIGN = "nn-systems/skills/cold-read/docs/cold-read.system.design.md"
 LANDED_TITLE = ("Crash recovery for seats that died without a handoff: find "
                 "the last live transcript, resume it supervised")
 LANDED_TEXT = ("---\nstatus: overview\n---\n\n"
@@ -4699,22 +5469,26 @@ def run_landed_design_cases(scratch: Path):
     for case_name, relative in [
             ("a numbered name in docs/ is not a landed design, so one file "
              "cannot be filed by its name and by its issue: line",
-             "nn-systems/handoff/docs/120-recover-crashed-seats-design.md"),
+             "nn-systems/handoff/docs/120-recover-crashed-seats.system.design.md"),
             ("a file in docs/ that is not a design is not one",
              "nn-systems/handoff/docs/handoff-system-overview.md"),
             ("a docs/ directly under nn-systems/, belonging to no system, "
-             "holds none", "nn-systems/docs/loose-design.md"),
+             "holds none", "nn-systems/docs/loose.tool.design.md"),
             ("a design level with its system's code is not one",
-             "nn-systems/main-gatekeeper/main-gatekeeper-design.md"),
+             "nn-systems/main-gatekeeper/main-gatekeeper.system.design.md"),
             ("nor one level with a subsystem's code, four parts deep but "
              "not in a docs/ directory",
-             "nn-systems/skills/cold-read/cold-read-design.md"),
+             "nn-systems/skills/cold-read/cold-read.system.design.md"),
             ("a docs/ directory outside nn-systems/ holds none, however "
-             "deep", "a/b/docs/x-design.md"),
+             "deep", "a/b/docs/x.tool.design.md"),
             ("nor is a design still in docs/issues/",
-             "docs/issues/116-fleet-survives-machine-restart-design.md"),
+             "docs/issues/116-fleet-survives-machine-restart.system.design.md"),
             ("nor one in the issues queue",
-             "docs/issues/queue/xstate-recovery-design.md")]:
+             "docs/issues/queue/xstate-recovery.tool.design.md"),
+            ("a name ending -design.md, with a hyphen where the dot goes, "
+             "is not one", "nn-systems/handoff/docs/handoff-old-form-design.md"),
+            ("nor is a test-design beside a landed design",
+             "nn-systems/handoff/docs/handoff-recover-crashed-seats.system.test-design.md")]:
         check(case_name, not tool.landed_design_relative_path(relative))
 
     check("the edit operation writes a landed design's path",
@@ -4752,12 +5526,12 @@ def run_landed_design_cases(scratch: Path):
 
     listing = Recorder({
         "git ls-tree": Completed(
-            "docs/issues/120-crash-recovery-for-seats-design.md\0"
+            "docs/issues/120-crash-recovery-for-seats.tool.design.md\0"
             "docs/issues/queue/120-recovery-notes.md\0"
             f"{LANDED_DESIGN}\0"
             f"{SUBSYSTEM_DESIGN}\0"
-            "nn-systems/handoff/docs/handoff-unfiled-design.md\0"
-            "nn-systems/handoff/docs/120-numbered-design.md\0"
+            "nn-systems/handoff/docs/handoff-unfiled.tool.design.md\0"
+            "nn-systems/handoff/docs/120-numbered.tool.design.md\0"
             "nn-systems/handoff/handoff-supervisor.py\0"),
         f"git show origin/main:{LANDED_DESIGN}": Completed(landed_form()),
         f"git show origin/main:{SUBSYSTEM_DESIGN}": Completed(
@@ -4771,7 +5545,7 @@ def run_landed_design_cases(scratch: Path):
           "whose issue: line names it, and not a queue note, a design "
           "naming another issue, one naming none, or a numbered name in "
           "docs/",
-          found == ["docs/issues/120-crash-recovery-for-seats-design.md",
+          found == ["docs/issues/120-crash-recovery-for-seats.tool.design.md",
                     LANDED_DESIGN], str(found))
     check("only landed designs are read, so the rest of the tree costs no "
           "git show",
@@ -4828,7 +5602,7 @@ def run_landed_design_cases(scratch: Path):
           and title == "Crash recovery for seats — recover-crashed-seats.py",
           f"{number} {relative} {title!r}")
 
-    unfiled = scratch / "nn-systems/handoff/docs/handoff-unfiled-design.md"
+    unfiled = scratch / "nn-systems/handoff/docs/handoff-unfiled.tool.design.md"
     unfiled.write_text(LANDED_TEXT, encoding="utf-8")
     try:
         tool.validate_edit(unfiled, scratch)
@@ -4847,7 +5621,7 @@ def run_landed_design_cases(scratch: Path):
     disagreeing = Recorder({
         "git ls-tree": Completed(f"{LANDED_DESIGN}\0"
                                  "nn-systems/handoff/docs/"
-                                 "handoff-unfiled-design.md\0"),
+                                 "handoff-unfiled.tool.design.md\0"),
         f"git show origin/main:{LANDED_DESIGN}": Completed(LANDED_TEXT),
         "git show origin/main:nn-systems/handoff/docs/handoff-unfiled":
             Completed(landed_form()),
@@ -4855,10 +5629,10 @@ def run_landed_design_cases(scratch: Path):
     from_main = tool.ghi_md_paths_for_issue(120, scratch, disagreeing)
     check("an issue's landed designs are the ones whose issue: line on "
           "main names it, whatever the working tree's copy says",
-          from_main == ["nn-systems/handoff/docs/handoff-unfiled-design.md"],
+          from_main == ["nn-systems/handoff/docs/handoff-unfiled.tool.design.md"],
           str(from_main))
 
-    elsewhere = scratch / "docs" / "drafts" / "handoff-notes-design.md"
+    elsewhere = scratch / "docs" / "drafts" / "handoff-notes.tool.design.md"
     elsewhere.parent.mkdir(parents=True, exist_ok=True)
     elsewhere.write_text(landed_form(), encoding="utf-8")
     try:
@@ -4874,7 +5648,7 @@ def run_landed_design_cases(scratch: Path):
     # The rerun after the move merged: main's copy is this file, so nothing
     # lands, and the body is relinked to the file where it now sits.
     old_body = tool.links_body(
-        REPO, ["docs/issues/120-crash-recovery-for-seats-design.md"])
+        REPO, ["docs/issues/120-crash-recovery-for-seats.tool.design.md"])
     rerun = Recorder({
         f"git show {MAIN_COMMIT}:{LANDED_DESIGN}": Completed(landed_form()),
         "gh issue view": issue_json(LANDED_TITLE, old_body),
@@ -4928,7 +5702,7 @@ def run_landed_design_cases(scratch: Path):
     only_file = adding_the_line(
         [LANDED_DESIGN],
         tool.links_body(REPO,
-                        ["docs/issues/120-crash-recovery-for-seats-design.md"]))
+                        ["docs/issues/120-crash-recovery-for-seats.tool.design.md"]))
     tool.edit(design, REPO, scratch, only_file, quiet)
     bodies = [call[call.index("--body") + 1] for call in only_file.calls
               if call[:3] == ["gh", "issue", "edit"] and "--body" in call]
@@ -5027,7 +5801,7 @@ def run_landed_design_cases(scratch: Path):
           other_design.ran(f"git show {MAIN_COMMIT}:{LANDED_DESIGN}"),
           str(other_design.commands()))
 
-    fresh = scratch / "docs" / "issues" / "queue" / "fresh-design.md"
+    fresh = scratch / "docs" / "issues" / "queue" / "fresh.tool.design.md"
     fresh.parent.mkdir(parents=True, exist_ok=True)
     fresh.write_text(LANDED_TEXT, encoding="utf-8")
     check("a fresh source with no issue: line still validates for create",
@@ -5060,8 +5834,8 @@ def run_real_git_listing_cases(scratch: Path):
 def run_edit_landing_real_git_cases(scratch: Path):
     """An edit lands only its own change while main moves under the run.
 
-    Real git, with a bare remote; only `gh` and the ghi-guide-agent ask are
-    stubbed. While the run waits on ghi-guide-agent, another seat lands a line in
+    Real git, with a bare remote; only `gh` and the ghi-guide ask are
+    stubbed. While the run waits on ghi-guide, another seat lands a line in
     the same GHI-MD and the author's checkout fetches it, as a fetch from any
     other worktree of the same clone does, since they share origin/main. The
     pull request the run opens must still carry the other seat's line once
@@ -5086,7 +5860,7 @@ def run_edit_landing_real_git_cases(scratch: Path):
         f"# {EDIT_TITLE}\n\n" + "\n".join(body_lines) + "\n"))
     (author / relative).parent.mkdir(parents=True)
     (author / relative).write_text(base_text, encoding="utf-8")
-    ask = author / "scripts" / "ghi-guide-agent-ask.py"
+    ask = author / "scripts" / "ghi-guide-ask.py"
     ask.parent.mkdir(parents=True)
     ask.write_text("# stands in for the real one; never executed\n")
     git("add", "-A", cwd=author)
@@ -5111,7 +5885,7 @@ def run_edit_landing_real_git_cases(scratch: Path):
             git("commit", "-q", "-am", "other seat's line", cwd=other)
             git("push", "-q", "origin", "HEAD:main", cwd=other)
             git("fetch", "-q", "origin", cwd=author)
-            return Completed("verdict: unrelated\n")
+            return verdict_answer("unrelated")
         if arguments[0] == "gh":
             if "issue view" in joined:
                 return issue_json(EDIT_TITLE,
@@ -5156,6 +5930,235 @@ def run_edit_landing_real_git_cases(scratch: Path):
     check("so merging its pull request keeps the line another seat landed "
           "meanwhile, beside the author's own",
           other_line in merged and author_line in merged, merged)
+
+
+def run_pushed_filing_branch_rerun_line_real_git_cases(scratch: Path):
+    """Step 5's rerun line names the file the pushed filing branch holds.
+
+    Real git, with a bare remote; only `gh` is stubbed. The branch holds
+    `<number>-<slug>.md` for a source named `<name>.tool.design.md`, a name
+    today's naming rule would not give it, so the line must be read from the
+    branch: the rerun needs a file the merge puts on main."""
+    remote = scratch / "remote.git"
+    author = scratch / "author"
+    pusher = scratch / "pusher"
+    number, title = 4100, "Widget"
+    branch = f"ghi-{number}-{tool.slug(title)}"
+    pushed_name = f"docs/issues/{number}-{tool.slug(title)}.md"
+
+    def git(*arguments, cwd=None):
+        return subprocess.run(
+            ["git", *arguments], cwd=cwd, check=True, capture_output=True,
+            text=True).stdout.strip()
+
+    # The branch is pushed from another clone, so the author's clone holds
+    # its commit only once the run fetches it.
+    git("init", "-q", "--bare", "-b", "main", str(remote))
+    git("clone", "-q", str(remote), str(pusher))
+    git("config", "user.email", "test@example.com", cwd=pusher)
+    git("config", "user.name", "test", cwd=pusher)
+    (pusher / "README.md").write_text("base\n", encoding="utf-8")
+    git("add", "-A", cwd=pusher)
+    git("commit", "-q", "-m", "base", cwd=pusher)
+    git("push", "-q", "origin", "HEAD:main", cwd=pusher)
+    git("clone", "-q", str(remote), str(author))
+    git("checkout", "-q", "-b", branch, cwd=pusher)
+    (pusher / pushed_name).parent.mkdir(parents=True)
+    (pusher / pushed_name).write_text(
+        tool.with_issue_frontmatter(f"# {title}\n\nbody\n", REPO, number,
+                                    title), encoding="utf-8")
+    git("add", "-A", cwd=pusher)
+    git("commit", "-q", "-m", "filing", cwd=pusher)
+    git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=pusher)
+    git("checkout", "-q", "main", cwd=pusher)
+
+    source = scratch / "widget.tool.design.md"
+    source.write_text(f"# {title}\n\nbody\n", encoding="utf-8")
+
+    open_pull_requests = ['[{"number": 9, "title": "GHI-MD for issue '
+                          f'{number}", "url": "u"}}]']
+
+    def runner(arguments, timeout=None, cwd=None, check=True):
+        if arguments[0] == "gh":
+            return Completed(open_pull_requests[0])
+        return tool.run(arguments, timeout=timeout or tool.GH_TIMEOUT_SECONDS,
+                        cwd=cwd, check=check)
+
+    lines = []
+    returned, _ = tool.land_file(REPO, number, title, source, author, runner,
+                              lines.append)
+    tool.link_body(REPO, number, author, runner, lines.append, returned)
+    check("a create resumed on a pushed filing branch whose file has a name "
+          "today's naming rule would not give tells the rerun to use the "
+          "file that branch holds",
+          returned == pushed_name
+          and lines[-1].endswith(f"create {pushed_name}"),
+          (returned, lines))
+
+    open_pull_requests[0] = "[]"
+    reopened, _ = tool.land_file(REPO, number, title, source, author, runner,
+                              quiet)
+    check("and so does one pushed with no pull request open on it",
+          reopened == pushed_name, reopened)
+
+    # A branch whose file for the issue cannot be found leaves no file to
+    # name, so the run stops rather than naming one by the naming rule.
+    git("push", "-q", "origin", "HEAD:refs/heads/ghi-4101-gadget",
+        cwd=pusher)
+    try:
+        tool.land_file(REPO, 4101, "Gadget", source, author, runner, quiet)
+        refusal = None
+    except tool.Refused as refused:
+        refusal = refused
+    gadget_commit = git("rev-parse", "HEAD", cwd=pusher)
+    check("a pushed filing branch holding no file for its issue stops the "
+          "run with exit 1, naming the branch, its commit and the rerun",
+          refusal is not None and refusal.code == 1
+          and "ghi-4101-gadget" in str(refusal)
+          and f"at commit {gadget_commit}," in str(refusal)
+          and str(refusal).count("`") >= 2
+          and shlex.split(str(refusal).split("`")[1])
+          == ["scripts/ghi-issue-write.py", "create", str(source)],
+          str(refusal))
+    told = str(refusal)
+    check("and tells the agent to leave the branch to the user, tell the "
+          "user two facts, then leave the filing, or as a subagent to pass "
+          "the facts on",
+          "\nDo not change the branch unless the user tells you to" in told
+          and "\nTell the user two facts: branch ghi-4101-gadget holds no "
+          "file named for it for issue 4101;" in told
+          and "Then leave this filing until the user answers." in told
+          and "\nIf you are a subagent, pass those two facts to the agent "
+          "that dispatched you instead." in told, told)
+
+    spaced = scratch / "my widget.tool.design.md"
+    spaced.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    try:
+        tool.land_file("someone/fork", 4101, "Gadget", spaced, author, runner,
+                       quiet)
+        forked = ""
+    except tool.Refused as refused:
+        forked = str(refused)
+    printed = forked.split("`")[1] if forked.count("`") >= 2 else forked
+    check("the refusal's rerun command, read as the shell splits it, keeps "
+          "a source path with a space whole and the run's --repo",
+          shlex.split(printed) == ["scripts/ghi-issue-write.py", "create",
+                                   str(spaced), "--repo", "someone/fork"],
+          printed)
+
+    # Followed as the refusal says: once the branch holds one file for the
+    # issue, the same rerun names it.
+    git("checkout", "-q", "ghi-4101-gadget", cwd=pusher)
+    (pusher / "docs/issues").mkdir(parents=True, exist_ok=True)
+    (pusher / "docs/issues/4101-gadget.md").write_text("# Gadget\n",
+                                                      encoding="utf-8")
+    git("add", "-A", cwd=pusher)
+    git("commit", "-q", "-m", "the one file", cwd=pusher)
+    git("push", "-q", "origin", "HEAD:refs/heads/ghi-4101-gadget",
+        cwd=pusher)
+    git("checkout", "-q", "main", cwd=pusher)
+    rerun, _ = tool.land_file(REPO, 4101, "Gadget", source, author, runner,
+                           quiet)
+    check("and the rerun it gives continues once the branch holds one file",
+          rerun == "docs/issues/4101-gadget.md", rerun)
+
+    # A push lands between the run's `git ls-remote` and its fetch, renaming
+    # the file, so the head ls-remote printed is no longer the branch's.
+    raced = "ghi-4102-gizmo"
+    git("checkout", "-q", "-b", raced, cwd=pusher)
+    (pusher / "docs/issues").mkdir(parents=True, exist_ok=True)
+    (pusher / "docs/issues/4102-gizmo.md").write_text("# Gizmo\n",
+                                                      encoding="utf-8")
+    git("add", "-A", cwd=pusher)
+    git("commit", "-q", "-m", "filing", cwd=pusher)
+    git("push", "-q", "origin", f"HEAD:refs/heads/{raced}", cwd=pusher)
+
+    def runner_pushed_to_after_ls_remote(arguments, timeout=None, cwd=None,
+                                         check=True):
+        answer = runner(arguments, timeout=timeout, cwd=cwd, check=check)
+        if arguments[:2] == ["git", "ls-remote"] and raced in arguments:
+            git("mv", "docs/issues/4102-gizmo.md",
+                "docs/issues/4102-gizmo.tool.design.md", cwd=pusher)
+            git("commit", "-q", "-m", "rename", cwd=pusher)
+            git("push", "-q", "origin", f"HEAD:refs/heads/{raced}",
+                cwd=pusher)
+        return answer
+
+    renamed, _ = tool.land_file(REPO, 4102, "Gizmo", source, author,
+                             runner_pushed_to_after_ls_remote, quiet)
+    check("a filing branch pushed to between the run's ls-remote and its "
+          "fetch is read at the commit the fetch got",
+          renamed == "docs/issues/4102-gizmo.tool.design.md", renamed)
+
+
+def run_resumed_create_after_older_name_merged_real_git_cases(scratch: Path):
+    """A create resumed by its pairing key, after step 4's pull request merged
+    under a name today's naming rule would not give and its branch was
+    deleted, lands nothing and links the file main holds.
+
+    Real git, with a bare remote; only `gh` is stubbed. Main holds
+    `<number>-<slug>.md` for a source named `<name>.tool.design.md`, and no
+    filing branch is on the remote, as after a merge."""
+    remote = scratch / "remote.git"
+    author = scratch / "author"
+    number, title = 4200, "Gadget"
+    branch = f"ghi-{number}-{tool.slug(title)}"
+    merged_name = f"docs/issues/{number}-{tool.slug(title)}.md"
+    text = f"# {title}\n\nbody\n"
+
+    def git(*arguments, cwd=None):
+        return subprocess.run(
+            ["git", *arguments], cwd=cwd, check=True, capture_output=True,
+            text=True).stdout.strip()
+
+    git("init", "-q", "--bare", "-b", "main", str(remote))
+    git("clone", "-q", str(remote), str(author))
+    git("config", "user.email", "test@example.com", cwd=author)
+    git("config", "user.name", "test", cwd=author)
+    (author / merged_name).parent.mkdir(parents=True)
+    (author / merged_name).write_text(
+        tool.with_issue_frontmatter(text, REPO, number, title),
+        encoding="utf-8")
+    git("add", "-A", cwd=author)
+    git("commit", "-q", "-m", "filing merged", cwd=author)
+    git("push", "-q", "origin", "HEAD:main", cwd=author)
+
+    source = scratch / "gadget.tool.design.md"
+    source.write_text(text, encoding="utf-8")
+    gh_calls = []
+
+    def runner(arguments, timeout=None, cwd=None, check=True):
+        if arguments[0] == "gh":
+            gh_calls.append(" ".join(arguments))
+            if OPEN_ISSUES_CALL in gh_calls[-1]:
+                return listed_in_one_page(json.dumps([{
+                    "number": number, "title": title,
+                    "body": tool.placeholder_body(tool.pairing_key(text), REPO)}]))
+            if "pr list" in gh_calls[-1]:
+                return Completed("[]")
+            if "pr create" in gh_calls[-1]:
+                return Completed("https://github.com/x/y/pull/11\n")
+            if "issue view" in gh_calls[-1]:
+                return Completed(json.dumps({"title": title}))
+            return Completed("")
+        return tool.run(arguments, timeout=timeout or tool.GH_TIMEOUT_SECONDS,
+                        cwd=cwd, check=check)
+
+    lines = []
+    try:
+        outcome = tool.create(source, REPO, author, runner, lines.append)
+    except Exception as escaped:                       # noqa: BLE001
+        outcome = f"escaped: {escaped!r}"
+    pushed = git("ls-remote", "--heads", str(remote), branch)
+    check("a create resumed by its pairing key after its filing merged under "
+          "a name today's naming rule would not give pushes no second copy "
+          "and opens no second pull request",
+          not pushed and not any("pr create" in call for call in gh_calls),
+          (pushed, gh_calls, lines))
+    check("and finishes step 5 on the file main holds",
+          outcome == (number, True)
+          and any(merged_name in line and line.startswith("body is now")
+                  for line in lines), (outcome, lines))
 
 
 def run_push_time_limit_cases(scratch: Path):
@@ -5272,17 +6275,17 @@ def run_whole_file_set_cases(scratch: Path):
     log_store_at(scratch / "file-set-store")
     try:
         (scratch / "scripts").mkdir(exist_ok=True)
-        (scratch / "scripts" / "ghi-guide-agent-ask.py").write_text("# stand-in\n")
+        (scratch / "scripts" / "ghi-guide-ask.py").write_text("# stand-in\n")
         title = "Reopen a closed issue to add its last finding"
         text = f"# {title}\n\nBody.\n"
         draft_dir = scratch / "rerun-draft-dir"
         draft_dir.mkdir()
         source = written(draft_dir, name="frozen.md", text=text)
         first = StagedReader({
-            ASK: Completed("", returncode=3, stderr=ruling_stderr(
-                "#46 closed issues are frozen")),
+            ASK: ruling_answer(
+                46, "closed issues are frozen"),
             "gh issue view 46": Completed("Closed issues are frozen\n"),
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             "gh issue create": Completed(
                 "https://github.com/nedsnodes/nedsnodes/issues/571\n"),
             "git show": Completed("", returncode=1),
@@ -5298,10 +6301,10 @@ def run_whole_file_set_cases(scratch: Path):
                         "already landed, and pushes nothing")
         resumed_lines = []
         resumed = StagedReader({
-            "gh issue list": Completed(json.dumps([{
+            OPEN_ISSUES_CALL: listed_in_one_page(json.dumps([{
                 "number": 571, "title": title,
                 "body": "placeholder " + tool.pairing_key(text)}])),
-            f"git show origin/main:{destination}": Completed(landed),
+            f"git show {MAIN_COMMIT}:{destination}": Completed(landed),
             "git show": Completed("", returncode=1),
             "git ls-remote": Completed(""),
             "git ls-tree": Completed(destination + "\0"),
@@ -5319,7 +6322,7 @@ def run_whole_file_set_cases(scratch: Path):
         linked_name = ("a create rerun after its body is linked refuses the "
                        "draft as already on main")
         linked = Recorder({
-            "gh issue list": Completed("[]"),
+            OPEN_ISSUES_CALL: listed_in_one_page("[]"),
             GHI_MD_LISTING_CALL: Completed(destination + "\0"),
             f"git show {MAIN_COMMIT}:{destination}": Completed(landed),
             "git ls-tree": Completed(""),
@@ -5339,35 +6342,305 @@ def run_whole_file_set_cases(scratch: Path):
         tool.proposed_improvements_or_changes_file_date = original_date
 
 
+DESIGN_HELD_LINE = "- An unsorted case main already holds."
+DESIGN_NEW_LINE = "- A new unsorted case."
+DESIGN_ON_MAIN_TEXT = (
+    "---\nkind: design\n---\n\n# A statusline that drops its branch name\n\n"
+    "Body.\n\n## Deferred-decisions\n\n" + DESIGN_HELD_LINE + "\n")
+
+
+def run_design_decisions_line_form_cases(scratch: Path):
+    ask = scratch / "scripts" / "ghi-guide-ask.py"
+    ask.parent.mkdir(parents=True, exist_ok=True)
+    ask.write_text("# stands in for the real one; never executed\n")
+    one_link = tool.links_body(REPO, [EDIT_RELATIVE])
+    malformed = DESIGN_ON_MAIN_TEXT + DESIGN_NEW_LINE + "\n"
+
+    # --- create ----------------------------------------------------------
+
+    for case_name, name, text in [
+            ("create refuses a design by its `kind: design` line for a "
+             "malformed Deferred-decisions line, and prints the check's report",
+             "kind-line.md", malformed),
+            ("create refuses a design by its name ending .design.md",
+             "named.design.md", malformed.replace("kind: design", "status: draft"))]:
+        source = written(scratch, name, text)
+        refusing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+        try:
+            tool.create(source, REPO, scratch, refusing, quiet)
+            check(case_name, False, "it filed")
+        except tool.Refused as refusal:
+            message = str(refusal)
+            check(case_name,
+                  refusal.code == 64
+                  and message.startswith(f"{source} was not filed: it is a design")
+                  and f"{source}:12: under `Deferred-decisions`" in message
+                  and DESIGN_NEW_LINE in message
+                  and "If the user has already ruled how the line's case is settled" in message
+                  and not refusing.ran("gh issue create")
+                  and not refusing.ran(ASK),
+                  f"code {refusal.code}: {message}; {refusing.commands()}")
+
+    plain = written(scratch, "plain.md",
+                    malformed.replace("kind: design", "status: draft"))
+    filing = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+    # The stubs run out after the filing, so what follows it may raise.
+    with contextlib.suppress(Exception):
+        tool.create(plain, REPO, scratch, filing, quiet)
+    check("create does not judge those lines in a file that is not a design",
+          filing.ran("gh issue create"), str(filing.commands()))
+
+    dry = written(scratch, "dry-design.md", malformed)
+    printed, complaint = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(complaint):
+        code = tool.main(["create", str(dry), "--dry-run", "--repo", REPO])
+    check("create --dry-run refuses the design as create does",
+          code == 64 and "would file" not in printed.getvalue()
+          and DESIGN_NEW_LINE in complaint.getvalue(),
+          f"code {code}, {printed.getvalue()!r}, {complaint.getvalue()!r}")
+
+    broken = scratch / "broken-parser.py"
+    broken.write_text("raise ImportError('markdown-it-py is missing')\n",
+                      encoding="utf-8")
+    check_module = tool.design_to_main_deferred_and_rejected_decisions_line_form_check_module
+    original_parser = check_module.MARKDOWN_PARSER_MODULE
+    check_module.MARKDOWN_PARSER_MODULE = broken
+    unparsed = Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")})
+    try:
+        tool.create(written(scratch, "unparsed.md", malformed), REPO, scratch,
+                    unparsed, quiet)
+        check("a design whose line check cannot run is not filed, and the "
+              "caller is told to tell the user", False, "it filed")
+    except tool.Refused as refusal:
+        check("a design whose line check cannot run is not filed, and the "
+              "caller is told to tell the user",
+              refusal.code == 1
+              and "markdown-it-py is missing" in str(refusal)
+              and str(refusal).endswith("Tell the user this whole message.")
+              and not unparsed.ran("gh issue create"),
+              f"code {refusal.code}: {refusal}")
+    finally:
+        check_module.MARKDOWN_PARSER_MODULE = original_parser
+
+    # A question an earlier run saved stays open across the reruns this
+    # refusal stops, so each of them must show it.
+    question_store = log_store_at(scratch / "line-form-question-store")
+    question_store.mkdir(parents=True, exist_ok=True)
+    question_slug = tool.slug("A statusline that drops its branch name")
+    question_file = question_store / (
+        f"{question_slug}-proposed-improvements-or-changes-ghi-guide-agent-"
+        "2026-10-03.md")
+    question_file.write_text(
+        f"{tool.GHI_GUIDE_ENTRY_HEADING_OPENING}it reopens a closed "
+        f"issue\n\n{tool.GHI_GUIDE_QUESTION_LINE_OPENING}May a closed "
+        f"issue be reopened?\n\n{tool.GHI_GUIDE_OPEN_STATE_LINE}\n",
+        encoding="utf-8")
+    question_lines = []
+    question_name = ("create refused for a malformed Deferred-decisions line "
+                     "after an earlier run saved a ruling question ends with "
+                     "that question's block, saying this run filed no GHI")
+    try:
+        tool.create(written(scratch, "line-form-with-question.md", malformed),
+                    REPO, scratch,
+                    Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]")}),
+                    question_lines.append)
+        check(question_name, False, "it filed")
+    except tool.Refused as refusal:
+        question_code = refusal.code
+        check(question_name,
+              lambda: (question_code == 64
+                       and bool(question_lines)
+                       and question_lines[-1].startswith(
+                           "This run filed no GHI: it stopped early;")
+                       and "May a closed issue be reopened?" in question_lines[-1]
+                       and f"The question is entry E1 of {question_file}"
+                       in question_lines[-1]),
+              question_lines[-1:])
+
+    def ends_with_the_saved_question(lines, opening):
+        return (bool(lines) and lines[-1].startswith(opening)
+                and "May a closed issue be reopened?" in lines[-1]
+                and f"The question is entry E1 of {question_file}" in lines[-1])
+
+    # gh made the issue, or may have, but printed no URL this run can read:
+    # the block must not tell a rerun that nothing was filed.
+    no_url_lines = []
+    no_url_name = ("create whose gh issue create prints no issue URL, after "
+                   "an earlier run saved a ruling question, ends with that "
+                   "question's block, saying whether a GHI was filed is "
+                   "unknown")
+    try:
+        tool.create(written(scratch, "no-url-with-question.md", malformed.replace(
+                        "kind: design", "status: draft")),
+                    REPO, scratch,
+                    Recorder({OPEN_ISSUES_CALL: listed_in_one_page("[]"),
+                              "gh issue create": Completed("created\n")}),
+                    no_url_lines.append)
+        check(no_url_name, False, "it reported success")
+    except tool.Refused:
+        check(no_url_name, lambda: ends_with_the_saved_question(
+                  no_url_lines, "Whether this run filed a GHI is unknown: "
+                  "it stopped early;"), no_url_lines[-1:])
+
+    # A rerun on an edited draft whose filing is in flight is refused before
+    # anything else; it too must show the question the earlier run saved.
+    in_flight_title = tool.validate(written(
+        scratch, "in-flight-title.md", malformed.replace(
+            "kind: design", "status: draft")))[1]
+    in_flight_lines = []
+    in_flight_name = ("create refused because its filing is in flight, after "
+                      "an earlier run saved a ruling question, ends with "
+                      "that question's block, saying this run filed no GHI")
+    try:
+        tool.create(written(scratch, "in-flight-with-question.md", malformed.replace(
+                        "kind: design", "status: draft").replace(
+                        "Body", "Body, edited", 1)),
+                    REPO, scratch,
+                    Recorder({
+                        OPEN_ISSUES_CALL: listed_in_one_page(
+                            '[{"number": 571, "title": "' + in_flight_title
+                            + '", "body": "Filing in progress, pairing key '
+                            'ghipairOTHER."}]'),
+                        "gh pr list": Completed("[]")}),
+                    in_flight_lines.append)
+        check(in_flight_name, False, "it filed")
+    except tool.Refused:
+        check(in_flight_name, lambda: ends_with_the_saved_question(
+                  in_flight_lines, "This run filed no GHI: it stopped "
+                  "early;"), in_flight_lines[-1:])
+
+    # --- edit ------------------------------------------------------------
+
+    def edit_answers(on_main_path, on_main_text):
+        answers = {
+            "git merge-base": Completed(BASE_REVISION + "\n"),
+            "git ls-remote": Completed(""),
+            "gh pr create": Completed("https://github.com/x/y/pull/11\n"),
+            ASK: verdict_answer("unrelated"),
+            "gh issue view": issue_json(EDIT_TITLE, one_link),
+        }
+        for revision in (MAIN_COMMIT, BASE_REVISION):
+            answers[f"git show {revision}:{on_main_path}"] = Completed(on_main_text)
+        if on_main_path != MOVED_RELATIVE:
+            for revision in (MAIN_COMMIT, BASE_REVISION):
+                answers[f"git show {revision}:{MOVED_RELATIVE}"] = Completed(
+                    "", returncode=128)
+            answers[f"git ls-tree --name-only -z {MAIN_COMMIT} nn-systems/statusline/"] = Completed("")
+        answers["git ls-tree"] = Completed(f"{on_main_path}\0")
+        return answers
+
+    new_line_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    try:
+        tool.edit(filed_ghi_md(scratch, text=malformed), REPO, scratch,
+                  new_line_edit, quiet)
+        check("edit refuses a design for a malformed line main's copy does "
+              "not hold", False, "it landed")
+    except tool.Refused as refusal:
+        message = str(refusal)
+        check("edit refuses a design for a malformed line main's copy does "
+              "not hold, before asking ghi-guide or pushing",
+              refusal.code == 64
+              and message.startswith(f"{EDIT_RELATIVE} was not landed: it is a design")
+              and DESIGN_NEW_LINE in message
+              and not new_line_edit.ran(ASK)
+              and not new_line_edit.ran("git push")
+              and not new_line_edit.ran("gh pr create"),
+              f"code {refusal.code}: {message}; {new_line_edit.commands()}")
+        check("and lists only that line, not the one main already holds",
+              DESIGN_HELD_LINE not in message
+              and "already holds word for word are not listed" in message,
+              message)
+
+    question_edit_lines = []
+    question_edit_name = ("edit refused for a malformed Deferred-decisions "
+                          "line after an earlier run saved a ruling question "
+                          "ends with that question's block, saying the edit "
+                          "did not finish")
+    try:
+        tool.edit(filed_ghi_md(scratch, text=malformed), REPO, scratch,
+                  Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT)),
+                  question_edit_lines.append)
+        check(question_edit_name, False, "it landed")
+    except tool.Refused as refusal:
+        question_edit_code = refusal.code
+        check(question_edit_name,
+              lambda: (question_edit_code == 64
+                       and bool(question_edit_lines)
+                       and question_edit_lines[-1].startswith(
+                           "GHI 570 was not fully edited: this run stopped "
+                           "early;")
+                       and "May a closed issue be reopened?"
+                       in question_edit_lines[-1]),
+              question_edit_lines[-1:])
+
+    # Asking whether this content is already pushed fails: the run stops
+    # before its landing, and must still show the question saved earlier.
+    landing_state_answers = edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT)
+    landing_state_answers["git ls-remote"] = Completed(
+        "", returncode=128, stderr="fatal: unable to access")
+    landing_state_lines = []
+    landing_state_name = ("edit whose landing-state read fails, after an "
+                          "earlier run saved a ruling question, ends with "
+                          "that question's block, saying the edit did not "
+                          "finish")
+    try:
+        tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT.replace(
+                      "Body.", "Body, edited while a question is open.")),
+                  REPO, scratch, Recorder(landing_state_answers),
+                  landing_state_lines.append)
+        check(landing_state_name, False, "it landed")
+    except Exception:                                # noqa: BLE001
+        check(landing_state_name, lambda: ends_with_the_saved_question(
+                  landing_state_lines, "GHI 570 was not fully edited: this "
+                  "run stopped early;"), landing_state_lines[-1:])
+
+    held_line_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT.replace(
+                  "Body.", "Body, edited for another reason.")),
+              REPO, scratch, held_line_edit, quiet)
+    check("edit lands a design edited for another reason whose malformed "
+          "line main's copy already holds",
+          held_line_edit.ran("gh pr create"), str(held_line_edit.commands()))
+
+    moved_edit = Recorder(edit_answers(EDIT_RELATIVE, DESIGN_ON_MAIN_TEXT))
+    tool.edit(filed_ghi_md(scratch, text=DESIGN_ON_MAIN_TEXT,
+                           directory="nn-systems/statusline"),
+              REPO, scratch, moved_edit, quiet)
+    check("edit compares a moved design with main's copy at the path it moved "
+          "from, so the move alone is not refused",
+          moved_edit.ran("gh pr create"), str(moved_edit.commands()))
+
+
 def run_adjudication_question_file_cases(scratch: Path):
-    """ghi-guide-agent's question travels in a file, not as one command-line
+    """ghi-guide's question travels in a file, not as one command-line
     argument, so a question over Linux's 128 KiB limit for one argument
-    still reaches ghi-guide-agent."""
-    ask = scratch / "scripts" / "ghi-guide-agent-ask.py"
+    still reaches ghi-guide."""
+    ask = scratch / "scripts" / "ghi-guide-ask.py"
     ask.parent.mkdir(parents=True, exist_ok=True)
     ask.write_text("# stands in for the real one; never executed\n")
     # A request over Linux's 128 KiB limit for one argument, run for real
-    # against a stand-in ghi-guide-agent-ask.py that records what it was asked.
+    # against a stand-in ghi-guide-ask.py that records what it was asked.
     oversized_root = scratch / "oversized"
     (oversized_root / "scripts").mkdir(parents=True)
     received = oversized_root / "received.txt"
-    (oversized_root / "scripts" / "ghi-guide-agent-ask.py").write_text(
+    (oversized_root / "scripts" / "ghi-guide-ask.py").write_text(
         "import sys\n"
         "from pathlib import Path\n"
         "arguments = sys.argv[1:]\n"
         "path = arguments[arguments.index('--question-file') + 1]\n"
         f"Path({str(received)!r}).write_text(Path(path).read_text())\n"
-        "print('verdict: unrelated')\n", encoding="utf-8")
+        "print('{\"kind\": \"verdict\", \"verdict\": \"unrelated\", \"issues\": []}')\n",
+        encoding="utf-8")
     oversized_text = f"# {EDIT_TITLE}\n\n" + "A long line of the GHI-MD.\n" * 6000
     oversized_lines = []
     tool.adjudicate(REPO, EDIT_TITLE, oversized_text, oversized_root,
                     tool.run, oversized_lines.append, exclude_issue=570)
     received_text = received.read_text() if received.is_file() else ""
-    check("a request over 128 KiB reaches ghi-guide-agent whole, and its verdict "
+    check("a request over 128 KiB reaches ghi-guide whole, and its verdict "
           "is read",
           lambda: (len(received_text.encode()) > 128 * 1024
           and oversized_text in received_text
-          and "ghi-guide-agent: verdict: unrelated" in oversized_lines
+          and "ghi-guide: verdict: unrelated" in oversized_lines
           and not list(Path(tempfile.gettempdir()).glob(
               "ghi-issue-write-question-*"))),
           (len(received_text), oversized_lines))
@@ -5378,7 +6651,7 @@ def run_adjudication_question_file_cases(scratch: Path):
         raise OSError(28, "No space left on device")
 
     tool.tempfile.mkstemp = failing_mkstemp
-    unwritable = Recorder({ASK: Completed("verdict: too-similar #13\n")})
+    unwritable = Recorder({ASK: verdict_answer("too-similar", 13)})
     unwritable_lines = []
     try:
         unwritable_result = tool.adjudicate(
@@ -5386,11 +6659,54 @@ def run_adjudication_question_file_cases(scratch: Path):
     finally:
         tool.tempfile.mkstemp = mkstemp_orig
     check("a question file that cannot be written fails open and says so, "
-          "without asking ghi-guide-agent",
+          "without asking ghi-guide",
           unwritable_result is None and not unwritable.ran(ASK)
-          and any(line.startswith("adjudication skipped: ghi-guide-agent did not "
+          and any(line.startswith("adjudication skipped: ghi-guide did not "
                                   "answer") and "No space left" in line
                   for line in unwritable_lines), unwritable_lines)
+
+def string_literals_nested_in_a_same_quoted_f_string(source):
+    """Lines where a string literal sits inside an f-string's replacement
+    field and opens with the f-string's own quote. Python before 3.12 ends the
+    f-string at that quote, so the module does not compile there, while 3.12
+    and later parse it: compiling on a newer machine does not catch it. Only
+    3.12's tokenizer splits an f-string into tokens; before 3.12 a compile of
+    the whole module answers the same question."""
+    if sys.version_info < (3, 12):
+        try:
+            compile(source, "ghi-issue-write.py", "exec")
+        except SyntaxError as error:
+            return [error.lineno]
+        return []
+    open_quotes, nested = [], []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if open_quotes and token.type in (tokenize.STRING, tokenize.FSTRING_START):
+            if string_literal_quote(token.string).startswith(open_quotes[-1]):
+                nested.append(token.start[0])
+        if token.type == tokenize.FSTRING_START:
+            open_quotes.append(string_literal_quote(token.string))
+        elif token.type == tokenize.FSTRING_END:
+            open_quotes.pop()
+    return nested
+
+
+def string_literal_quote(text):
+    return re.match(r"[A-Za-z]*('''|\"\"\"|'|\")", text).group(1)
+
+
+def run_source_compiles_before_python_3_12_cases(scratch: Path):
+    # The project's minimum is Python 3.11, and the Mac's system python3 is 3.9.
+    source = Path(__file__).resolve().with_name("ghi-issue-write.py").read_text(encoding="utf-8")
+    nested = string_literals_nested_in_a_same_quoted_f_string(source)
+    check("ghi-issue-write.py nests no string in an f-string of the same quote, "
+          "so it compiles on Python 3.11", not nested,
+          f"lines {nested} put a string inside an f-string that opens with the same quote")
+    if sys.version_info >= (3, 12):
+        check("the nested-quote finder names the line of a same-quoted string "
+              "in an f-string, and not one of the other quote",
+              string_literals_nested_in_a_same_quoted_f_string(
+                  "x = f\"a {g('b')} c\"\ny = f\"{g(\"b\")}\"\n") == [2])
+
 
 def main():
     # Every tempfile name the tool picks, mkstemp's question files included,
@@ -5402,6 +6718,9 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-store-") as store:
                 log_store_at(Path(store) / "store")
+                run_group(run_source_compiles_before_python_3_12_cases, Path(run_directory))
+                run_group(run_ruling_question_block_read_by_handoff_task_list_close_cases,
+                          Path(run_directory))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-pull-request-description-test-") as name:
                     run_group(run_pull_request_description_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-write-test-") as name:
@@ -5410,6 +6729,10 @@ def main():
                     run_group(run_real_git_listing_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-landing-test-") as name:
                     run_group(run_edit_landing_real_git_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-pushed-branch-test-") as name:
+                    run_group(run_pushed_filing_branch_rerun_line_real_git_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-merged-older-name-test-") as name:
+                    run_group(run_resumed_create_after_older_name_merged_real_git_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-landed-test-") as name:
                     run_group(run_landed_design_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-push-test-") as name:
@@ -5421,9 +6744,11 @@ def main():
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-file-set-test-") as name:
                     run_group(run_whole_file_set_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-old-files-test-") as name:
-                    run_group(run_old_ghi_guide_agent_files_on_main_cases, Path(name))
+                    run_group(run_old_ghi_guide_files_on_main_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-resume-test-") as name:
                     run_group(run_saved_question_on_resume_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-resume-title-test-") as name:
+                    run_group(run_resumed_create_title_follows_landed_heading_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-remote-read-test-") as name:
                     run_group(run_remote_read_failure_cases, Path(name))
                 # A checkout of its own: the reconsidered marker lives at the root of
@@ -5435,6 +6760,8 @@ def main():
                     run_group(run_close_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-adjudication-test-") as name:
                     run_group(run_adjudication_question_file_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-design-lines-test-") as name:
+                    run_group(run_design_decisions_line_form_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-git-failure-test-") as name:
                     run_group(run_git_failure_cases, Path(name))
             print()

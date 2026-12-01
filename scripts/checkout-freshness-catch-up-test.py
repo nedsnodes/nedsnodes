@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Before anything runs git: a run started with GIT_DIR set, or with another
@@ -356,7 +357,10 @@ with tempfile.TemporaryDirectory() as temporary_directory:
             "merging main into it.",
             "If the branch was never pushed, rebase it onto origin/main.",
             "If it was pushed, leave its history and tell the agent-seat merge-lane-2, with "
-            "SendMessage, which merge commits it carries."):
+            "SendMessage, which merge commits it carries.",
+            "If a listed merge is a fix-round's merge of origin/main into the frozen-head of the "
+            "pull request this branch was cut from, it belongs to that pull request: leave it, "
+            "rebase nothing, and do not tell merge-lane-2 of it."):
         check(f"the merge note says: {instruction_line}",
               instruction_line in merge_note, merge_note)
     check("the merge note is not put on the user's display (systemMessage)",
@@ -365,7 +369,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           merge_note.endswith("\n" + NOT_FOR_THE_USER_LINE), merge_note)
     check("and only once",
           "merge commit(s) from main" not in agent_text(run_catch_up(["--cwd", str(merge_seat)])))
-    # A merge of another nc-topic-branch is not the banned thing.
+    # A merge of another nn-topic-branch is not the banned thing.
     topic_seat = tmp / "topic-merge-worktree"
     git(["worktree", "add", "-q", "-b", "topic-a", str(topic_seat), "main"], reference)
     configure_identity(topic_seat)
@@ -377,7 +381,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     commit_file(other, "topic-b.txt", "b\n", "topic b work")
     git(["-c", "core.editor=true", "merge", "--no-ff", "--no-edit", "topic-b"], topic_seat)
     result = run_catch_up(["--cwd", str(topic_seat)])
-    check("a merge of another nc-topic-branch is NOT reported as a merge from main",
+    check("a merge of another nn-topic-branch is NOT reported as a merge from main",
           "merge commit(s) from main" not in agent_text(result), agent_text(result))
 
     # -----------------------------------------------------------------------
@@ -567,7 +571,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     detached_work_line = (
         "It holds work of its own.\n"
         "This checkout is an agent-home, so git refuses commits in it: carry that work to a "
-        "worktree of your own on an nc-topic-branch, as the refusal of `git commit` here says "
+        "worktree of your own on an nn-topic-branch, as the refusal of `git commit` here says "
         "how.")
     detached_bisect_line = (
         "A bisect is in progress: finish it or abort it; the next turn's end moves the "
@@ -798,12 +802,12 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           agent_text(result))
     git(["cherry-pick", "--abort"], sequencing)
 
-    # The ghi-guide-agent shape (nedschorus#334): no commits of its own, far behind,
+    # The ghi-guide shape (nedschorus#334): no commits of its own, far behind,
     # never pushed — so it is simply brought level, the same fast-forward the
-    # box's ghi-guide-agent-ask now does for itself (#375).
-    ghi = tmp / "ghi-guide-agent-worktree"
+    # box's ghi-guide-ask now does for itself (#375).
+    ghi = tmp / "ghi-guide-worktree"
     first_commit = git(["rev-list", "--max-parents=0", "main"], reference).stdout.strip()
-    git(["worktree", "add", "-q", "-b", "ghi-guide-agent", str(ghi), first_commit], reference)
+    git(["worktree", "add", "-q", "-b", "ghi-guide", str(ghi), first_commit], reference)
     configure_identity(ghi)
     result = run_catch_up(["--cwd", str(ghi)])
     check("a never-pushed branch with no own commits, far behind, is brought level",
@@ -929,7 +933,7 @@ import importlib.util
 specification = importlib.util.spec_from_file_location("catch_up_module", SCRIPT_PATH)
 catch_up_module = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(catch_up_module)
-import contextlib, io
+import contextlib
 
 # ---------------------------------------------------------------------------
 # PR #87's review: git's prose must be read in a stable locale
@@ -940,7 +944,6 @@ import contextlib, io
 # should abort the merge is skipped, and the seat's tree is left parked
 # mid-merge. A stub git reports the locale it was handed.
 import os as _os
-import shutil as _shutil
 import tempfile as _tempfile
 
 with _tempfile.TemporaryDirectory() as locale_scratch:
@@ -1330,17 +1333,17 @@ with tempfile.TemporaryDirectory() as naming_scratch:
     # design of record in one directory — so a change there is named as what
     # it is. Until 2026-09-22 the directory matched no category and fell to
     # the catch-all: observed live that day, when
-    # nn-systems/handoff/handoff-design.md moved on main and this hook
+    # nn-systems/handoff/handoff.system.design.md moved on main and this hook
     # reported it as "other files". The pair is a design AND a program, so the
     # case proves the category is decided by the path's prefix, not by the
     # extension; the catch-all still holds this scratch repository's Makefile
     # from the case above, so what is asserted is that nn-systems/ is not on
     # that line.
-    systems_listing = named(("nn-systems/handoff/handoff-design.md", "a design of record"),
+    systems_listing = named(("nn-systems/handoff/handoff.system.design.md", "a design of record"),
                             ("nn-systems/handoff/handoff-supervisor.py", "the system's code"))
     check("a system kept whole is named as one, its design of record and its code together",
           "systems you build on, code and design of record (2): "
-          "nn-systems/handoff/handoff-design.md, nn-systems/handoff/handoff-supervisor.py"
+          "nn-systems/handoff/handoff-supervisor.py, nn-systems/handoff/handoff.system.design.md"
           in systems_listing, systems_listing)
     catch_all_line = next((line for line in systems_listing.splitlines()
                            if line.lstrip().startswith("other files")), "")
@@ -2032,6 +2035,8 @@ with tempfile.TemporaryDirectory() as notes_scratch:
     commit_file(origin_repo, "nn-systems/cold-read/cold-read-fast-clarify-prompt.md", "p\n", "a prompt")
     commit_file(origin_repo, ".claude/skills/walk-me-through/reference.md", "r\n", "not a SKILL.md")
     commit_file(origin_repo, "scripts/tool.py", "t\n", "a script")
+    commit_file(origin_repo, "docs/issues/4080-fix-the-arbitrator-agent-instructions.md", "i\n",
+                "a GHI-MD whose title ends in instructions")
     stop_only(notes_seat)
     told = delivered_text(deliver(notes_seat))
     check("a changed SKILL.md tells the agent to invoke the skill again",
@@ -2044,6 +2049,8 @@ with tempfile.TemporaryDirectory() as notes_scratch:
           in told, told)
     check("a skill's other files and scripts are not told",
           "reference.md" not in told and "scripts/tool.py" not in told, told)
+    check("a GHI-MD whose name ends in -instructions.md is not told",
+          "docs/issues/4080-" not in told, told)
 
     origin_repo, notes_seat = notes_fixture({"CLAUDE.md": "- one rule\n"})
     commit_file(origin_repo, "CLAUDE.md", "".join(f"- new rule {n:04d} {'x' * 60}\n"
@@ -2634,37 +2641,123 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
     check("a failed branch read in merge_blockers raises instead of reporting detached HEAD",
           raised is not None and INJECTED_STDERR in str(raised), str(raised))
 
-    # The never-pushed rebase is the shared rebase-or-replace answer's: a replace answer
-    # leaves the branch where it is, and the rebase answer moves it.
-    shared_answer = catch_up_module.rebase_or_replace
-    real_answer = shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer
-    asked = []
-    for answer in (shared_answer.REPLACE_WITH_NEW_PULL_REQUEST, shared_answer.REBASE_ONTO_MAIN):
-        _, answered_seat = seat_behind_main(own_commit=True)
-        before = tip(answered_seat)
+    # The branch lock the turn-end push hook pushes under: catch-up waits for it before deciding
+    # the branch was never pushed, and a turn end that cannot take it leaves the branch as it is.
+    branch_lock = catch_up_module.branch_lock
+    _, locked_seat = seat_behind_main(own_commit=True)
+    locked_git_dir = Path(git(["rev-parse", "--absolute-git-dir"], locked_seat).stdout.strip())
+    before = tip(locked_seat)
+    real_wait = catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS
+    catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 0
+    try:
+        with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(locked_git_dir, 0) as held:
+            catch_up_module.catch_up_session_checkout(locked_seat, 0)
+    finally:
+        catch_up_module.CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = real_wait
+    check("a never-pushed branch whose lock another process holds past the wait is left where it is",
+          held and tip(locked_seat) == before, f"{held} {before} {tip(locked_seat)}")
+    released = []
+    with branch_lock.branch_rebase_and_push_per_checkout_mutual_exclusion_lock(locked_git_dir, 0) as held:
+        run = subprocess.Popen([sys.executable, str(SCRIPT_PATH), "--interval-seconds", "0",
+                                "--cwd", str(locked_seat)], stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+        time.sleep(2)
+        tip_while_held = tip(locked_seat)
+        released.append(time.monotonic())
+    run_stdout, run_stderr = run.communicate(timeout=120)
+    check("catch-up waits while the push hook holds the branch lock, and rebases once it is released",
+          held and tip_while_held == before and tip(locked_seat) != before and run.returncode == 0,
+          f"{held} {before} {tip_while_held} {tip(locked_seat)} {run_stdout} {run_stderr}")
 
-        def injected_answer(open_pull_request_found, ever_marked_ready_read=None,
-                            answer=answer):
-            asked.append(open_pull_request_found)
-            return answer
-        shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer = injected_answer
-        try:
-            catch_up_module.catch_up_session_checkout(answered_seat, 0)
-        finally:
-            shared_answer.pull_request_conflict_with_main_rebase_or_replace_answer = real_answer
-        moved = tip(answered_seat) != before
-        check(f"a never-pushed branch the shared answer gives '{answer}' is "
-              f"{'rebased' if answer == shared_answer.REBASE_ONTO_MAIN else 'left where it is'}",
-              moved == (answer == shared_answer.REBASE_ONTO_MAIN), f"{before} {tip(answered_seat)}")
-    check("checkout-freshness asks the shared answer for a branch with no open pull request",
-          asked == [False, False], repr(asked))
+    def git_directory_of(checkout):
+        return Path(git(["rev-parse", "--absolute-git-dir"], checkout).stdout.strip())
 
     # merges_from_main: a merge commit from main on the seat.
     _, merged_seat = seat_behind_main(own_commit=True)
     git(["merge", "-q", "--no-edit", "origin/main"], merged_seat)
+    merged_git_dir = git_directory_of(merged_seat)
     check("(fixture) the seat's merge from main is found",
-          len(catch_up_module.merges_from_main(merged_seat) or []) == 1,
-          str(catch_up_module.merges_from_main(merged_seat)))
+          len(catch_up_module.merges_from_main(merged_seat, merged_git_dir) or []) == 1,
+          str(catch_up_module.merges_from_main(merged_seat, merged_git_dir)))
+
+    # A frozen-heads record that exists but cannot be read is reported to the user, naming the
+    # file and the cause, and the merges count as not checked; the hook goes on.
+    real_read_all = catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all
+    def read_all_permission_denied(worktree_git_directory):
+        raise PermissionError(13, "Permission denied", str(
+            Path(worktree_git_directory)
+            / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME))
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+        read_all_permission_denied
+    reports_before = len(catch_up_module.REPORT_LINES)
+    try:
+        found = catch_up_module.merges_from_main(merged_seat, merged_git_dir)
+    finally:
+        catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+            real_read_all
+    unreadable_lines = catch_up_module.REPORT_LINES[reports_before:]
+    del catch_up_module.REPORT_LINES[reports_before:]
+    record_path = merged_git_dir / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
+    check("an unreadable frozen-heads record makes merges_from_main return None and tell the user "
+          "the file and the cause",
+          found is None and len(unreadable_lines) == 1
+          and unreadable_lines[0].startswith(f"checkout-freshness: the fix-round frozen-heads record {record_path}, ")
+          and "could not be read (" in unreadable_lines[0]
+          and "Permission denied" in unreadable_lines[0]
+          and "runs again at the end of the agent's next turn" in unreadable_lines[0],
+          f"{found} {unreadable_lines}")
+
+    # A record holding bytes that are not UTF-8 is reported the same way, not a traceback; and its
+    # path, under a folder whose name holds a space, is shell-quoted in the `ls -l` command.
+    with tempfile.TemporaryDirectory() as undecodable_scratch:
+        spaced_git_dir = Path(undecodable_scratch) / "Reference Copy"
+        spaced_git_dir.mkdir()
+        spaced_record = spaced_git_dir / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
+        spaced_record.write_bytes(b"\xff\n")
+        reports_before = len(catch_up_module.REPORT_LINES)
+        found = catch_up_module.merges_from_main(merged_seat, spaced_git_dir)
+        undecodable_lines = catch_up_module.REPORT_LINES[reports_before:]
+        del catch_up_module.REPORT_LINES[reports_before:]
+        check("a frozen-heads record that is not UTF-8 makes merges_from_main return None and tell the user, "
+              "with the record's path shell-quoted in the ls command",
+              found is None and len(undecodable_lines) == 1
+              and "codec can't decode" in undecodable_lines[0]
+              and f"`ls -l '{spaced_record}'`" in undecodable_lines[0],
+              f"{found} {undecodable_lines}")
+
+    # With no merge on the branch, the answer is known without the record: none, even when the
+    # record cannot be read.
+    _, no_merge_seat = seat_behind_main(own_commit=True)
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+        read_all_permission_denied
+    reports_before = len(catch_up_module.REPORT_LINES)
+    try:
+        found = catch_up_module.merges_from_main(no_merge_seat, git_directory_of(no_merge_seat))
+    finally:
+        catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+            real_read_all
+    no_merge_lines = catch_up_module.REPORT_LINES[reports_before:]
+    del catch_up_module.REPORT_LINES[reports_before:]
+    check("a branch with no merges gets [] from merges_from_main without reading the frozen-heads record",
+          found == [] and no_merge_lines == [], f"{found} {no_merge_lines}")
+
+    # A fix-round may merge origin/main into its frozen-head; the fix-round brief records that frozen-head, and the
+    # merge is not the banned catch-up.
+    _, fix_round_seat = seat_behind_main(own_commit=True)
+    fix_round_frozen_head = tip(fix_round_seat)
+    fix_round_git_dir = git_directory_of(fix_round_seat)
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_add(
+        fix_round_git_dir, fix_round_frozen_head)
+    git(["merge", "-q", "--no-edit", "origin/main"], fix_round_seat)
+    check("a fix-round's merge of origin/main into the frozen-head its brief recorded is not reported",
+          catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir) == [],
+          str(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir)))
+    git(["reset", "-q", "--hard", fix_round_frozen_head], fix_round_seat)
+    git(["commit", "-q", "--allow-empty", "-m", "a commit after the recorded frozen-head"], fix_round_seat)
+    git(["merge", "-q", "--no-edit", "origin/main"], fix_round_seat)
+    check("a merge of origin/main into a commit that is not a recorded frozen-head is still reported",
+          len(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir) or []) == 1,
+          str(catch_up_module.merges_from_main(fix_round_seat, fix_round_git_dir)))
     for case_name, matches in (
             ("a failed read of a merge's second parent",
              lambda arguments: arguments[:3] == ["rev-parse", "--verify", "--quiet"]
@@ -2673,7 +2766,7 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
              lambda arguments: arguments[:2] == ["merge-base", "--is-ancestor"])):
         with module_git_fails_when(matches):
             try:
-                found = catch_up_module.merges_from_main(merged_seat)
+                found = catch_up_module.merges_from_main(merged_seat, merged_git_dir)
                 raised = None
             except catch_up_module.git_output.GitCommandFailed as error:
                 found, raised = None, error

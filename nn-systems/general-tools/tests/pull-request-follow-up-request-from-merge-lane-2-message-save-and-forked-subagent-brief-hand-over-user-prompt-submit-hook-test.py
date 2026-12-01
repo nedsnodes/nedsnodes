@@ -113,7 +113,7 @@ def test_saves_and_hands_over_the_brief():
         saved = repository / SAVED
         check("the block is saved word for word, without the signature line",
               saved.exists() and saved.read_text() == BLOCK, saved.read_text() if saved.exists() else "missing")
-        second = message(f"#follow_up_request pull request 1965\n1. one finding\n")
+        second = message("#follow_up_request pull request 1965\n1. one finding\n")
         code, _, context, err = run(MERGE_MESSAGE + "\n" + second, repository)
         check("two merge-lane-2 messages with blocks get one brief each",
               code == 0 and context is not None and context.count("For you, the author:\n") == 2
@@ -121,13 +121,36 @@ def test_saves_and_hands_over_the_brief():
         code, _, context, err = run(MERGE_MESSAGE, repository)
         check("the same block again gets the brief again", code == 0 and context == EXPECTED_BRIEF, repr(context) + err)
         answers = repository / SAVED.parent / f"pull-request-{NUMBER}-follow-up-finding-answers.json"
-        answers.mkdir()
-        (answers / "inside").write_text("x")
+        answers.write_text('{"answers": {}}\n')
+        # A non-empty directory where the answers would be set aside: os.replace cannot put a file there.
+        set_aside = answers.with_name(answers.name + ".set-aside-while-a-new-request-is-saved")
+        set_aside.mkdir()
+        (set_aside / "inside").write_text("x")
         changed = message(f"#follow_up_request pull request {NUMBER}\n1. a\n2. b\n3. c\n")
         code, _, context, err = run(changed, repository)
-        check("a changed block whose old answers cannot be removed is reported in the context",
+        check("a changed block whose old answers cannot be set aside is reported in the context",
               code == 0 and context is not None and "could not save the block, so" in context
-              and "could not remove" in context, repr(context) + err)
+              and "could not set aside" in context, repr(context) + err)
+    finally:
+        shutil.rmtree(root)
+
+
+def test_finding_quoting_a_unicode_line_separator_is_handed_over_whole():
+    root, repository = scratch()
+    try:
+        block = (f"#follow_up_request pull request {NUMBER}\n"
+                 "1. fix-later: a stray path holds U+0085, U+2028 or U+2029; under LC_ALL=C "
+                 "`$'\u2028'` and `$'\u0085'` are not expanded, and bash prints the literal text.\n"
+                 "2. fix-later: a second finding.\n"
+                 "3. fix-later: a third finding.\n"
+                 "4. fix-later: a fourth finding.\n")
+        code, _, context, err = run(message(f"PR {NUMBER} merged.\n" + block + "— merge-lane-2 on ned-box\n"), repository)
+        check("a finding quoting U+2028 and U+0085 is handed over whole, with all 4 findings counted",
+              code == 0 and context is not None and f"sent 4 non-blocking findings to follow up now:\n\n{block}" in context,
+              repr(context) + err)
+        saved = repository / SAVED
+        check("that block is saved word for word",
+              saved.exists() and saved.read_text() == block, repr(saved.read_text()) if saved.exists() else "missing")
     finally:
         shutil.rmtree(root)
 
@@ -180,7 +203,8 @@ def test_save_failures():
         shutil.rmtree(root)
 
 
-for test in (test_silent_prompts, test_saves_and_hands_over_the_brief, test_unreadable_block, test_save_failures):
+for test in (test_silent_prompts, test_saves_and_hands_over_the_brief,
+             test_finding_quoting_a_unicode_line_separator_is_handed_over_whole, test_unreadable_block, test_save_failures):
     test()
 
 print(f"FAILED: {len(failures)} failed" if failures else "PASSED: 0 failed")

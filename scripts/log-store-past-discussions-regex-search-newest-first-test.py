@@ -185,6 +185,38 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a user's message carries the time he sent it",
           "2026-09-28T09:01:00Z  user-messages" in result.stdout, result.stdout)
 
+    staging_copy = root / "cold-read-records" / ".ship-staging-egret-plan-2026-09-21-k3j9" / "fast-read.md"
+    write(root / "cold-read-records" / "egret-plan-2026-09-21" / "fast-read.md", "the egret plan is unclear\n")
+    write(staging_copy, "the egret plan is unclear\n")
+    result = run(root, "egret plan", "--kind", "cold-read-records")
+    shutil.rmtree(root / "cold-read-records" / "egret-plan-2026-09-21")
+    shutil.rmtree(staging_copy.parent)
+    check("a shipment's leftover staging copy of a cold-read-record gives no hit of its own",
+          result.returncode == 0 and len(hit_headers(result.stdout)) == 1
+          and ".ship-staging-" not in result.stdout, result.stdout + result.stderr)
+
+    walk_staging = root / "walk" / ".ship-staging-egret-walk-2026-09-21-p2q7"
+    write(root / "walk" / "egret-walk-2026-09-21-minutes.md", "the egret walk is open\n")
+    write(walk_staging / "egret-walk-2026-09-21-minutes.md", "the egret walk is open\n")
+    write(root / "walk" / ".ship-staging-named-file-2026-09-22.md", "the egret walk is open\n")
+    unreadable_staging = root / "cold-read-records" / ".ship-staging-gone-2026-09-23-x1y2"
+    write(unreadable_staging / "fast-read.md", "the egret walk is open\n")
+    # Stands in for a staging directory its shipment removes while ripgrep walks it.
+    unreadable_staging.chmod(0)
+    result = run(root, "egret walk", "--kind", "walk", "--kind", "cold-read-records")
+    unreadable_staging.chmod(0o700)
+    shutil.rmtree(unreadable_staging)
+    shutil.rmtree(walk_staging)
+    (root / "walk" / "egret-walk-2026-09-21-minutes.md").unlink()
+    (root / "walk" / ".ship-staging-named-file-2026-09-22.md").unlink()
+    check("ripgrep never enters a shipment's staging directory, in walk/ or cold-read-records/, "
+          "while a file whose name opens the same way is still searched",
+          result.returncode == 0 and len(hit_headers(result.stdout)) == 2
+          and "egret-walk-2026-09-21-minutes.md" in result.stdout
+          and ".ship-staging-named-file-2026-09-22.md" in result.stdout
+          and ".ship-staging-egret-walk" not in result.stdout
+          and ".ship-staging-gone" not in result.stdout + result.stderr, result.stdout + result.stderr)
+
     result = run(root, "heron plan", "--kind", "session-dialogs", "--since", "2026-11-01")
     check("--since leaves out a session dialog whose transcript ended before it, whatever the dialog's modification time",
           result.returncode == 1 and not hit_headers(result.stdout), result.stdout)
@@ -228,6 +260,12 @@ with tempfile.TemporaryDirectory() as scratch:
     finding = run(root, "one egret seat", "--kind", "session-dialogs", "--until", "2026-09-15")
     check("--until keeps a dialog hit whose turn is inside the window",
           finding.returncode == 0 and "2026-09-10T08:00:00Z" in finding.stdout, finding.stdout)
+    with turns_transcript.open("a") as stream:
+        stream.write("{broken}\n" + "x" * (4 * 1024 * 1024 + 1) + "\n")
+    partial = run(root, "one egret seat", "--kind", "session-dialogs", "--until", "2026-09-15")
+    check("a partially readable transcript still dates the confirmed dialog hit and reports the skipped record",
+          partial.returncode == 2 and "2026-09-10T08:00:00Z" in partial.stdout
+          and "1 malformed, 1 oversized" in partial.stderr, partial.stdout + partial.stderr)
     turns_dialog.unlink()
     turns_transcript.unlink()
 
@@ -776,10 +814,17 @@ print(x.render_companion(*x.complete_dialog_turns_and_report(pathlib.Path({str(e
           + transcript_records(dict(typed("egret typed by the user", "2026-10-03T00:04:00Z"),
                                     origin={"kind": "human"})))
     finding = run(root, "egret", "--kind", "user-messages")
+    write(injected, transcript_records(typed("egret typed by the user", "2026-10-03T00:04:00Z"))
+          + '{"type":')
+    unfinished = run(root, "egret", "--kind", "user-messages")
+    check("a final unfinished record leaves the typed-message search complete",
+          unfinished.returncode == 0 and "[user] egret typed by the user" in unfinished.stdout,
+          unfinished.stdout + unfinished.stderr)
     injected.unlink()
     check("user-messages marks the user's typed message [user], after a record that is not JSON, and leaves out "
           "user records a hook, a peer, a program or a subagent's task wrote",
-          finding.returncode == 0 and "[user] egret typed by the user" in finding.stdout
+          finding.returncode == 2 and "1 malformed" in finding.stderr
+          and "[user] egret typed by the user" in finding.stdout
           and finding.stdout.count("egret") == 1, finding.stdout + finding.stderr)
 
     pasted = root / "agent-session-files-by-machine" / "ned-box" / "projects" / "-home-nedlern-agents-y" / "s14.jsonl"

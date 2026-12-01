@@ -1,5 +1,5 @@
 ---
-issue: "[Design the project's Claude Code hooks: requirements drawn from the existing hooks, then keep, fix, merge, rewrite or remove each one](https://github.com/nedschorus/nedschorus/issues/1790)"
+issue: "[Design the project's Claude Code hooks: requirements drawn from the existing hooks, then keep, fix, merge, rewrite or remove each one](https://github.com/nedsnodes/nedsnodes/issues/1790)"
 ---
 
 # Design the project's Claude Code hooks: requirements drawn from the existing hooks, then keep, fix, merge, rewrite or remove each one
@@ -16,20 +16,26 @@ The user asked whether the hooks need a refactor or a redesign, and said: "They 
 
 ## State
 
-Deferred by the user on 2026-10-21. Work starts after the repeated and failing reminders of `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`, the backup-and-ask hook, are fixed; ask ghi-guide-agent, with `scripts/ghi-guide-agent-ask.py`, which GHI or pull request carries that fix. That one hook sent 63% of the week's reminders, so fixing it first shows how much noise the other hooks make on their own.
+Deferred by the user on 2026-10-21. Work starts after the repeated and failing reminders of `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`, the backup-and-ask hook, are fixed; ask ghi-guide, with `scripts/ghi-guide-ask.py`, which GHI or pull request carries that fix. That one hook sent 63% of the week's reminders, so fixing it first shows how much noise the other hooks make on their own.
 
 ## Inputs
 
 - `.claude/settings.json`, and each hook program it registers.
 - `docs/nedsnodes-wiki/nedsnodes-enforcement-ladder.md`, which orders the ways to enforce a rule: impossible, default, block, remind, detect-and-reverse, text.
-- GHI [Trigger-first instruction delivery (moved from nedlern#1972): delivery timing as a property of every instruction — step-2 CLAUDE.md design input + carried design and scan](https://github.com/nedschorus/nedschorus/issues/30) and its design, `docs/issues/30-trigger-first-instruction-delivery-design.md`.
+- GHI [Trigger-first instruction delivery (moved from nedlern#1972): delivery timing as a property of every instruction — step-2 CLAUDE.md design input + carried design and scan](https://github.com/nedsnodes/nedsnodes/issues/30) and its design, `docs/issues/30-trigger-first-instruction-delivery.system.design.md`.
 - The firing survey: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/ned-box-helper/hook-overuse-and-design-check-survey-2026-10-20.md`. It counts each hook's reminders, refusals and stop blocks, and samples what agents did next.
 - Codex's hook review: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/ned-box-helper/hook-overuse-review-codex-2026-10-20.md`. It lists every handler and what it tells the agent, gathers published guidance, and recommends a change per hook, such as running the push citation checks instead of reminding the agent to run them.
-- Related open GHIs: [One Claude Code hook starts slow work early and a later hook adds the result, and a wiki page on hook techniques for controlling and instructing agents](https://github.com/nedschorus/nedschorus/issues/1515), and [Every refusal and warning a program hands an agent says why and what to do instead](https://github.com/nedschorus/nedschorus/issues/956).
+- The search for messages that ask an agent to act where no code checks that it did: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/agent-instruction-messages-without-outcome-check-search-2026-11-25/`. Its `summary.md` gives the counts and the two messages agents ignored, both reminders; its `deliveries.json` gives how often each message reached an agent in the agent-session files of both machines changed in the 14 days before 2026-11-25. The file `reminder-programs-that-tell-the-agent-to-run-something-recount-2026-11-27.md` there lists the 11 programs that send a reminder and tell the agent to run something, which start the allowlist of the planned nn-test-suite of GHI [An nn-test-suite that fails on a new program that sends a reminder telling the agent to run a `scripts/` or `nn-systems/` program, unless it is on the suite's allowlist](https://github.com/nedsnodes/nedsnodes/issues/5306). That suite's allowlist entries point here, where each program is decided.
+- Four grep patterns from that search that find the project's messages to agents, each with the lines it matched at commit e6ce12553. Each is a GNU `grep -E` pattern (POSIX extended regular expressions), run as `grep -rEn -I --exclude-dir=.git -e '<pattern>' .` from the checkout's top directory, then with the lines in test files dropped (paths under `tests/`, or named `test_*.py`, `*_test.py` or `*-test.py`), as the search folder's `compare-codex-and-claude-lists.py` does:
+  - `"\[rule [a-z0-9-]+\] ` finds every hook message that starts with a rule tag (93 lines).
+  - `([Tt]hen run|[Dd]o what (it|its [a-z]+|that [a-z]+|the [a-z ]+) (prints|says|reports))` finds instructions to run another program and do what it prints (377 lines).
+  - `^[[:space:]]*[A-Z][A-Z0-9_]*_(ADVICE|INSTRUCTIONS?|LINES?|MESSAGE|NOTICE|REASON|REFUSAL|TEMPLATE)S? = ` finds the module constants that hold most message text (638 lines).
+  - `[Tt]ell (the user|him|\{REPORT_RECIPIENT_PHRASE_USER_OR_DISPATCHING_AGENT\})` finds instructions to tell the user, or the dispatching agent, something (451 lines).
+- Related open GHIs: [One Claude Code hook starts slow work early and a later hook adds the result, and a wiki page on hook techniques for controlling and instructing agents](https://github.com/nedsnodes/nedsnodes/issues/1515), and [Every refusal and warning a program hands an agent says why and what to do instead](https://github.com/nedsnodes/nedsnodes/issues/956).
 
 ## Method
 
-1. Write the design with the system-design skill. GHI [Type definitions for the project's kinds of markdown: what each contains, leaves out, and how long it runs](https://github.com/nedschorus/nedschorus/issues/1080) is where the user's approval of that skill, on 2026-10-20, is being written; until the skill exists, follow that GHI-MD's definition of a design. The design goes beside this GHI-MD, as `docs/issues/<this issue's number>-claude-code-hook-system-design.md`.
+1. Write the design with the system-design skill. GHI [Type definitions for the project's kinds of markdown: what each contains, leaves out, and how long it runs](https://github.com/nedsnodes/nedsnodes/issues/1080) is where the user's approval of that skill, on 2026-10-20, is being written; until the skill exists, follow that GHI-MD's definition of a design. The design goes beside this GHI-MD, as `docs/issues/<this issue's number>-claude-code-hook-system-design.md`.
 2. State the requirements each hook serves: what failure it prevents, at what moment, and which rung of the enforcement ladder it uses. Ask too whether the requirement belongs on a rung no hook provides, such as making the action impossible or the safe choice the default.
 3. Measure each hook's run time and the words it adds to the agent's context before deciding to remove or merge it.
 4. Before removing a hook that never fired, find out why: the failure it guards against may simply not have recurred, and a hook guarding against a costly failure can stay though it rarely fires.

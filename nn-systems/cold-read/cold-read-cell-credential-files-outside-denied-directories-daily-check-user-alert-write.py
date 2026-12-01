@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Write a user-alert naming each file named *.token or .env in the home directory that the Linux sandboxes leave readable.
+"""Write a user-alert naming each file named *.token or .env in the home directory that ned-box's list of credential files leaves out.
 
     python3 <this file>
 
-On Linux the sandboxes of the Codex and agy cold-read-cells deny a reviewer program only the folders
-CREDENTIAL_DIRECTORIES lists and the login files REVIEWER_PROGRAM_LOGIN_FILES lists, both in
-nn-systems/cold-read/cold-read-cell-common.py. The Codex cell's sandbox denies Codex's own login file too,
-while the agy cell's sandbox leaves agy's own login files readable. They do not deny by the two name patterns of
-CREDENTIAL_FILE_NAME_PATTERNS, `*.token` and `.env`; only the macOS sandboxes and the Claude cell's
-Read(//**/<pattern>) rule do. A file with such a name anywhere else under the home directory is therefore
-readable to the Codex and agy reviewer programs. This program walks the home directory, read from HOME,
-skipping the folders CREDENTIAL_DIRECTORIES lists and the log-store (~/nedsnodes-logs, whose test leftovers match the patterns but
-hold no credential), and when it finds such a file writes one user-alert naming every one found, through
+On Linux the sandboxes of the cold-read-cells and of the Codex and Gemini task programs deny a reviewer program
+only the files CREDENTIAL_FILES_ON_NED_BOX and REVIEWER_PROGRAM_LOGIN_FILES list, by exact path, both in
+nn-systems/cold-read/cold-read-cell-common.py. A credential file added later is readable until it is added to that
+list. This program walks the home directory, read from HOME, skipping the log-store (~/nedsnodes-logs, whose test
+leftovers match the patterns but hold no credential), and when it finds a file named by a pattern of
+CREDENTIAL_FILE_NAME_PATTERNS, `*.token` or `.env`, that neither list names and IGNORED_FILES does not name, writes
+one user-alert naming every one found, through
 nn-systems/general-tools/user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py.
-It keeps no state, so the alert comes again each day until the file is moved into a folder
-CREDENTIAL_DIRECTORIES lists or deleted, or its folder is added to CREDENTIAL_DIRECTORIES; a file directly
-in the home folder can only be moved or deleted.
+It keeps no state, so the alert comes again each day until the file is added to CREDENTIAL_FILES_ON_NED_BOX or
+IGNORED_FILES, or deleted.
+
+When the walk fails, it writes a pending task on the task list of the agent-seat the table below names as this
+job's owner, ~/.claude/tasks/nedsnodes-<owner>-tasks/, through
+nn-systems/general-tools/agent-seat-task-list-new-pending-task-write-common.py, unless a task with the same
+subject is still open there. When reading the table or writing the task raises OSError, it writes a user-alert
+saying the walk failed instead.
 
 It runs once a day on ned-box, from the table nn-systems/general-tools/scheduled-jobs-on-each-machine.json,
 which nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py installs as this cron line:
@@ -26,13 +29,15 @@ either; a folder removed while the walk runs; the target of a symbolic link to a
 Not found: a credential file named by neither pattern.
 
 Exit status: 0 when nothing was found or the alert naming the files was written. 1 when the walk failed,
-whether or not the user-alert reporting that failure was written, or when the alert naming the files
-could not be written; an error the program cannot put in a user-alert is printed only, to the cron log
-above. The program writes only to the user-alerts directory, and cron appends its output to that log.
+whether or not the task or the user-alert reporting that failure was written, or when the alert naming the
+files could not be written; an error the program cannot put in a task or a user-alert is printed only, to
+the cron log above. The program writes only to the owner's task list and the user-alerts directory, and cron
+appends its output to that log.
 """
 import argparse
 import fnmatch
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -52,23 +57,32 @@ user_alerts = _load(
     "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
     REPOSITORY / "nn-systems" / "general-tools"
     / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+agent_seat_task_list = _load(
+    "agent_seat_task_list_new_pending_task_write_common",
+    REPOSITORY / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
 
+SCHEDULED_JOBS_TABLE = REPOSITORY / "nn-systems" / "general-tools" / "scheduled-jobs-on-each-machine.json"
+JOB_NAME = "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write"
 THIS_PROGRAM = "nn-systems/cold-read/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py"
 FOUND_TITLE = "A credential file on ned-box is readable to the cold-read-cells' reviewer programs"
 FOUND_ACTION = (
-    "An agent on ned-box can, after asking the user which: add the file's folder to CREDENTIAL_DIRECTORIES in "
-    "nn-systems/cold-read/cold-read-cell-common.py in a pull request, if the file holds a credential that must stay "
-    "there; or move the file into a folder already listed. A file directly in the home folder can only be moved. "
-    "Only the user can say whether the file holds a credential.")
+    "Only the user can say whether the file holds a credential. An agent on ned-box asks him, then, if it does, adds "
+    "the file's path to CREDENTIAL_FILES_ON_NED_BOX in nn-systems/cold-read/cold-read-cell-common.py in a pull request, "
+    "or deletes the file if he says to; if it does not, adds the path to IGNORED_FILES in "
+    f"{THIS_PROGRAM} in a pull request.")
 NAME_PATTERNS = " or ".join(cell_common.CREDENTIAL_FILE_NAME_PATTERNS)
 FAILED_TITLE = "The daily search of ned-box for credential files the cold-read-cells can read failed"
 FAILED_ACTION = (
     f"An agent on ned-box can run python3 {THIS_PROGRAM} by hand, read the error it prints, and fix its cause; "
-    "until then a new credential file outside CREDENTIAL_DIRECTORIES goes unreported.")
+    "until then a new credential file missing from CREDENTIAL_FILES_ON_NED_BOX goes unreported.")
+# Files named like credentials that the user does not count as credentials to protect, relative to the home folder.
+IGNORED_FILES = (".steam/steam.token",)
 
 
-def skipped_directories(home):
-    return {Path(directory) for directory in cell_common.CREDENTIAL_DIRECTORIES} | {home / "nedsnodes-logs"}
+def listed_or_ignored_files(home):
+    return ({Path(path) for path in cell_common.CREDENTIAL_FILES_ON_NED_BOX}
+            | {Path(path) for path in cell_common.reviewer_program_login_files()}
+            | {home / path for path in IGNORED_FILES})
 
 
 def _raise_unless_unreadable_or_gone(error):
@@ -77,26 +91,47 @@ def _raise_unless_unreadable_or_gone(error):
         raise error
 
 
-def credential_files_outside_denied_directories(home):
-    """Every file under home whose name matches CREDENTIAL_FILE_NAME_PATTERNS and that no skipped directory holds."""
-    skipped = skipped_directories(home)
+def credential_named_files_missing_from_the_list(home):
+    """Every file under home outside the log-store whose name matches CREDENTIAL_FILE_NAME_PATTERNS, unlisted."""
+    known = listed_or_ignored_files(home)
     found = []
     for directory, subdirectories, files in os.walk(home, onerror=_raise_unless_unreadable_or_gone):
-        subdirectories[:] = [name for name in subdirectories if Path(directory) / name not in skipped]
+        subdirectories[:] = [name for name in subdirectories if Path(directory) / name != home / "nedsnodes-logs"]
         found += [Path(directory) / name for name in files
-                  if any(fnmatch.fnmatchcase(name, pattern) for pattern in cell_common.CREDENTIAL_FILE_NAME_PATTERNS)]
+                  if any(fnmatch.fnmatchcase(name, pattern) for pattern in cell_common.CREDENTIAL_FILE_NAME_PATTERNS)
+                  and Path(directory) / name not in known]
     return sorted(found)
+
+
+def walk_failed_task_write(home, text):
+    """Write the failed walk as a task on the job owner's list, unless one is open; return (owner, id, written now).
+    Raises OSError."""
+    table = json.loads(SCHEDULED_JOBS_TABLE.read_text(encoding="utf-8"))
+    owner = next(job["owner"] for job in table["jobs"] if job["name"] == JOB_NAME)
+    list_directory = home / ".claude" / "tasks" / f"nedsnodes-{owner}-tasks"
+    list_directory.mkdir(parents=True, exist_ok=True)
+    task_id, written = agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+        list_directory, FAILED_TITLE, f"{text}\n\n{FAILED_ACTION}")
+    return owner, task_id, written
 
 
 def main(argv=None):
     argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
     home = Path.home()
     try:
-        found = credential_files_outside_denied_directories(home)
+        found = credential_named_files_missing_from_the_list(home)
     except OSError as error:
-        text = (f"The search of {home} for files named {NAME_PATTERNS} outside CREDENTIAL_DIRECTORIES ended "
+        text = (f"The search of {home} for files named {NAME_PATTERNS} missing from CREDENTIAL_FILES_ON_NED_BOX ended "
                 f"before it had looked everywhere: {error!r}")
         print(text, file=sys.stderr)
+        try:
+            owner, task_id, written = walk_failed_task_write(home, text)
+            print(f"This program {'wrote' if written else 'left open the earlier'} task #{task_id} on {owner}'s "
+                  f"task list saying so.", file=sys.stderr)
+            return 1
+        except OSError as task_error:
+            print(f"The task saying so could not be written to the job owner's task list, so a user-alert says so "
+                  f"instead: {task_error!r}", file=sys.stderr)
         try:
             user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
         except OSError as alert_error:
@@ -104,12 +139,12 @@ def main(argv=None):
                   f"{alert_error!r}", file=sys.stderr)
         return 1
     if not found:
-        print(f"The search found no file named {NAME_PATTERNS} under {home} outside the folders CREDENTIAL_DIRECTORIES "
-              f"lists in nn-systems/cold-read/cold-read-cell-common.py and outside the log-store {home / 'nedsnodes-logs'}.")
+        print(f"The search found no file named {NAME_PATTERNS} under {home} that CREDENTIAL_FILES_ON_NED_BOX in "
+              f"nn-systems/cold-read/cold-read-cell-common.py leaves out, outside the log-store {home / 'nedsnodes-logs'}.")
         return 0
-    text = (f"Each file below is named {NAME_PATTERNS} and lies in no folder that CREDENTIAL_DIRECTORIES lists in "
-            "nn-systems/cold-read/cold-read-cell-common.py, so on Linux the Codex and agy programs that the "
-            "cold-read-cells start can read it:\n"
+    text = (f"Each file below is named {NAME_PATTERNS} and is missing from CREDENTIAL_FILES_ON_NED_BOX in "
+            "nn-systems/cold-read/cold-read-cell-common.py, so on ned-box the Claude, Codex and agy programs that "
+            "the cold-read-cells and task programs start can read it:\n"
             + "\n".join(str(path) for path in found))
     print(text)
     try:

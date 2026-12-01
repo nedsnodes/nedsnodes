@@ -35,6 +35,7 @@ keeps its own.
 import importlib.util
 import os
 import shutil
+import site
 import subprocess
 import sys
 from pathlib import Path
@@ -67,10 +68,28 @@ GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_
 # cold-read-grid.py reads ned-box's home and the Mac's mount of it from this module.
 NED_BOX_HOME_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools" / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+# cold-read-agy-cell.py takes its agy run slot through this module.
+AGY_RUN_SLOT_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+# cold-read-fast-read.py reads the glossaries through this program's functions.
+NEW_SHARED_NAMES_LIST_PROGRAM = (
+    SYSTEM_DIRECTORY.parent.parent / "scripts" / "new-shared-names-in-changed-files-list.py")
 # cold-read-claude-cell.py starts its claude command line from this module.
 CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+# cold-read-codex-cell.py kills what Codex leaves running through this module.
+CODEX_LEFT_RUNNING_KILL_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+
+# cold-read-fast-read.py runs several --target reads through this module, which loads the second.
+REPEATABLE_COMMAND_LINE_OPTION_MODULES = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py",
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
 
 
 def git(repository, *arguments):
@@ -104,10 +123,17 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(GIT_OUTPUT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(GIT_REDIRECTING_REMOVAL_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(NED_BOX_HOME_MODULE, repository / "nn-systems" / "general-tools")
+    shutil.copy2(AGY_RUN_SLOT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE, repository / "nn-systems" / "general-tools")
+    for module in REPEATABLE_COMMAND_LINE_OPTION_MODULES:
+        shutil.copy2(module, repository / "nn-systems" / "general-tools")
+    shutil.copy2(CODEX_LEFT_RUNNING_KILL_MODULE, repository / "nn-systems" / "general-tools")
+    (repository / "scripts").mkdir(exist_ok=True)
+    shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")
     # The records tree is gitignored in the real repository, which is what
-    # keeps a reviewer's own report out of the detector's sight.
-    (repository / ".gitignore").write_text("cold-read-records/\n", encoding="utf-8")
+    # keeps a reviewer's own report out of the detector's sight; so is the bytecode of a module
+    # that a cell loads first.
+    (repository / ".gitignore").write_text("cold-read-records/\n__pycache__/\n", encoding="utf-8")
     git(repository, "init", "-b", "main")
     # Auto maintenance off: with the whole scripts/ directory committed (as it
     # was until the cold read moved into nn-systems/cold-read/ on 2026-09-23), git
@@ -162,7 +188,9 @@ def cold_read_fast_read_scratch_repository_whose_stub_agy_answers_in_chat(scratc
     # A scratch HOME, so the agy cell's sandbox masks paths in it, not the real home's.
     home = scratch / "fast-read-scratch-home"
     home.mkdir()
-    environment = dict(os.environ, HOME=str(home),
+    # The per-user site-packages are found from HOME, so a scratch HOME hides the pinned
+    # libraries and the program under test would run a pip install, which can time out.
+    environment = dict(os.environ, HOME=str(home), PYTHONUSERBASE=site.getuserbase(),
                        PATH=f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}",
                        COLD_READ_RECORD_SHIP_DESTINATION=str(ship_destination))
     # A suite run inside an agent-session must not write that session's ID beside the report.
@@ -171,7 +199,7 @@ def cold_read_fast_read_scratch_repository_whose_stub_agy_answers_in_chat(scratc
 
 
 # A stand-in for bwrap and sandbox-exec, so a suite whose program starts one
-# of them can run inside the nc-test-sandbox, where the real bwrap cannot
+# of them can run inside the nn-test-sandbox, where the real bwrap cannot
 # start. It confines nothing: it checks the options it is given, applies
 # --chdir, --clearenv, --setenv and --unsetenv in order, runs the command at the source of a bind whose
 # destination is the command's path, and replaces itself with the command, so

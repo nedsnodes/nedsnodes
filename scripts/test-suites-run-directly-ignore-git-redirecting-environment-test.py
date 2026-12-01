@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An nc-test-suite run directly, with a variable that redirects git set, leaves
+"""An nn-test-suite run directly, with a variable that redirects git set, leaves
 the repository that variable names alone.
 
 WHAT WENT WRONG. A suite that needs a git repository builds one with
@@ -84,10 +84,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNNER_PATH = "scripts/run-all-test-suites.py"
 FIXTURE_PATH = "scripts/git-redirecting-environment-removal-test-fixture.py"
-# The runner and the fixture both read the list from this module.
+# The fixture reads the list from this module, as the runner does.
 REMOVAL_MODULE_PATH = "nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py"
-# The runner reads the attendance variable names from this module.
-ATTENDANCE_CHECK_MODULE_PATH = "nn-systems/general-tools/agent-session-unattended-by-user-check-common.py"
+FILES_READ_AT_LOAD_LISTER_PATH = "scripts/python-program-repository-files-loaded-at-import-lister-test-fixture.py"
 REMOVAL_CALL = "remove_git_redirecting_environment_variables_from_this_process()"
 
 # A git `init` argument as the suites write it, in a list or as a helper's
@@ -129,7 +128,8 @@ SUITES_RUN_WITH_GIT_DIR = {
         "scripts/branch-leaves-no-citations-of-removed-paths-test.py",
         "scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py",
         "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py",
-        "nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py"),
+        "nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
+        "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py"),
 }
 SUITE_RUN_WITH_EVERY_VARIABLE = "scripts/code-review-codex-cell-test.py"
 FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
@@ -139,6 +139,8 @@ FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
     "nn-systems/cold-read/cold-read-record-names-common.py",
     "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
     "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py",
+    "nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py",
+    "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py",
 )
 
 # Where each variable points, relative to the named repository's top
@@ -174,6 +176,9 @@ def load_module(module_name, path):
 
 
 runner = load_module("run_all_test_suites", REPO_ROOT / RUNNER_PATH)
+files_read_at_load_lister = load_module(
+    "python_program_repository_files_loaded_at_import_lister_test_fixture",
+    REPO_ROOT / FILES_READ_AT_LOAD_LISTER_PATH)
 
 # Before anything runs git: a variable this suite was started with must
 # reach neither this suite's own git calls nor the suites it starts.
@@ -265,9 +270,10 @@ runs = [(suite, "GIT_DIR") for suite in SUITES_RUN_WITH_GIT_DIR]
 runs += [(SUITE_RUN_WITH_EVERY_VARIABLE, variable)
          for variable in NAMED_REPOSITORY_PATH_FOR_VARIABLE]
 
-files_to_copy = [RUNNER_PATH,
+files_to_copy = [*files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
+                     REPO_ROOT, RUNNER_PATH),
                  str(runner.ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH.relative_to(REPO_ROOT)),
-                 FIXTURE_PATH, REMOVAL_MODULE_PATH, ATTENDANCE_CHECK_MODULE_PATH,
+                 FIXTURE_PATH, REMOVAL_MODULE_PATH,
                  SUITE_RUN_WITH_EVERY_VARIABLE,
                  *FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS]
 for suite, files_it_reads in SUITES_RUN_WITH_GIT_DIR.items():

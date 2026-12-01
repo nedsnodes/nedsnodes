@@ -289,7 +289,6 @@ def observe_every_routed_state_exit(machine, trace):
     def route_and_trace(run, state_exit):
         counters_before = run.counters.as_dict()
         advances_before = len(machine.reviewers_advances_applied)
-        held_before = len(machine.held_rulings_applied)
         route(run, state_exit)
         row, _, _ = machine.routed[-1]
         qualifiers = []
@@ -297,9 +296,8 @@ def observe_every_routed_state_exit(machine, trace):
             qualifiers.append("machine error")
         elif row.to_state in QUALIFIER_OF_DESTINATION_MARKER:
             qualifiers.append(QUALIFIER_OF_DESTINATION_MARKER[row.to_state])
-        for applied, before in ((machine.reviewers_advances_applied, advances_before),
-                                (machine.held_rulings_applied, held_before)):
-            qualifiers.extend("via row %s" % r.row for r, _ in applied[before:])
+        qualifiers.extend("via row %s" % r.row
+                          for r, _ in machine.reviewers_advances_applied[advances_before:])
         if (run.current_state == tables.INVESTIGATE_WORKFLOW and row is not None
                 and run.investigation_opened_by_row not in (None, row.row)):
             qualifiers.append("row %s on entry" % run.investigation_opened_by_row)
@@ -412,12 +410,9 @@ def main(argv):
         return EXIT_MALFORMED_SCENARIO
     path = pathlib.Path(argv[1])
     try:
-        scenario = parse_scenario_text(path.read_text())
+        scenario = parse_scenario_text(path.read_text(encoding="utf-8"))
         played = play_scenario(scenario)
-    except OSError as error:
-        sys.stderr.write("%s: %s\n" % (path, error))
-        return EXIT_MALFORMED_SCENARIO
-    except MalformedScenario as error:
+    except (OSError, UnicodeDecodeError, MalformedScenario) as error:
         sys.stderr.write("%s: %s\n" % (path, error))
         return EXIT_MALFORMED_SCENARIO
     print(format_trace(played))

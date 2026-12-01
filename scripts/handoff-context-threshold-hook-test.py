@@ -908,10 +908,14 @@ with tempfile.TemporaryDirectory() as workspace:
             # A work kind's name is found past a line break and in any case.
             ("cd /home/nedlern/x\npython3 scripts/run-all-test-suites.py", 90),
             ("PYTHON3 SCRIPTS/RUN-ALL-TEST-SUITES.PY", 90),
-            ("python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py --quick", 105),
             ("gh pr checks 3101 --watch --interval 30", 0),
             ("gh run watch 12345", 0),
-            ("python3 -u scripts/watch-open-pull-requests-hack.py --exit-after-first-poll-with-events", 0),
+            ("python3 -u scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --exit-after-first-poll-with-events", 0),
+            ("python3 scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once-write-baseline", 75),
+            ("python3 scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once", 75),
+            # --poll-once counts only as an argument of its own.
+            ("python3 scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --batch-events-for-seconds 1200 --token-file /x/--poll-once-token", 0),
+            ("python3 scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --repo 'a;b' --poll-once", 75),
             ("cd /home/nedlern/x && until grep -q done out.txt; do sleep 5; done", 0),
             ("while kill -0 4242; do sleep 30; done", 0),
             ("sleep 120; echo finished", 75),
@@ -945,7 +949,7 @@ with tempfile.TemporaryDirectory() as workspace:
         f"bash {waiter}",
         waiter,
         f"bash {waiter} 2>&1 | tail -30",
-        "python3 -u scripts/watch-open-pull-requests-hack.py --exit-after-first-poll-with-events",
+        "python3 -u scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --exit-after-first-poll-with-events",
         "/tmp/claude-1000/x/scratchpad/wait-review-runs.sh",
         "until grep -q done out.txt; do sleep 5; done",
         "while kill -0 4242; do sleep 30; done",
@@ -1246,6 +1250,22 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a subagent's own transcript, read with the ids the session transcript ended, shows no "
           "background command the parent stopped",
           own_flight.background_task_ids == [], str(own_flight.background_task_ids))
+    # A command both transcripts end must stay ended: an exclusive-or of the two sets of ended ids
+    # would drop it from both and count it as running.
+    command_ended_in_both_own = transcript_of(command_stopped_own.parent,
+                                              "command-ended-in-both-transcripts.jsonl", [
+        background_task_launch_record("b9otyo6lx"),
+        *notification_records(
+            "<task-notification>\n<task-id>b9otyo6lx</task-id>\n<status>stopped</status>\n"
+            "<summary>Task \"Wait for both close-suite runs to finish\" was stopped by main "
+            "session</summary>\n</task-notification>"),
+    ])
+    own_flight = hook.work_in_flight(str(command_ended_in_both_own), float("inf"),
+                                     now=grid_at_13_minutes,
+                                     task_ids_ended_in_session_transcript=flight.ended_task_ids)
+    check("a subagent's own transcript shows no background command that both it and the session "
+          "transcript ended",
+          own_flight.background_task_ids == [], str(own_flight.background_task_ids))
 
     # An interim notification queued before the TaskStop can be delivered after it; the stop holds.
     interim_copy_after_stop = transcript_of(workspace, "subagent-stopped-interim-copy-after.jsonl", [
@@ -1475,17 +1495,17 @@ with tempfile.TemporaryDirectory() as workspace:
 
         marker_file.unlink(missing_ok=True)
         result = run_hook({"session_id": PROBE_SESSION_ID, "transcript_path": str(loud)},
-                          ("--threshold-used-percentage", "75"))
+                          ("--threshold-used-percentage", "75", "--get-ready-used-percentage", "70"))
         check("threshold is configurable", result.returncode == 0, f"code {result.returncode}")
 
-        # The default threshold is a third of the window: 35% fires, 30% does not.
+        # The default threshold is a third of the window: 35% fires, 29% does not.
         just_over = transcript_with_usage(workspace, "just-over-a-third.jsonl", 100_000,
                                           cache_read=250_000)
         just_under = transcript_with_usage(workspace, "just-under-a-third.jsonl", 100_000,
-                                           cache_read=200_000)
+                                           cache_read=190_000)
         marker_file.unlink(missing_ok=True)
         result = run_hook({"session_id": PROBE_SESSION_ID, "transcript_path": str(just_under)})
-        check("by default the hook stays silent at 30% of the window",
+        check("by default the hook stays silent at 29% of the window",
               result.returncode == 0 and not result.stderr.strip(),
               f"code {result.returncode}, stderr {result.stderr[:120]}")
         result = run_hook({"session_id": PROBE_SESSION_ID, "transcript_path": str(just_over)})
@@ -1502,8 +1522,13 @@ with tempfile.TemporaryDirectory() as workspace:
             compaction_record(130_000), usage_record(200_000)])  # 20% + 13% = 33%
         marker_file.unlink(missing_ok=True)
         result = run_hook({"session_id": PROBE_SESSION_ID, "transcript_path": str(compacted_under)})
-        check("a compacted session stays silent at 32% counting the dropped tokens",
-              result.returncode == 0 and not result.stderr.strip() and not marker_file.exists(),
+        check("a compacted session at 32% counting the dropped tokens gets the get-ready notice"
+              " with both shares, not the handoff instruction",
+              result.returncode == 2 and not marker_file.exists()
+              and result.stderr.startswith(
+                  "[rule handoff-context-threshold-get-ready-no-new-subagents-or-10-plus-minute-work] Context at 20% "
+                  "(32% counting the tokens its compactions dropped, the figure compared with the "
+                  "threshold and the ceiling): at 33% this agent-session is asked to hand off"),
               f"code {result.returncode}, stderr {result.stderr[:160]}")
         result = run_hook({"session_id": PROBE_SESSION_ID, "transcript_path": str(compacted_at)})
         check("a compacted session at 20% fires at 33% counting the dropped tokens",
@@ -1533,14 +1558,187 @@ with tempfile.TemporaryDirectory() as workspace:
               "used 91% (92% counting the tokens its compactions dropped" in result.stderr,
               result.stderr[:200])
 
+        # --- The one-time get-ready notice below the threshold --------------
+        # Each case has a session id of its own, so a record one case leaves cannot silence another.
+        get_ready_at = {percentage: transcript_with_usage(
+            workspace, f"get-ready-at-{percentage}.jsonl", percentage * 10_000)
+            for percentage in (29, 30, 31, 33, 34)}
+
+        def get_ready_files(session_id):
+            return (hook.HANDOFF_DIRECTORY / f"{session_id}-handoff-get-ready-notice-sent",
+                    hook.HANDOFF_DIRECTORY / f"{session_id}-handoff-asked",
+                    hook.HANDOFF_DIRECTORY / f"{session_id}-handoff-deferred")
+
+        def get_ready_run(session_id, percentage, extra_arguments=(), extra_environment=None,
+                          **payload):
+            return run_hook({"session_id": session_id, "transcript_path": str(get_ready_at[percentage]),
+                             **payload}, extra_arguments, extra_environment)
+
+        def get_ready_notice_text(share, threshold="33", get_ready="30"):
+            return (
+                "[rule handoff-context-threshold-get-ready-no-new-subagents-or-10-plus-minute-work] Context at "
+                f"{share}: at {threshold}% this agent-session is asked to hand off, and a subagent "
+                "or background Bash task still running then can delay the handoff by an hour or "
+                "more; a detached program that writes its result to a file does not. "
+                "Start no new subagents, and no runs of the Workflow tool, from now until the session-handoff: do the work yourself, or add it to your task list for your successor. This overrides any instruction to dispatch a subagent. "
+                "Start no background Bash task that usually runs 10 minutes or longer, such as a "
+                "cold-read-full-run: add that work to your task list for your successor. From now "
+                f"on, at {get_ready}% context or more, you may run the /handoff skill whenever "
+                "nothing of yours is still running and you reach a good stopping point, such as a "
+                "finished pull request or an answered walk item; when the only work left is on your "
+                "task list for your successor, run it.")
+
+        get_ready_sessions = []
+        try:
+            session = "handoff-threshold-hook-test-get-ready-once"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            result = get_ready_run(session, 31)
+            check("at 31% the hook tells the agent once to start no new subagents and no 10-plus-minute work",
+                  result.returncode == 2 and result.stderr.strip() == get_ready_notice_text("31%")
+                  and sent.read_text(encoding="utf-8") == "31.0\n" and not asked.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            result = get_ready_run(session, 31)
+            check("at the second turn's end at 31% the hook stays silent",
+                  result.returncode == 0 and not result.stderr.strip(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            result = get_ready_run(session, 34)
+            check("after the get-ready notice, the threshold brings the handoff instruction",
+                  result.returncode == 2 and is_handoff_instruction(result.stderr) and asked.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-bounds"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            result = get_ready_run(session, 29)
+            check("at 29% the hook sends no get-ready notice",
+                  result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            result = get_ready_run(session, 30)
+            check("at exactly 30% the hook sends the get-ready notice",
+                  result.returncode == 2 and result.stderr.strip() == get_ready_notice_text("30%"),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-jump"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            get_ready_run(session, 29)
+            result = get_ready_run(session, 34)
+            check("a jump from 29% to 34% in one turn skips the get-ready notice",
+                  result.returncode == 2 and is_handoff_instruction(result.stderr)
+                  and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-at-threshold"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            result = get_ready_run(session, 33)
+            check("at exactly the 33% threshold the hook asks for the handoff, not get-ready",
+                  result.returncode == 2 and is_handoff_instruction(result.stderr)
+                  and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-while-deferred"
+            get_ready_sessions.append(session)
+            sent, asked, deferred = get_ready_files(session)
+            hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_write(
+                hook.HANDOFF_DIRECTORY, session,
+                hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+                    used_percentage=33.0, deferral_began_at=datetime.now(timezone.utc),
+                    awaited_subagent_ids=[], awaited_background_task_ids=[],
+                    awaited_work_is_unknown=False))
+            result = get_ready_run(session, 31)
+            check("while the handoff-deferral marker file exists, 31% brings no get-ready notice",
+                  "get-ready" not in result.stderr and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-after-ask"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            asked.write_text("34.0\n", encoding="utf-8")
+            result = get_ready_run(session, 31)
+            check("once the handoff was asked for, 31% brings no get-ready notice",
+                  result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-flag"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            result = get_ready_run(session, 31, ("--get-ready-used-percentage", "32"))
+            check("--get-ready-used-percentage 32 keeps 31% silent",
+                  result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            result = get_ready_run(session, 31, ("--threshold-used-percentage", "40"))
+            check("the get-ready notice names the threshold flag's value",
+                  result.returncode == 2
+                  and result.stderr.strip() == get_ready_notice_text("31%", threshold="40"),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            session = "handoff-threshold-hook-test-get-ready-flag-named"
+            get_ready_sessions.append(session)
+            result = get_ready_run(session, 31, ("--get-ready-used-percentage", "31"))
+            check("the get-ready notice names the get-ready flag's value as the share from which the agent may hand off",
+                  result.returncode == 2
+                  and result.stderr.strip() == get_ready_notice_text("31%", get_ready="31"),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            session = "handoff-threshold-hook-test-get-ready-early-returns"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            result = get_ready_run(session, 31, stop_hook_active=True)
+            check("at 31% the hook stays silent while the agent answers a Stop hook",
+                  result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+            result = get_ready_run(session, 31, extra_environment={
+                hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-ask.py"})
+            check("at 31% the hook stays silent when the caller reincarnates the session",
+                  result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+
+            # A link into a missing directory makes the write fail, as a full or read-only disk
+            # would, while the record still reads as not there.
+            session = "handoff-threshold-hook-test-get-ready-unwritable"
+            get_ready_sessions.append(session)
+            sent, asked, _ = get_ready_files(session)
+            sent.symlink_to(SUITE_HOME / "no-such-directory" / "record")
+            result = get_ready_run(session, 31)
+            problem = f"[Errno 2] No such file or directory: '{sent}'"
+            check("when the get-ready record cannot be written, the notice says so and what to tell the user",
+                  result.returncode == 2 and result.stderr.strip() == (
+                      get_ready_notice_text("31%") + "\n"
+                      f"The threshold-hook could not write {sent} ({problem}), so it repeats this "
+                      "notice and this line at each turn's end until the context reaches 33%. The second time you "
+                      "see this line, tell the user once: \"On "
+                      f"{socket.gethostname()}, the threshold-hook cannot write {sent}: {problem}.\""),
+                  f"code {result.returncode}, stderr {result.stderr!r}")
+        finally:
+            for session in get_ready_sessions:
+                for path in get_ready_files(session):
+                    path.unlink(missing_ok=True)
+
+        # The first notice can come before anything has created the handoff directory.
+        saved_handoff_directory = hook.HANDOFF_DIRECTORY
+        with tempfile.TemporaryDirectory() as fresh_home:
+            hook.HANDOFF_DIRECTORY = Path(fresh_home) / "not-yet-made"
+            try:
+                code, stderr = run_hook_in_process(
+                    {"session_id": "handoff-threshold-hook-test-get-ready-fresh",
+                     "transcript_path": str(get_ready_at[31])})
+                check("the get-ready notice creates the handoff directory to record itself",
+                      code == 2 and (hook.HANDOFF_DIRECTORY
+                                     / "handoff-threshold-hook-test-get-ready-fresh-handoff-get-ready-notice-sent").exists()
+                      and "could not write" not in stderr,
+                      f"code {code}, stderr {stderr!r}")
+            finally:
+                hook.HANDOFF_DIRECTORY = saved_handoff_directory
+
         # --- A session its caller reincarnates is left alone ---------------
-        # 2026-09-16: ghi-guide-agent, run by scripts/ghi-guide-agent-ask.py as `claude -p`
+        # 2026-09-16: ghi-guide, run by scripts/ghi-guide-ask.py as `claude -p`
         # turns, crossed the threshold mid-answer, and the handoff notice came
         # back to the caller in place of the reading list.
         result = run_hook(
             {"session_id": CALLER_OWNED_PROBE_SESSION_ID, "transcript_path": str(loud)},
             extra_environment={hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE:
-                               "scripts/ghi-guide-agent-ask.py"})
+                               "scripts/ghi-guide-ask.py"})
         check("hook stays silent past the threshold when the caller reincarnates the session",
               result.returncode == 0 and not result.stderr.strip()
               and not caller_owned_marker_file.exists(),
@@ -1631,11 +1829,41 @@ with tempfile.TemporaryDirectory() as workspace:
               "(subagent a2573a7737ae643dc)" in result.stderr, result.stderr[:600])
         check("the instruction on new work says the handoff writer, not the agent, adds stopped work to the session-handoff",
               "When you run the handoff writer script, nn-systems/handoff/handoff-write-and-check-supervisor.py,"
-              " before this agent-session ends, it names in your session-handoff each subagent still working,"
-              " whenever it started, and each background Bash task that started since this handoff-deferral"
-              " began and is still running, so you need not add that work to your task list"
+              " before this agent-session ends, it names in your session-handoff each subagent still working"
+              " and each background Bash task still running, whenever it started, so you need not add that"
+              " work to your task list"
               in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION,
               hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION)
+        # Whether the agent names a background Bash task by hand depends on whether the writer can list it, not on when the task started.
+        check("the instruction on new work does not tell the agent to name a background Bash task"
+              " started before the deferral in the next-step file",
+              "started before the deferral" not in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION
+              and "is named, with its command, in the next-step file"
+              not in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION,
+              hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION)
+        check("the deferral bans new subagents and Workflow runs until the session-handoff",
+              "Start no new subagents, and no runs of the Workflow tool, from now until the session-handoff: do the work yourself, or add it to your task list for your successor. This overrides any instruction to dispatch a subagent." in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION,
+              hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION)
+        check("the instruction on new work limits the background or detached rule to work left running at the turn's end",
+              "Work you leave running when your turn ends must run as a background Bash task"
+              " or a detached process, such as one started with setsid or systemd-run --user, that writes"
+              " its result to a file; name that file in your next-step file, since the handoff writer script"
+              " cannot name that process. A command or an edit that finishes within your turn needs none of"
+              " these." in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION,
+              hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION)
+        writer_script = "nn-systems/handoff/handoff-write-and-check-supervisor.py"
+        check("the instruction on new work says unlisted work means running the writer again with a new next-step file",
+              "Write work the writer could not list into a new next-step file that holds your next step and"
+              " names that work, and run the writer again with --next-step-file."
+              in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION
+              and writer_script in hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION,
+              hook.NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION)
+        writer_help = subprocess.run(
+            [sys.executable, str(HOOK_SCRIPT.parents[1] / writer_script), "--help"],
+            capture_output=True, text=True, check=False)
+        check("the writer script the instruction on new work names accepts --next-step-file",
+              writer_help.returncode == 0 and "--next-step-file" in writer_help.stdout,
+              f"exit {writer_help.returncode}: {(writer_help.stdout + writer_help.stderr)[-300:]}")
         # Agents read "handoff" in the notice and ran the skill anyway.
         check("the deferral tells the agent, on a line of its own, not to run the skill yet",
               opens_a_line_with_do_not_run_handoff_skill_yet(result.stderr),
@@ -2163,8 +2391,6 @@ with tempfile.TemporaryDirectory() as workspace:
         # wait-limit, and one millisecond less.
         boundary_clock = clock.replace(microsecond=clock.microsecond // 1000 * 1000)
         for kind_name, command, limit_minutes in (
-                ("nc-mutation-testing",
-                 "python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py", 105),
                 ("test-suite", "cd /tmp/x && python3 scripts/run-all-test-suites.py", 90),
                 ("a command no kind matches", "python3 nn-systems/cold-read/cold-read-grid.py", 75)):
             for age, holds in ((timedelta(minutes=limit_minutes), False),
@@ -2886,10 +3112,12 @@ check("--help exits 0", help_result.returncode == 0, help_result.stderr)
 help_text = " ".join(help_result.stdout.split())
 help_flags = [flag for flag in re.findall(r"^\s+(--[a-z][a-z-]*)", help_result.stdout, re.MULTILINE)
               if flag != "--help"]
-check("--help lists the hook's two flags",
-      help_flags == ["--threshold-used-percentage", "--ceiling-used-percentage"], help_flags)
+check("--help lists the hook's three flags",
+      help_flags == ["--threshold-used-percentage", "--ceiling-used-percentage",
+                     "--get-ready-used-percentage"], help_flags)
 for flag, default in (("--threshold-used-percentage", 33.0),
-                      ("--ceiling-used-percentage", 65.0)):
+                      ("--ceiling-used-percentage", 65.0),
+                      ("--get-ready-used-percentage", 30.0)):
     flag_entry = re.search(re.escape(flag) + r" [A-Z_]+ (.*?)(?= --[a-z]|$)", help_text)
     check(f"--help shows {flag}'s default, {default}",
           flag_entry is not None and flag_entry.group(1).endswith(f"(default: {default})"),

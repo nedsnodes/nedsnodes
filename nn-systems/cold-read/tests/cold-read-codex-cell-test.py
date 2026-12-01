@@ -45,6 +45,8 @@ launcher's list holds the logged-out text alone, and a codex whose stderr
 carries the captured 401 line leaves the cell naming `cause: logged-out` in
 its own stderr, the line the grid lifts.
 
+No service tier is named, so codex runs at the standard speed.
+
 Everything else about this cell — the model and effort pins, the memory store
 being off for the launch, the stray-write detector, the provenance stamp's
 fields — is NOT covered here; this file was written for the exit-code seam
@@ -108,7 +110,7 @@ def build_scratch_repository(scratch):
 # 0.153.4) from a scratch directory outside any checkout with an empty
 # CODEX_HOME: `CODEX_HOME=$(mktemp -d) codex exec --sandbox read-only
 # --skip-git-repo-check "say hi"`, exit 1, this line on stderr. Its source
-# is recorded beside recognised_failure_texts_for_model in the cell.
+# is recorded beside RECOGNISED_FAILURE_TEXTS in the cell.
 CODEX_LOGGED_OUT_LINE = (
     "2026-09-18T19:37:41.140816Z ERROR codex_api::endpoint::responses_websocket: "
     "failed to connect to websocket: HTTP error: 401 Unauthorized, "
@@ -126,6 +128,12 @@ if os.environ.get("COLD_READ_CODEX_CELL_TEST_STUB_ARGV_PATH"):
     with open(os.environ["COLD_READ_CODEX_CELL_TEST_STUB_ARGV_PATH"], "w",
               encoding="utf-8") as argv_handle:
         json.dump(sys.argv, argv_handle)
+if os.environ.get("COLD_READ_CODEX_CELL_TEST_STUB_GITHUB_TOKENS_PATH"):
+    import json
+    with open(os.environ["COLD_READ_CODEX_CELL_TEST_STUB_GITHUB_TOKENS_PATH"], "w",
+              encoding="utf-8") as tokens_handle:
+        json.dump([name for name in ("GH_TOKEN", "GITHUB_TOKEN") if name in os.environ],
+                  tokens_handle)
 report_path = os.environ["COLD_READ_CODEX_CELL_TEST_STUB_REPORT_PATH"]
 # A report outside the checkout is written into the directory the cell adds.
 if "--add-dir" in sys.argv:
@@ -156,6 +164,15 @@ def stub_codex_exits(code, stderr_line="stub codex: simulated failure"):
 failures = []
 
 
+def codex_config_overrides(arguments):
+    # Codex takes an override as `-c key=value`, `--config key=value` or
+    # `--config=key=value`.
+    return ([value for flag, value in zip(arguments, arguments[1:])
+             if flag in ("-c", "--config")]
+            + [argument.split("=", 1)[1] for argument in arguments
+               if argument.startswith("--config=")])
+
+
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
@@ -165,7 +182,7 @@ def check(case_name, condition, detail=""):
 
 
 def run_cell(stub_directory, stub_body, report_path, *arguments, argv_path=None,
-             added_listing_path=None):
+             added_listing_path=None, caller_github_tokens=None, github_tokens_path=None):
     """Run the cell as a subprocess with a stub codex first on PATH.
 
     A subprocess, not an import of main(): the exit code is the subject
@@ -186,6 +203,12 @@ def run_cell(stub_directory, stub_body, report_path, *arguments, argv_path=None,
         environment["COLD_READ_CODEX_CELL_TEST_STUB_ARGV_PATH"] = str(argv_path)
     if added_listing_path is not None:
         environment["COLD_READ_CODEX_CELL_TEST_STUB_ADDED_LISTING_PATH"] = str(added_listing_path)
+    if caller_github_tokens is not None:
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            environment.pop(name, None)
+        environment.update(caller_github_tokens)
+    if github_tokens_path is not None:
+        environment["COLD_READ_CODEX_CELL_TEST_STUB_GITHUB_TOKENS_PATH"] = str(github_tokens_path)
     return subprocess.run(
         [sys.executable, str(CELL_SCRIPT), "--report", str(report_path), *arguments],
         capture_output=True, text=True, check=False, env=environment,
@@ -269,7 +292,7 @@ with tempfile.TemporaryDirectory() as scratch:
         "cold_read_codex_cell_under_test", CELL_SCRIPT)
     codex_module = importlib.util.module_from_spec(codex_spec)
     codex_spec.loader.exec_module(codex_module)
-    recognised = codex_module.recognised_failure_texts_for_model("gpt-5-codex")
+    recognised = codex_module.RECOGNISED_FAILURE_TEXTS
     check("the launcher recognises one text, and it is logged-out",
           [text.cause_class for text in recognised] == ["logged-out"],
           repr(recognised))
@@ -338,6 +361,52 @@ with tempfile.TemporaryDirectory() as scratch:
           and f"prompt_file={draft_prompt} " in report_text.splitlines()[0],
           repr(report_text[:300]))
 
+    # --- A prompt over Linux's one-argument limit reaches codex on stdin -----
+    # Linux refuses any one argument over 131,072 bytes (MAX_ARG_STRLEN) with E2BIG.
+    oversize_prompt = scratch / "an-oversize-draft-prompt.md"
+    oversize_prompt.write_text("Read {TARGET_PATH}; write to {REPORT_PATH}.\n"
+                               + "filler line of an oversize prompt\n" * 6000
+                               + "OVERSIZE TAIL MARKER\n", encoding="utf-8")
+    received_stdin_path = scratch / "oversize-prompt-codex-stdin.txt"
+    oversize_argv_path = scratch / "oversize-prompt-codex-argv.json"
+    stub_recording_stdin = STUB_CODEX_WRITES_REPORT.replace(
+        "import os, sys\n",
+        "import os, sys\n"
+        f"open({str(received_stdin_path)!r}, 'w', encoding='utf-8').write(sys.stdin.read())\n", 1)
+    report.unlink(missing_ok=True)
+    result = run_cell(stubs, stub_recording_stdin, report,
+                      "--cell", "defect-hunt", "--tier", "deep", "--target", str(target),
+                      "--prompt-file", str(oversize_prompt), argv_path=oversize_argv_path)
+    received_stdin = (received_stdin_path.read_text(encoding="utf-8")
+                      if received_stdin_path.is_file() else "")
+    oversize_argv = (json.loads(oversize_argv_path.read_text(encoding="utf-8"))
+                     if oversize_argv_path.is_file() else [])
+    check("a prompt over 131,072 bytes reaches codex whole on stdin, `-` its last argument, "
+          "and the cell exits 0",
+          result.returncode == 0 and len(received_stdin.encode("utf-8")) > 131072
+          and received_stdin.endswith("OVERSIZE TAIL MARKER\n")
+          and oversize_argv[-1:] == ["-"]
+          and max((len(argument.encode("utf-8")) for argument in oversize_argv), default=0) < 4096,
+          f"exit {result.returncode}; stdin bytes {len(received_stdin.encode('utf-8'))}; "
+          f"argv tail {oversize_argv[-2:]!r}; stderr={result.stderr[-400:]!r}")
+
+    # --- Codex is given no GitHub token from its caller --------------------
+    # An agent-seat's supervisor sets GH_TOKEN to the agent-seat's own token; each variable is
+    # set on its own so that a launcher still passing either one fails its own case.
+    for github_token_variable in ("GH_TOKEN", "GITHUB_TOKEN"):
+        report.unlink(missing_ok=True)
+        tokens_dump = scratch / f"codex-received-{github_token_variable}.json"
+        result = run_cell(stubs, STUB_CODEX_WRITES_REPORT, report,
+                          "--cell", "defect-hunt", "--tier", "deep", "--target", str(target),
+                          caller_github_tokens={github_token_variable: "a-token-codex-must-not-see"},
+                          github_tokens_path=tokens_dump)
+        received_names = (json.loads(tokens_dump.read_text(encoding="utf-8"))
+                          if tokens_dump.is_file() else None)
+        check(f"a caller's {github_token_variable} does not reach codex",
+              result.returncode == 0 and received_names == [],
+              f"exit {result.returncode}; codex received {received_names!r}; "
+              f"stderr={result.stderr[-600:]!r}")
+
     # --- The successful path, which must keep working ----------------------
     report.unlink(missing_ok=True)
     argv_dump = scratch / "successful-cell-argv.json"
@@ -405,6 +474,17 @@ with tempfile.TemporaryDirectory() as scratch:
           bool(added_directories) and not Path(added_directories[0]).exists(),
           repr(added_directories))
 
+    check("the override reader finds a service tier in each spelling Codex takes",
+          [override.split("=", 1)[0] for override in codex_config_overrides(
+              ["exec", "-c", 'service_tier="priority"', "--config", 'service_tier="priority"',
+               '--config=service_tier="priority"'])]
+          == ["service_tier"] * 3)
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(received_argv)
+          and not [value for value in codex_config_overrides(received_argv)
+                   if value.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
+          repr(received_argv))
+
     # --- A report that cannot be moved to its destination fails the cell ----
     locked_directory = scratch / "a-directory-the-cell-cannot-write"
     locked_directory.mkdir()
@@ -459,6 +539,8 @@ with tempfile.TemporaryDirectory() as scratch:
             "nn-systems/cold-read/cold-read-codex-cell.py",
             "nn-systems/cold-read/cold-read-cell-common.py",
             "nn-systems/cold-read/cold-read-record-names-common.py",
+            "nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py",
+            "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py",
             "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
             "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py"):
         (copied_checkout / relative_path).parent.mkdir(parents=True, exist_ok=True)

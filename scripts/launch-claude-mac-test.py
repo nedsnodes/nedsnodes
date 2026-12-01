@@ -50,6 +50,10 @@ import time
 from pathlib import Path
 
 LAUNCHER = Path(__file__).with_name("launch-claude-mac")
+# The sandbox HOME's ~/Projects/nedsnodes links here, so the launcher finds a
+# reference-checkout and a case that runs the real supervisor finds its modules.
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+SUPERVISOR_WITHIN_A_CHECKOUT = Path("nn-systems") / "handoff" / "handoff-supervisor.py"
 UPDATE_LOCK_HELPER_NAME = "agent-binary-update-under-lock.py"
 # The bytes launch-claude-mac writes to colour an iTerm2 session's background:
 # iTerm2's SetColors sequence, OSC 1337 ... BEL, with the seat colour.
@@ -120,6 +124,9 @@ class MacLaunchSandbox:
     def __init__(self, root: Path):
         self.home = root / "home"
         self.home.mkdir(parents=True)
+        self.reference_checkout = self.home / "Projects" / "nedsnodes"
+        self.reference_checkout.parent.mkdir()
+        self.reference_checkout.symlink_to(REPOSITORY_ROOT)
         self.workdir = root / "workdir"
         self.workdir.mkdir()
         self.captures = root / "captures"
@@ -130,15 +137,17 @@ class MacLaunchSandbox:
         # new-session's pane-command argument is RUN, through a real sh: it
         # is the seat's actual first shell, and the exports the launcher put
         # at its head can only be observed in a process it starts.
-        # has-session still answers "no session", so socket selection stays
-        # on the per-seat socket and the refusal cases are unaffected —
+        # has-session answers "no session" until a new-session has run, so
+        # socket selection stays on the per-seat socket and a detached launch
+        # finds the session it started; the refusal cases are unaffected —
         # tmux is never reached there at all.
         write_stub(self.stubs, "tmux",
                    record +
                    'for argument in "$@"; do\n'
-                   '  case "$argument" in (has-session) exit 1;; esac\n'
+                   f'  case "$argument" in (has-session) [ -e "{self.captures}/tmux-session-created" ]; exit $?;; '
+                   f'(new-session) : > "{self.captures}/tmux-session-created";; esac\n'
                    'done\n'
-                   f'printf \'%s\\n\' "$@" > "{self.captures}/tmux-argv.txt"\n'
+                   f'printf \'%s\\n\' "$@" >> "{self.captures}/tmux-argv.txt"\n'
                    f'echo "GH_TOKEN=${{GH_TOKEN-<unset>}}" > "{self.captures}/tmux-environment.txt"\n'
                    f'pwd -P > "{self.captures}/tmux-working-directory.txt"\n'
                    'pane_command=""\n'
@@ -235,7 +244,8 @@ class MacLaunchSandbox:
         """Make the tmux stub answer has-session with "exists"."""
         tmux = self.stubs / "tmux"
         tmux.write_text(tmux.read_text(encoding="utf-8").replace(
-            '(has-session) exit 1;;', '(has-session) exit 0;;', 1), encoding="utf-8")
+            f'(has-session) [ -e "{self.captures}/tmux-session-created" ]; exit $?;;',
+            '(has-session) exit 0;;', 1), encoding="utf-8")
 
     def tmux_lists_one_session_per_socket(self):
         """Make the tmux stub answer list-sessions with one session named
@@ -265,7 +275,7 @@ class MacLaunchSandbox:
             seat_github_account=None, inherited_github_token=None,
             ambient_git_identity=None, term_program=None,
             stdout_on_terminal=False, no_arguments=False,
-            tmux_socket_parent_directory=None):
+            tmux_socket_parent_directory=None, launcher_options=()):
         """Run the launcher in the sandbox. extra_arguments, when given, is
         placed in LAUNCH_CLAUDE_SUPERVISOR_EXTRA_ARGUMENTS the way
         recover-crashed-seats.py's launch_seat places it — after the strip
@@ -280,8 +290,10 @@ class MacLaunchSandbox:
         place of a pipe, and returns what it wrote there as result.stdout.
         no_arguments runs the launcher with no argument at all.
         tmux_socket_parent_directory sets TMUX_TMPDIR, so the no-name usage
-        walks the sandbox's sockets rather than this machine's."""
+        walks the sandbox's sockets rather than this machine's.
+        launcher_options are put after the seat name and --no-attach."""
         arguments = [seat_name] if attach else [seat_name, "--no-attach"]
+        arguments += list(launcher_options)
         if no_arguments:
             arguments = []
         environment = {
@@ -461,7 +473,7 @@ def main() -> int:
               sandbox.invoked_commands()[:200])
         check("tilde-user root: no directory was created",
               not any(sandbox.workdir.iterdir())
-              and not any(sandbox.home.iterdir()),
+              and list(sandbox.home.iterdir()) == [sandbox.home / "Projects"],
               (sorted(str(p) for p in sandbox.workdir.iterdir()),
                sorted(str(p) for p in sandbox.home.iterdir())))
 
@@ -556,11 +568,17 @@ def main() -> int:
               and result.stderr == "Another claude update is running; this launch uses the claude already installed.\n",
               (result.returncode, result.stdout, result.stderr))
 
+        # The skipped launch above left its session marker and tmux argv; with
+        # them, this launch would stop at "session already exists" and the
+        # check would read the first launch's argv. A skipped launch that failed
+        # before tmux wrote neither, and its own check has already reported it.
+        (sandbox.captures / "tmux-session-created").unlink(missing_ok=True)
+        (sandbox.captures / "tmux-argv.txt").unlink(missing_ok=True)
         result = sandbox.run(str(root / "update-lock-bound-agents"),
                              update_timeout_seconds=30)
         check("update lock: a free lock runs the update and completes the launch",
               sandbox.claude_updates() == ["update"]
-              and result.returncode == 0 and sandbox.tmux_argv(),
+              and result.returncode == 0 and "new-session" in sandbox.tmux_argv(),
               (sandbox.claude_updates(), result.returncode, result.stderr))
 
         result = subprocess.run(
@@ -658,10 +676,10 @@ def main() -> int:
             check(f"boot programs fail: stderr says the {step} failed with exit 2, "
                   "that the launch goes on, where its error is, and who acts",
                   len(first) == 1
-                  and (lines + ["", ""])[first[0] + 1].startswith(f"launch-claude-mac: any error the ")
+                  and (lines + ["", ""])[first[0] + 1].startswith("launch-claude-mac: any error the ")
                   and "if none is there" in (lines + ["", ""])[first[0] + 1]
-                  and (lines + ["", "", ""])[first[0] + 2].startswith(f"launch-claude-mac: if you are an agent that ran this launch, tell the user")
-                  and (lines + ["", "", ""])[first[0] + 3].startswith(f"launch-claude-mac: if you are the user, run the command in the first of these lines")
+                  and (lines + ["", "", ""])[first[0] + 2].startswith("launch-claude-mac: if you are an agent that ran this launch, tell the user")
+                  and (lines + ["", "", ""])[first[0] + 3].startswith("launch-claude-mac: if you are the user, run the command in the first of these lines")
                   and "if it fails and prints nothing, ask an agent" in (lines + ["", "", ""])[first[0] + 3],
                   result.stderr)
         sandbox = MacLaunchSandbox(root / "boot-programs-succeed")
@@ -812,6 +830,59 @@ def main() -> int:
               == (sandbox.home / "agents" / "seat-c").resolve(),
               sandbox.after_exit_cwd() or "no shell recorded")
 
+        # --- which checkout the supervisor runs from. It keeps that checkout's
+        # code and runs the conversation extractor from there at each
+        # session-handoff, so a launcher run from a topic-worktree must not
+        # tie the seat to that worktree. LAUNCHER lives in this checkout,
+        # never the sandbox's ~/Projects/nedsnodes, so the default case is a
+        # launcher run from another checkout. ---------------------------------
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-default")
+        result = sandbox.run("~/agents", seat_name="seat-d")
+        check("supervisor checkout: by default the supervisor runs from ~/Projects/nedsnodes, "
+              "not from the launcher's own checkout",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(sandbox.reference_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        # An apostrophe and a space in the path: it is spliced between single quotes in the pane command.
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-option")
+        other_checkout = root / "supervisor-checkout-option" / "other's checkout"
+        (other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).parent.mkdir(parents=True)
+        (other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).write_text("", encoding="utf-8")
+        result = sandbox.run("~/agents", seat_name="seat-o",
+                             launcher_options=["--supervisor-checkout", str(other_checkout)])
+        check("supervisor checkout: --supervisor-checkout <path> runs the supervisor of that checkout",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(other_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-relative")
+        relative_checkout = sandbox.workdir / "relative-checkout"
+        (relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).parent.mkdir(parents=True)
+        (relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT).write_text("", encoding="utf-8")
+        result = sandbox.run("~/agents", seat_name="seat-l",
+                             launcher_options=["--supervisor-checkout", "relative-checkout"])
+        check("supervisor checkout: a relative --supervisor-checkout is resolved against the "
+              "caller's directory, since the pane starts in $HOME",
+              result.returncode == 0 and sandbox.supervisor_argv()[:1]
+              == [str(relative_checkout / SUPERVISOR_WITHIN_A_CHECKOUT)],
+              (result.returncode, sandbox.supervisor_argv()[:1], result.stderr[-300:]))
+
+        sandbox = MacLaunchSandbox(root / "supervisor-checkout-missing")
+        missing_checkout = root / "supervisor-checkout-missing" / "no-such-checkout"
+        result = sandbox.run("~/agents", seat_name="seat-m",
+                             launcher_options=["--supervisor-checkout", str(missing_checkout)])
+        check("supervisor checkout: a path holding no handoff-supervisor.py is refused with "
+              "exit 2, naming the file, and nothing is updated, created or started",
+              result.returncode == 2
+              and f"launch-claude-mac: refused, because {missing_checkout / SUPERVISOR_WITHIN_A_CHECKOUT} "
+                  "does not exist" in result.stderr
+              and "pass the root of a nedschorus checkout that exists" in result.stderr
+              and "claude" not in sandbox.invoked_commands().replace("python3", "")
+              and not sandbox.tmux_argv()
+              and not (sandbox.home / "agents" / "seat-m").exists(),
+              (result.returncode, result.stderr[-400:], sandbox.invoked_commands()))
+
         # --- the extra-arguments hook is CONSUMED, not inherited. Measured
         # 2026-09-03: recover-crashed-seats.py launched a seat with
         # LAUNCH_CLAUDE_SUPERVISOR_EXTRA_ARGUMENTS="--handoff-dir …
@@ -917,13 +988,84 @@ def main() -> int:
               result.returncode == 0 and "new-session" in sandbox.tmux_argv()
               and "was not started" not in result.stderr,
               (result.returncode, result.stderr[-600:]))
+        sandbox = MacLaunchSandbox(root / "no-attach-tmux-fails")
+        write_stub(sandbox.stubs, "tmux",
+                   'case " $* " in *" has-session "*) exit 1;; '
+                   '*" new-session "*) echo "cannot create test socket" >&2; exit 42;; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch reports the tmux error when it cannot create the session",
+              result.returncode == 1 and "cannot create test socket" in result.stderr
+              and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
+        sandbox = MacLaunchSandbox(root / "no-attach-tmux-option-fails")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; exit 0;; '
+                   '*" copy-command "*) echo "unknown option: copy-command" >&2; exit 1;; '
+                   f'*" set-option "*) echo "$*" >> "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        options_set = ((sandbox.captures / "options-set").read_text(encoding="utf-8")
+                       if (sandbox.captures / "options-set").exists() else "")
+        check("a detached launch whose session starts but whose tmux option fails exits 0, "
+              "names only the option that failed, and still sets the others",
+              result.returncode == 0 and "unknown option: copy-command" in result.stderr
+              and "is running, but tmux could not set these options of its session" in result.stderr
+              and "above: copy-command. The launch exits 0." in result.stderr
+              and "If you are an agent that ran this launch: nothing more is needed" in result.stderr
+              and all(name in options_set for name in ("set-titles on", "set-titles-string", "mouse on")),
+              (result.returncode, result.stdout, result.stderr, options_set))
+        sandbox = MacLaunchSandbox(root / "no-attach-session-gone-before-its-options")
+        write_stub(sandbox.stubs, "tmux",
+                   'case " $* " in *" has-session "*) exit 1;; '
+                   '*" new-session "*) exit 0;; '
+                   '*" set-option "*) echo "no server running on /tmp/tmux-501/seat-t" >&2; exit 1;; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch whose session closes before its options are set exits 1 "
+              "and says the seat is not running, not that an option failed",
+              result.returncode == 1 and "no server running" in result.stderr
+              and "is not running: its tmux session closed right after it started" in result.stderr
+              and "is running, but" not in result.stderr
+              and "If you are an agent that ran this launch: tell the user" in result.stderr,
+              (result.returncode, result.stdout, result.stderr))
+        # The options are global, so on a tmux server another session keeps
+        # alive they all succeed after the seat's session has closed. Only the
+        # seat's own target answers "no session": a probe that lost its target
+        # would find the other session and pass.
+        sandbox = MacLaunchSandbox(root / "no-attach-session-gone-every-option-set")
+        write_stub(sandbox.stubs, "tmux",
+                   'case " $* " in *" has-session -t =seat-t "*) exit 1;; '
+                   '*" has-session "*) exit 0;; '
+                   f'*" set-option "*) echo "$*" >> "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        options_set = ((sandbox.captures / "options-set").read_text(encoding="utf-8")
+                       if (sandbox.captures / "options-set").exists() else "")
+        check("a detached launch whose session closes while every option is set exits 1 "
+              "and says the seat is not running",
+              result.returncode == 1
+              and "is not running: its tmux session closed right after it started" in result.stderr
+              and "is running, but" not in result.stderr
+              and "mouse on" in options_set,
+              (result.returncode, result.stdout, result.stderr, options_set))
+        sandbox = MacLaunchSandbox(root / "no-attach-another-launch-creates-the-session-first")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; echo "duplicate session: seat-t" >&2; exit 1;; '
+                   f'*" set-option "*) touch "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        check("a detached launch refused as a duplicate, because another launch created the session after the check, exits 1",
+              result.returncode == 1 and "duplicate session: seat-t" in result.stderr
+              and "was started" not in result.stderr and "tmux created the session" not in result.stderr
+              and not (sandbox.captures / "options-set").exists(),
+              (result.returncode, result.stdout, result.stderr))
         # A running seat's launch is not a start, so it must not be refused as one.
         sandbox = MacLaunchSandbox(root / "no-attach-running-seat-missing-github-token-file")
         sandbox.github_token_check_runs_the_real_supervisor()
         sandbox.seat_already_running()
         result = sandbox.run("~/agents", seat_name="seat-t7")
         check("missing token file, seat already running: the launch is not refused as a start",
-              result.returncode == 0 and "was not started" not in result.stderr,
+              result.returncode == 0 and "already exists" in result.stdout
+              and "new-session" not in sandbox.tmux_argv() and "was not started" not in result.stderr,
               (result.returncode, result.stderr[-600:]))
 
         # --- the account override is refused, not ignored: the launcher does
@@ -1133,6 +1275,16 @@ def main() -> int:
         check("new agent-home: marked with agent-home-marker in its git directory",
               (sandbox.agent_home_git_directory / "agent-home-marker").is_file(),
               list(sandbox.agent_home_git_directory.iterdir()))
+
+        sandbox = MacLaunchSandbox(root / "new-agent-home-worktree-failed")
+        write_stub(sandbox.stubs, "git",
+                   'case "$*" in *"rev-parse --show-toplevel"*) exit 1;; '
+                   '*"worktree add"*) echo "checkout failure" >&2; exit 128;; esac\n')
+        result = sandbox.run("~/agents", seat_name="seat-j")
+        check("a failed worktree add stops the launch with the git error and agent-home",
+              result.returncode == 1 and "checkout failure" in result.stderr
+              and str(sandbox.home / "agents" / "seat-j") in result.stderr
+              and "new-session" not in sandbox.tmux_argv(), (result.returncode, result.stderr))
 
         sandbox = MacLaunchSandbox(root / "new-agent-home-marker-not-written")
         sandbox.agent_home_is_a_checkout = False

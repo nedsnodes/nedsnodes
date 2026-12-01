@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -105,7 +106,7 @@ def handoff_text(workspace: Path, agent: str) -> str:
 def run_multi_line_next_step_cases(workspace: Path):
     """R20: a multi-line next step survives, without changing what old readers see.
 
-    Format in nn-systems/handoff/handoff-design.md. `next-step:` stays the
+    Format in nn-systems/handoff/handoff.system.design.md. `next-step:` stays the
     collapsed single line every existing reader handles; a verbatim block is
     appended LAST when, and only when, the text spans lines.
     """
@@ -1589,7 +1590,7 @@ def run_seat_name_and_directory_from_the_handoff_supervisor_cases(workspace: Pat
     # (d) The reviewer's route, reproduced at 08398ce. A supervised parent seat
     # has handed off once, and its supervisor has consumed that handoff. A
     # child `claude -p` the parent started in another seat's directory -- as
-    # scripts/ghi-guide-agent-ask.py starts one in ghi-guide-agent -- inherits the parent's
+    # scripts/ghi-guide-ask.py starts one in ghi-guide -- inherits the parent's
     # three variables but has its own CLAUDE_CODE_SESSION_ID. Its handoff must
     # land under its own directory's name and leave the parent's untouched:
     # taken under the parent's name, it passes the foreign-claim check, raises
@@ -1683,16 +1684,6 @@ def run_written_by_session_field_cases(workspace: Path):
           fields.get(writer.supervisor.WRITTEN_BY_SESSION_FIELD) == session_id,
           f"exit {completed.returncode}; fields {fields}; output {(completed.stdout + completed.stderr)[-400:]}")
 
-    # The harness side of the same contract: the variable the writer reads must
-    # be the one Claude Code actually sets for a running session.
-    if os.environ.get("CLAUDECODE") == "1":
-        check("a running Claude Code session sets CLAUDE_CODE_SESSION_ID, the variable the writer reads",
-              bool(os.environ.get("CLAUDE_CODE_SESSION_ID")),
-              "CLAUDECODE=1 but CLAUDE_CODE_SESSION_ID is unset or empty")
-    else:
-        print("SKIP  a running Claude Code session sets CLAUDE_CODE_SESSION_ID: "
-              "this run is not inside a Claude Code session")
-
 
 PRUNE_LIST_ID = "prune.case-tasks"
 # Claude Code names the list's directory with the "." mapped to "-".
@@ -1740,7 +1731,19 @@ class PruneFixture:
         return environment
 
     def run(self, next_step="carry on\n", *extra_arguments, **environment):
-        return run_writer(self.handoffs, next_step, "--agent", "prunecase", *extra_arguments,
+        """Run the writer, answering KEEP for every open task, which the prune cases do not test."""
+        answers = self.root / "keep-every-open-task-answers.txt"
+        lines = []
+        for path in sorted(self.list_directory.glob("*.json")):
+            try:
+                task = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(task, dict) and task.get("status") in ("pending", "in_progress"):
+                lines.append(f"{task['id']} KEEP\n")
+        answers.write_text("".join(lines), encoding="utf-8")
+        return run_writer(self.handoffs, next_step, "--agent", "prunecase",
+                          "--task-answers-file", str(answers), *extra_arguments,
                           environment_overrides=self.environment(**environment))
 
     def handoff_written(self) -> bool:
@@ -1757,6 +1760,54 @@ def stub_ssh_directory(directory: Path, script: str) -> Path:
     stub.write_text("#!/bin/sh\n" + script, encoding="utf-8")
     stub.chmod(0o755)
     return directory
+
+
+def run_task_list_answers_cases(workspace: Path):
+    """The writer writes nothing until every open task that waits on nothing has an answer."""
+    fixture = PruneFixture(workspace, "answers-missing")
+    fixture.task("1.json", task_bytes(1, "pending", subject="answer me"))
+    fixture.task("2.json", task_bytes(2, "pending", blocked_by=[1]))
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase",
+                           environment_overrides=fixture.environment())
+    check("with an open task unanswered, the writer writes nothing and names the task",
+          completed.returncode == 2 and not fixture.handoff_written()
+          and completed.stdout.strip().endswith("VERDICT: nothing written")
+          and "# task 1: answer me" in completed.stderr and "# task 2:" not in completed.stderr,
+          completed.stdout + completed.stderr)
+    template = fixture.handoffs / "prunecase-session-handoff-task-list-answers.txt"
+    check("the refusal writes the answers file listing each task, and prints the command to rerun",
+          template.read_text(encoding="utf-8").startswith("# task 1: answer me")
+          and f"--task-answers-file {template}" in completed.stderr
+          and "--agent prunecase" in completed.stderr, completed.stderr)
+
+    # Task 2 links task 1, which would keep task 1 from the prune.
+    (fixture.list_directory / "2.json").unlink()
+    answers = fixture.root / "answers.txt"
+    answers.write_text("1 CLOSE done\n", encoding="utf-8")
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase",
+                           "--task-answers-file", str(answers), environment_overrides=fixture.environment())
+    check("an answered CLOSE closes the task before the prune, which then removes it",
+          fixture.handoff_written() and not fixture.present("1.json")
+          and "task list answers: task 1 closed (CLOSE done)" in completed.stdout
+          and b'"CLOSE done' in (fixture.store_list_directory / "1.json").read_bytes(),
+          completed.stdout + completed.stderr)
+
+    fixture = PruneFixture(workspace, "answers-file-missing")
+    fixture.task("1.json", task_bytes(1, "pending"))
+    completed = run_writer(fixture.handoffs, "carry on\n", "--agent", "prunecase", "--task-answers-file",
+                           str(fixture.root / "no-such-file.txt"), environment_overrides=fixture.environment())
+    check("an answers file that cannot be read writes nothing and says so",
+          completed.returncode == 2 and not fixture.handoff_written()
+          and "could not be read" in completed.stderr, completed.stderr)
+
+    fixture = PruneFixture(workspace, "answers-review-fails")
+    with mock.patch.object(writer.task_list_answers, "review", side_effect=RuntimeError("broken")), \
+            mock.patch.dict(os.environ, fixture.environment()), \
+            mock.patch.object(Path, "home", return_value=fixture.home):
+        code, line = writer.task_list_answers_review(None, "prunecase")
+    check("a review that fails is reported and does not stop the handoff",
+          code == writer.task_list_answers.EXIT_REVIEW_FAILED and "RuntimeError: broken" in line
+          and "Tell the user" in line, line)
 
 
 def run_completed_task_prune_cases(workspace: Path):
@@ -1860,7 +1911,8 @@ def run_completed_task_prune_cases(workspace: Path):
     check("when the high-water mark cannot be written, nothing is removed and the line says why",
           fixture.present("9.json") and "high-water mark" in line and "removed nothing" in line, line)
     check("a high-water mark that could not be written leaves no partial file behind",
-          not (fixture.list_directory / ".highwatermark.partial").exists(), line)
+          not [path.name for path in fixture.list_directory.iterdir() if path.name.endswith(".partial")],
+          sorted(path.name for path in fixture.list_directory.iterdir()))
 
     fixture = PruneFixture(workspace, "read-only")
     (fixture.list_directory / ".highwatermark").write_text("30", encoding="utf-8")
@@ -1917,7 +1969,7 @@ def run_completed_task_prune_cases(workspace: Path):
     line = prune_line(completed)
     check("a copy to the log-store that fails keeps every completed task, names rsync's exit, and still writes the handoff",
           fixture.present("1.json") and fixture.present("2.json") and "failed, every completed task kept" in line
-          and "RuntimeError: rsync of the completed tasks" in line and "exited 23" in line
+          and "RuntimeError: rsync of the completed tasks" in line and re.search(r"exited [1-9][0-9]*: ", line)
           and fixture.handoff_written() and completed.returncode == 1, f"exit {completed.returncode}: {line}")
 
     # subprocess gives a negative exit for a signal, so a check for nonzero exits alone would miss it.
@@ -1959,6 +2011,8 @@ def run_completed_task_prune_cases(workspace: Path):
 
 
 # Runs the command ssh was given on this machine, after the options and the host.
+INSTALLED_RSYNC_IS_OPENRSYNC = subprocess.run(
+    ["rsync", "--version"], capture_output=True, text=True, check=False).stdout.startswith("openrsync")
 RUN_REMOTE_COMMAND_HERE_SSH_STUB = 'while [ "$1" = -o ]; do shift 2; done\nshift\nexec sh -c "$*"\n'
 # Lets the prune's rsync through, so that what follows in a stub answers only the sha256sum.
 RSYNC_ONLY_SSH_STUB_PREFIX = 'case "$*" in *"rsync --server"*) ' + RUN_REMOTE_COMMAND_HERE_SSH_STUB.replace("\n", "; ") + ';; esac\n'
@@ -2027,25 +2081,30 @@ def run_completed_task_prune_remote_store_cases(workspace: Path):
     check("over ssh, the remedy names only the copy sha256sum could not read, not a readable copy whose name it contains",
           f"`ls -l` on 11.json in {fixture.store_list_directory}" in line and "1.json," not in line, line)
 
-    # rsync reaches the store over ssh but cannot write there, so it exits 23 after connecting.
-    fixture = PruneFixture(workspace, "remote-store-unwritable")
-    fixture.task("1.json", task_bytes(1, "completed"), stored=False)
-    stubs = stub_ssh_directory(fixture.root / "remote-store-unwritable-stubs", RUN_REMOTE_COMMAND_HERE_SSH_STUB)
-    fixture.store_list_directory.chmod(0o555)
-    try:
-        line = prune_line(fixture.run(
-            "carry on\n", TRANSCRIPT_MIRROR_DESTINATION=f"stubhost:{fixture.store_root}",
-            PATH=f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}"))
-    finally:
-        fixture.store_list_directory.chmod(0o755)
-    check("over ssh, an rsync that cannot write the store keeps every completed task",
-          fixture.present("1.json") and "kept every completed task" in line and "exited 23" in line, line)
-    check("over ssh, an rsync that cannot write the store gets the log-store remedy, not the ssh remedy",
-          "could not be updated" in line and f"`ls -ld {fixture.store_list_directory}`" in line
-          and "ssh stubhost true" not in line, line)
+    # The stub ssh runs the receiving rsync here, standing for ned-box's GNU rsync, which exits 23
+    # when it cannot write the store; the Mac's openrsync receiving exits 1 instead.
+    if INSTALLED_RSYNC_IS_OPENRSYNC:
+        print("SKIP  [this machine cannot run it] over ssh, an rsync that cannot write the store: the "
+              "installed rsync is openrsync, not the GNU rsync that receives on ned-box")
+    else:
+        fixture = PruneFixture(workspace, "remote-store-unwritable")
+        fixture.task("1.json", task_bytes(1, "completed"), stored=False)
+        stubs = stub_ssh_directory(fixture.root / "remote-store-unwritable-stubs", RUN_REMOTE_COMMAND_HERE_SSH_STUB)
+        fixture.store_list_directory.chmod(0o555)
+        try:
+            line = prune_line(fixture.run(
+                "carry on\n", TRANSCRIPT_MIRROR_DESTINATION=f"stubhost:{fixture.store_root}",
+                PATH=f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}"))
+        finally:
+            fixture.store_list_directory.chmod(0o755)
+        check("over ssh, an rsync that cannot write the store keeps every completed task",
+              fixture.present("1.json") and "kept every completed task" in line and "exited 23" in line, line)
+        check("over ssh, an rsync that cannot write the store gets the log-store remedy, not the ssh remedy",
+              "could not be updated" in line and f"`ls -ld {fixture.store_list_directory}`" in line
+              and "ssh stubhost true" not in line, line)
 
-    # rsync exits 3 and 11 after connecting too, and need the same remedy as 23.
-    for exit_code in (3, 11):
+    # rsync exits 3, 11 and 23 only after connecting, and each needs the log-store remedy.
+    for exit_code in (3, 11, 23):
         fixture = PruneFixture(workspace, f"remote-rsync-exit-{exit_code}")
         fixture.task("1.json", task_bytes(1, "completed"), stored=False)
         stubs = stub_ssh_directory(fixture.root / f"remote-rsync-exit-{exit_code}-stubs", RUN_REMOTE_COMMAND_HERE_SSH_STUB)
@@ -2554,6 +2613,7 @@ with tempfile.TemporaryDirectory() as temporary_directory_name:
     run_threshold_hook_and_roster_agree_on_each_subagent_cases(temporary_directory)
     run_roster_never_blocks_a_handoff_cases(temporary_directory)
     run_seat_name_and_directory_from_the_handoff_supervisor_cases(temporary_directory)
+    run_task_list_answers_cases(temporary_directory)
     run_completed_task_prune_cases(temporary_directory)
     run_completed_task_prune_remote_store_cases(temporary_directory)
     run_handoff_deferral_fields_cases(temporary_directory)

@@ -1,5 +1,5 @@
 ---
-issue: "[Wiki pages on how the project instructs and controls its agents, on hooks in each agent-binary, and on where an agent saves a lesson](https://github.com/nedschorus/nedschorus/issues/1849)"
+issue: "[Wiki pages on how the project instructs and controls its agents, on hooks in each agent-binary, and on where an agent saves a lesson](https://github.com/nedsnodes/nedsnodes/issues/1849)"
 ---
 
 # Wiki pages on how the project instructs and controls its agents, on hooks in each agent-binary, and on where an agent saves a lesson
@@ -21,12 +21,12 @@ The user's words on 2026-10-22: "it's clear to me that's going to take me about 
   - `agent-control-techniques-inventory-draft.md`, an inventory of 110 techniques, built and proposed, with the moment at which each acts.
   - `instruction-file-guard-refusal-texts-proposed-draft.md`, the proposed refusal texts. It is a working draft and must not merge.
   - `agent-control-techniques-key-concepts-outline-draft.md`, the outline the techniques page was written from.
-- The approval-walk is `nedschorus-techniques-that-shape-what-agents-do-and-say-with-hooks-prompts-and-code-2026-10-20-2`. Its walk-document and minutes are in `docs/walk/` of the Mac checkout `/Users/el/agents/cold-read-research`, and the walk-files as first shipped are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/`. Its items: 1 the techniques page, as a whole; 2 where the inventory and the casebook go; 3 the enforcement ladder page on main; 4 whether the techniques page answers GHI [One Claude Code hook starts slow work early and a later hook adds the result, and a wiki page on hook techniques for controlling and instructing agents](https://github.com/nedschorus/nedschorus/issues/1515); 5 the lesson page and its order of places; 6 where "one question at a time" goes; 7 the memory refusal's new wording; 8 two sentences added to the instruction-file guard's refusal; 9 summary. Item 1 waits for the user: he approved it on 2026-10-21 and withdrew the approval the same day, so no item is answered and items 2 to 9 have not been presented.
+- The approval-walk is `nedschorus-techniques-that-shape-what-agents-do-and-say-with-hooks-prompts-and-code-2026-10-20-2`. Its walk-document and minutes are in `docs/walk/` of the Mac checkout `/Users/el/agents/cold-read-research`, and the walk-files as first shipped are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/`. Its items: 1 the techniques page, as a whole; 2 where the inventory and the casebook go; 3 the enforcement ladder page on main; 4 whether the techniques page answers GHI [One Claude Code hook starts slow work early and a later hook adds the result, and a wiki page on hook techniques for controlling and instructing agents](https://github.com/nedsnodes/nedsnodes/issues/1515); 5 the lesson page and its order of places; 6 where "one question at a time" goes; 7 the memory refusal's new wording; 8 two sentences added to the instruction-file guard's refusal; 9 summary. Item 1 waits for the user: he approved it on 2026-10-21 and withdrew the approval the same day, so no item is answered and items 2 to 9 have not been presented.
 - One side ruling on item 1 is recorded in the minutes, approved as obvious on 2026-10-21; it settles the page's wording, not the item: after the user's read, the techniques page writes "standing instructions" for "standing text", with one sentence saying a skill's steps reach the agent only when the skill is invoked, so they work as a just-in-time instruction; "a refusal that names the program to run instead" for "refuse and redirect"; "from surest to weakest" for "the ladder"; and "fresh-reader" as the glossary spells it.
 - The cold-read-records are in `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/`, under names beginning `nedschorus-techniques-that-shape-what-agents-do-and-say-with-hooks-prompts-and-code-2026-10-2`, `nedschorus-how-to-save-a-lesson-where-an-agent-meets-it-when-it-applies-instead-of-in-a-memory-note-2026-10-20` and `agent-control-pages-walk-final`.
 - The casebook, 32 past fixes and 9 that failed, each with what was tried first and what happened after, and the research plan and log, are on the Mac at `/Users/el/cold-read-research-recovered-2026-10-22/casebook-sections-wiki.md` and `/Users/el/cold-read-research-recovered-2026-10-22/round-2-plan-and-log.md`. They are nowhere else; walk item 2 decides where they go.
 
-Related GHIs: GHI [Save each lesson where agents meet it at the moment it applies, and decide whether a store that recalls lessons by subject is worth building](https://github.com/nedschorus/nedschorus/issues/1349), which the lesson page serves, and GHI [Design the project's Claude Code hooks: requirements drawn from the existing hooks, then keep, fix, merge, rewrite or remove each one](https://github.com/nedschorus/nedschorus/issues/1790).
+Related GHIs: GHI [Save each lesson where agents meet it at the moment it applies, and decide whether a store that recalls lessons by subject is worth building](https://github.com/nedsnodes/nedsnodes/issues/1349), which the lesson page serves, and GHI [Design the project's Claude Code hooks: requirements drawn from the existing hooks, then keep, fix, merge, rewrite or remove each one](https://github.com/nedsnodes/nedsnodes/issues/1790).
 
 ## Next action
 
@@ -39,3 +39,17 @@ When the user says his rewrite of the techniques page is done, an agent-session 
 ## Waiting for the user
 
 The user approved the first two changes the 2026-10-22 review of this text made: an agent-session on the Mac does the next action, and the techniques page is committed as he left it before anyone revises it. He set the other four aside until the work resumes; each is in the text above, unruled: the ruled wording applies only wherever his rewrite still uses the old words; each reported citation is fixed or removed; the cold-read-full-run goes through the /cold-read skill, triage included; and `instruction-file-guard-refusal-texts-proposed-draft.md` is removed before the pull request. Put them to him before step 1 of the next action. They are items 3 to 6 of the approval-walk `cold-read-research-open-items-2026-10-22`, whose walk-document is in `docs/walk/` of the Mac checkout `/Users/el/agents/cold-read-research`.
+
+## Provisional additions (not yet vetted by the user)
+
+**Task #297 of agent-seat cold-read-research: When the techniques-guide work (GHI 1849) resumes: check the drafts' uses of detect-inform-correct (agent-control-techniques-inventory-draft.md, the lesson-placement draft) against the glossary entry PR 1864 changed (program undoes when it safely can; else tells the agent how to undo)**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    From Approval file SHA matching, 2026-10-23: PR "glossary: detect-inform-correct says when the program undoes and when the agent does" (https://github.com/nedschorus/nedschorus/pull/1864) merged 95fc1042.
+
+**Task #313 of agent-seat cold-read-research: When the techniques-page work (GHI 1849) resumes: apply three of the user's recovered words**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    (1) Name the shared parsers, pointing to GHI 1123's page of reusable components (user 2026-10-12T03:26:08Z, reboot-test transcript e845aed2 on ned-box; reboot-test's move-mechanical-agent-chores minutes line 29). (2) Enforcement ladder: show his objection 2026-10-11T20:33:55Z ("doesn't make much sense ... not really a ladder") beside his 2026-10-15 item 15 approval (PR 1454) and ask which stands. (3) The "Good and working beats perfect" heading contradicts his 2026-10-21T05:36:07Z objection ("Good beating perfect doesn't actually make sense..."); fix it.

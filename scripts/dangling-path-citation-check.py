@@ -44,10 +44,28 @@ CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE = (
     "nn-systems/skills/explain/tests/explain-reply-cold-read-fast-read-fixtures/*",
     "scripts/handoff-context-threshold-hook-recorded-handoff-deferrals-replay-test-fixtures/*",
     "scripts/unvalidated-negative-result-check-fixtures/*",
-    "scripts/project-rename-machine-state-move-hack.py",
-    "scripts/project-rename-machine-state-move-hack-test.py",
     "scripts/project-rename-repository-contents-rewrite-hack.py",
     "scripts/project-rename-repository-contents-rewrite-hack-test.py",
+    # GHI-MDs that cite the removed nn-mutation-testing programs as the issue stood; a GHI-MD
+    # changes only through edit-GHI, never in the pull request that removes a path.
+    "docs/issues/1058-daily-maintenance-in-one-daily-step-starting-with.md",
+    "docs/issues/1123-agents-reuse-what-the-project-has-already-solved.md",
+    "docs/issues/1518-fixed-markers-list-every-literal-string-programs-and-prompts-match-with-its-readers-and-proposed-hashtag.md",
+    "docs/issues/1660-the-pull-request-head-test-run-takes-its.md",
+    "docs/issues/1834-ned-box-runs-out-of-reclaimable-memory-so.md",
+    "docs/issues/1939-mutation-testing-of-a-module-with-many-dependent.md",
+    "docs/issues/2004-baseline-timeout-in-mutation-testing-of-a-module.md",
+    "docs/issues/2135-mutation-testing-before-push-mutates-only-failure-handling.md",
+    "docs/issues/2381-test-suites-that-run-without-a-sandbox-leave.md",
+    "docs/issues/2384-each-round-of-a-pull-request-runs-its.md",
+    "docs/issues/2569-the-test-runner-scripts-run-all-test-suites.md",
+    "docs/issues/2780-the-recorded-mutant-killed-check-in-scripts-mutation-testing-changed-lines-quick-or-full-pass-survivors-py-can-apply-a-recorded-mutant-to-a-second-copy-of-its-hunk.md",
+    "docs/issues/2846-the-scheduled-full-mutation-pass-rechecks-a-surviving-mutant-on-main-before-it-stops-tracking-it-instead-of-reporting-a-survivor-task-it-cannot-find-as-lost.md",
+    "docs/issues/3433-tests-that-find-a-file-through-the-program-own-file-name-constant-pin-each-name-other-programs-or-agents-read.md",
+    "docs/issues/4359-write-one-design-for-background-and-in-review-mutation-testing.md",
+    "docs/issues/4466-scheduled-full-mutation-pass-opens-a-duplicate-failed-step-task-when-the-failure-first-line-holds-a-random-temporary-path.md",
+    "docs/issues/4508-the-recorded-mutant-killed-check-in-scripts-mutation-testing-changed-lines-quick-or-full-pass-survivors-py-reports-a-mutant-gone-while-the-line-it-mutates-is-still-on-origin-main.md",
+    "docs/issues/5292-rename-every-file-whose-name-ends-in-test-common-or-hack-to-end-in-test-common-or-hack.md",
 )
 
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -136,7 +154,7 @@ def changed_lines_by_file(merge_base: str, repository_root: pathlib.Path) -> dic
     """Return {repository-relative path: added or altered line numbers}."""
     diff = subprocess.run(
         ["git", "diff", "--unified=0", "--no-color", "--no-ext-diff", f"{merge_base}..HEAD"],
-        cwd=repository_root, capture_output=True, text=True, check=False)
+        cwd=repository_root, capture_output=True, text=True, errors="surrogateescape", check=False)
     if diff.returncode != 0:
         fail_bad_invocation(f"git diff against {merge_base} failed: "
                             f"{diff.stderr.strip() or diff.returncode}")
@@ -232,22 +250,24 @@ def is_project_test_file(path: pathlib.Path, repository_root: pathlib.Path, lint
             or PROJECT_TEST_DIRECTORY_NAME in relative.parts[:-1])
 
 
-def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: tuple):
+def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: tuple, unchecked):
     """Yield (line number, problem) for changed lines."""
-    relative = path.relative_to(REPOSITORY_ROOT)
     if lint.in_frozen_measured_data(path, REPOSITORY_ROOT):
         return
     # Skip test fixtures only forward; backward checks must still catch stale module citations.
     if is_project_test_file(path, REPOSITORY_ROOT, lint):
         return
     if path.suffix == ".md":
-        for line_number, problem in lint.lint_markdown(path, REPOSITORY_ROOT):
+        # The linter also reads the scripts the file cites, for findings dropped here; only the file's own read counts.
+        linter_unchecked = {}
+        for line_number, problem in lint.lint_markdown(path, REPOSITORY_ROOT, unchecked=linter_unchecked):
             if line_number in changed and ("does not exist" in problem):
                 yield line_number, problem
+        if path in linter_unchecked:
+            unchecked[path] = linter_unchecked[path]
         return
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    text = lint.read_text_or_record_file_as_could_not_be_checked(path, unchecked, skip_binary=True)
+    if text is None:
         return
     for line_number, line in enumerate(text.splitlines(), 1):
         if line_number not in changed:
@@ -340,7 +360,7 @@ def files_that_might_name_a_removed_path(removed: list, repository_root: pathlib
     return candidates
 
 
-def citations_of_removed_paths(removed: list, repository_root: pathlib.Path, lint) -> list:
+def citations_of_removed_paths(removed: list, repository_root: pathlib.Path, lint, unchecked) -> list:
     """Yield (file, line number, problem) for citations of removed paths."""
     wanted = set(removed)
     findings = []
@@ -352,9 +372,8 @@ def citations_of_removed_paths(removed: list, repository_root: pathlib.Path, lin
         if any(fnmatch.fnmatchcase(citing, pattern)
                for pattern in CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE):
             continue
-        try:
-            text = citing_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        text = lint.read_text_or_record_file_as_could_not_be_checked(citing_path, unchecked, skip_binary=True)
+        if text is None:
             continue
         for number, line in enumerate(text.splitlines(), 1):
             # History markers denote deliberately absent paths; fences alone do not, since examples can go stale.
@@ -411,19 +430,20 @@ def run_check(argv) -> int:
         changed = {name: lines for name, lines in changed.items() if name in wanted}
 
     findings = []
+    unchecked = {}
     name_status_rows = name_status_rows_against_merge_base(merge_base, REPOSITORY_ROOT)
     removed_files = paths_this_change_removed(name_status_rows, REPOSITORY_ROOT)
     removed = removed_files + directories_this_change_emptied(removed_files, REPOSITORY_ROOT)
     merge_base_name_of_renamed_file = merge_base_names_of_renamed_files(name_status_rows)
     for citing, line_number, problem in citations_of_removed_paths(
-            removed, REPOSITORY_ROOT, lint):
+            removed, REPOSITORY_ROOT, lint, unchecked):
         findings.append(f"{citing}:{line_number}: {problem}")
     for name in sorted(changed):
         path = REPOSITORY_ROOT / name
         if not path.is_file():
             continue
         base_cited_paths = None
-        for line_number, problem in findings_for_file(path, changed[name], lint, root_directories):
+        for line_number, problem in findings_for_file(path, changed[name], lint, root_directories, unchecked):
             # A changed line can retain old citations; compare with the file's merge-base text under its old name.
             if base_cited_paths is None:
                 base_name = merge_base_name_of_renamed_file.get(name, name)
@@ -440,6 +460,9 @@ def run_check(argv) -> int:
           f"{len(changed)} changed file(s) touch, and what still cites the "
           f"{len(removed)} path(s) this change removed, against {arguments.base}.",
           file=sys.stderr)
+    if unchecked:
+        lint.files_that_could_not_be_checked_and_reasons_print(unchecked)
+        return 2
     return EXIT_FINDINGS if findings else 0
 
 

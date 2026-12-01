@@ -53,8 +53,9 @@ by, the interpreter its jobs run under, the reference clone they run from, and
 on the Mac the PATH a launchd job is given, because launchd's own has neither
 Homebrew nor ~/.local/bin. `jobs` names each job: its program, relative to the
 clone; its arguments; the file under the home directory that both of its
-output streams are appended to; and under `on`, for each machine that runs it,
-the scheduler and the schedule. A machine a job does not name does not run it.
+output streams are appended to; its `owner`, the agent-seat that owns it; and
+under `on`, for each machine that runs it, the scheduler and the schedule. A
+machine a job does not name does not run it.
 
 This program runs on whichever machine it is started on and installs only that
 machine's part. A machine whose platform and home directory match no entry is
@@ -119,16 +120,18 @@ which is how a new job is shown to run under launchd without waiting for its
 hour.
 
 AFTER EVERY PULL. Each machine's reference-checkout runs --install after
-every merge into it, from its post-merge hook, through
+every merge into it, then, when --install exits 0, --remove-not-in-table,
+from its post-merge hook, through
 install-scheduled-jobs-on-this-machine-after-reference-checkout-merge-and-report-install-failure-as-task-for-installer-owner-agent-seat.py,
-so a job added to or changed in the table is installed at the next pull.
+so a job added to or changed in the table is installed at the next pull, and
+a job dropped from the table is taken off.
 
-RETIRING A JOB. Take it off each machine that runs it, with --remove --job
-NAME, before the pull request that deletes it from the table merges: --remove
-finds a job's cron line and plist through the job's entry in the table. A job
-deleted from the table first stays installed, and running it every day is the
-cost of forgetting the order, so --check, run without --job, also reports each
-job this machine runs that no job of the table names for it, NOT IN THE TABLE:
+RETIRING A JOB. Delete its entry from the table, or the machine's placement
+from its entry, in a pull request: at the next pull into each machine's
+reference-checkout, --remove-not-in-table takes it off that machine. Do not
+run --remove --job NAME first: while the job's entry is still in the table,
+the --install after the next pull, whatever it merges, installs the job
+again. --check, run without --job, reports each job this machine runs that no job of the table names for it, NOT IN THE TABLE:
 a cron line whose command runs a program from the machine's clone, directly or
 through an interpreter, and is no cron job's line of the table — not a
 comment, not a line that sets a variable, and not a line that only reads or
@@ -153,11 +156,11 @@ only in its output file.
 
 Exit codes: 0 done, or for --check every job matches; 1 a step failed after
 this program began changing the machine, or for --check a job differs or is
-not in the table, or for --remove-not-in-table a crontab line was KEPT; 2 not run — a bad invocation, a table this program cannot
+not in the table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad invocation, a table this program cannot
 use, a machine the table does not name, a job's program missing, a crontab
 that could not be read, or a shell parser that could not be installed; or for
 --check, a job not checked because `launchctl print` could not report it, or
-a crontab line it could not read.
+a crontab line or plist it could not read.
 
 Every option of main() beyond argv is a seam for
 nn-systems/general-tools/tests/install-scheduled-jobs-on-this-machine-test.py,
@@ -246,6 +249,11 @@ def load_table(table_path: Path) -> dict:
             raise table_refusal(
                 table_path, f"gives job `{name}` a missing or wrongly typed `program`, `arguments`, "
                             f"`output` or `on`")
+        if not isinstance(job.get("owner"), str) or not job["owner"]:
+            raise table_refusal(
+                table_path, f"gives job `{name}` no `owner`, or an `owner` that is not a "
+                            f"non-empty string; add `\"owner\": \"<agent-seat>\"` naming the "
+                            f"agent-seat that owns the job")
         # Cron matching uses program filenames; duplicates would claim each other's lines.
         program_file_name = Path(job["program"]).name
         if name in names or program_file_name in program_file_names:
@@ -305,8 +313,8 @@ def jobs_placed_on(table: dict, table_path: Path, machine_name: str, selected_na
             raise Refusal(
                 f"{PROGRAM}: not run — the table places job `{name}` on "
                 f"{', '.join(job['on'])}, not on this machine, `{machine_name}`.",
-                f"Run this on a machine the job is placed on, or pass --job with a job of "
-                f"this machine.")
+                "Run this on a machine the job is placed on, or pass --job with a job of "
+                "this machine.")
     return [(job, job["on"][machine_name]) for job in table["jobs"]
             if machine_name in job["on"] and (not selected_names or job["name"] in selected_names)]
 
@@ -812,17 +820,24 @@ def cron_lines_not_in_table(machine: dict, placed: list, lines: list) -> list:
     return found
 
 
-def plists_not_in_table(machine: dict, placed: list, launch_agents_directory: Path) -> list:
-    """Return (path, label) pairs for marked plists whose jobs are absent from the table."""
+def plists_not_in_table(machine: dict, placed: list, launch_agents_directory: Path) -> tuple:
+    """Return the marked plists absent from the table and errors finding or reading plists."""
     # Search even with no launchd jobs: the last job may have retired. Unmarked plists are not ours.
-    if machine["platform"] != "darwin" or not launch_agents_directory.is_dir():
-        return []
+    if machine["platform"] != "darwin":
+        return [], []
+    try:
+        plist_paths = sorted(path for path in launch_agents_directory.iterdir() if path.name.endswith(".plist"))
+    except (FileNotFoundError, NotADirectoryError):
+        return [], []
+    except OSError as error:
+        return [], [error]
     labels = {placement["label"] for _, placement in placed if placement["scheduler"] == "launchd"}
-    found = []
-    for plist_path in sorted(launch_agents_directory.glob("*.plist")):
+    found, errors = [], []
+    for plist_path in plist_paths:
         try:
             written = plist_path.read_bytes()
-        except OSError:
+        except OSError as error:
+            errors.append(error)
             continue
         if PLIST_WRITTEN_BY_THIS_PROGRAM not in written:
             continue
@@ -833,7 +848,7 @@ def plists_not_in_table(machine: dict, placed: list, launch_agents_directory: Pa
         label = label if isinstance(label, str) else plist_path.stem
         if label not in labels:
             found.append((plist_path, label))
-    return found
+    return found, errors
 
 
 
@@ -958,15 +973,17 @@ def remove_not_in_table_mode(machine, placed, launch_agents_directory: Path,
     if left_in_place:
         print("To take the retired job off a KEPT line, ask the user to edit the line by hand in "
               "this machine's crontab, and keep the job that is not the clone's.")
-    plists = plists_not_in_table(machine, placed, launch_agents_directory)
-    every_step_worked = True
+    plists, plist_errors = plists_not_in_table(machine, placed, launch_agents_directory)
+    for error in plist_errors:
+        print(f"KEPT: could not read plist: {error}", file=sys.stderr)
+    every_step_worked = not plist_errors
     for plist_path, label in plists:
         if not booted_out_or_reported(f"{launchd_domain()}/{label}", plist_path, run):
             every_step_worked = False
             continue
         plist_path.unlink()
         print(f"removed: not in the table — deleted {plist_path}.")
-    if not found and not plists:
+    if not found and not plists and not plist_errors:
         print("absent: no crontab line runs a program from the clone, and no plist this "
               "installer wrote, outside the table.")
     return 0 if every_step_worked and not left_in_place else 1
@@ -1026,6 +1043,7 @@ def check_mode(machine, placed, launch_agents_directory: Path, table_path: Path,
             print(f"matches: {name} — {placement['scheduler']}.")
     not_in_table = shares_a_line = 0
     lines_not_read = []
+    plist_errors = []
     if every_job_selected:
         if installed_text is None:
             installed_text = read_crontab(run)
@@ -1038,7 +1056,10 @@ def check_mode(machine, placed, launch_agents_directory: Path, table_path: Path,
                   + (" The line also runs a job that is not a program of the clone, so "
                      "--remove-not-in-table leaves the line in place." if also_runs_others else ""))
         lines_not_read = _cron_lines_not_read(placed, lines)
-        for plist_path, label in plists_not_in_table(machine, placed, launch_agents_directory):
+        stray_plists, plist_errors = plists_not_in_table(machine, placed, launch_agents_directory)
+        for error in plist_errors:
+            print(f"NOT CHECKED: could not read plist: {error}", file=sys.stderr)
+        for plist_path, label in stray_plists:
             not_in_table += 1
             print(f"NOT IN THE TABLE: {plist_path}, label {label} — no job of the table "
                   f"names it for this machine.")
@@ -1056,7 +1077,8 @@ def check_mode(machine, placed, launch_agents_directory: Path, table_path: Path,
         print(f"When only some are retired, first add the others' entries to {table_path} "
               f"through a pull request.")
         print(f"When a job NOT IN THE TABLE should still run, add its entry to {table_path} "
-              f"through a pull request.")
+              f"through a pull request, before the next pull into this machine's "
+              f"reference-checkout, which takes off every job NOT IN THE TABLE.")
         if shares_a_line:
             print("When a retired job shares its crontab line with a job that is not the clone's, "
                   "ask the user to take the retired job off that line by hand in this machine's "
@@ -1077,7 +1099,7 @@ def check_mode(machine, placed, launch_agents_directory: Path, table_path: Path,
               f"by hand.", file=sys.stderr)
         print("When it runs no program of the clone, tell the user, quoting the line: --check "
               "exits 2 for as long as the line is in the crontab.", file=sys.stderr)
-    if not_checked or lines_not_read:
+    if not_checked or lines_not_read or plist_errors:
         return 2
     return 1 if differences or not_in_table else 0
 

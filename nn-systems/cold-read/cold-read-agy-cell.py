@@ -18,21 +18,22 @@ The reviewer writes its findings to --report. This program prints progress
 to stderr and nothing to stdout.
 
 Exit codes: 0 a model produced a report; 1 every model in the cold-read-tier's
-chain failed to produce one, including the case where `agy` never started
+chain, TIER_TO_AGY_MODEL_CHAIN, failed to produce one, including the case where `agy` never started
 because the binary is not on PATH (the common module names that on stderr
 and lets the chain advance, so a 1 always means "no review was produced");
 64 this program refused the invocation and never launched agy, naming its
 own fix -- including when this machine has no sandbox to run agy in. 64 rather than the conventional 2 for the reason written beside
 EXIT_BAD_INVOCATION in nn-systems/cold-read/cold-read-cell-common.py, which every
-cold-read-cell shares.
+cold-read-cell shares. One such refusal is of a prompt longer than
+AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES, which agy would cut without a word;
+its first stderr line carries AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER.
+Every launcher that hands agy a prompt through
+agy_command_arguments_and_stream_json_stdin_line_build_for_prompt refuses so.
 
-WHAT THIS LEG IS FOR (user-ruled 2026-09-07 at the cold-read-research seat,
-after measurements, superseding the earlier ruling that day for low): the
-cold-read-fast-read runs on Gemini 3.8 Flash at MEDIUM, replacing gpt-5.6-terra
-at low. The measurements: about 100-110 s per document (single runs on a
-658-word skill and a 1,967-word walk draft); on the ghi-write candidate defect
-list, medium found 42% of the rows against 19% at low, and medium and high hit
-the same rows. It is the one cold-read-tier this launcher pins. The `deep` and
+WHAT THIS LEG IS FOR: the cold-read-fast-read, on the models and effort that
+TIER_TO_AGY_MODEL_CHAIN and TIER_TO_REASONING_EFFORT, in this file, give the
+`fast` cold-read-tier; --effort's help below names that effort. It is the one
+cold-read-tier this launcher pins. The `deep` and
 `second-strongest-model` (the agent-binary's second-strongest model)
 cold-read-tiers stay on the Claude and Codex launchers, and this
 launcher refuses them (exit 64 from argparse) rather than running a Gemini
@@ -43,12 +44,16 @@ THE INVOCATION, as measured working in the 2026-09-04 campaign
 run-astra-and-gemini-cells.py on the cold-read-research machine, not
 committed): `agy --add-dir <repo> --dangerously-skip-permissions --model <id>
 --effort <eff> --print-timeout 30m --output-format text --print <prompt>`.
-That is the campaign's command; the cell's own differs in one flag, as the
-end of this paragraph says.
-`--print` takes the prompt as its value. `--add-dir` is required, or the
+That is the campaign's command. The cell's own differs in two ways. It sends
+the prompt on stdin, not as `--print`'s value, because Linux refuses any one
+argument of 131,072 bytes or more: `--input-format stream-json` reads this
+one JSON line from stdin, and takes `--print ""`:
+  {"event":"user","message":{"content":<prompt>}}
+And it passes `--output-format stream-json`, for the reason the next
+paragraph gives. `--add-dir` is required, or the
 repository's AGENTS.md does not load. `--dangerously-skip-permissions` is what
 lets the Write of the report happen headless. Antigravity's model ids carry the
-effort as a suffix (gemini-3.8-flash-{low,medium,high}); `--effort` is passed
+effort as a suffix (gemini-4-neon-{low,medium,high,xhigh}); `--effort` is passed
 as well, exactly as the campaign passed it. agy does not always stop at
 `--print-timeout`, so the cell runs agy in a process group of its own and kills
 that group 60 seconds after agy's own deadline; the attempt then fails with
@@ -90,7 +95,7 @@ the threshold with no file written fails, as on the other legs.
 
 AGY RUNS INSIDE THE OPERATING SYSTEM'S SANDBOX, because nothing inside agy
 keeps a reviewer from reading a credential file (user-ruled 2026-09-28; the
-rule and why are beside CREDENTIAL_DIRECTORIES in
+lists of credential files are CREDENTIAL_FILES_ON_NED_BOX and its neighbours in
 nn-systems/cold-read/cold-read-cell-common.py). Measured 2026-09-28 with
 canary files: unguarded, agy read all three canaries, on the Mac and on
 ned-box; its own `--sandbox` switch still let it read all three; inside the
@@ -99,11 +104,8 @@ both machines.
   - macOS: `sandbox-exec` with a profile that denies reading or writing the
     credential directories and any path whose name matches a credential
     file name.
-  - Linux: `bwrap` over the whole filesystem, with an empty tmpfs mounted
-    over each credential directory that exists. bwrap takes exact paths, not
-    patterns, so a file named like a credential outside those directories is
-    not covered on Linux; the directory list names every place such files
-    are known to sit.
+  - Linux: `bwrap` over the whole filesystem, with /dev/null mounted over
+    each of ned-box's credential files that exists, except agy's own login.
 Neither sandbox cuts the network, so agy's own web tool still fetches the
 pages a document links to, which the reviewer reads (user-ruled 2026-09-29,
 items 3 and 5 of the walk what-a-cold-read-reviewer-may-read-2026-09-28;
@@ -120,10 +122,21 @@ AGY USES THE USER'S GOOGLE LOGIN, NOT A GEMINI API KEY. A key is billed per
 call; the login draws on the user's subscription. agy's login lives under
 ~/.gemini/, which the sandbox leaves readable. This program removes
 GEMINI_API_KEY from agy's environment, so that a key the caller holds cannot
-move agy's calls onto per-call billing. When agy finds no login, it prints
+move agy's calls onto per-call billing. It also removes GH_TOKEN and
+GITHUB_TOKEN, which an agent-seat's supervisor sets to the agent-seat's own
+GitHub token; it leaves GH_ENTERPRISE_TOKEN and GITHUB_ENTERPRISE_TOKEN, which
+gh also reads, in place. How gh behaves inside the Mac sandbox is said once,
+beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+When agy finds no login, it prints
 a line starting with AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX, waits a
 minute for a login that cannot come headless, and exits 1; the cell's cause
 line is then logged-out, saying how to log agy in.
+
+AT MOST 12 AGY RUNS GO ON AT ONCE ON NED-BOX, across every program that starts
+agy: nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+says how. Each model run takes a slot first, and waits while all are taken. The
+wait does not count toward --per-model-run-timeout-seconds; it does count
+toward the stamp's duration_s and toward any limit the caller sets.
 
 WHY THIS LEG'S STAMP CARRIES NO `tokens=` FIELD. The Antigravity CLI prints
 no "tokens used" line the way the Codex CLI does, so the field is omitted
@@ -137,6 +150,7 @@ import os
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 
 _common_spec = importlib.util.spec_from_file_location(
@@ -145,20 +159,28 @@ _common_spec = importlib.util.spec_from_file_location(
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 
+_agy_run_slot_spec = importlib.util.spec_from_file_location(
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    pathlib.Path(__file__).resolve().parents[1] / "general-tools"
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
+_agy_run_slot_spec.loader.exec_module(agy_run_slot)
+
 PROGRAM = "cold-read-agy-cell"
 
 # Antigravity model IDs encode effort as a suffix.
 TIER_TO_AGY_MODEL_CHAIN = {
-    "fast": ("gemini-3.8-flash-medium",),
+    "fast": ("gemini-4-neon-low",),
 }
 
 # Pin effort explicitly so machine defaults cannot change the review.
 TIER_TO_REASONING_EFFORT = {
-    "fast": "medium",
+    "fast": "low",
 }
 
-COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 30 * 60
-AGY_PRINT_TIMEOUT = f"{COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS // 60}m"
+# The fast read's limit; the cold-read-grid passes its own with
+# --per-model-run-timeout-seconds, since both run the fast cold-read-tier.
+COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 15 * 60
 # agy does not always honour --print-timeout, so the cell kills agy's process
 # group this long after agy's own deadline. The fast read on the Mac sizes its
 # ssh time limit from the sum.
@@ -171,6 +193,22 @@ COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS = (
 COLD_READ_AGY_CELL_WAIT_FOR_REPORT_FILE_AFTER_AGY_STDOUT_RESULT_LINE_BEFORE_PROCESS_GROUP_KILL_SECONDS = 2
 AGY_RESULT_EVENT_NAME = "result"
 AGY_RESULT_SUCCESS_STATUS = "SUCCESS"
+
+# The longest prompt, in UTF-8 bytes, that agy hands the model whole. agy cuts a longer one and exits 0, with no
+# word on stderr or in its stream: a few bytes over, it drops the end; from 192,000 bytes, it keeps the first
+# 191,579 and puts a `<truncated N bytes>` marker in the model's copy. Measured with gemini-4-hydrogen-low on
+# ned-box, by a prompt of an exact size whose last bytes are a canary word the model must repeat: whole at this
+# size, twice; the last byte lost one byte over it, twice. Sizes are the prompt's own bytes, not its JSON-escaped
+# stdin line: newline and space fillers, which JSON escapes differently, were cut at the same sizes. To measure
+# again, run agy-user-message-cut-exact-size-probe.py, in
+# nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/agy-user-message-cut-size-bisect-2026-11-24/,
+# at this size and the sizes around it.
+AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES = 191_985
+AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION = "1.5.21"
+# The refusal exits common.EXIT_BAD_INVOCATION like the launchers' other refusals; a caller that must tell it
+# apart finds this token on the refusal's first stderr line.
+AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER = "agy-prompt-too-long-for-agy-to-read-whole-refusal"
+AGY_VERSION_QUERY_TIMEOUT_SECONDS = 30
 
 AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX = "Authentication required."
 AGY_LOGGED_OUT_CAUSE_DETAIL = ("agy has no Google login on this machine; "
@@ -202,16 +240,20 @@ def agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_respon
     return exit_code, str(result.get("response") or "")
 
 
-def agy_environment_copy_without_gemini_api_key(environment) -> dict:
-    """Return a copy of environment without GEMINI_API_KEY."""
-    return {name: value for name, value in environment.items() if name != "GEMINI_API_KEY"}
+AGY_ENVIRONMENT_REMOVED_VARIABLES = (
+    "GEMINI_API_KEY", *common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES)
 
 
-def logged_out_failure_texts(model: str) -> list:
-    """Return the recognised failure text for agy without a Google login."""
-    return [common.RecognisedFailureText(
-        "logged-out", AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX,
-        AGY_LOGGED_OUT_CAUSE_DETAIL)]
+def agy_environment_copy_without_gemini_api_key_or_github_token(environment) -> dict:
+    """Return a copy of environment without AGY_ENVIRONMENT_REMOVED_VARIABLES."""
+    return {name: value for name, value in environment.items()
+            if name not in AGY_ENVIRONMENT_REMOVED_VARIABLES}
+
+
+RECOGNISED_FAILURE_TEXTS = (
+    common.RecognisedFailureText(
+        "logged-out", AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX, AGY_LOGGED_OUT_CAUSE_DETAIL),
+)
 
 
 def credential_sandbox_program(platform: str = sys.platform):
@@ -260,18 +302,100 @@ def credential_sandbox_prefix(platform: str = sys.platform, *,
             prefix += ["--bind", str(path), str(path)]
     if not network:
         prefix += ["--unshare-net"]
-    for directory in common.credential_directories_present():
-        prefix += ["--tmpfs", directory]
-    for path in common.reviewer_program_login_files(except_program="agy",
-                                                    only_present=True):
+    for path in common.ned_box_credential_and_login_files_present(except_program="agy"):
         prefix += ["--ro-bind", "/dev/null", path]
     return prefix
 
 
-def invocation_builder(effort: str):
-    """Return a callback producing (agy argv, None) for the shared runner."""
-    # agy takes the prompt through --print; None makes the runner close stdin.
+def cold_read_cell_launcher_own_command_line_options_adder(parser):
+    parser.add_argument(
+        "--per-model-run-timeout-seconds", type=int, metavar="SECONDS",
+        default=COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS,
+        help="agy's --print-timeout for each model of the chain, in seconds, "
+             "rounded down to whole minutes for agy; the cell kills agy "
+             f"{COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS} seconds "
+             "later. Default: "
+             f"{COLD_READ_AGY_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS}",
+    )
+
+
+def agy_print_timeout(per_model_run_timeout_seconds: int) -> str:
+    return f"{per_model_run_timeout_seconds // 60}m"
+
+
+def per_model_run_kill_after_seconds(parsed_arguments) -> int:
+    return (parsed_arguments.per_model_run_timeout_seconds
+            + COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS)
+
+
+class AgyPromptOverUserMessageLimitRefusal(common.CellRefusal):
+    """The prompt is longer than agy reads whole; no agy run was started."""
+
+
+def agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
+        prompt_bytes: int, prompt_source: str, instead: str) -> str:
+    """Return the refusal's text, naming the size, the limit and the installed agy's version.
+
+    prompt_source says which input of the launcher the prompt came from; instead says what to run in its place."""
+    try:
+        completed = subprocess.run([*credential_sandbox_prefix(), "agy", "--version"], capture_output=True,
+                                   stdin=subprocess.DEVNULL,
+                                   text=True, timeout=AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
+                                   env=agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+        version = (completed.stdout.strip() if completed.returncode == 0 and completed.stdout.strip()
+                   else f"unknown: agy --version exited {completed.returncode}")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        version = f"unknown: agy --version could not be run: {error}"
+    return (f"refused before agy started (marker for calling programs: "
+            f"{AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER}): the prompt ("
+            f"{prompt_source}) is {prompt_bytes:,} bytes of UTF-8, over {AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:,}, "
+            f"the most agy {AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION} was measured to read whole; the installed "
+            f"agy is version {version}. agy cuts a longer prompt without saying so and still exits 0, so its answer "
+            f"would come from a cut prompt.\n"
+            f"If you may edit that input and can cut it by {prompt_bytes - AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:,} "
+            f"bytes or more, do so and run the same command again.\n"
+            f"Otherwise: {instead}\n"
+            + ("" if version == AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION else
+               f"Whichever you do, also tell the user: \"agy's prompt limit was measured on agy "
+               f"{AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}, and the installed agy is version {version}; the "
+               f"limit needs measuring again, as the comment beside AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES in "
+               f"nn-systems/cold-read/cold-read-agy-cell.py says.\" If you are a subagent, send that sentence to "
+               f"the agent that dispatched you instead.\n")).rstrip("\n")
+
+
+def agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+        prompt: str, *, prompt_source: str, instead: str) -> tuple:
+    """Return (agy arguments, stdin text) that give agy the prompt on stdin.
+
+    agy's stream-json input requires stream-json output, so a caller reads
+    agy's answer from the result line that
+    agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none parses.
+    Raises AgyPromptOverUserMessageLimitRefusal for a prompt agy would cut, whose message names prompt_source as
+    where the prompt came from and instead as what to run in its place."""
+    prompt_bytes = len(prompt.encode("utf-8"))
+    if prompt_bytes > AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:
+        raise AgyPromptOverUserMessageLimitRefusal(
+            agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
+                prompt_bytes, prompt_source, instead))
+    arguments = ["--input-format", "stream-json", "--output-format", "stream-json", "--print", ""]
+    return arguments, json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+
+
+AGY_CELL_PROMPT_SOURCE = ("the --prompt-file template, or else the --cell prompt, with its paths filled in; not the "
+                          "--target document, which the prompt names but does not hold")
+AGY_CELL_INSTEAD = (
+    "if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but "
+    "--tier deep in place of --tier fast, a --report path for codex's report, and no --model or --effort. If a "
+    "program such as nn-systems/cold-read/cold-read-grid.py ran it, that program reports this cell as failed: do not "
+    "run it on agy again.")
+
+
+def invocation_builder(effort: str, parsed_arguments):
+    """Return a callback producing (agy argv, stdin text) for the shared runner."""
+    print_timeout = agy_print_timeout(parsed_arguments.per_model_run_timeout_seconds)
     def build_invocation(model: str, prompt: str):
+        prompt_arguments, stdin_text = agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+            prompt, prompt_source=AGY_CELL_PROMPT_SOURCE, instead=AGY_CELL_INSTEAD)
         command = [
             *credential_sandbox_prefix(),
             "agy",
@@ -279,11 +403,10 @@ def invocation_builder(effort: str):
             "--dangerously-skip-permissions",
             "--model", model,
             "--effort", effort,
-            "--print-timeout", AGY_PRINT_TIMEOUT,
-            "--output-format", "stream-json",
-            "--print", prompt,
+            "--print-timeout", print_timeout,
+            *prompt_arguments,
         ]
-        return command, None
+        return command, stdin_text
     return build_invocation
 
 
@@ -301,16 +424,18 @@ def main() -> int:
     return common.run_cell(
         program=PROGRAM, runtime="agy", description=__doc__,
         model_help="explicit Antigravity model id (effort suffix included, "
-                   "e.g. gemini-3.8-flash-high); overrides the tier mapping",
+                   "e.g. gemini-4-neon-high); overrides the tier mapping",
         tier_to_model_chain=TIER_TO_AGY_MODEL_CHAIN,
         tier_to_effort=TIER_TO_REASONING_EFFORT,
         invocation_builder=invocation_builder,
         recover_report_from_stdout=stdout_is_a_review,
-        recognised_failure_texts_for_model=logged_out_failure_texts,
-        child_environment=agy_environment_copy_without_gemini_api_key(os.environ),
-        per_model_run_timeout_seconds=COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS,
+        recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
+        child_environment=agy_environment_copy_without_gemini_api_key_or_github_token(os.environ),
+        per_model_run_timeout_seconds_from_parsed_arguments_getter=per_model_run_kill_after_seconds,
+        cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         parse_agent_binary_final_result_from_stdout_line=agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
         report_wait_after_result_line_seconds=COLD_READ_AGY_CELL_WAIT_FOR_REPORT_FILE_AFTER_AGY_STDOUT_RESULT_LINE_BEFORE_PROCESS_GROUP_KILL_SECONDS,
+        model_run_slot=agy_run_slot.AgyRunSlotOnNedBox(PROGRAM),
     )
 
 

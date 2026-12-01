@@ -27,42 +27,36 @@ The stand-in logs every call with the GH_TOKEN it saw. Every case that reaches
 gh asserts it was called, that each call named the case's pull request, and
 that the token was the one in the case's token file, so a case cannot pass by
 reaching the real gh or the real credential. Cases that must stop before gh
-assert the log is empty.
+assert the log is empty. A run in which the stand-in fails for a reason of its own,
+such as a call it was given no route for, fails the suite whatever its case expects.
 
 Exit codes are asserted exactly: 0 passed, 1 refused, 2 could not run.
 
-THE LIVE-CHAIN CASES ARE THE REGRESSION TESTS FOR F4'S WITHDRAWAL. The merge
-lane's chain on ned-box (walk-ledgers/merge-lane-review-gate-merge-chain.sh)
-posts its approving review AS ned-review-merge, sets reviewed-since to that
-review's submitted_at, and then runs this gate. The 2026-09-22 cleanup's F4
-refused an approval by ned-review-merge, which refused both shapes the chain
+THE LIVE-CHAIN CASES ARE THE REGRESSION TESTS FOR F4'S WITHDRAWAL. F4 refused
+an approval by ned-review-merge, which refused both shapes merge-lane-2's merges
 produced on 2026-09-23: pull request 665, approved only by ned-review-merge, and
 667, approved by mac-claude and then by ned-review-merge. The user ruled F4 out
 2026-09-23. Both live-chain cases pass on those captures, and the mutation that
 re-adds the filter turns 665 red. 667 is not its target: with the filter back,
-667 pins mac-claude's approval, and the merge account's own later approval is
-within F2's bound below, so it passes.
+667 pins mac-claude's approval, and the merge account's own later approval moves
+reviewed-since past it, so it passes.
 
 THE THIRD LIVE-CHAIN CASE IS A PULL REQUEST THE MERGE ACCOUNT OPENED. GitHub
 refuses an approval from the author, so on PR 687 mac-claude approved (the pin)
-and ned-review-merge then posted its review as COMMENTED, and the chain passed
-that review's time as reviewed-since. Bounded by the pin alone, F2 refused it
-and so did every earlier reviewed-since (the review counted as new). The bound
-is now the later of the pin and the merge account's own latest review; the
-mutation back to the pin alone turns the case red, and two neighbouring 687
-cases hold the rest of F2 and F5 in place on the same capture.
+and ned-review-merge then posted its review as COMMENTED. reviewed-since is the
+later of the pin and the merge account's own latest review, so that review is
+not new activity; the mutation back to the pin alone turns the case red.
 
-THE PIN IS EXCLUDED FROM THE REVIEW COUNT BY ID, AND THAT STAYS. Codex asked, on
-PR 691's merge review, whether another account's approval posted after
-reviewed-since should count: it becomes the pin and is never counted. Counting
-the pin instead refuses the lane's own recorded calls. merge-lane-2 gated PR 662
-with reviewed-since 2026-09-23T00:54:38Z and PR 663 with 01:32:58Z, each taken
-seconds before its own approval posted (00:54:43Z, 01:33:05Z), as recorded in
-nedlern@ned-box:/home/nedlern/.claude/projects/-home-nedlern-agents-merge-lane-2/0283c766-09a0-40f0-b809-a0d0833f3264.jsonl.
-Case LANE 662 replays the first, and the mutation that counts the pin turns it
-red. merge-lane-2's scan of merged pull requests 540 to 701 found none where
-another account approved after the merge account, so the case Codex describes
-has not occurred.
+reviewed-since is never earlier than the pin, so the pin is not counted as new
+activity: case LANE 662, whose pin is the merge account's own approval, and case
+A1 go red when the review count's boundary moves to at-or-after.
+
+CASE LANE 5284 is the pull request whose merge the gate refused while callers
+passed reviewed-since themselves: its only review is mac-claude's approval, whose
+one inline comment is stamped at the approval's own second, and the merge
+account never reviewed it, so a reviewed-since before the approval counted that
+comment as new. The gate passes it on the captures, and goes red when
+reviewed-since is worked out without the pin.
 
 AN INLINE COMMENT POSTED WITH A REVIEW THE CALLER WROTE OR READ IS READ AT THAT
 REVIEW'S TIME. GHI "The merge gate refuses a merge when the merge account's own
@@ -70,30 +64,36 @@ review carries inline comments stamped a second later",
 https://github.com/nedsnodes/nedsnodes/issues/729. On PR 722, "A handoff's
 worktree cleaner stopped at its time bound is counted and leaves no process
 running", ned-review-merge's COMMENTED review read 20:43:02Z and its three
-inline comments 20:43:03Z, so every reviewed-since F2 accepts counted them as
-new. Case LANE 722 replays merge-lane-2's call on the review channel as it stood
-then, before the body-only review merge-lane-2 posted to get past the gate. It
-refused before the fix, and the mutation that reads every comment at its own
-timestamp again turns it red. pytorch 114309's pin, malfet's approval, is the
+inline comments 20:43:03Z, one second after reviewed-since. Case LANE 722
+replays the review channel as it stood then, before the body-only review
+merge-lane-2 posted to get past the gate, and the mutation that reads every
+comment at its own timestamp again turns it red. pytorch 114309's pin, malfet's approval, is the
 same shape from another account, and shows why the gate does not test
 updated_at == created_at: its two comments were drafted minutes before the
 approval and updated a second after it, and nobody edited them. The F6 case
 beside it changes only one of those comments' updated_at, to make it an edit
 after reviewed-since, and it must still count. A comment keeps its own time when
-its review is any other account's, or the merge account's posted after
-reviewed-since: the 722 case at the approval and the pytorch case at drisspg's
-review hold that.
+its review is any other account's: the pytorch case that moves the pin to
+drisspg's review's second holds that.
 
-The mutation section reruns named cases against a mutated COPY of the gate in a
-scratch directory, one mutation per fix, and requires each to go red. The file
-under test is never modified, so no revert can discard uncommitted work. Each
-mutation asserts that its replacement text was found. An unmutated copy is run
-after all mutations as the control. Each copy has a copy of the description
-reader, pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py, beside
-it, because the gate runs the reader from its own directory; the reader's
+Every case runs once, before the mutations, against an unmutated COPY of the
+gate in a scratch directory, made as each mutated copy is made, so a case that
+goes red on a mutated copy went red because of the mutation and not because the
+copy lacks a file the gate needs. The mutation section then reruns named cases
+against a mutated copy, one mutation per fix, and requires each to go red. The
+file under test is never modified, so no revert can discard uncommitted work.
+Each mutation asserts that its replacement text was found. After the mutations,
+case A1, everything in order, runs against the real scripts/merge-gate.sh, so
+the gate is shown to pass where it is installed, not only as a copy. Each copy
+has a copy of the description reader,
+pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py,
+beside it, because the gate runs the reader from its own directory; the reader's
 patterns are mutation-checked by the reader's own test.
 
 F7, UNSTABLE on the merge-state allow-list, has no case by the user's ruling.
+
+THE RERUN CASES. The gate runs a read that fails with HTTP 502 or 504 once more.
+A route's "first_call_fails_after_printing" makes the stand-in fail the read's first try.
 
 THE DESCRIPTION CASES. The gate refuses a pull request whose description has no
 line beginning "#root_cause", "#root_cause_not_fixed" or "#no_defect_fixed", or
@@ -128,10 +128,12 @@ repository's endpoint stands for an open issue there, which is not printed.
 Run: python3 scripts/merge-gate-test.py
 """
 
-import datetime
+import contextlib
+import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -142,12 +144,16 @@ GATE = Path(__file__).with_name("merge-gate.sh")
 DESCRIPTION_DEFECT_LINE_READER = Path(__file__).with_name(
     "pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py")
 NO_SANDBOX_SUITES_PROGRAM = Path(__file__).with_name("no-sandbox-test-suites-run-on-main-in-a-quiet-gap.py")
+FAILED_SUITES_RECORD_PROGRAM = Path(__file__).with_name("merge-lane-failed-after-merge-test-suites-on-main-record.py")
+VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH = Path(__file__).resolve().with_name("merge-gate-approval-or-changes-request-review-has-review-posting-program-marks-check.py")
 GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py")
 GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+GH_READ_COMMAND_PROGRAM = Path("nn-systems/general-tools/gh-read-command-run-once-more-on-http-502-or-504.py")
+REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
 FIXTURES = Path(__file__).with_name("merge-gate-test-captured-github-responses")
 BASH = shutil.which("bash")
 TEST_TOKEN = "merge-gate-test-token-not-a-credential"
-CHAIN_GATE_LINE = ('bash walk-ledgers/merge-gate.sh "$PR" "$HEAD" "$SINCE" '
+CHAIN_GATE_LINE = ('bash walk-ledgers/merge-gate.sh "$PR" "$HEAD" '
                    '|| { echo "GATE REFUSED; not merging"; exit 1; }')
 
 LINK_LOOKUP = re.compile(r"repos/[^/]+/[^/]+/issues/[0-9]+")
@@ -155,32 +161,101 @@ LINK_LOOKUP = re.compile(r"repos/[^/]+/[^/]+/issues/[0-9]+")
 failures = []
 scratch = Path(tempfile.mkdtemp(prefix="merge-gate-test-"))
 
-GH_STAND_IN = r'''#!/usr/bin/env python3
-import json, os, re, sys
-argv = sys.argv[1:]
-with open(os.environ["MERGE_GATE_TEST_GH_CALL_LOG"], "a") as log:
-    log.write(json.dumps({"argv": argv, "gh_token": os.environ.get("GH_TOKEN")}) + "\n")
-routes = json.load(open(os.environ["MERGE_GATE_TEST_GH_ROUTES"]))
-if argv[:2] == ["pr", "view"]:
-    key = "body" if argv[argv.index("--json") + 1] == "body" else "state"
-elif argv[:1] == ["api"] and re.fullmatch(r"repos/[^/]+/[^/]+/issues/[0-9]+", argv[1]):
-    key = "link " + argv[1]
-elif argv[:1] == ["api"]:
-    endpoint = argv[1]
-    channel = ("reviews" if endpoint.endswith("/reviews") else
-               "issue" if "/issues/" in endpoint else
-               "inline" if endpoint.endswith("/comments") else "unknown")
-    key = channel + (":paginated" if "--paginate" in argv else ":first-page")
-else:
-    key = "unknown"
-route = routes.get(key)
-if route is None:
-    sys.stderr.write("merge-gate-test stand-in: unarranged gh call %r\n" % (argv,))
-    sys.exit(97)
-sys.stdout.buffer.write(open(route["stdout_file"], "rb").read())
-sys.stderr.write(route.get("stderr", ""))
-sys.exit(route.get("exit", 0))
-'''
+# Launched about 1300 times a test run, so it is bash, which starts in about a tenth of
+# Python's time. It calls nothing through PATH, because some cases cut PATH down to the
+# stand-in's own directory. The route keys are written into its case statement, and each
+# call is logged as NUL-separated fields: the field count, then the token, then argv.
+# Each exit it makes for a reason of its own also goes in a failure log that run_gate reads,
+# because the gate turns every gh failure into the same exit 2 and message, and a route
+# may script any exit code.
+# An exported BASH_ENV is not handled: bash sources it before the stand-in reads GH_TOKEN.
+GH_STAND_IN_TEMPLATE = f"#!{BASH}\n" + r"""stand_in_failed() {
+  printf 'merge-gate-test stand-in: %s\n' "$2" >&2
+  printf '%s\n' "$2" >>"$MERGE_GATE_TEST_GH_STAND_IN_FAILURE_LOG"
+  exit "$1"
+}
+log=$MERGE_GATE_TEST_GH_CALL_LOG
+if [ "${GH_TOKEN+set}" = set ]; then token="1$GH_TOKEN"; else token=0; fi
+printf '%s\0' "$(($# + 1))" "$token" "$@" >>"$log" ||
+  stand_in_failed 96 "could not log the call to $log"
+arguments=("$@")
+key=unknown
+if [ "$1" = pr ] && [ "$2" = view ]; then
+  key=missing-json
+  for ((index = 2; index < $#; index++)); do
+    if [ "${arguments[index]}" = --json ]; then
+      if [ "${arguments[index + 1]}" = body ]; then key=body; else key=state; fi
+      break
+    fi
+  done
+elif [ "$1" = api ] && [[ $2 =~ ^repos/[^/]+/[^/]+/issues/[0-9]+$ ]]; then
+  key="link $2"
+elif [ "$1" = api ]; then
+  if [[ $2 =~ /reviews/[0-9]+/comments$ ]]; then key=review-comments
+  elif [[ $2 == */reviews ]]; then key=reviews
+  elif [[ $2 == */issues/* ]]; then key=issue
+  elif [[ $2 == */comments ]]; then key=inline
+  fi
+  page=first-page
+  for argument in "$@"; do [ "$argument" = --paginate ] && page=paginated; done
+  key="$key:$page"
+fi
+case "$key" in
+@ROUTES@
+esac
+printf -v call ' %q' "$@"
+stand_in_failed 97 "unarranged gh call:$call"
+"""
+
+
+def gh_stand_in(routes, case_dir):
+    """The gh stand-in for one case: each route's stdout in a file of the case's own, sent
+    with the real cat, its short stderr written by bash itself, then its exit status. A
+    route's "first_call_fails_after_printing", (stdout, stderr), replaces its first answer, with exit 1.
+    A route's "after_route_served", {"route": key, "stdout": text}, is its answer once the route
+    named has been served, for a case where something is posted between two of the gate's reads."""
+    cat = shlex.quote(shutil.which("cat"))
+    numbers = {key: number for number, key in enumerate(routes)}
+    arms = []
+    for number, (key, route) in enumerate(routes.items()):
+        stdout_file = case_dir / f"route-{number}-stdout"
+        stdout_file.write_bytes(route["stdout"].encode("utf-8", "surrogateescape"))
+        stderr = route.get("stderr", "")
+        sent = shlex.quote(str(stdout_file))
+        first_call = ""
+        if "first_call_fails_after_printing" in route:
+            first_stdout, first_stderr = route["first_call_fails_after_printing"]
+            called = shlex.quote(str(case_dir / f"route-{number}-called"))
+            first_call = (f"if [ ! -e {called} ]; then : >{called}"
+                          f" || stand_in_failed 95 {shlex.quote(f'could not record the first call of {key}')};"
+                          f" printf %s {shlex.quote(first_stdout)}; printf %s {shlex.quote(first_stderr)} >&2; exit 1; fi; ")
+        served = shlex.quote(str(case_dir / f"route-{number}-served"))
+        mark_served = (f": >{served}"
+                       f" || stand_in_failed 94 {shlex.quote(f'could not record that {key} was served')}; ")
+        if "after_route_served" in route:
+            later = route["after_route_served"]
+            later_file = case_dir / f"route-{number}-stdout-after-route-served"
+            later_file.write_bytes(later["stdout"].encode("utf-8", "surrogateescape"))
+            other_served = shlex.quote(str(case_dir / f"route-{numbers[later['route']]}-served"))
+            first_call += (f"if [ -e {other_served} ]; then {mark_served}{cat} {shlex.quote(str(later_file))}"
+                           f" || stand_in_failed 98 {shlex.quote(f'could not send {later_file}')}; exit 0; fi; ")
+        arms.append(f"  {shlex.quote(key)}) {mark_served}{first_call}{cat} {sent}"
+                    + f" || stand_in_failed 98 {shlex.quote(f'could not send {stdout_file}')};"
+                    + (f" printf %s {shlex.quote(stderr)} >&2;" if stderr else "")
+                    + f" exit {int(route.get('exit', 0))} ;;")
+    return GH_STAND_IN_TEMPLATE.replace("@ROUTES@", "\n".join(arms))
+
+
+def gh_calls(call_log):
+    """The stand-in's log as {"argv", "gh_token"} records, gh_token None when GH_TOKEN was unset."""
+    fields = call_log.read_bytes().decode("utf-8", "surrogateescape").split("\0")
+    calls, position = [], 0
+    while position < len(fields) - 1:
+        count = int(fields[position])
+        token, *argv = fields[position + 1:position + 1 + count]
+        calls.append({"argv": argv, "gh_token": token[1:] if token.startswith("1") else None})
+        position += 1 + count
+    return calls
 
 
 def check(case_name, condition, detail=""):
@@ -267,6 +342,37 @@ def review(channel_capture, review_id):
     raise SystemExit(f"merge-gate-test: review {review_id} not in {channel_capture}")
 
 
+# merge-lane-2's reviews posted through scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py,
+# whose marks the gate requires of ned-review-merge's latest review with a verdict: an approval and a
+# request for changes with four blocking comments, from the captures named below.
+POSTED_REVIEWS = "nedsnodes-nedsnodes-3885-reviews-channel-paginated.json"
+POSTED_APPROVAL_BODY = review(POSTED_REVIEWS, 5988089520)["body"]
+POSTED_REQUEST_BODY = review(POSTED_REVIEWS, 5952986576)["body"]
+POSTED_REQUEST_COMMENTS = "nedsnodes-nedsnodes-3885-review-5952986576-comments-paginated.json"
+HAND_TYPED_REQUEST_COMMENTS = "nedsnodes-nedsnodes-3881-review-5949985134-comments-paginated.json"
+
+
+def as_posted(channel_capture, through_id=None):
+    """{review id: {"body": ...}} giving each of ned-review-merge's approvals and requests for changes in the
+    channel, up to the one with through_id, the body the posting program writes, for a case about something
+    else that replays a review merge-lane-2 posted before the gate required the posting program's marks."""
+    bodies = {"APPROVED": POSTED_APPROVAL_BODY, "CHANGES_REQUESTED": POSTED_REQUEST_BODY}
+    items = channel_items(captured(channel_capture))
+    ids = [item["id"] for item in items]
+    kept = items[:ids.index(through_id) + 1] if through_id is not None else items
+    return {item["id"]: {"body": bodies[item["state"]]} for item in kept
+            if item["user"]["login"] == "ned-review-merge" and item["state"] in bodies}
+
+
+def whole_channel_as_posted(channel_capture):
+    last_id = channel_items(captured(channel_capture))[-1]["id"]
+    return channel_routes("reviews", channel_prefix(channel_capture, last_id, as_posted(channel_capture)))
+
+
+def review_comments_routes(capture):
+    return channel_routes("review-comments", captured(capture))
+
+
 # The base every refusal case varies: nedschorus PR 667's review channel as it
 # stood after its first review, mac-claude's approval of the merged head, with
 # both comment channels quiet and the state given CLEAN.
@@ -276,12 +382,14 @@ BASE_APPROVAL = review(BASE_REVIEWS, 5286260878)
 BASE_HEAD = captured_value("nedschorus-nedschorus-667-pr-view-state.json", "headRefOid")
 
 
-def base_routes(**state_fields):
+def base_routes(pin_fields=None, **state_fields):
+    """pin_fields, {field: value}, changes only those fields of the pin."""
     fields = {"mergeStateStatus": CLEAN}
     fields.update(state_fields)
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-667-pr-view-state.json", **fields))}}
-    routes.update(channel_routes("reviews", channel_prefix(BASE_REVIEWS, BASE_APPROVAL["id"])))
+    routes.update(channel_routes("reviews", channel_prefix(
+        BASE_REVIEWS, BASE_APPROVAL["id"], pin_fields and {BASE_APPROVAL["id"]: pin_fields})))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
     return routes
@@ -312,11 +420,11 @@ done
 exec "$MERGE_GATE_TEST_REAL_JQ" "$@"
 """
 
-# A stand-in python3 that fails when it is asked to run the description reader,
+# A stand-in python3 that fails when it is asked to run the program the case names,
 # and runs the real python3 for every other call, such as the gh stand-in's.
 PYTHON3_STAND_IN = """#!/usr/bin/env bash
 case "$1" in
-  */pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py)
+  */"$MERGE_GATE_TEST_PYTHON3_FAILING_PROGRAM")
     echo "python3: injected failure" >&2
     exit 5 ;;
 esac
@@ -334,23 +442,33 @@ def gate_copy(text):
     directory.mkdir()
     shutil.copyfile(DESCRIPTION_DEFECT_LINE_READER, directory / DESCRIPTION_DEFECT_LINE_READER.name)
     shutil.copyfile(NO_SANDBOX_SUITES_PROGRAM, directory / NO_SANDBOX_SUITES_PROGRAM.name)
+    shutil.copyfile(FAILED_SUITES_RECORD_PROGRAM, directory / FAILED_SUITES_RECORD_PROGRAM.name)
     (top / GIT_REDIRECTING_ENVIRONMENT_COMMON).parent.mkdir(parents=True)
-    for common in (GIT_REDIRECTING_ENVIRONMENT_COMMON, GIT_MACHINE_READABLE_OUTPUT_COMMON):
-        shutil.copyfile(Path(__file__).resolve().parent.parent / common, top / common)
+    for program in (GIT_REDIRECTING_ENVIRONMENT_COMMON, GIT_MACHINE_READABLE_OUTPUT_COMMON, REPOSITORY_NAMES_COMMON,
+                    GH_READ_COMMAND_PROGRAM):
+        shutil.copyfile(Path(__file__).resolve().parent.parent / program, top / program)
+    # A link, not a copy: the check loads the posting program and its modules from its own resolved directory.
+    (directory / VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH.name).symlink_to(VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH)
     copy = directory / "merge-gate.sh"
     copy.write_text(text)
     return copy
 
 
-def run_gate(gate, pr, expected, since, routes, token=TEST_TOKEN, path_override=None,
+def run_gate(gate, pr, expected, routes, token=TEST_TOKEN, path_override=None,
              wrapper=None, arguments=None, jq_failing_filter=None, description_reader_fails=False,
-             cwd=None, no_sandbox_suites_state=None):
+             marks_check_fails=False,
+             cwd=None, no_sandbox_suites_state=None, failed_suites_record=None):
     case_dir = Path(tempfile.mkdtemp(dir=scratch))
     home = case_dir / "home"
+    if failed_suites_record is not None:
+        record_file = home / ".local" / "state" / "nedsnodes" / "failed-after-merge-test-suites-on-main.json"
+        record_file.parent.mkdir(parents=True)
+        record_file.write_text(failed_suites_record if isinstance(failed_suites_record, str)
+                               else json.dumps(failed_suites_record))
     if no_sandbox_suites_state is not None:
         state_file = (home / ".local" / "state" / "nedsnodes"
                       / "no-sandbox-test-suites-run-on-main-in-a-quiet-gap.json")
-        state_file.parent.mkdir(parents=True)
+        state_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.write_text(no_sandbox_suites_state if isinstance(no_sandbox_suites_state, str)
                               else json.dumps(no_sandbox_suites_state))
     token_dir = home / ".config" / "nedsnodes"
@@ -359,46 +477,64 @@ def run_gate(gate, pr, expected, since, routes, token=TEST_TOKEN, path_override=
         (token_dir / "ned-review-merge.token").write_text(token)
     stand_in_dir = case_dir / "bin"
     stand_in_dir.mkdir()
-    stand_in = stand_in_dir / "gh"
-    stand_in.write_text(GH_STAND_IN)
-    stand_in.chmod(0o755)
     if jq_failing_filter is not None:
         (stand_in_dir / "jq").write_text(JQ_STAND_IN)
         (stand_in_dir / "jq").chmod(0o755)
-    if description_reader_fails:
+    python3_failing_program = (DESCRIPTION_DEFECT_LINE_READER.name if description_reader_fails
+                               else VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH.name if marks_check_fails else None)
+    if python3_failing_program:
         (stand_in_dir / "python3").write_text(PYTHON3_STAND_IN)
         (stand_in_dir / "python3").chmod(0o755)
     routes = dict(routes)
     routes.setdefault("body", {"stdout_file": str(captured(DESCRIPTION_WITH_ROOT_CAUSE))})
-    routes_file = case_dir / "routes.json"
-    routes_file.write_text(json.dumps(routes))
+    def read_stdout_file(route):
+        return Path(route["stdout_file"]).read_text(encoding="utf-8", errors="surrogateescape")
+    routes = {key: {**route, "stdout": read_stdout_file(route),
+                    **({"after_route_served": {"route": route["after_route_served"]["route"],
+                                               "stdout": read_stdout_file(route["after_route_served"])}}
+                       if "after_route_served" in route else {})}
+              for key, route in routes.items()}
+    # The routes served, defaults included, for G4 to read beside the case's home.
+    (case_dir / "routes.json").write_text(json.dumps(routes))
+    stand_in = stand_in_dir / "gh"
+    stand_in.write_text(gh_stand_in(routes, case_dir))
+    stand_in.chmod(0o755)
     call_log = case_dir / "gh-calls.jsonl"
     call_log.write_text("")
+    failure_log = case_dir / "gh-stand-in-failures"
+    failure_log.write_text("")
     environment = {key: value for key, value in os.environ.items() if key != "GH_TOKEN"}
     environment.update(
         HOME=str(home),
         PATH=path_override(stand_in_dir) if path_override else
         f"{stand_in_dir}{os.pathsep}{os.environ['PATH']}",
-        MERGE_GATE_TEST_GH_ROUTES=str(routes_file),
-        MERGE_GATE_TEST_GH_CALL_LOG=str(call_log))
+        MERGE_GATE_TEST_GH_CALL_LOG=str(call_log),
+        MERGE_GATE_TEST_GH_STAND_IN_FAILURE_LOG=str(failure_log))
     if jq_failing_filter is not None:
         environment.update(MERGE_GATE_TEST_JQ_FAILING_FILTER=jq_failing_filter,
                            MERGE_GATE_TEST_REAL_JQ=shutil.which("jq"))
-    if description_reader_fails:
-        environment.update(MERGE_GATE_TEST_REAL_PYTHON3=shutil.which("python3"))
+    if python3_failing_program:
+        environment.update(MERGE_GATE_TEST_REAL_PYTHON3=shutil.which("python3"),
+                           MERGE_GATE_TEST_PYTHON3_FAILING_PROGRAM=python3_failing_program)
     if arguments is None:
-        arguments = [str(pr), expected, since]
+        arguments = [str(pr), expected]
     if wrapper:
         # The live chain's own line, with its relative path pointed at this gate.
         environment["GATE"] = str(gate)
-        command = [BASH, "-c", 'PR=$1 HEAD=$2 SINCE=$3; ' +
+        command = [BASH, "-c", 'PR=$1 HEAD=$2; ' +
                    wrapper.replace("walk-ledgers/merge-gate.sh", '"$GATE"'),
                    "chain", *arguments]
     else:
         command = [BASH, str(gate), *arguments]
     completed = subprocess.run(command, capture_output=True, text=True, env=environment,
                                timeout=120, cwd=cwd)
-    calls = [json.loads(line) for line in call_log.read_text().splitlines() if line]
+    calls = gh_calls(call_log)
+    # A failed check of its own, not only the case's verdict: a mutation counts a false
+    # verdict as caught.
+    stand_in_failures = failure_log.read_text()
+    if stand_in_failures:
+        check(f"the gh stand-in served every call of merge-gate.sh {shlex.join(arguments)}",
+              False, stand_in_failures.strip())
     return Run(completed, calls, home)
 
 
@@ -443,14 +579,18 @@ TOKEN_LINES = (
 NEW_ACTIVITY_LINES = (
     "the inline comments, the issue comments and the reviews.\n",
     "\nIf any raises a finding, do not merge until the finding is fixed, or answered with a reason "
-    "that shows it does not hold; a fix moves the nc-head-commit, which then needs its own approving review.\n",
-    "\nWhen nothing is left open, post a review as the merge account saying what you read, check that "
-    "nothing was posted between your reading and that review; if something was, read it and repeat "
-    "from the first line. Then run the gate again with the review's submitted_at as reviewed-since.\n")
+    "that shows it does not hold; a fix moves the nn-head-commit, which then needs its own approving review.\n",
+    "\nWhen nothing is left open, post a review as the merge account saying what you read, with a review "
+    "file holding only {\"body\": <what you read>} and the command python3 "
+    "scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py --pull-request ",
+    " --github-account ned-review-merge <review file>. Check that "
+    "nothing was posted or edited between your reading and that review; if something was, read it and repeat "
+    "from the first line. Then run the gate again: that review is now ned-review-merge's latest, so it "
+    "becomes reviewed-since.\n")
 
 
 def full_hash_line(pr):
-    return (f"\nPass the nc-head-commit's full hash in lower case, as gh pr view {pr} --json headRefOid "
+    return (f"\nPass the nn-head-commit's full hash in lower case, as gh pr view {pr} --json headRefOid "
             "--jq .headRefOid prints it, then run the gate again.\n")
 
 
@@ -466,12 +606,98 @@ def passed_pinned_to(run, pr, sha):
 
 def case_gate_run_from_another_directory_finds_its_reader(gate):
     elsewhere = Path(tempfile.mkdtemp(dir=scratch))
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(), cwd=elsewhere)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(), cwd=elsewhere)
     return run.code == 0 and "gate passed" in run.stdout, run.summary()
 
 
+fixtures_opened_here = None
+
+
+def fixture_open_noted(event, arguments):
+    if event == "open" and fixtures_opened_here is not None and isinstance(arguments[0], str):
+        fixtures_opened_here.add(arguments[0])
+
+
+sys.addaudithook(fixture_open_noted)
+
+
+def case_every_served_fixture_is_opened_by_the_suite_itself(gate):
+    """The runner's input recorder sees only this process: the -IS stand-in loads no recorder."""
+    global fixtures_opened_here
+    routes = base_routes()
+    fixtures_opened_here = set()
+    try:
+        run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
+    finally:
+        opened, fixtures_opened_here = fixtures_opened_here, None
+    # The routes run_gate served, its own defaults included, not the routes this case passed in.
+    served = json.loads((run.home.parent / "routes.json").read_text())
+    unopened = sorted({route["stdout_file"] for route in served.values()
+                       if route["stdout_file"] not in opened})
+    return run.code == 0 and not unopened, f"not opened by the suite: {unopened}; {run.summary()}"
+
+
+NEW_ACTIVITY_COUNT_OPTION = "--print-new-activity-count-after-reviewed-since-bound"
+
+
+def new_activity_count_run(gate, routes, pr=BASE_PR):
+    return run_gate(gate, pr, None, routes, arguments=[NEW_ACTIVITY_COUNT_OPTION, pr])
+
+
+def case_new_activity_count_quiet(gate):
+    """The count mode reads no pull request state and finds nothing after the pin on quiet channels."""
+    routes = base_routes()
+    del routes["state"]
+    run = new_activity_count_run(gate, routes)
+    return run.code == 0 and run.stdout == "0\n" and not run.stderr, run.summary()
+
+
+def issue_comments_at(*times):
+    return channel_routes("issue", scratch_file("-channel.json", json.dumps(
+        [{"id": index, "created_at": time, "updated_at": time} for index, time in enumerate(times, 1)])))
+
+
+def case_new_activity_count_matches_the_gates_refusal(gate):
+    """With issue comments after the pin, the count mode prints the number the gate's own refusal names
+    for reviewed-since at the pin."""
+    routes = base_routes()
+    # One comment before the pin, two after it.
+    routes.update(issue_comments_at("2026-09-23T02:00:00Z", "2026-09-23T03:00:00Z", "2026-09-24T09:00:00Z"))
+    refusal = run_gate(gate, BASE_PR, BASE_HEAD, routes)
+    counted = [line.split(" issue comment(s)")[0].rsplit(" ", 1)[-1] for line in refusal.stderr.splitlines()
+               if " issue comment(s) posted or edited since " in line]
+    run = new_activity_count_run(gate, routes)
+    return (refusal.code == 1 and counted == ["2"]
+            and run.code == 0 and run.stdout == f"{counted[0]}\n", f"{refusal.summary()}; {run.summary()}")
+
+
+def case_new_activity_count_without_a_pin_counts_everything(gate):
+    """With no approval and no review by the merge account, every comment on the pull request is new."""
+    routes = base_routes()
+    routes.update(channel_routes("reviews", scratch_file("-channel.json", "[]")))
+    routes.update(issue_comments_at("2020-01-01T00:00:00Z", "2026-09-23T03:00:00Z"))
+    run = new_activity_count_run(gate, routes)
+    return run.code == 0 and run.stdout == "2\n", run.summary()
+
+
+def case_new_activity_count_not_a_number(gate):
+    run = run_gate(gate, BASE_PR, None, base_routes(), arguments=[NEW_ACTIVITY_COUNT_OPTION, "6x7"])
+    return (run.code == 2 and not run.calls
+            and f"GATE COULD NOT RUN: {NEW_ACTIVITY_COUNT_OPTION} takes a pull request number and was given: 6x7\n"
+            in run.stderr), run.summary()
+
+
+def case_new_activity_count_reviews_unreadable(gate):
+    routes = base_routes()
+    routes["reviews:paginated"] = {"stdout_file": str(scratch_file("-channel.json", "")), "exit": 1,
+                                   "stderr": "gh: HTTP 502\n"}
+    run = new_activity_count_run(gate, routes)
+    return (run.code == 2 and not run.stdout
+            and f"GATE COULD NOT RUN: could not read the reviews of pull request {BASE_PR}" in run.stderr), run.summary()
+
+
 def case_a1_pass_control(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes())
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes())
     sha = BASE_APPROVAL["commit_id"]
     # merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py takes the line after this one as the command, so
     # both lines are asserted whole.
@@ -502,8 +728,16 @@ def no_sandbox_state(**last_run_fields):
     return state
 
 
+def gate_copy_whose_clone_is_no_repository(gate):
+    """A failed run's notice runs git log on the clone beside the gate. Run on the checkout,
+    that git log makes scripts/run-all-test-suites.py select this suite whenever any file
+    is added; a copy's clone is a scratch directory."""
+    return gate_copy(gate.read_text())
+
+
 def case_no_sandbox_notice_for_a_failed_run_and_the_gate_still_passes(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate_copy_whose_clone_is_no_repository(gate), BASE_PR, BASE_HEAD,
+                   base_routes(),
                    no_sandbox_suites_state=NO_SANDBOX_FAILED_RUN)
     return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
             and NO_SANDBOX_NOTICE_HEADING in run.stderr
@@ -513,14 +747,15 @@ def case_no_sandbox_notice_for_a_failed_run_and_the_gate_still_passes(gate):
 
 def case_no_sandbox_notice_leaves_a_refusal_a_refusal(gate):
     other = captured_value("nedschorus-nedschorus-636-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, BASE_PR, other, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate_copy_whose_clone_is_no_repository(gate), BASE_PR, other,
+                   base_routes(),
                    no_sandbox_suites_state=NO_SANDBOX_FAILED_RUN)
     return (refused_with(run, BASE_PR, "head moved") and NO_SANDBOX_NOTICE_HEADING in run.stderr,
             run.summary())
 
 
 def case_no_sandbox_notice_for_a_stopped_run(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    no_sandbox_suites_state=no_sandbox_state(
                        result="stopped", reason="git fetch origin failed: no network",
                        failing_suites=[]))
@@ -529,14 +764,14 @@ def case_no_sandbox_notice_for_a_stopped_run(gate):
 
 
 def case_no_sandbox_notice_for_an_unreadable_state_file(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    no_sandbox_suites_state="{not json")
     return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
             and "the state file cannot be read" in run.stderr), run.summary()
 
 
 def case_no_sandbox_notice_shrinks_to_one_line_after_the_follow_up(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    no_sandbox_suites_state=no_sandbox_state(
                        follow_up_request_sent="2026-11-03T23:30:00Z"))
     notice = [line for line in run.stderr.splitlines() if NO_SANDBOX_NOTICE_HEADING in line]
@@ -546,10 +781,10 @@ def case_no_sandbox_notice_shrinks_to_one_line_after_the_follow_up(gate):
 
 
 def case_no_sandbox_notice_absent_after_a_passing_run_or_without_a_state_file(gate):
-    passed_run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    passed_run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                           no_sandbox_suites_state=no_sandbox_state(result="passed",
                                                                    failing_suites=[]))
-    no_file = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes())
+    no_file = run_gate(gate, BASE_PR, BASE_HEAD, base_routes())
     return (passed_pinned_to(passed_run, BASE_PR, BASE_APPROVAL["commit_id"])
             and passed_pinned_to(no_file, BASE_PR, BASE_APPROVAL["commit_id"])
             and "NO-SANDBOX" not in passed_run.stderr + no_file.stderr,
@@ -560,9 +795,39 @@ def case_no_sandbox_notice_program_failing_is_said_and_the_gate_goes_on(gate):
     """The program beside the gate is replaced by one that fails."""
     copy = gate_copy(gate.read_text())
     (copy.parent / NO_SANDBOX_SUITES_PROGRAM.name).write_text("raise SystemExit(3)\n")
-    run = run_gate(copy, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes())
+    run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
     return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
             and "--print-merge-gate-notice-of-last-failed-or-stopped-run failed" in run.stderr), run.summary()
+
+
+FAILED_SUITES_NOTICE_HEADING = "FAILED TEST SUITES ON MAIN"
+FAILED_SUITES_RECORD = {"scripts/broken-test.py": {"failed_tests": {"scripts/broken-test.py": {
+    "commit": "b46d47c2bdbe0000000000000000000000000000",
+    "last_failed_commit": "b46d47c2bdbe0000000000000000000000000000", "pull_request": "3899",
+    "log": "/logs/broken-test.py.log", "failed_at": "2026-11-20T17:18:00Z",
+    "repair_task_agent_seat": "MD-skills", "repair_task_id": 7}}}}
+
+
+def case_failed_suites_notice_and_the_gate_still_passes(gate):
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
+                   failed_suites_record=FAILED_SUITES_RECORD)
+    return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
+            and FAILED_SUITES_NOTICE_HEADING in run.stderr
+            and "scripts/broken-test.py: failed at b46d47c2bdbe" in run.stderr
+            and "repair task #7 on MD-skills's task list" in run.stderr), run.summary()
+
+
+def case_failed_suites_notice_absent_without_a_record(gate):
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes())
+    return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
+            and FAILED_SUITES_NOTICE_HEADING not in run.stderr), run.summary()
+
+
+def case_failed_suites_record_unreadable_is_said_and_the_gate_goes_on(gate):
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
+                   failed_suites_record="not json")
+    return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
+            and "--print-merge-gate-notice failed" in run.stderr), run.summary()
 
 
 def case_live_chain_merge_account_only_approval(gate):
@@ -571,11 +836,65 @@ def case_live_chain_merge_account_only_approval(gate):
     own = review(reviews, 5286200944)
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-665-pr-view-state.json", mergeStateStatus=CLEAN))}}
-    routes.update(captured_channel_routes("reviews", "nedschorus-nedschorus-665-reviews-channel"))
+    routes.update(whole_channel_as_posted(reviews))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
-    run = run_gate(gate, "665", own["commit_id"], own["submitted_at"], routes)
+    run = run_gate(gate, "665", own["commit_id"], routes)
     return passed_pinned_to(run, "665", own["commit_id"]), run.summary()
+
+
+def case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refuses(gate):
+    """PR 667 with ned-review-merge's later review turned into a request for changes, posted once
+    the gate's first read of GitHub is answered. Read after the review channel, the state names it;
+    read before, the state said APPROVED while the review channel moved reviewed-since past the request."""
+    pin, own = BASE_APPROVAL, review(BASE_REVIEWS, 5286364766)
+    decision = captured_value("nedschorus-nedschorus-643-pr-view-state.json", "reviewDecision")
+    state_file = lambda **fields: str(arranged_state(
+        "nedschorus-nedschorus-667-pr-view-state.json", mergeStateStatus=CLEAN, **fields))
+    before = channel_prefix(BASE_REVIEWS, pin["id"])
+    after = channel_prefix(BASE_REVIEWS, own["id"],
+                           {own["id"]: {"state": decision, "body": POSTED_REQUEST_BODY}})
+    routes = {"state": {"stdout_file": state_file(),
+                        "after_route_served": {"route": "reviews:paginated", "stdout_file": state_file(reviewDecision=decision)}},
+              "reviews:paginated": {"stdout_file": str(before),
+                                    "after_route_served": {"route": "state", "stdout_file": str(after)}},
+              "reviews:first-page": {"stdout_file": str(before)}}
+    routes.update(review_comments_routes(POSTED_REQUEST_COMMENTS))
+    routes.update(QUIET_INLINE)
+    routes.update(QUIET_ISSUE)
+    run = run_gate(gate, "667", pin["commit_id"], routes)
+    return decision == "CHANGES_REQUESTED" and refused_with(
+        run, "667", f"reviewDecision is {decision}, not APPROVED"), run.summary()
+
+
+def review_posted_after_the_state_read_routes(state, body):
+    """The base, with PR 667's later review turned into mac-claude's review in state, with body, posted once
+    the gate's state read is answered; reviewDecision stays APPROVED, as a review that does not change it leaves it."""
+    own = review(BASE_REVIEWS, 5286364766)
+    routes = base_routes()
+    after = channel_prefix(BASE_REVIEWS, own["id"],
+                           {own["id"]: {"state": state, "body": body, "user": {"login": "mac-claude"}}})
+    routes["reviews:paginated"]["after_route_served"] = {"route": "state", "stdout_file": str(after)}
+    return routes
+
+
+BETWEEN_READS_REFUSAL = "a review was posted or edited on pull request 667 while the gate was reading it"
+
+
+def case_body_only_commented_review_posted_between_the_reads_refuses(gate):
+    """A body-only COMMENTED review, the way mac-claude's request for changes reaches GitHub, posted between the
+    gate's first review read and its state read, changes no reviewDecision: the second review read sees it."""
+    routes = review_posted_after_the_state_read_routes("COMMENTED", "REQUEST_CHANGES: the merge drops a check.")
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
+
+
+def case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses(gate):
+    """A CHANGES_REQUESTED review posted between the gate's first review read and its state read, which the state
+    read does not yet show: the second review read sees it."""
+    routes = review_posted_after_the_state_read_routes("CHANGES_REQUESTED", "The merge drops a check.")
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
 
 
 def case_live_chain_second_approval_by_merge_account(gate):
@@ -584,10 +903,10 @@ def case_live_chain_second_approval_by_merge_account(gate):
     own = review(BASE_REVIEWS, 5286364766)
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-667-pr-view-state.json", mergeStateStatus=CLEAN))}}
-    routes.update(captured_channel_routes("reviews", "nedschorus-nedschorus-667-reviews-channel"))
+    routes.update(whole_channel_as_posted(BASE_REVIEWS))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
-    run = run_gate(gate, "667", own["commit_id"], own["submitted_at"], routes)
+    run = run_gate(gate, "667", own["commit_id"], routes)
     return passed_pinned_to(run, "667", own["commit_id"]), run.summary()
 
 
@@ -608,40 +927,21 @@ def case_live_chain_merge_account_opened_the_pull_request(gate):
     approve. mac-claude approved (the pin), then the merge account posted its
     required COMMENTED review, and reviewed-since is that review."""
     pin = review(PR_687_REVIEWS, 5297823520)
-    own = review(PR_687_REVIEWS, 5297826635)
-    run = run_gate(gate, "687", pin["commit_id"], own["submitted_at"], pr_687_routes())
+    run = run_gate(gate, "687", pin["commit_id"], pr_687_routes())
     return passed_pinned_to(run, "687", pin["commit_id"]), run.summary()
 
 
-def case_687_since_at_the_approval_counts_the_merge_accounts_review(gate):
-    """The same channel with reviewed-since at the approval: the merge account's
-    later review is new activity, as every account's is (F5)."""
-    pin = review(PR_687_REVIEWS, 5297823520)
-    run = run_gate(gate, "687", pin["commit_id"], pin["submitted_at"], pr_687_routes())
-    return refused_with(run, "687", "1 review(s) posted or edited since"), run.summary()
-
-
-def case_687_since_after_the_merge_accounts_review(gate):
-    """reviewed-since one second after the merge account's own latest review is
-    still later than anything it did, and refuses (F2)."""
-    pin = review(PR_687_REVIEWS, 5297823520)
-    own = review(PR_687_REVIEWS, 5297826635)
-    run = run_gate(gate, "687", pin["commit_id"], one_second_after(own["submitted_at"]),
-                   pr_687_routes())
-    return refused_with(run, "687", "is later than"), run.summary()
-
-
-def case_lane_662_since_taken_before_its_own_approval(gate):
-    """PR 662 as merge-lane-2 gated it: reviewed-since taken five seconds before
-    its own approval posted. The pin's exclusion by id is what passes it."""
+def case_lane_662_merge_accounts_own_approval_is_not_new_activity(gate):
+    """PR 662: its pin is the merge account's own approval, and reviewed-since is
+    that approval's own second, so the approval is not counted as new."""
     reviews = "nedschorus-nedschorus-662-reviews-channel-paginated.json"
     own = review(reviews, 5285715840)
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-662-pr-view-state.json", mergeStateStatus=CLEAN))}}
-    routes.update(captured_channel_routes("reviews", "nedschorus-nedschorus-662-reviews-channel"))
+    routes.update(whole_channel_as_posted(reviews))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
-    run = run_gate(gate, "662", own["commit_id"], "2026-09-23T00:54:38Z", routes)
+    run = run_gate(gate, "662", own["commit_id"], routes)
     return passed_pinned_to(run, "662", own["commit_id"]), run.summary()
 
 
@@ -664,20 +964,27 @@ def pr_722_routes():
 
 
 def case_lane_722_merge_accounts_inline_comments_stamped_a_second_later(gate):
-    """reviewed-since is the merge account's own review, the latest F2 accepts.
-    Its inline comments are read at that review's time, so they are not new."""
+    """reviewed-since is the merge account's own review, later than the pin. Its
+    inline comments are read at that review's time, so they are not new."""
     pin = review(PR_722_REVIEWS, PR_722_PIN)
-    own = review(PR_722_REVIEWS, PR_722_OWN_REVIEW)
-    run = run_gate(gate, "722", pin["commit_id"], own["submitted_at"], pr_722_routes())
+    run = run_gate(gate, "722", pin["commit_id"], pr_722_routes())
     return passed_pinned_to(run, "722", pin["commit_id"]), run.summary()
 
 
-def case_722_since_at_the_approval_counts_the_merge_accounts_inline_comments(gate):
-    """reviewed-since at the approval: the merge account's review was posted
-    after it, so its three comments keep their own time and are new."""
-    pin = review(PR_722_REVIEWS, PR_722_PIN)
-    run = run_gate(gate, "722", pin["commit_id"], pin["submitted_at"], pr_722_routes())
-    return refused_with(run, "722", "3 inline comment(s) posted or edited since"), run.summary()
+def case_lane_5284_another_accounts_approval_with_an_inline_comment_at_its_own_second(gate):
+    """PR 5284 as captured: its one review is mac-claude's approval, the pin, whose one
+    inline comment is stamped at the approval's own second, and the merge account
+    never reviewed it. reviewed-since is the pin, so the comment is not new."""
+    reviews = "nedsnodes-nedsnodes-5284-reviews-channel-paginated.json"
+    pin = review(reviews, 6087877283)
+    routes = {"state": {"stdout_file": str(arranged_state(
+        "nedsnodes-nedsnodes-5284-pr-view-state.json", mergeStateStatus=CLEAN))}}
+    routes.update(captured_channel_routes("reviews", "nedsnodes-nedsnodes-5284-reviews-channel"))
+    routes.update(captured_channel_routes("inline", "nedsnodes-nedsnodes-5284-inline-channel"))
+    routes.update(captured_channel_routes("issue", "nedsnodes-nedsnodes-5284-issue-channel"))
+    run = run_gate(gate, "5284", pin["commit_id"], routes)
+    return (passed_pinned_to(run, "5284", pin["commit_id"])
+            and f"no new channel activity since {pin['submitted_at']}" in run.stdout), run.summary()
 
 
 PYTORCH_114309_REVIEWS = "pytorch-pytorch-114309-reviews-channel-paginated.json"
@@ -706,8 +1013,7 @@ def case_pytorch_114309_pins_inline_comments_stamped_a_second_later(gate):
     """Another account's pin, reviewed-since at the pin: its two comments,
     created minutes earlier and updated a second after it, are not new."""
     pin = review(PYTORCH_114309_REVIEWS, PYTORCH_114309_PIN)
-    run = run_gate(gate, "114309", pin["commit_id"], pin["submitted_at"],
-                   pytorch_114309_at_the_pin_routes())
+    run = run_gate(gate, "114309", pin["commit_id"], pytorch_114309_at_the_pin_routes())
     return passed_pinned_to(run, "114309", pin["commit_id"]), run.summary()
 
 
@@ -719,63 +1025,74 @@ def case_f6_pins_inline_comment_edited_after_since(gate):
                      if item["id"] == PYTORCH_114309_COMMENT_AFTER_THE_PIN)
     routes = pytorch_114309_at_the_pin_routes(
         {PYTORCH_114309_PIN_COMMENTS[-1]: {"updated_at": edited_at}})
-    run = run_gate(gate, "114309", pin["commit_id"], pin["submitted_at"], routes)
+    run = run_gate(gate, "114309", pin["commit_id"], routes)
     return refused_with(run, "114309", "1 inline comment(s) posted or edited since"), run.summary()
 
 
+PYTORCH_114309_JEFFDAILY_APPROVAL = 1765857867   # 2023-12-05T18:35:06Z, the approval before drisspg's review
+PYTORCH_114309_DRISSPG_REVIEW = 1765876183       # COMMENTED, 18:46:23Z
+PYTORCH_114309_DRISSPG_COMMENT = 1416139464      # that review's one comment, updated 18:46:24Z
+
+
 def case_pytorch_114309_another_accounts_review_keeps_its_comments_time(gate):
-    """reviewed-since at drisspg's COMMENTED review (18:46:23Z), whose comment is
-    updated 18:46:24Z. drisspg is neither the pin nor the merge account, so the
-    comment keeps its own time: 21 comments are new, not 20."""
-    pin = review(PYTORCH_114309_REVIEWS, PYTORCH_114309_PIN)
-    since = review(PYTORCH_114309_REVIEWS, 1765876183)["submitted_at"]
-    run = run_gate(gate, "114309", pin["commit_id"], since, pytorch_114309_at_the_pin_routes())
-    return refused_with(run, "114309", "21 inline comment(s) posted or edited since"), run.summary()
-
-
-def case_f2_since_at_another_accounts_later_review(gate):
-    """Only the merge account's own reviews extend F2's bound. pytorch 114309's
-    pin (malfet, 15:16:51Z) is followed by xinyazhang's COMMENTED review at
-    17:20:06Z; reviewed-since at that review is still later than the bound."""
-    later = review("pytorch-pytorch-114309-reviews-channel-paginated.json", 1782308820)
+    """The review and inline channels through drisspg's COMMENTED review and its
+    comment, with jeffdaily's approval, the pin, given that review's second as its
+    submitted_at, so reviewed-since is 18:46:23Z and the comment is a second later.
+    drisspg is neither the pin nor the merge account, so the comment keeps its own
+    time and is counted."""
+    pin = review(PYTORCH_114309_REVIEWS, PYTORCH_114309_JEFFDAILY_APPROVAL)
+    drisspg_at = review(PYTORCH_114309_REVIEWS, PYTORCH_114309_DRISSPG_REVIEW)["submitted_at"]
     routes = {"state": {"stdout_file": str(arranged_state(
-        "pytorch-pytorch-114309-pr-view-state.json", mergeStateStatus=CLEAN))}}
-    routes.update(captured_channel_routes("reviews", "pytorch-pytorch-114309-reviews-channel"))
-    routes.update(QUIET_INLINE)
+        "pytorch-pytorch-114309-pr-view-state.json", headRefOid=pin["commit_id"], mergeStateStatus=CLEAN))}}
+    routes.update(channel_routes("reviews", channel_prefix(
+        PYTORCH_114309_REVIEWS, PYTORCH_114309_DRISSPG_REVIEW,
+        {PYTORCH_114309_JEFFDAILY_APPROVAL: {"submitted_at": drisspg_at}})))
+    routes.update(channel_routes("inline", channel_prefix(PYTORCH_114309_INLINE, PYTORCH_114309_DRISSPG_COMMENT)))
     routes.update(QUIET_ISSUE)
-    head = captured_value("pytorch-pytorch-114309-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, "114309", head, later["submitted_at"], routes)
-    return refused_with(run, "114309", "is later than"), run.summary()
+    run = run_gate(gate, "114309", pin["commit_id"], routes)
+    return refused_with(run, "114309", f"1 inline comment(s) posted or edited since {drisspg_at}"), run.summary()
+
+
+def newest_on_first_page(stem):
+    return max(max(item["created_at"], item.get("updated_at") or "")
+               for item in channel_items(captured(f"{stem}-first-page-only.json")))
 
 
 def case_b1_inline_beyond_first_page(gate):
-    # reviewed-since is the newest timestamp on the captured first page, so every
-    # new comment is on page two: 24 of them.
-    routes = base_routes()
-    routes.update(captured_channel_routes("inline", "pytorch-pytorch-114309-inline-channel"))
-    run = run_gate(gate, BASE_PR, BASE_HEAD, "2023-12-05T02:47:43Z", routes)
+    # The pin's submitted_at is changed to the newest timestamp on the captured
+    # first page, so every new comment is on page two: 24 of them.
+    stem = "pytorch-pytorch-114309-inline-channel"
+    routes = base_routes(pin_fields={"submitted_at": newest_on_first_page(stem)})
+    routes.update(captured_channel_routes("inline", stem))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return refused_with(run, BASE_PR, "24 inline comment(s) posted or edited since"), run.summary()
 
 
 def case_b1_issue_beyond_first_page(gate):
-    routes = base_routes()
-    routes.update(captured_channel_routes("issue", "pytorch-pytorch-114309-issue-channel"))
-    run = run_gate(gate, BASE_PR, BASE_HEAD, "2023-12-13T22:18:59Z", routes)
-    return refused_with(run, BASE_PR, "21 issue comment(s) posted or edited since 2023-12-13T22:18:59Z -- read them before merging\n",
-                        *NEW_ACTIVITY_LINES), run.summary()
+    stem = "pytorch-pytorch-114309-issue-channel"
+    since = newest_on_first_page(stem)
+    routes = base_routes(pin_fields={"submitted_at": since})
+    routes.update(captured_channel_routes("issue", stem))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
+    return since == "2023-12-13T22:18:59Z" and refused_with(
+        run, BASE_PR, f"21 issue comment(s) posted or edited since {since} -- read them before merging\n",
+        f"\nRead everything posted or edited since {since} (reviewed-since: the later of the approving "
+        "review the gate pins and ned-review-merge's latest review): ", *NEW_ACTIVITY_LINES), run.summary()
 
 
 def case_b1_reviews_beyond_first_page(gate):
-    # The pin is index 49; reviewed-since is the newest review on page one, so
-    # the 20 reviews after it, the pin excluded, are all on page two.
+    # The pin, malfet's approval, is index 49, and xinyazhang's COMMENTED review
+    # after it is index 50, on page two. Only the merge account's reviews move
+    # reviewed-since past the pin, so the later review by another account counts.
+    pin = review(PYTORCH_114309_REVIEWS, PYTORCH_114309_PIN)
     routes = {"state": {"stdout_file": str(arranged_state(
         "pytorch-pytorch-114309-pr-view-state.json", mergeStateStatus=CLEAN))}}
     routes.update(captured_channel_routes("reviews", "pytorch-pytorch-114309-reviews-channel"))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
     head = captured_value("pytorch-pytorch-114309-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, "114309", head, "2023-12-05T18:35:06Z", routes)
-    return refused_with(run, "114309", "20 review(s) posted or edited since 2023-12-05T18:35:06Z -- read them before merging\n",
+    run = run_gate(gate, "114309", head, routes)
+    return refused_with(run, "114309", f"1 review(s) posted or edited since {pin['submitted_at']} -- read them before merging\n",
                         *NEW_ACTIVITY_LINES), run.summary()
 
 
@@ -790,64 +1107,27 @@ def case_b2_pin_beyond_first_page(gate):
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
     head = captured_value("pytorch-pytorch-190902-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, "190902", head, pin["submitted_at"], routes)
+    run = run_gate(gate, "190902", head, routes)
     return passed_pinned_to(run, "190902", pin["commit_id"]), run.summary()
-
-
-def one_second_after(timestamp):
-    moment = datetime.datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
-    return (moment + datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def case_b3_since_after_the_approval(gate):
-    since = one_second_after(BASE_APPROVAL["submitted_at"])
-    bound = BASE_APPROVAL["submitted_at"]
-    run = run_gate(gate, BASE_PR, BASE_HEAD, since, base_routes())
-    return refused_with(
-        run, BASE_PR,
-        f"reviewed-since {since} is later than {bound}, the later of the pin and the merge "
-        "account's own latest review; the gate accepts a reviewed-since only up to a review that "
-        "records someone read the pull request.\n",
-        f"\nRun the gate again with a reviewed-since no later than {bound}.\n",
-        f"\nIf you have read the pull request after {bound}, post a review as the merge account "
-        "saying so, then run the gate again with that review's submitted_at.\n"), run.summary()
-
-
-def case_b4_since_with_an_offset(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, "2026-09-23T03:36:54+01:00", base_routes())
-    return could_not_run_before_gh(
-        run, "reviewed-since must be a real time in exactly the form YYYY-MM-DDTHH:MM:SSZ, which "
-        "GitHub returns: 2026-09-23T03:36:54+01:00\n",
-        "\nPass the review's submitted_at exactly as GitHub returns it, then run the gate again.\n"
-    ), run.summary()
-
-
-def case_b4_since_of_the_right_shape_that_is_no_real_time(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, "2026-13-05T15:58:12Z", base_routes())
-    return could_not_run_before_gh(
-        run, "reviewed-since must be a real time in exactly the form YYYY-MM-DDTHH:MM:SSZ, which "
-        "GitHub returns: 2026-13-05T15:58:12Z\n"), run.summary()
 
 
 PR_636_REVIEWS = "nedschorus-nedschorus-636-reviews-channel-paginated.json"
 
 
-def case_b6_merge_accounts_later_findings(gate):
+def case_b6_merge_accounts_posted_request_for_changes_before_a_later_approval(gate):
     # 636's channel as it stood after mac-claude approved 88faccd0: the review
-    # before it is ned-review-merge's CHANGES_REQUESTED, after reviewed-since.
+    # before it is ned-review-merge's CHANGES_REQUESTED, given the posting
+    # program's marks, so the gate reads its comments and finds them.
     pin = review(PR_636_REVIEWS, 5285938045)
-    since = review(PR_636_REVIEWS, 5285368166)["submitted_at"]
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-636-pr-view-state.json",
         headRefOid=pin["commit_id"], mergeStateStatus=CLEAN))}}
-    routes.update(channel_routes("reviews", channel_prefix(PR_636_REVIEWS, pin["id"])))
+    routes.update(channel_routes("reviews", channel_prefix(PR_636_REVIEWS, pin["id"], as_posted(PR_636_REVIEWS, pin["id"]))))
+    routes.update(review_comments_routes(POSTED_REQUEST_COMMENTS))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
-    run = run_gate(gate, "636", pin["commit_id"], since, routes)
-    return refused_with(run, "636", "1 review(s) posted or edited since"), run.summary()
-
-
-CLI_14475_INLINE = "cli-cli-14475-inline-channel-paginated.json"
+    run = run_gate(gate, "636", pin["commit_id"], routes)
+    return passed_pinned_to(run, "636", pin["commit_id"]), run.summary()
 
 
 def cli_14475_routes():
@@ -858,30 +1138,20 @@ def cli_14475_routes():
     return routes
 
 
-def case_b7_edited_comment(gate):
-    # reviewed-since is the second comment's created_at. Two comments created
-    # before it were updated after it, so the count by latest timestamp is 6 and
-    # by created_at alone 4. Every value in this case is as captured.
-    since = channel_items(captured(CLI_14475_INLINE))[9]["created_at"]
-    head = captured_value("cli-cli-14475-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, "14475", head, since, cli_14475_routes())
-    return refused_with(run, "14475", "6 inline comment(s) posted or edited since"), run.summary()
-
-
 def case_c1_token_file_missing(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    token=None)
     return could_not_run_before_gh(run, "could not read the merge account's token", *TOKEN_LINES), run.summary()
 
 
 def case_c2_token_file_empty(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    token="")
     return could_not_run_before_gh(run, "is empty\n", *TOKEN_LINES), run.summary()
 
 
 def case_d1_jq_absent(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    path_override=lambda stand_in_dir: str(stand_in_dir))
     return could_not_run_before_gh(
         run, "jq is not on PATH",
@@ -892,7 +1162,7 @@ def case_d1_gh_absent(gate):
     # A PATH holding jq alone: the gh stand-in is not on it.
     jq_only = Path(tempfile.mkdtemp(dir=scratch))
     (jq_only / "jq").symlink_to(shutil.which("jq"))
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    path_override=lambda stand_in_dir: str(jq_only))
     return could_not_run_before_gh(
         run, "GATE COULD NOT RUN: gh is not on PATH. Put gh on PATH, then rerun the gate.\n",
@@ -900,22 +1170,25 @@ def case_d1_gh_absent(gate):
 
 
 def case_d0_wrong_argument_count(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
-                   arguments=[BASE_PR, BASE_HEAD])
+    """The form callers used before the gate worked out reviewed-since itself: a third
+    argument, the time."""
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
+                   arguments=[BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"]])
     return could_not_run_before_gh(
-        run, "GATE COULD NOT RUN: merge-gate.sh takes exactly three arguments and was given 2.\n",
-        "\nCall it as: scripts/merge-gate.sh <pull request number> <the nc-head-commit, all 40 "
-        "characters> <reviewed-since: the submitted_at of your latest review as the merge account, "
-        "or of the pin if that is later>\n"), run.summary()
+        run, "GATE COULD NOT RUN: merge-gate.sh takes exactly two arguments and was given 3.\n",
+        "\nCall it as: scripts/merge-gate.sh <pull request number> <the nn-head-commit, all 40 "
+        "characters>\n",
+        "\nIf your third argument is a reviewed-since time, leave it out: the gate works "
+        "reviewed-since out from the pull request's reviews.\n"), run.summary()
 
 
 def case_d2_abbreviated_expected(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD[:8], BASE_APPROVAL["submitted_at"], base_routes())
+    run = run_gate(gate, BASE_PR, BASE_HEAD[:8], base_routes())
     return could_not_run_before_gh(run, "is 8 characters, not 40", full_hash_line(BASE_PR)), run.summary()
 
 
 def case_d3_expected_not_hex(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD.upper(), BASE_APPROVAL["submitted_at"], base_routes())
+    run = run_gate(gate, BASE_PR, BASE_HEAD.upper(), base_routes())
     return could_not_run_before_gh(run, "not a full 40-character hex sha", full_hash_line(BASE_PR)), run.summary()
 
 
@@ -925,29 +1198,28 @@ def case_e1_no_approval(gate):
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
     head = captured_value("nedschorus-nedschorus-636-pr-view-state.json", "headRefOid")
-    since = review(PR_636_REVIEWS, 5285920906)["submitted_at"]
-    run = run_gate(gate, "636", head, since, routes)
+    run = run_gate(gate, "636", head, routes)
     return refused_with(
         run, "636",
         "GATE REFUSED (#636): no APPROVED review found; the gate prints a merge command only for a "
         "commit an approving review covers.\n",
-        "\nIf the nc-head-commit has not been reviewed yet, commission its review, and run the gate "
-        "again once the nc-head-commit is approved.\n",
+        "\nIf the nn-head-commit has not been reviewed yet, commission its review, and run the gate "
+        "again once the nn-head-commit is approved.\n",
         "\nIf its review found a defect, do not merge until the defect is fixed and the new "
-        "nc-head-commit is approved.\n",
-        "\nIf its review found no defect, approve the nc-head-commit as an account other than the pull "
+        "nn-head-commit is approved.\n",
+        "\nIf its review found no defect, approve the nn-head-commit as an account other than the pull "
         "request's author: the merge account, or mac-claude when the merge account opened the pull "
         "request. Then run the gate again.\n"), run.summary()
 
 
 def case_e2_head_moved(gate):
     other = captured_value("nedschorus-nedschorus-636-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, BASE_PR, other, BASE_APPROVAL["submitted_at"], base_routes())
+    run = run_gate(gate, BASE_PR, other, base_routes())
     return refused_with(
         run, BASE_PR,
-        f"head moved: you passed {other}, and the nc-head-commit is now {BASE_HEAD}.\n",
+        f"head moved: you passed {other}, and the nn-head-commit is now {BASE_HEAD}.\n",
         f"\nIf an approving review covers {BASE_HEAD}, run the gate again with {BASE_HEAD} as the "
-        "expected nc-head-commit and a reviewed-since from after you read that review.\n",
+        "expected nn-head-commit.\n",
         f"\nOtherwise, have {BASE_HEAD} reviewed and approved, then run the gate again the same way.\n"
     ), run.summary()
 
@@ -956,21 +1228,21 @@ def case_e3_approval_covers_another_commit(gate):
     pin = review(PR_636_REVIEWS, 5285938045)
     routes = {"state": {"stdout_file": str(arranged_state(
         "nedschorus-nedschorus-636-pr-view-state.json", mergeStateStatus=CLEAN))}}
-    routes.update(channel_routes("reviews", channel_prefix(PR_636_REVIEWS, pin["id"])))
+    routes.update(channel_routes("reviews", channel_prefix(PR_636_REVIEWS, pin["id"], as_posted(PR_636_REVIEWS, pin["id"]))))
+    routes.update(review_comments_routes(POSTED_REQUEST_COMMENTS))
     routes.update(QUIET_INLINE)
     routes.update(QUIET_ISSUE)
     head = captured_value("nedschorus-nedschorus-636-pr-view-state.json", "headRefOid")
-    run = run_gate(gate, "636", head, pin["submitted_at"], routes)
+    run = run_gate(gate, "636", head, routes)
     return refused_with(
-        run, "636", f"the approval covers {pin['commit_id']} but the nc-head-commit is now {head}.\n",
+        run, "636", f"the approval covers {pin['commit_id']} but the nn-head-commit is now {head}.\n",
         f"\nHave {head} reviewed, and approved by an account other than the pull request's author, "
         "then run the gate again.\n"), run.summary()
 
 
 def case_e4_draft(gate):
     draft = captured_value("cli-cli-14507-pr-view-state.json", "isDraft")
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"],
-                   base_routes(isDraft=draft))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(isDraft=draft))
     return draft is True and refused_with(
         run, BASE_PR,
         "pull request is a draft pull request, which its author has marked as not ready to merge.\n",
@@ -982,8 +1254,7 @@ def case_e4_draft(gate):
 
 def case_e5_review_decision_not_approved(gate):
     decision = captured_value("nedschorus-nedschorus-643-pr-view-state.json", "reviewDecision")
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"],
-                   base_routes(reviewDecision=decision))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(reviewDecision=decision))
     return decision == "CHANGES_REQUESTED" and refused_with(
         run, BASE_PR,
         f"reviewDecision is {decision}, not APPROVED, so GitHub does not count this pull request "
@@ -996,8 +1267,7 @@ def case_e5_review_decision_not_approved(gate):
 
 def case_e5_review_decision_review_required(gate):
     decision = captured_value("cli-cli-14507-pr-view-state.json", "reviewDecision")
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"],
-                   base_routes(reviewDecision=decision))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(reviewDecision=decision))
     return decision == "REVIEW_REQUIRED" and refused_with(
         run, BASE_PR, f"reviewDecision is {decision}, not APPROVED",
         "\nGitHub's rules on main require an approving review it has not counted: get one, then "
@@ -1009,7 +1279,7 @@ MERGE_STATE_LINES = {
                "closed. If the pull request is open, run the gate again in a minute; if it still "
                "reads UNKNOWN five minutes later, tell the user this message.",
     "DIRTY": "DIRTY: the branch conflicts with main. Tell the pull request's author; the author "
-             "clears the conflict as CLAUDE.md says, and the new nc-head-commit then needs its own "
+             "clears the conflict as CLAUDE.md says, and the new nn-head-commit then needs its own "
              "approving review.",
     "BLOCKED": "BLOCKED: a branch rule on main blocks the merge, such as a required check that "
                "failed or is still running. Read the pull request's checks on GitHub: if one is "
@@ -1027,8 +1297,7 @@ def merge_state_refused(run, merge_state):
 
 def case_e6_merge_state(gate, state_capture, expected_value):
     merge_state = captured_value(state_capture, "mergeStateStatus")
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"],
-                   base_routes(mergeStateStatus=merge_state))
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(mergeStateStatus=merge_state))
     return merge_state == expected_value and merge_state_refused(run, merge_state), run.summary()
 
 
@@ -1044,14 +1313,13 @@ def case_e6_unknown_as_captured(gate):
     # A merged pull request's state as GitHub returned it, unarranged.
     routes = base_routes()
     routes["state"] = {"stdout_file": str(captured("nedschorus-nedschorus-667-pr-view-state.json"))}
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return merge_state_refused(run, "UNKNOWN"), run.summary()
 
 
 def e7_run(gate):
-    pin = review("cli-cli-14475-reviews-channel-paginated.json", 5288445014)
     head = captured_value("cli-cli-14475-pr-view-state.json", "headRefOid")
-    return run_gate(gate, "14475", head, pin["submitted_at"], cli_14475_routes())
+    return run_gate(gate, "14475", head, cli_14475_routes())
 
 
 def case_e7_new_inline_comments(gate):
@@ -1075,7 +1343,7 @@ def case_e9_gh_fails(gate):
     for key in ("reviews:paginated", "reviews:first-page"):
         routes[key] = {"stdout_file": str(not_found), "exit": record["exit_code"],
                        "stderr": record["stderr"]}
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return (record["exit_code"] != 0
             and could_not_run_after_gh(
                 run, BASE_PR,
@@ -1089,7 +1357,7 @@ def case_e9_state_read_fails(gate):
     record = capture_record_entry(not_found.name)
     routes["state"] = {"stdout_file": str(not_found), "exit": record["exit_code"],
                        "stderr": record["stderr"]}
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return (record["exit_code"] != 0
             and could_not_run_after_gh(
                 run, BASE_PR,
@@ -1106,7 +1374,7 @@ def case_e8_state_unparsable(gate):
     # captured channel, a list, which has no field to read.
     routes = base_routes()
     routes["state"] = {"stdout_file": str(captured("nedschorus-nedschorus-665-inline-channel-paginated.json"))}
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return could_not_run_after_gh(
         run, BASE_PR, f"GATE COULD NOT RUN: could not parse pull request {BASE_PR}'s state\n",
         JQ_ERROR_ABOVE, f"\n{RERUN_ONCE_JQ}\n"), run.summary()
@@ -1122,7 +1390,7 @@ def comment_channel_failing_after_its_first_page(gate, channel, first_page_captu
     routes = base_routes()
     routes[f"{channel}:paginated"] = {"stdout_file": str(captured(first_page_capture)),
                                       "exit": record["exit_code"], "stderr": record["stderr"]}
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
     return (record["exit_code"] != 0
             and could_not_run_after_gh(run, BASE_PR, reason, f"\n{RERUN_ONCE_GH}\n")), run.summary()
 
@@ -1141,20 +1409,71 @@ def case_e9_issue_channel_fails_after_its_first_page(gate):
         "just above this line.\n")
 
 
+# Each in the form that gh command prints it.
+GH_API_GATEWAY_ERROR = "gh: Gateway Timeout (HTTP 504)\n"
+GH_PR_VIEW_GATEWAY_ERROR = "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)\n"
+GH_API_UNAUTHORIZED_ERROR = "gh: Bad credentials (HTTP 401)\n"
+
+
+def case_every_read_failing_once_with_a_gateway_error_is_run_once_more(gate):
+    pin, routes = pr_636_request_routes(as_posted(PR_636_REVIEWS, 5285938045),
+                                        review_comments_routes(POSTED_REQUEST_COMMENTS))
+    description = json.loads(captured("nedschorus-nedschorus-1363-pr-view-body.json").read_text())
+    description["body"] += f"\n\n{NOT_FIXED_WITH_FOLLOW_UP}"
+    routes["body"] = {"stdout_file": str(scratch_file("-body.json", json.dumps(description)))}
+    routes.update(link_route("open issue"))
+    reads = ["state", "body", *(key for key in routes if key.startswith("link ")),
+             *(f"{channel}:paginated" for channel in ("reviews", "review-comments", "inline", "issue"))]
+    for key in reads:
+        # Put before the second try's output, this page cut off partway is not JSON.
+        routes[key] = {**routes[key], "first_call_fails_after_printing": (
+            '[{"id": 1, "body": "cut', GH_PR_VIEW_GATEWAY_ERROR if key in ("state", "body") else GH_API_GATEWAY_ERROR)}
+    run = run_gate(gate, "636", pin["commit_id"], routes)
+    calls = [call["argv"] for call in run.calls]
+    # The review channel's second read, after the state, answers at its first try, so it is the one read not paired.
+    review_reads = [index for index, argv in enumerate(calls) if argv[1].endswith("/reviews")]
+    paired = calls[:review_reads[2]] + calls[review_reads[2] + 1:] if len(review_reads) == 3 else calls
+    return (passed_pinned_to(run, "636", pin["commit_id"]) and len(reads) == 7 and len(review_reads) == 3
+            and paired[::2] == paired[1::2] and len(paired) == 14), run.summary()
+
+
+def inline_channel_always_failing(gate, error):
+    """Return the gate's run with the inline channel read failing with error on every try, whether it could not
+    run, and the number of tries."""
+    routes = base_routes()
+    routes["inline:paginated"] = {"stdout_file": str(scratch_file("-channel.json", "[]")), "exit": 1, "stderr": error}
+    run = run_gate(gate, BASE_PR, BASE_HEAD, routes)
+    could_not_run = could_not_run_after_gh(
+        run, BASE_PR, f"{error}GATE COULD NOT RUN: could not read the inline comments of pull request {BASE_PR}; "
+        "any error gh printed is just above this line.\n", f"\n{RERUN_ONCE_GH}\n")
+    tries = sum(call["argv"][1].endswith("/comments") and "/pulls/" in call["argv"][1] for call in run.calls)
+    return run, could_not_run, tries
+
+
+def case_a_read_failing_twice_with_a_gateway_error_could_not_run(gate):
+    run, could_not_run, tries = inline_channel_always_failing(gate, GH_API_GATEWAY_ERROR)
+    return could_not_run and tries == 2 and run.stderr.count("HTTP 504") == 1, run.summary()
+
+
+def case_a_read_failing_with_another_error_is_not_run_again(gate):
+    run, could_not_run, tries = inline_channel_always_failing(gate, GH_API_UNAUTHORIZED_ERROR)
+    return could_not_run and tries == 1, run.summary()
+
+
 def case_fa_chain_line_passes_a_pass(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    wrapper=CHAIN_GATE_LINE)
     return run.code == 0 and "GATE REFUSED; not merging" not in run.stdout, run.summary()
 
 
 def case_fa_chain_line_stops_on_a_refusal(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, one_second_after(BASE_APPROVAL["submitted_at"]),
-                   base_routes(), wrapper=CHAIN_GATE_LINE)
+    other = captured_value("nedschorus-nedschorus-636-pr-view-state.json", "headRefOid")
+    run = run_gate(gate, BASE_PR, other, base_routes(), wrapper=CHAIN_GATE_LINE)
     return run.code == 1 and "GATE REFUSED; not merging" in run.stdout, run.summary()
 
 
 def case_fa_chain_line_stops_when_the_gate_could_not_run(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    token=None, wrapper=CHAIN_GATE_LINE)
     return (run.code == 1 and "GATE REFUSED; not merging" in run.stdout
             and "GATE COULD NOT RUN" in run.stderr), run.summary()
@@ -1178,7 +1497,7 @@ DESCRIPTION_REFUSAL_LINES = (
 def description_run(gate, body_file, **route):
     routes = base_routes()
     routes["body"] = dict(route, stdout_file=str(body_file))
-    return run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    return run_gate(gate, BASE_PR, BASE_HEAD, routes)
 
 
 def description_passes(gate, body_file):
@@ -1219,7 +1538,7 @@ def description_with_lines_run(gate, lines, links):
     routes["body"] = {"stdout_file": str(scratch_file("-body.json", json.dumps(description)))}
     for link in links:
         routes.update(link)
-    return run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes)
+    return run_gate(gate, BASE_PR, BASE_HEAD, routes)
 
 
 def follow_up_passes(gate, lines, *links):
@@ -1369,6 +1688,49 @@ def case_follow_up_open_issue_in_another_repository_not_printed(gate):
         link_route("open issue", "repos/cli/cli/issues/1154"))
 
 
+def gate_copy_with_repository_names_module(gate, module_text):
+    copy = gate_copy(gate.read_text())
+    (copy.parent.parent / REPOSITORY_NAMES_COMMON).write_text(module_text)
+    return copy
+
+
+def case_repository_names_come_from_the_shared_module(gate):
+    # Names the gate's own text does not hold, so only a gate that reads the module counts both as this repository.
+    copy = gate_copy_with_repository_names_module(
+        gate, 'REPOSITORY = "renamed-owner/renamed-repository"\nOLD_REPOSITORY = "earlier-owner/earlier-repository"\n')
+    current_link = "https://github.com/renamed-owner/renamed-repository/issues/2078"
+    old_link = "https://github.com/earlier-owner/earlier-repository/issues/1154"
+    current = f"#root_cause_not_fixed a second cause stays. #follow_up {current_link}"
+    old = f"#root_cause_not_fixed the harness drops the variable. #follow_up {old_link}"
+    run = description_with_lines_run(
+        copy, [current, old],
+        [link_route("open issue", "repos/renamed-owner/renamed-repository/issues/2078"),
+         link_route("open issue", "repos/earlier-owner/earlier-repository/issues/1154")])
+    return (passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"])
+            and "--repo renamed-owner/renamed-repository --merge" in run.stdout
+            and run.stdout.endswith(f"\n  {current_link} from the line `{current}`\n"
+                                    f"  {old_link} from the line `{old}`\n")), run.summary()
+
+
+def case_repository_names_module_failing_stops_the_gate(gate):
+    copy = gate_copy_with_repository_names_module(gate, "raise SystemExit(3)\n")
+    run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
+    return could_not_run_before_gh(
+        run, "GATE COULD NOT RUN: could not read the repository's names, REPOSITORY and OLD_REPOSITORY, from ",
+        "github-repository-name-and-name-before-project-rename-common.py; python3's error is just above this line.\n"
+        "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
+
+
+def case_repository_names_module_printing_one_name_stops_the_gate(gate):
+    copy = gate_copy_with_repository_names_module(
+        gate, 'REPOSITORY = "nedsnodes/nedsnodes"\nOLD_REPOSITORY = ""\n')
+    run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
+    return could_not_run_before_gh(
+        run, "github-repository-name-and-name-before-project-rename-common.py: it printed "
+        "`nedsnodes/nedsnodes `, not two names separated by a space.\n"
+        "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
+
+
 def case_follow_up_issue_closed_as_not_planned(gate):
     return abandoned_link_refused(
         gate, NOT_FIXED_WITH_FOLLOW_UP, FOLLOW_UP_LINK, link_route("issue closed as not planned"),
@@ -1412,9 +1774,11 @@ def case_follow_up_link_with_a_sub_path(gate):
         link_route("open pull request", "repos/nedsnodes/nedsnodes/issues/1636"))
 
 
-def self_link_refused(gate, link, normalised_link):
+def self_link_refused(gate, link, normalised_link, lookup_endpoint):
     line = f"#root_cause_not_fixed the harness drops the variable. #follow_up {link}"
-    run = description_with_lines_run(gate, [line], [])
+    # The lookup is served, so a gate that looks the link up fails this case by not refusing,
+    # not by making a call the gh stand-in was given no route for.
+    run = description_with_lines_run(gate, [line], [link_route("open pull request", lookup_endpoint)])
     return (refused_with(
         run, BASE_PR,
         f"GATE REFUSED (#{BASE_PR}): the description's line `{line}` names after `#follow_up` "
@@ -1432,12 +1796,12 @@ def self_link_refused(gate, link, normalised_link):
 
 def case_follow_up_link_to_this_pull_request(gate):
     link = f"https://github.com/nedsnodes/nedsnodes/pull/{BASE_PR}"
-    return self_link_refused(gate, link + "/files", link)
+    return self_link_refused(gate, link + "/files", link, f"repos/nedsnodes/nedsnodes/issues/{BASE_PR}")
 
 
 def case_follow_up_issue_form_link_to_this_pull_request_in_other_letter_case(gate):
     link = f"https://github.com/Nedschorus/nedschorus/issues/{BASE_PR}"
-    return self_link_refused(gate, link, link)
+    return self_link_refused(gate, link, link, f"repos/Nedschorus/nedschorus/issues/{BASE_PR}")
 
 
 def case_follow_up_pull_request_link_whose_number_is_an_issue(gate):
@@ -1474,7 +1838,7 @@ def case_approval_field_read_fails(gate):
     # unchecked, an empty .user.login let the gate pass naming no approver.
     details = []
     for field_filter in APPROVAL_FIELD_FILTERS:
-        run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+        run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                        jq_failing_filter=field_filter)
         if not could_not_run_after_gh(run, BASE_PR, "GATE COULD NOT RUN: could not parse the approving review\n",
                                       JQ_ERROR_ABOVE, f"\n{RERUN_ONCE_JQ}\n"):
@@ -1494,7 +1858,7 @@ def case_not_fixed_line_read_fails(gate):
         description["body"] += "\n\nRoot cause not fixed: a cause stays."
         routes = base_routes()
         routes["body"] = {"stdout_file": str(scratch_file("-body.json", json.dumps(description)))}
-        run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], routes,
+        run = run_gate(gate, BASE_PR, BASE_HEAD, routes,
                        jq_failing_filter=line_filter)
         if not could_not_run_after_gh(run, BASE_PR, f"GATE COULD NOT RUN: could not parse pull request {BASE_PR}'s description\n",
                                       JQ_ERROR_ABOVE, f"\n{RERUN_ONCE_JQ}\n"):
@@ -1585,7 +1949,7 @@ def case_description_read_fails(gate):
 
 
 def case_description_reader_fails(gate):
-    run = run_gate(gate, BASE_PR, BASE_HEAD, BASE_APPROVAL["submitted_at"], base_routes(),
+    run = run_gate(gate, BASE_PR, BASE_HEAD, base_routes(),
                    description_reader_fails=True)
     reader = gate.parent / DESCRIPTION_DEFECT_LINE_READER.name
     return (could_not_run_after_gh(
@@ -1616,8 +1980,145 @@ def case_description_unparsable(gate):
         JQ_ERROR_ABOVE, f"\n{RERUN_ONCE_JQ}\n"), run.summary()
 
 
+# THE VERDICT REVIEW MARKS CASES. The gate refuses when ned-review-merge's latest
+# review whose state is APPROVED or CHANGES_REQUESTED lacks the marks
+# scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes. In the captures,
+# approval 5950181743 was typed by hand, as was request for changes 5949985134, whose capture
+# of no inline comments stands in for a hand-typed request's; 5952986576 was posted by that
+# program, with four comments opening "**Blocks**". Case A1 is the pass with no such review,
+# B6 the pass of a posted request for changes.
+PR_3881_REVIEWS = "nedsnodes-nedsnodes-3881-reviews-channel-paginated.json"
+
+
+def pr_3881_routes(head=None):
+    approval = review(PR_3881_REVIEWS, 5950181743)
+    routes = {"state": {"stdout_file": str(arranged_state(
+        "nedschorus-nedschorus-667-pr-view-state.json",
+        headRefOid=head or approval["commit_id"], mergeStateStatus=CLEAN))}}
+    routes.update(captured_channel_routes("reviews", "nedsnodes-nedsnodes-3881-reviews-channel"))
+    routes.update(QUIET_INLINE)
+    routes.update(QUIET_ISSUE)
+    return approval, routes
+
+
+def case_marks_hand_typed_approval_refused(gate):
+    approval, routes = pr_3881_routes()
+    run = run_gate(gate, "3881", approval["commit_id"], routes)
+    return refused_with(
+        run, "3881",
+        "GATE REFUSED (#3881): ned-review-merge's latest review with a verdict, "
+        "https://github.com/nedsnodes/nedsnodes/pull/3881#pullrequestreview-5950181743 (APPROVED), lacks the "
+        "marks scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes: its body does not "
+        "open with the line APPROVE.\n",
+        "\nIt was posted some other way, such as by hand with gh pr review, so "
+        "scripts/pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py cannot read its "
+        "non-blocking findings to send the author after the merge.\n",
+        "\nPost it with: python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py "
+        f"--pull-request 3881 --head-commit {approval['commit_id']} --github-account ned-review-merge <review file>\n",
+        "\nGive each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or "
+        "\"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the "
+        "merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses "
+        "an approval that has one. A comment posted by hand carries no category on GitHub, so decide each one; keep "
+        "the verdict that review gave.\n",
+        "\nLeave the unmarked review at https://github.com/nedsnodes/nedsnodes/pull/3881#pullrequestreview-5950181743 "
+        "on GitHub as it is: the gate reads only ned-review-merge's latest review with a verdict, which the review "
+        "you post becomes.\n",
+        f"\nThen run the gate again: scripts/merge-gate.sh 3881 {approval['commit_id']}\n"), run.summary()
+
+
+# A commit pushed after the hand-typed approval: the approval covers an older commit than the head.
+LATER_HEAD = "b" * 40
+
+
+def case_marks_hand_typed_approval_of_older_commit_asks_for_review_of_head(gate):
+    approval, routes = pr_3881_routes(head=LATER_HEAD)
+    run = run_gate(gate, "3881", LATER_HEAD, routes)
+    passed = refused_with(
+        run, "3881",
+        "https://github.com/nedsnodes/nedsnodes/pull/3881#pullrequestreview-5950181743 (APPROVED), lacks the marks",
+        f"\nThat review covers {approval['commit_id']}, and the nn-head-commit is now {LATER_HEAD}, so do not post "
+        f"its verdict again: a review posted now is recorded on {LATER_HEAD}, which no one has reviewed.\n",
+        f"\nmerge-lane-2 commissions a new review of {LATER_HEAD} itself, as its seat-brief says for every pull "
+        "request, starting with: scripts/pull-request-review-plan.py --pull-request 3881\n",
+        "\nWhen that review is done, write merge-lane-2's verdict, body and the reviewers' findings into a review file",
+        "\nLeave the unmarked review on GitHub as it is: the review of " + LATER_HEAD + " that you post becomes the one "
+        "the gate reads.\n",
+        "\nPost it with: python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py --pull-request 3881 "
+        f"--head-commit {LATER_HEAD} --github-account ned-review-merge <review file>\n",
+        "\nWhen that review requests changes, the author's fix-round comes next, so do not run the gate until a later "
+        "review approves.\n",
+        f"\nWhen it approves, run the gate again: scripts/merge-gate.sh 3881 {LATER_HEAD}\n")
+    return passed and f"--head-commit {approval['commit_id']}" not in run.stdout + run.stderr, run.summary()
+
+
+def pr_636_request_routes(changed_fields, comments_routes):
+    pin = review(PR_636_REVIEWS, 5285938045)
+    routes = {"state": {"stdout_file": str(arranged_state(
+        "nedschorus-nedschorus-636-pr-view-state.json",
+        headRefOid=pin["commit_id"], mergeStateStatus=CLEAN))}}
+    routes.update(channel_routes("reviews", channel_prefix(PR_636_REVIEWS, pin["id"], changed_fields)))
+    routes.update(comments_routes)
+    routes.update(QUIET_INLINE)
+    routes.update(QUIET_ISSUE)
+    return pin, routes
+
+
+def case_marks_hand_typed_request_for_changes_refused(gate):
+    pin, routes = pr_636_request_routes(None, review_comments_routes(HAND_TYPED_REQUEST_COMMENTS))
+    run = run_gate(gate, "636", pin["commit_id"], routes)
+    return refused_with(
+        run, "636", "#pullrequestreview-5285920906 (CHANGES_REQUESTED), lacks the marks",
+        "its body does not open with the line REQUEST_CHANGES, a blank line and the line **Blocking: N**.\n",
+        "scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py "
+        "cannot read its blocking findings to brief the author's fix-round.\n"), \
+        run.summary()
+
+
+def case_marks_request_for_changes_with_fewer_blocks_than_its_count_refused(gate):
+    comments = channel_items(captured(POSTED_REQUEST_COMMENTS))
+    blocks = [comment for comment in comments if comment["body"].lstrip().startswith("**Blocks")]
+    fewer = scratch_file("-comments.json", json.dumps([comment for comment in comments if comment is not blocks[0]]))
+    pin, routes = pr_636_request_routes(as_posted(PR_636_REVIEWS, 5285938045),
+                                        channel_routes("review-comments", fewer))
+    run = run_gate(gate, "636", pin["commit_id"], routes)
+    return refused_with(
+        run, "636", f"its body states **Blocking: {len(blocks)}**, but {len(blocks) - 1} of its comments "
+        "open with **Blocks**.\n"), run.summary()
+
+
+def case_marks_review_comments_read_fails(gate):
+    pin, routes = pr_636_request_routes(
+        as_posted(PR_636_REVIEWS, 5285938045),
+        {"review-comments:paginated": {"stdout_file": str(scratch_file("-empty.json", "")),
+                                       "stderr": "gh: Server Error (HTTP 502)\n", "exit": 1}})
+    run = run_gate(gate, "636", pin["commit_id"], routes)
+    return could_not_run_after_gh(
+        run, "636", "GATE COULD NOT RUN: could not read the inline comments of review 5285920906 on pull request "
+        "636; any error gh printed is just above this line.\n", f"\n{RERUN_ONCE_GH}\n"), run.summary()
+
+
+def case_marks_check_program_fails(gate):
+    approval, routes = pr_3881_routes()
+    run = run_gate(gate, "3881", approval["commit_id"], routes, marks_check_fails=True)
+    check_program = gate.parent / VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH.name
+    return could_not_run_after_gh(
+        run, "3881", f"GATE COULD NOT RUN: python3 {check_program} exited 5 when the gate gave it review 5950181743",
+        "\nDo not run the gate again, do not merge pull request 3881 another way, and do not repair that program "
+        "or python3 yourself.\n",
+        "\nSend this whole message, with the error printed above it, to the agent-seat reboot-test, which owns that "
+        "program, with SendMessage; run the gate again when reboot-test says the program is fixed.\n"), run.summary()
+
+
 CASES = [
     ("A1 everything in order passes, pinned to the approval's commit", case_a1_pass_control),
+    ("COUNT the new-activity count mode prints 0 on quiet channels and reads no state", case_new_activity_count_quiet),
+    ("COUNT the new-activity count mode prints the number the gate's refusal names",
+     case_new_activity_count_matches_the_gates_refusal),
+    ("COUNT with no pin and no merge-account review, every comment counts",
+     case_new_activity_count_without_a_pin_counts_everything),
+    ("COUNT a pull request argument that is not a number could not run, exit 2, no gh call",
+     case_new_activity_count_not_a_number),
+    ("COUNT an unreadable review channel could not run, exit 2", case_new_activity_count_reviews_unreadable),
     ("NO-SANDBOX a failed run on main is noticed on stderr, and the gate still passes",
      case_no_sandbox_notice_for_a_failed_run_and_the_gate_still_passes),
     ("NO-SANDBOX the notice leaves a refusal a refusal, exit 1",
@@ -1632,24 +2133,24 @@ CASES = [
      case_no_sandbox_notice_absent_after_a_passing_run_or_without_a_state_file),
     ("NO-SANDBOX a notice program that fails is said, and the gate goes on",
      case_no_sandbox_notice_program_failing_is_said_and_the_gate_goes_on),
+    ("FAILED SUITES a recorded suite is shown as a notice, and the gate still passes",
+     case_failed_suites_notice_and_the_gate_still_passes),
+    ("FAILED SUITES nothing is printed without a record",
+     case_failed_suites_notice_absent_without_a_record),
+    ("FAILED SUITES an unreadable record is said, and the gate goes on",
+     case_failed_suites_record_unreadable_is_said_and_the_gate_goes_on),
     ("LIVE CHAIN: PR 665 as the chain gates it, approved only by ned-review-merge, passes",
      case_live_chain_merge_account_only_approval),
     ("LIVE CHAIN: PR 667 as the chain gates it, since = ned-review-merge's later approval, passes",
      case_live_chain_second_approval_by_merge_account),
     ("LIVE CHAIN: PR 687, opened by the merge account, since = its COMMENTED review after "
      "mac-claude's approval, passes", case_live_chain_merge_account_opened_the_pull_request),
-    ("F2 PR 687 with reviewed-since at the approval counts the merge account's later review",
-     case_687_since_at_the_approval_counts_the_merge_accounts_review),
-    ("F2 PR 687 with reviewed-since after the merge account's own latest review refuses",
-     case_687_since_after_the_merge_accounts_review),
-    ("F2 reviewed-since at another account's review after the pin refuses",
-     case_f2_since_at_another_accounts_later_review),
-    ("LANE: PR 662 as merge-lane-2 gated it, reviewed-since taken before its own approval, passes",
-     case_lane_662_since_taken_before_its_own_approval),
+    ("LANE: PR 662, whose pin is the merge account's own approval, passes, the pin not counted",
+     case_lane_662_merge_accounts_own_approval_is_not_new_activity),
+    ("LANE: PR 5284, another account's approval with an inline comment at its own second and no "
+     "merge-account review, passes", case_lane_5284_another_accounts_approval_with_an_inline_comment_at_its_own_second),
     ("LANE: PR 722 as merge-lane-2 gated it, the merge account's inline comments stamped a second "
      "after its review, passes", case_lane_722_merge_accounts_inline_comments_stamped_a_second_later),
-    ("PR 722 with reviewed-since at the approval counts the merge account's later inline comments",
-     case_722_since_at_the_approval_counts_the_merge_accounts_inline_comments),
     ("pytorch 114309's pin by another account, its inline comments stamped a second after it, passes",
      case_pytorch_114309_pins_inline_comments_stamped_a_second_later),
     ("F6 the pin's inline comment edited after reviewed-since is new activity",
@@ -1658,17 +2159,15 @@ CASES = [
      case_pytorch_114309_another_accounts_review_keeps_its_comments_time),
     ("B1 an inline comment beyond the first page of 30 is counted", case_b1_inline_beyond_first_page),
     ("B1 an issue comment beyond the first page of 30 is counted", case_b1_issue_beyond_first_page),
-    ("B1 a review beyond the first page of 30 is counted", case_b1_reviews_beyond_first_page),
+    ("B1 a review beyond the first page of 30, by another account after the pin, is counted",
+     case_b1_reviews_beyond_first_page),
     ("B2 the approval at the head, beyond the first page, is the pin", case_b2_pin_beyond_first_page),
-    ("B3 reviewed-since later than the approval refuses", case_b3_since_after_the_approval),
-    ("B4 reviewed-since with an offset could not run, before gh", case_b4_since_with_an_offset),
-    ("B4 reviewed-since of the right shape that is no real time could not run, before gh",
-     case_b4_since_of_the_right_shape_that_is_no_real_time),
-    ("B6 the merge account's later CHANGES_REQUESTED is new activity", case_b6_merge_accounts_later_findings),
-    ("B7 a comment edited after reviewed-since is new activity", case_b7_edited_comment),
+    ("B6 the merge account's posted CHANGES_REQUESTED before a later approval passes",
+     case_b6_merge_accounts_posted_request_for_changes_before_a_later_approval),
     ("C1 a missing token file could not run, before gh", case_c1_token_file_missing),
     ("C2 an empty token file could not run, before gh", case_c2_token_file_empty),
-    ("D0 the wrong number of arguments could not run, naming the count", case_d0_wrong_argument_count),
+    ("D0 a third argument, a reviewed-since time, could not run, naming the count and the new form",
+     case_d0_wrong_argument_count),
     ("D1 jq absent could not run, naming jq", case_d1_jq_absent),
     ("D1 gh absent could not run, naming gh", case_d1_gh_absent),
     ("D2 an abbreviated expected sha could not run, naming its length", case_d2_abbreviated_expected),
@@ -1678,7 +2177,13 @@ CASES = [
     ("E3 an approval of another commit refuses, naming both", case_e3_approval_covers_another_commit),
     ("E4 a draft refuses", case_e4_draft),
     ("E5 reviewDecision CHANGES_REQUESTED refuses", case_e5_review_decision_not_approved),
+    ("E5 a request for changes posted between the gate's reads refuses: the state is read after the review channel",
+     case_state_read_after_a_request_for_changes_posted_once_the_gate_began_refuses),
     ("E5 reviewDecision REVIEW_REQUIRED refuses", case_e5_review_decision_review_required),
+    ("E5 a body-only COMMENTED review posted between the gate's review read and its state read refuses",
+     case_body_only_commented_review_posted_between_the_reads_refuses),
+    ("E5 a request for changes posted between the gate's reads that the state does not show yet refuses",
+     case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),
@@ -1692,6 +2197,11 @@ CASES = [
      case_e9_inline_channel_fails_after_its_first_page),
     ("E9 the issue comment channel failing after its first page could not run",
      case_e9_issue_channel_fails_after_its_first_page),
+    ("RERUN every read that fails once with HTTP 502 or 504 is run once more, and the first try's output is not in the "
+     "result", case_every_read_failing_once_with_a_gateway_error_is_run_once_more),
+    ("RERUN a read that fails twice with HTTP 504 could not run, with gh's error",
+     case_a_read_failing_twice_with_a_gateway_error_could_not_run),
+    ("RERUN a read that fails with HTTP 401 is not run again", case_a_read_failing_with_another_error_is_not_run_again),
     ("F-a the chain's gate line exits 0 on a pass", case_fa_chain_line_passes_a_pass),
     ("F-a the chain's gate line stops on a refusal", case_fa_chain_line_stops_on_a_refusal),
     ("F-a the chain's gate line stops when the gate could not run",
@@ -1724,8 +2234,19 @@ CASES = [
     ("G3 gh failing on the description read could not run", case_description_read_fails),
     ("G3 a description jq cannot read could not run", case_description_unparsable),
     ("G3 the description reader failing could not run", case_description_reader_fails),
+    ("MARKS a hand-typed approval by the merge account refuses", case_marks_hand_typed_approval_refused),
+    ("MARKS a hand-typed approval of an older commit than the head asks for a review of the head",
+     case_marks_hand_typed_approval_of_older_commit_asks_for_review_of_head),
+    ("MARKS a hand-typed request for changes by the merge account refuses",
+     case_marks_hand_typed_request_for_changes_refused),
+    ("MARKS a request for changes with fewer Blocks comments than its count refuses",
+     case_marks_request_for_changes_with_fewer_blocks_than_its_count_refused),
+    ("MARKS gh failing on the review's comments could not run", case_marks_review_comments_read_fails),
+    ("MARKS the marks check failing could not run", case_marks_check_program_fails),
     ("G3 the gate run from a directory other than its own finds the description reader",
      case_gate_run_from_another_directory_finds_its_reader),
+    ("G4 the suite itself opens every fixture the gh stand-in serves, so the runner records it",
+     case_every_served_fixture_is_opened_by_the_suite_itself),
     ("H1 a not-fixed hashtag line whose #follow_up link is a Markdown citation passes",
      case_follow_up_hashtag_with_a_markdown_citation),
     ("H1 a #follow_up link that ends a sentence passes", case_follow_up_bare_link_ending_a_sentence),
@@ -1737,6 +2258,12 @@ CASES = [
      case_follow_up_two_open_issues_printed_in_order_owner_in_capitals),
     ("H8 a #follow_up link to an open issue in another repository passes and is not printed",
      case_follow_up_open_issue_in_another_repository_not_printed),
+    ("NAMES links under both names the repository-names module holds count as this repository, and the merge command names the current one",
+     case_repository_names_come_from_the_shared_module),
+    ("NAMES a repository-names module that fails could not run, exit 2, no gh call",
+     case_repository_names_module_failing_stops_the_gate),
+    ("NAMES a repository-names module that prints one name could not run, exit 2, no gh call",
+     case_repository_names_module_printing_one_name_stops_the_gate),
     ("H2 captured PR 1360's not-fixed line without #follow_up refuses",
      case_follow_up_captured_not_fixed_line_without_it),
     ("H2 captured PR 1298's not-fixed line without #follow_up refuses beside its root-cause line",
@@ -1801,21 +2328,39 @@ TOKEN_BLOCK = (
     '"$TOKEN_ONLY_MERGE_ACCOUNT" "$TOKEN_TELL_THE_USER"\n'
     'export GH_TOKEN="$token"\n')
 
-# The reviewed-since real-time check, which also refuses every value of the wrong shape.
-SINCE_REAL_TIME_CHECK = """jq -n --arg since "$SINCE" '$since | fromdateiso8601' >/dev/null 2>&1 || cannot"""
-
 MUTATIONS = [
+    ("the repository's names written into the gate instead of read from the module",
+     [('read -r REPO OLD_REPOSITORY extra_name <<<"$repository_names"',
+       'REPO=nedsnodes/nedsnodes OLD_REPOSITORY=nedschorus/nedschorus extra_name=')],
+     [case_repository_names_come_from_the_shared_module]),
+    ("a failing repository-names module not stopping the gate",
+     [('  || cannot "$REPOSITORY_NAMES_UNREADABLE; python3', '  || : "$REPOSITORY_NAMES_UNREADABLE; python3')],
+     [case_repository_names_module_failing_stops_the_gate]),
+    ("one name from the repository-names module accepted",
+     [('[ -n "$OLD_REPOSITORY" ] && [ -z "$extra_name" ]', 'true')],
+     [case_repository_names_module_printing_one_name_stops_the_gate]),
+    ("reviewed-since worked out without the pin, so everything since the start of the pull request counts",
+     [("'[$approved] + [.[][] | select(.user.login == $merge_account",
+       "'[\"1970-01-01T00:00:00Z\"] + [.[][] | select(.user.login == $merge_account")],
+     [case_new_activity_count_matches_the_gates_refusal,
+      case_lane_5284_another_accounts_approval_with_an_inline_comment_at_its_own_second]),
+    ("without the verdict review marks refusal",
+     [('fail "$marks_refused"', ': "$marks_refused"')],
+     [case_marks_hand_typed_approval_refused, case_marks_hand_typed_approval_of_older_commit_asks_for_review_of_head, case_marks_hand_typed_request_for_changes_refused,
+      case_marks_request_for_changes_with_fewer_blocks_than_its_count_refused]),
+    ("an older commit's verdict reposted on the head",
+     [('if [ "$verdict_review_commit" = "$head" ]; then', 'if true; then')],
+     [case_marks_hand_typed_approval_of_older_commit_asks_for_review_of_head]),
+    ("a request for changes checked without its comments",
+     [('if [ "$verdict_review_state" = "CHANGES_REQUESTED" ]; then', 'if false; then')],
+     [case_b6_merge_accounts_posted_request_for_changes_before_a_later_approval,
+      case_marks_review_comments_read_fails]),
+    ("the marks check failing read as a refusal",
+     [("    *) cannot \"python3 $VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH", "    *) fail \"python3 $VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH")],
+     [case_marks_check_program_fails]),
     ("F1 without --paginate", [(" --paginate)", ")")],
      [case_b1_inline_beyond_first_page, case_b1_issue_beyond_first_page,
       case_b1_reviews_beyond_first_page, case_b2_pin_beyond_first_page]),
-    ("F2 without the reviewed-since bound",
-     [('[ "$since_ok" = "true" ] || fail', '[ "$since_ok" = "true" ] || true')],
-     [case_b3_since_after_the_approval, case_687_since_after_the_merge_accounts_review]),
-    ("F3 without the reviewed-since format check",
-     [('*) cannot "$SINCE_FORM"', '*) : "$SINCE_FORM"'), (SINCE_REAL_TIME_CHECK, "true ||")],
-     [case_b4_since_with_an_offset]),
-    ("without the reviewed-since real-time check", [(SINCE_REAL_TIME_CHECK, "true ||")],
-     [case_b4_since_of_the_right_shape_that_is_no_real_time]),
     ("without the pull request state's parse checks",
      [('<<<"$state")             || cannot', '<<<"$state")             || true'),
       ('<<<"$state") || cannot', '<<<"$state") || true'),
@@ -1828,7 +2373,7 @@ MUTATIONS = [
      [case_e9_state_read_fails]),
     ("without the gh check", [("command -v gh >/dev/null 2>&1 ||", "true ||")],
      [case_d1_gh_absent]),
-    ("without the argument count check", [("[ $# -eq 3 ] ||", "true ||")],
+    ("without the argument count check", [("[ $# -eq 2 ] ||", "true ||")],
      [case_d0_wrong_argument_count]),
     ("the review-decision lines dropped",
      [("  CHANGES_REQUESTED) fail", "  CHANGES_REQUESTED_DROPPED) fail"),
@@ -1848,10 +2393,16 @@ MUTATIONS = [
     ("F2's bound extended by every account's reviews, not only the merge account's",
      [("select(.user.login == $merge_account and .submitted_at != null)",
        "select(.submitted_at != null)")],
-     [case_f2_since_at_another_accounts_later_review]),
-    ("the pinned approval counted as new activity",
-     [("select(.id != $approval_id and ", "select(")],
-     [case_lane_662_since_taken_before_its_own_approval]),
+     [case_b1_reviews_beyond_first_page]),
+    ("the review count's boundary moved to at-or-after, so the pin counts as new activity",
+     [("select((.submitted_at | fromdateiso8601) > ($since", "select((.submitted_at | fromdateiso8601) >= ($since")],
+     [case_a1_pass_control, case_lane_662_merge_accounts_own_approval_is_not_new_activity]),
+    *((f"`{read}` run only once", [(f"$(gh_read {read}", f"$(gh {read}")],
+       [case_every_read_failing_once_with_a_gateway_error_is_run_once_more])
+      for read in ('api "repos/$REPO/pulls/$PR/reviews" --paginate', 'api "repos/$REPO/pulls/$PR/comments"',
+                   'api "repos/$REPO/issues/$PR/comments"', 'api "repos/$REPO/pulls/$PR/reviews/$verdict_review_id/comments"',
+                   'api "repos/$link_repo/issues/$link_number"', 'pr view "$PR" --repo "$REPO" --json headRefOid',
+                   'pr view "$PR" --repo "$REPO" --json body')),
     ("without the inline comment channel's read check",
      [('[ $? -eq 0 ] || cannot "could not read the inline comments',
        ': || cannot "could not read the inline comments')],
@@ -1866,11 +2417,8 @@ MUTATIONS = [
      # 665 alone: with the filter back, 667 pins mac-claude's approval and the
      # merge account's own later approval is within F2's bound, so it passes.
      [case_live_chain_merge_account_only_approval]),
-    ("F5 with the merge account's reviews excluded again",
-     [('select(.id != $approval_id and', 'select(.user.login != "ned-review-merge" and .id != $approval_id and')],
-     [case_b6_merge_accounts_later_findings]),
     ("F6 by created_at alone", [("[.created_at, .updated_at]", "[.created_at]")],
-     [case_b7_edited_comment]),
+     [case_f6_pins_inline_comment_edited_after_since]),
     ("every inline comment read at its own latest timestamp, none at its review's",
      [("then $review_at else $latest end", "then $latest else $latest end")],
      [case_lane_722_merge_accounts_inline_comments_stamped_a_second_later,
@@ -1975,6 +2523,13 @@ MUTATIONS = [
     ("the no-sandbox notice program's failure not said",
      [("--print-merge-gate-notice-of-last-failed-or-stopped-run failed; its error", "--print-merge-gate-notice-of-last-failed-or-stopped-run x; its error")],
      [case_no_sandbox_notice_program_failing_is_said_and_the_gate_goes_on]),
+    ("without the failed suites notice",
+     [('if ! python3 "$FAILED_SUITES_RECORD_PROGRAM" --print-merge-gate-notice >&2',
+       'if false && python3 "$FAILED_SUITES_RECORD_PROGRAM" --print-merge-gate-notice >&2')],
+     [case_failed_suites_notice_and_the_gate_still_passes]),
+    ("the failed suites notice program's failure not said",
+     [("--print-merge-gate-notice failed; its error", "--print-merge-gate-notice ended; its error")],
+     [case_failed_suites_record_unreadable_is_said_and_the_gate_goes_on]),
     ("without the description parse check",
      [('<<<"$body_read")\n[ $? -eq 0 ] || cannot "$DESCRIPTION_UNPARSABLE"',
        '<<<"$body_read")\n: || cannot "$DESCRIPTION_UNPARSABLE"')],
@@ -2023,22 +2578,62 @@ def run_cases(gate, label):
     return passed
 
 
+def check_stand_in_fails_when_it_cannot_send_or_log():
+    """Without these exits, a case could pass on an empty response, an unlogged call or an
+    unarranged call; each must also reach the failure log run_gate reads."""
+    case_dir = Path(tempfile.mkdtemp(dir=scratch))
+    stand_in = case_dir / "gh"
+    stand_in.write_text(gh_stand_in({"body": {"stdout": "{}"}}, case_dir))
+    stand_in.chmod(0o755)
+    call_log = case_dir / "gh-calls"
+    (case_dir / "route-0-stdout").unlink()
+    for name, call_log_path, argv_tail, code, reason in (
+            ("send a route's stdout", call_log, ["pr", "view", "1", "--json", "body"], 98, "could not send"),
+            ("log a call", case_dir, ["pr", "view", "1", "--json", "body"], 96, "could not log"),
+            ("find a route for a call", call_log, ["pr", "list"], 97, "unarranged gh call")):
+        failure_log = case_dir / f"gh-stand-in-failures-{code}"
+        result = subprocess.run([str(stand_in), *argv_tail], capture_output=True, text=True,
+                                env={**os.environ, "MERGE_GATE_TEST_GH_CALL_LOG": str(call_log_path),
+                                     "MERGE_GATE_TEST_GH_STAND_IN_FAILURE_LOG": str(failure_log)})
+        logged = failure_log.read_text() if failure_log.exists() else ""
+        check(f"the gh stand-in fails, in its failure log too, when it cannot {name}",
+              result.returncode == code and reason in result.stderr and reason in logged,
+              f"exit {result.returncode}, stderr {result.stderr.strip()!r}, failure log {logged!r}")
+
+
+def check_run_gate_fails_a_run_whose_stand_in_failed():
+    """With its inline route gone, the case that scripts an inline-channel failure still
+    passes on the gate's exit 2, so run_gate itself must fail."""
+    routes = {key: route for key, route in base_routes().items() if key != "inline:paginated"}
+    failures_before = len(failures)
+    # Its FAIL line is the expected outcome here, so it is kept off the suite's output.
+    with contextlib.redirect_stdout(io.StringIO()):
+        run_gate(GATE, BASE_PR, BASE_HEAD, routes)
+    recorded = failures[failures_before:]
+    del failures[failures_before:]
+    check("run_gate records a failed check when the gh stand-in fails for a reason of its own",
+          len(recorded) == 1 and recorded[0].startswith("the gh stand-in served every call"),
+          f"failed checks recorded: {recorded!r}")
+
+
 def main():
     if BASH is None:
         raise SystemExit("merge-gate-test: bash is not on PATH")
     check_every_fixture_has_a_capture_record()
+    check_stand_in_fails_when_it_cannot_send_or_log()
+    check_run_gate_fails_a_run_whose_stand_in_failed()
     check("the CLEAN spelling came from a capture", CLEAN == "CLEAN", f"read {CLEAN!r}")
     open_before = open_file_descriptor_count()
-    first = run_cases(GATE, "")
+    unmutated = run_cases(gate_copy(GATE.read_text()), "unmutated copy: ")
     run_mutations()
-    # The control: an unmutated copy, run after every mutation.
-    control_gate = gate_copy(GATE.read_text())
-    control = run_cases(control_gate, "control after mutations: ")
+    real_gate_name = f"real merge-gate.sh: {case_name_of(case_a1_pass_control)}"
+    real_gate_ok, real_gate_detail = case_a1_pass_control(GATE)
+    check(real_gate_name, real_gate_ok, real_gate_detail)
     open_after = open_file_descriptor_count()
     check("no file descriptor is left open by the cases and mutations",
           open_after == open_before, f"{open_before} open before them, {open_after} after")
-    print(f"\n{first} of {len(CASES)} cases passed; the unmutated control after the "
-          f"mutations passed {control} of {len(CASES)}")
+    print(f"\n{unmutated} of {len(CASES)} cases passed on the unmutated copy; case A1 "
+          f"{'passed' if real_gate_ok else 'failed'} on the real merge-gate.sh")
     shutil.rmtree(scratch, ignore_errors=True)
     if failures:
         print(f"\n{len(failures)} check(s) failed:")

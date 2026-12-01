@@ -1,5 +1,5 @@
 ---
-issue: "[Tests that time work against a wall-clock limit sized to an idle machine fail when ned-box is busy](https://github.com/nedschorus/nedschorus/issues/1830)"
+issue: "[Tests that time work against a wall-clock limit sized to an idle machine fail when ned-box is busy](https://github.com/nedsnodes/nedsnodes/issues/1830)"
 ---
 
 # Tests that time work against a wall-clock limit sized to an idle machine fail when ned-box is busy
@@ -9,9 +9,9 @@ issue: "[Tests that time work against a wall-clock limit sized to an idle machin
 Six test files on main check that an operation finishes fast by comparing elapsed wall-clock time with a fixed limit. Each limit was sized on an idle machine. When ned-box is busy, the code under test is correct but takes longer, so the test fails although nothing is wrong. A false failure blocks a merge or a pre-push run until someone reruns it, and it teaches agents to rerun failing tests rather than read them.
 
 The same kind of check has already failed for real, so this is not a guess about the class:
-- PR [Tests that passed only on a quiet machine wait for the event, or count work or CPU time](https://github.com/nedschorus/nedschorus/pull/1828), merged 2026-10-22T00:49Z, rewrote five such tests after failures under load, among them the shell-reader redirection case that failed on ned-box at main 35f494ca.
+- PR [Tests that passed only on a quiet machine wait for the event, or count work or CPU time](https://github.com/nedsnodes/nedsnodes/pull/1828), merged 2026-10-22T00:49Z, rewrote five such tests after failures under load, among them the shell-reader redirection case that failed on ned-box at main 35f494ca.
 - On 2026-10-21, `scripts/pull-request-review-plan-test.py` failed ned-box's daily full test run with a 10-second subprocess timeout; commit b4ada4e49 raised that limit.
-- Closed issues [Two test cases that fail on a busy machine and pass on rerun](https://github.com/nedschorus/nedschorus/issues/1112) and [The Codex task runner's deadline test case fails on a busy machine](https://github.com/nedschorus/nedschorus/issues/1323) fixed three more cases between them.
+- Closed issues [Two test cases that fail on a busy machine and pass on rerun](https://github.com/nedsnodes/nedsnodes/issues/1112) and [The Codex task runner's deadline test case fails on a busy machine](https://github.com/nedsnodes/nedsnodes/issues/1323) fixed three more cases between them.
 
 How busy ned-box gets: on 2026-10-21 its load average reached 15 to 19.
 
@@ -32,6 +32,16 @@ Line numbers are on main at adb96dc59. The last column names the agent-seat whos
 | `scripts/launch-claude-ubuntu-test.py` | 1068, 1100 | with another update holding the lock, the seat is still prepared without hanging; a command whose streams are closed is stopped at its timeout | 15 s | reboot-test |
 
 The two 0.5-second limits are the likeliest to fail.
+
+## Rows rewritten
+
+The hung-update row, also rewritten, is in the next section.
+
+- `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack-test.py`, judging a 1.6 MB Markdown file: rewritten by PR [Hard-wrapped paragraph detector test compares CPU time on the full and a quarter-size text](https://github.com/nedsnodes/nedsnodes/pull/4608), merged 2026-11-26T21:25:16Z as c39734c38dd7. The test now measures the detector's CPU time, best of three, on the full text and on one a quarter its size, and requires the full text to take less than 8 times as long; a limit of 5 seconds of CPU time stays as a backstop. The PR's description shows the new check failing on a mutant that the old limit passed.
+
+## Load test of the hung-update row
+
+The hung-update row is now at lines 1117-1137 of the handoff supervisor test file on main at c64990f57. PR [GHI 1830: handoff-supervisor, pre-push hook and launch-claude test suites stop failing timed work on a wall-clock limit](https://github.com/nedsnodes/nedsnodes/pull/2956) gave it the timeout form that What to do asks for: the case asserts status 124 and the "was stopped" message, and its one elapsed-time check, `elapsed < hung_update_backstop_seconds`, is a backstop of 15 times the 1-second timeout. Codex finding bbab0f2a6d44, raised in merge-lane-1's round-1 review of [PR 4972](https://github.com/nedsnodes/nedsnodes/pull/4972) (`nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/merge-lane-1/review-4972-r1.json`), judged from the code alone that this backstop can still fail when ned-box is busy. On 2026-11-25 merge-lane-1 ran the test file twice on ned-box, which has 16 CPUs, with 48 `yes` CPU hogs added on top of a load average near 22; the load average rose to about 60, and both runs passed. Ten direct calls of `run_agent_binary_update_under_lock` with the same stub agent and the same timeout, made under the same load, each returned 124 within 1.04 s. Only an injected stall failed the bound: a standalone script that makes the same call, paused with SIGSTOP for 15 s, returned 124 after 15.37 s, which the test's backstop would count as a failure although the timeout worked. So CPU load did not make this check fail; a pause of about 14 s in the test process would. This row therefore counts as rewritten for the closing condition under What to do. PR 2956's commit message says it also rewrote the held-lock row of this file and the rows of the pre-push hook and the two launch-claude test files; this section checked none of those, so the table above still lists them as they stood at adb96dc59.
 
 ## What to do
 

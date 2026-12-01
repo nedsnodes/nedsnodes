@@ -31,7 +31,7 @@ nn-systems/cold-read/cold-read-agy-cell.py, run with a PATH that holds no
 sandbox program, so the launcher refuses before agy starts and nothing is
 launched.
 
-The timeout case imports the program and lowers its timeout constant, because
+The timeout cases import the program and lower its timeout constant, because
 the real limit is nine minutes; the case runs the stand-in as a process that
 starts a child of its own, so the case sees whether the whole process group
 was stopped, not only the direct child. The child's output goes to
@@ -105,6 +105,23 @@ log.write_text(json.dumps({
     "target_text": target.read_text(),
     "target_directory": str(target.parent),
 }))
+if plan.get("start_session_child_stopped_on_sigterm_then_hang"):
+    # As the real fast read starts a cell launcher: in a session of its own,
+    # stopped only when the read itself gets SIGTERM.
+    child = subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep({plan['child_seconds']})"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    pathlib.Path(plan["child_pid_file"]).write_text(str(child.pid))
+    def stop_child(_signal_number, _frame):
+        child.terminate()
+        child.wait()
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, stop_child)
+    time.sleep(plan["hang_seconds"])
+if plan.get("ignore_sigterm_then_hang"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    pathlib.Path(plan["stand_in_pid_file"]).write_text(str(os.getpid()))
+    time.sleep(plan["hang_seconds"])
 if plan.get("start_child_then_hang"):
     child = subprocess.Popen(
         [sys.executable, "-c", f"import time; time.sleep({plan['child_seconds']})"],
@@ -193,6 +210,31 @@ def process_is_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def wait_for_process_gone(pid: int) -> bool:
+    for _ in range(50):
+        if not process_is_alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def run_fast_read_past_timeout(module, scratch: pathlib.Path, draft: pathlib.Path, plan: dict):
+    """Run module.run_fast_read on a stand-in that hangs past the module's
+    timeout; return (exit code, seconds taken)."""
+    stand_in = write_stand_in(scratch)
+    saved_environment = dict(os.environ)
+    os.environ[OVERRIDE_VARIABLE] = str(stand_in)
+    os.environ["STAND_IN_PLAN"] = json.dumps(plan)
+    os.environ["STAND_IN_LOG"] = str(scratch / "timeout-log.json")
+    try:
+        started = time.monotonic()
+        exit_code, _, _ = module.run_fast_read(draft)
+        return exit_code, time.monotonic() - started
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_environment)
 
 
 def main() -> int:
@@ -341,9 +383,11 @@ def main() -> int:
 
         # Oracle: what the stand-in logged. Red: a different file name, text,
         # working directory or argument list than the program promises.
-        check("the fast read gets exactly --target <file>",
+        check("the fast read gets exactly --target <file> --text-intended-reader-category "
+              "human-readable, since an /explain reply is written for the user",
               logged is not None and logged["argv"][0] == "--target"
-              and len(logged["argv"]) == 2, str(logged))
+              and logged["argv"][2:] == ["--text-intended-reader-category", "human-readable"],
+              str(logged))
         check("the draft file is named explain-reply-draft-<seat name>-<HHMMSS>.md",
               logged is not None and re.fullmatch(
                   r"explain-reply-draft-test-seat-\d{6}\.md", logged["target_name"]),
@@ -461,6 +505,13 @@ def main() -> int:
         # when the fast read printed a readable path but exited non-zero; its
         # contract is exit 0 on success only.
         readable_report = scratch / "readable-report.md"
+        unreadable_report = scratch / "invalid-report.md"
+        unreadable_report.write_bytes(b"\xff")
+        completed, _ = run_program(scratch, {"stdout": str(unreadable_report) + "\n", "exit": 0}, GOOD_INPUT)
+        check("an undecodable fast-read report gives the failure response naming its file",
+              completed.returncode == 1 and str(unreadable_report) in completed.stdout
+              and "could not be read" in completed.stdout and "Traceback" not in completed.stderr,
+              (completed.stdout, completed.stderr))
         readable_report.write_text("## Question 2: Where you struggled\nA finding.\n")
         completed, _ = run_program(
             scratch, {"stdout": f"{readable_report}\n", "exit": 1}, GOOD_INPUT)
@@ -570,7 +621,7 @@ def main() -> int:
               completed.stdout)
 
         # Oracle: exit code and whether the stand-in ran. Red: exit other
-        # than 64, or the stand-in launched on input it should refuse.
+        # than 2, or the stand-in launched on input it should refuse.
         refused_inputs = {
             "input not opening with the user's words":
                 "The reply to him:\nSome reply.\n",
@@ -582,14 +633,15 @@ def main() -> int:
         }
         for case_name, text in refused_inputs.items():
             completed, logged = run_program(scratch, success_plan, text)
-            check(f"{case_name} exits 64 and launches nothing",
-                  completed.returncode == 64 and logged is None
-                  and "Nothing was run." in completed.stdout,
+            check(f"{case_name} exits 2 and launches nothing",
+                  completed.returncode == 2 and logged is None
+                  and "Nothing was run." in completed.stderr and not completed.stdout,
                   f"exit {completed.returncode}, launched {logged is not None}")
         completed, logged = run_program(scratch, success_plan, GOOD_INPUT,
                                         arguments=("--target", "x.md"))
-        check("any argument exits 64 and launches nothing",
-              completed.returncode == 64 and logged is None,
+        check("any argument exits 2 and launches nothing",
+              completed.returncode == 2 and logged is None and not completed.stdout
+              and "Pass no arguments." in completed.stderr,
               f"exit {completed.returncode}, launched {logged is not None}")
 
         # Oracle: the return value, the elapsed time and the child process.
@@ -633,6 +685,41 @@ def main() -> int:
               f"child pid {child_pid}, stopped {child_stopped}")
         if child_pid is not None and not child_stopped:
             os.kill(child_pid, 9)
+
+        # Oracle: the child the stand-in started in a session of its own, as the
+        # real fast read starts a cell launcher. Red: that child still alive
+        # after the timeout returns, which a program that sends the read's group
+        # SIGKILL at once produces, since the read then never stops its child.
+        session_child_pid_file = scratch / "session-child.pid"
+        exit_code, elapsed = run_fast_read_past_timeout(
+            module, scratch, draft,
+            {"start_session_child_stopped_on_sigterm_then_hang": True,
+             "child_pid_file": str(session_child_pid_file),
+             "hang_seconds": 30, "child_seconds": 60})
+        session_child_pid = (int(session_child_pid_file.read_text())
+                             if session_child_pid_file.exists() else None)
+        session_child_stopped = (session_child_pid is not None
+                                 and wait_for_process_gone(session_child_pid))
+        check("the timeout sends SIGTERM first, so the fast read stops a launcher in its own session",
+              exit_code is None and session_child_stopped,
+              f"exit code {exit_code}, child pid {session_child_pid}, stopped {session_child_stopped}")
+        if session_child_pid is not None and not session_child_stopped:
+            os.kill(session_child_pid, 9)
+
+        # Oracle: the return value, the elapsed time and the stand-in's process.
+        # Red: a program that waits on a read ignoring SIGTERM until the read
+        # ends by itself, 30 s, or that leaves it running.
+        module.EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL = 1
+        stand_in_pid_file = scratch / "stand-in.pid"
+        exit_code, elapsed = run_fast_read_past_timeout(
+            module, scratch, draft,
+            {"ignore_sigterm_then_hang": True, "stand_in_pid_file": str(stand_in_pid_file),
+             "hang_seconds": 30})
+        stand_in_pid = int(stand_in_pid_file.read_text()) if stand_in_pid_file.exists() else None
+        check("a fast read that outlasts the stop's grace is sent SIGKILL",
+              exit_code is None and elapsed < 20 and stand_in_pid is not None
+              and wait_for_process_gone(stand_in_pid),
+              f"exit code {exit_code}, {elapsed:.1f} s, stand-in pid {stand_in_pid}")
 
     print(f"{len(failures)} failed" if failures else "all cases pass")
     return 1 if failures else 0

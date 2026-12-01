@@ -8,8 +8,6 @@ import io
 import json
 import os
 import pathlib
-import socket
-import subprocess
 import sys
 import tempfile
 
@@ -280,7 +278,7 @@ def test_one_miss_fails_its_candidate():
 
 def test_failed_readers():
     with tempfile.TemporaryDirectory() as folder:
-        code, out, _, run, _ = run_and_judge(pathlib.Path(folder), all_verdicts, reader=stub_reader({"gpt-6.1-sol"}))
+        code, out, _, run, _ = run_and_judge(pathlib.Path(folder), all_verdicts, reader=stub_reader({"gpt-6.2-sol"}))
         expect(code == 1 and run["outcome"]["passing"] == [] and "Build three new candidates" in out,
                "one failed reader fails its candidate, since all six must read it rightly; a first run says to build new ones")
 
@@ -418,10 +416,10 @@ def test_per_model_summary():
         summary = check.per_model_summary([json.loads(l) for l in log.read_text().splitlines()])
         expect(summary["claude-opus-5-5"]["answered"] == 3 and summary["claude-opus-5-5"]["matched"] == 2
                and summary["claude-opus-5-5"]["only_miss"] == 1, "summary counts the opus miss")
-        expect(summary["gpt-6.1-sol"]["matched"] == 3, "summary counts sol's matches")
+        expect(summary["gpt-6.2-sol"]["matched"] == 3, "summary counts sol's matches")
         summary = check.per_model_summary([json.loads(l) for l in log.read_text().splitlines()] + [
-            {"kind": "reader", "run_id": "extra", "reader_id": "x", "model": "gpt-6.1-sol", "error": None, "seconds": 5.0}])
-        expect(summary["gpt-6.1-sol"]["mean_seconds"] == 2.0,
+            {"kind": "reader", "run_id": "extra", "reader_id": "x", "model": "gpt-6.2-sol", "error": None, "seconds": 5.0}])
+        expect(summary["gpt-6.2-sol"]["mean_seconds"] == 2.0,
                "mean seconds is the answering readers' seconds summed and divided by their count: (1+1+1+5)/4 is 2.0")
 
 
@@ -432,9 +430,13 @@ def test_reader_command_gives_each_runtime_nothing_but_the_name():
            and stdin_text == "P" and argv[:3] == ["claude", "-p", "--strict-mcp-config"]
            and argv[argv.index("--permission-mode") + 1] == "dontAsk",
            "claude reader has no connectors, no tools and no settings, prompt on stdin")
-    argv, _, answer = check.reader_command("codex", "gpt-6.1-terra", "medium", "P", folder)
-    expect(argv[argv.index("-s") + 1] == "read-only" and "--ephemeral" in argv and argv[-1] == "P"
-           and answer == folder / "answer.txt", "codex reader is read-only, ephemeral, in the empty folder")
+    argv, stdin_text, answer = check.reader_command("codex", "gpt-6.1-terra", "medium", "P", folder)
+    expect(argv[argv.index("-s") + 1] == "read-only" and "--ephemeral" in argv and argv[-1] == "-"
+           and stdin_text == "P" and answer == folder / "answer.txt",
+           "codex reader is read-only, ephemeral, in the empty folder, prompt on stdin")
+    argv, stdin_text, _ = check.reader_command("agy", "gemini-4-neon-low", None, "P", folder)
+    expect(argv[-1] == "-" and "P" not in argv and stdin_text == "P",
+           "agy reader asks the agy runner to read the prompt from stdin")
 
 
 def test_run_reader_reports_nonzero_exit_and_timeout():

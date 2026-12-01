@@ -14,7 +14,7 @@ request's code, so it starts no real claude, and the merge-lane puts a claude th
 on its PATH.
 
 Exit codes: 0 suites passed, 1 suite failed, 2 refused, unable to start, or no suite failed but
-one did not run because its test sandbox did not start, 4 failed step,
+one was NOT RUN, as scripts/run-all-test-suites.py's HOW EACH SUITE IS JUDGED says, 4 failed step,
 5 record not written, 7 uncaught exception. Local logs and the record remain available for recovery."""
 
 import argparse
@@ -24,7 +24,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 import time
 import traceback
 from datetime import datetime, timezone
@@ -85,7 +84,7 @@ except Exception:
 
 PULL_REQUEST_HEAD_TEST_RUNS_KIND_DIRECTORY_NAME = "pull-request-head-test-runs"
 
-PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = "nedschorus-pull-request-head-test-run"
+PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = run_all_test_suites.test_run_log_places.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME
 PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME = "logs"
 PULL_REQUEST_HEAD_TEST_RUN_RECORD_LOCAL_COPY_FILE_NAME = "pull-request-head-test-run-record.txt"
 
@@ -258,7 +257,7 @@ def stream_for_the_runners_output():
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         prog=PROGRAM,
-        description="Run the nc-test-suites a pull request's head reaches and file the test "
+        description="Run the nn-test-suites a pull request's head reaches and file the test "
                     "log in the log-store under the head's commit hash.")
     parser.add_argument("--checkout", default=str(REPOSITORY_ROOT))
     parser.add_argument("--since", metavar="COMMIT")
@@ -269,6 +268,7 @@ def parse_arguments(argv):
     parser.add_argument("--temporary-directory")
     parser.add_argument("--recorded-inputs-directory")
     parser.add_argument("--save-recorded-inputs-to-directory")
+    parser.add_argument("--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout")
     return parser.parse_args(argv)
 
 
@@ -331,7 +331,8 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
 
     started = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     run_name = f"{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
-    directory = (Path(arguments.temporary_directory or tempfile.gettempdir()).resolve()
+    directory = (Path(arguments.temporary_directory or run_all_test_suites
+                      .temporary_log_directories_parent_from_tmpdir_or_home_cache()).resolve()
                  / PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME / f"{head}-{run_name}")
     directory.mkdir(parents=True, exist_ok=True)
     logs = directory / PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME
@@ -356,6 +357,9 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
         if arguments.save_recorded_inputs_to_directory:
             command += ["--save-recorded-inputs-to-directory",
                         arguments.save_recorded_inputs_to_directory]
+        if arguments.also_leave_out_suites_whose_recorded_inputs_in_read_only_directory_match_checkout:
+            command += ["--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout",
+                        arguments.also_leave_out_suites_whose_recorded_inputs_in_read_only_directory_match_checkout]
         try:
             completed, seconds_waiting_for_lock, lock_never_released = (
                 scheduled_run.run_test_suite_runner_waiting_for_the_machine_lock(

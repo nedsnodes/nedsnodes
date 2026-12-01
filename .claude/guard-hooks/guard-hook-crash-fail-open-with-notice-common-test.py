@@ -38,16 +38,24 @@ def registered_guards():
     registers, so that a guard added there is crash-tested without being listed here."""
     guards = {}
     settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-    for group in settings["hooks"]["PreToolUse"]:
-        for hook in group["hooks"]:
-            for guard_name in re.findall(r"\.claude/guard-hooks/([A-Za-z0-9_.-]+\.py)",
-                                         hook.get("command", "")):
-                source = (GUARD_HOOKS_DIRECTORY / guard_name).read_text(encoding="utf-8")
-                guards[guard_name] = any(
-                    name != MODULE_PATH.name for name in COMMON_MODULE_NAME_PATTERN.findall(source))
+    commands = [hook.get("command", "") for group in settings["hooks"]["PreToolUse"] for hook in group["hooks"]]
+    if any(DISPATCHER_NAME in command for command in commands):
+        # The dispatcher stands for the guards in its guard list; its own crash is tested by its own suite.
+        commands = [command for command in commands if DISPATCHER_NAME not in command] + [
+            path for path, _ in DISPATCHER.bash_guard_hooks_dispatcher_guard_list_read()]
+    for command in commands:
+        for guard_name in re.findall(r"\.claude/guard-hooks/([A-Za-z0-9_.-]+\.py)", command):
+            source = (GUARD_HOOKS_DIRECTORY / guard_name).read_text(encoding="utf-8")
+            guards[guard_name] = any(
+                name != MODULE_PATH.name for name in COMMON_MODULE_NAME_PATTERN.findall(source))
     return sorted(guards.items())
 
 
+DISPATCHER_NAME = "bash-guard-hooks-dispatcher.py"
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher", GUARD_HOOKS_DIRECTORY / DISPATCHER_NAME)
+DISPATCHER = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(DISPATCHER)
 GUARDS = registered_guards()
 
 failures = []
@@ -127,9 +135,14 @@ if notices is not None:
           all("some-guard.py" in notice and "ValueError: injected value" in notice
               and "guard-hook-crash-fail-open-with-notice-common-test.py:" in notice
               for notice in notices), notices)
-    check("the agent notice says what to check, with the guard's path, and gives a subagent line",
-          "/x/.claude/guard-hooks/some-guard.py says what that is" in notices[0]
-          and "subagent" in notices[0] and "dispatched" in notices[0], notices[0])
+    check("the agent notice asks whether the guard would have refused the call, with the guard's "
+          "path, and says whom to ask whether to undo it",
+          "Check whether this call is one some-guard.py would have refused" in notices[0]
+          and "/x/.claude/guard-hooks/some-guard.py says which calls it refuses" in notices[0]
+          and "report what the call did and ask whether to undo it" in notices[0]
+          and "a subagent asks the agent that dispatched it, any other agent asks the user"
+          in notices[0]
+          and "Do not undo the call before you have the answer" in notices[0], notices[0])
 
 try:
     raise_inside(True, SystemExit(2))
@@ -138,6 +151,47 @@ except SystemExit as error:
     exit_code = error.code
 check("a guard's own exit, such as a refusal's 2, passes through unchanged", exit_code == 2,
       exit_code)
+
+# --- traceback is loaded only on the crash path ---
+
+# A fresh interpreter, because this suite's own imports may already have loaded traceback; -I -S
+# because a sitecustomize.py or .pth file could load it at startup.
+LOAD_MODULE_SOURCE = (
+    "import importlib.util\n"
+    "import sys\n"
+    "spec = importlib.util.spec_from_file_location(\n"
+    f"    'guard_hook_crash_fail_open_with_notice_common', {str(MODULE_PATH)!r})\n"
+    "crash_notice = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(crash_notice)\n")
+result = subprocess.run(
+    [sys.executable, "-I", "-S", "-c", LOAD_MODULE_SOURCE + "print('traceback' in sys.modules)"],
+    capture_output=True, text=True, timeout=60)
+check("importing the module in a fresh interpreter leaves traceback out of sys.modules",
+      result.returncode == 0 and result.stdout.strip() == "False",
+      (result.returncode, result.stdout, result.stderr))
+
+crash_results = []
+with tempfile.TemporaryDirectory() as temporary_directory:
+    crashing_guard = Path(temporary_directory) / "crashing-guard.py"
+    # Both first lines keep the raise on line 10, so the two notices can be compared whole.
+    for first_line in ("import traceback", ""):
+        crashing_guard.write_text(
+            first_line + "\n" + LOAD_MODULE_SOURCE
+            + "with crash_notice.guard_hook_crash_fail_open_with_notice_context_manager(\n"
+              "        '/x/.claude/guard-hooks/some-guard.py', True):\n"
+              "    raise ValueError('injected value')\n", encoding="utf-8")
+        crash_results.append(subprocess.run([sys.executable, "-I", "-S", str(crashing_guard)],
+                                            capture_output=True, text=True, timeout=60))
+loaded_before_crash, loaded_on_crash_path = crash_results
+crash_notices = notices_of(loaded_on_crash_path.stdout)
+check("a crash prints the same notice whether traceback was loaded before it or only on the "
+      "crash path, and the notice names the line raised at",
+      all(result.returncode == 0 and result.stderr == "" for result in crash_results)
+      and loaded_on_crash_path.stdout == loaded_before_crash.stdout
+      and crash_notices is not None
+      and all("ValueError: injected value, at crashing-guard.py:10" in notice
+              for notice in crash_notices),
+      [(result.returncode, result.stdout, result.stderr) for result in crash_results])
 
 # --- each guard, crashed for real ---
 

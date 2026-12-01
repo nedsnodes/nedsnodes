@@ -55,13 +55,13 @@ def check(case_name, condition, detail=""):
 def linux_only_cases_run_here(cases):
     """True on Linux; elsewhere prints why the cases are skipped and returns False.
 
-    Every case that builds or inspects an nc-test-sandbox, runs bwrap or reads /proc goes
+    Every case that builds or inspects an nn-test-sandbox, runs bwrap or reads /proc goes
     through this, since only Linux has them. scripts/run-all-test-suites-signal-sandbox-test.py
     runs this file as if on a Mac, and fails a case that does not.
     """
     if sys.platform.startswith("linux"):
         return True
-    print(f"SKIP  {cases}: nc-test-sandboxes, bwrap and /proc exist only on Linux")
+    print(f"SKIP  [this machine cannot run it] {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
     return False
 
 
@@ -526,7 +526,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             refused = True
         check(f"a suite path outside the checkout is refused: {outside}", refused)
 
-# --- What the launch shows read-only in the nc-test-sandbox ----------------------
+# --- What the launch shows read-only in the nn-test-sandbox ----------------------
 
 class LaunchPathsRecorded(Exception):
     pass
@@ -557,6 +557,24 @@ with tempfile.TemporaryDirectory() as scratch_name:
 with tempfile.TemporaryDirectory() as scratch_name:
     scratch = pathlib.Path(scratch_name).resolve()
     repository = scratch_checkout(scratch)
+    class IdleMachineReadings:
+        """Readings of a machine with CPU and memory to spare, so admission starts the suite at once."""
+
+        def __init__(self, psutil):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def cpu_percent_average(self):
+            return 5.0
+
+        def available_memory_bytes(self):
+            return 64 * 1024 ** 3
+
     def main_with_nothing_run(platform, sandbox=None, mutant=None, sandbox_function=None):
         """Run main in this process with the suite run replaced; return (exit, output, runs).
 
@@ -565,6 +583,10 @@ with tempfile.TemporaryDirectory() as scratch_name:
         ran = []
         original_run, original_sandbox = program.run_suite_confined, program.runner.signal_sandbox
         original_become_subreaper = program.become_child_subreaper
+        # A bwrap prefix sends main through admission; real readings would make this suite
+        # wait on the machine's CPU use, though the runner already admitted it.
+        original_readings = program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler
+        program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = IdleMachineReadings
 
         def record_run(top, suite, interpreter, prefix, proof, bytecode_dir=None, platform=None):
             ran.append((top, suite, interpreter, prefix, proof, platform))
@@ -592,6 +614,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             program.run_suite_confined = original_run
             program.runner.signal_sandbox = original_sandbox
             program.become_child_subreaper = original_become_subreaper
+            program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = original_readings
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             signal.signal(signal.SIGHUP, signal.SIG_DFL)
             signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -672,11 +695,34 @@ with tempfile.TemporaryDirectory() as scratch_name:
           "runs with no prefix, and the inside check still proves the inherited sandbox",
           code == program.EXIT_PASSED_OR_KILLED and len(ran) == 1 and ran[0][3] == ()
           and ran[0][5] == "darwin", (code, output, ran))
-    # Under a bwrap prefix the suite runs in its nc-test-sandbox, admitted by readings of
+    # Under a bwrap prefix the suite runs in its nn-test-sandbox, admitted by readings of
     # this machine that only Linux gives.
     if linux_only_cases_run_here("the child subreaper on Linux"):
         bwrap_prefix = ("/usr/bin/bwrap",)
-        code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
+        class SaturatedMachineReadings(IdleMachineReadings):
+            def cpu_percent_average(self):
+                return 100.0
+
+        class AdmissionWaitedOnTheMachine(Exception):
+            pass
+
+        def admission_waited(*_):
+            raise AdmissionWaitedOnTheMachine()
+
+        saved_readings = program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler
+        program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = SaturatedMachineReadings
+        saved_alarm = signal.signal(signal.SIGALRM, admission_waited)
+        signal.alarm(20)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code, output, ran = main_with_nothing_run("linux", sandbox=(bwrap_prefix, None))
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, saved_alarm)
+            program.runner.TestSuiteAdmissionMachineCpuAndMemoryReadingsSampler = saved_readings
+        check("the in-process Linux case does not wait on this machine's CPU use, even at 100%",
+              code == program.EXIT_PASSED_OR_KILLED, (code, output[-300:], errors.getvalue()[-1000:]))
         check("on Linux, the program becomes the child subreaper before the suite runs",
               code == program.EXIT_PASSED_OR_KILLED and "linux" in subreaper_calls,
               (code, output, subreaper_calls))
@@ -761,8 +807,8 @@ with tempfile.TemporaryDirectory() as scratch_name:
           code == program.EXIT_NOT_RUN and ran == [] and "not a file" in output,
           (code, output, ran))
 
-# --- In an nc-test-sandbox the suite runs at low priority, in a cgroup scope of its own ---
-if linux_only_cases_run_here("the low-priority cgroup scope of a suite in an nc-test-sandbox"):
+# --- In an nn-test-sandbox the suite runs at low priority, in a cgroup scope of its own ---
+if linux_only_cases_run_here("the low-priority cgroup scope of a suite in an nn-test-sandbox"):
     with tempfile.TemporaryDirectory() as scratch_name:
         scratch = pathlib.Path(scratch_name).resolve()
         repository = scratch_checkout(scratch)
@@ -798,7 +844,7 @@ if linux_only_cases_run_here("the low-priority cgroup scope of a suite in an nc-
         (program.subprocess.Popen, program.stop_descendants,
          program.runner.why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none) = originals
         nice = ["nice", "-n", str(program.runner.TEST_SUITE_NICE_INCREMENT)]
-        check("in an nc-test-sandbox, the suite runs in a cgroup scope of its own and at low "
+        check("in an nn-test-sandbox, the suite runs in a cgroup scope of its own and at low "
               "priority, as the runner's suites do",
               len(launched) == 2
               and launched[0][:len(program.runner.test_suite_cgroup_scope_command())]
@@ -1062,7 +1108,7 @@ else:
               work_directories_left(scratch, "terminated"))
 
         # --- An interrupted run leaves no process of the suite running ---------
-        # Looked for by a marker in the command line, from outside: a suite in an nc-test-sandbox
+        # Looked for by a marker in the command line, from outside: a suite in an nn-test-sandbox
         # of its own writes nowhere this test can read.
         marker = f"left-behind-by-the-interrupted-suite-{os.getpid()}"
 
@@ -1233,7 +1279,7 @@ else:
             holder.write("pid 1, checkout elsewhere, started then\n")
             holder.flush()
             started = time.monotonic()
-            # The lock is taken only where the suite gets no nc-test-sandbox, so the program
+            # The lock is taken only where the suite gets no nn-test-sandbox, so the program
             # is told it already runs inside a sandbox; it refuses before running anything.
             completed, last = run_program(
                 scratch, repository, "doubling-test.py", "--mutant", str(killing),

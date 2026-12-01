@@ -51,6 +51,7 @@ GIT_OUTPUT_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "gener
                      / "git-machine-readable-output-runner-and-parser-common.py")
 NEXT_STEP_LINES_MODULE = GIT_OUTPUT_MODULE.with_name(
     "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+REPOSITORY_NAMES_MODULE = GIT_OUTPUT_MODULE.with_name("github-repository-name-and-name-before-project-rename-common.py")
 
 failures = []
 
@@ -83,7 +84,7 @@ def build_repository(root: Path):
         (root / "scripts" / source.name).write_text(source.read_text(encoding="utf-8"),
                                                    encoding="utf-8")
     (root / "nn-systems" / "general-tools").mkdir(parents=True)
-    for module in (GIT_OUTPUT_MODULE, NEXT_STEP_LINES_MODULE):
+    for module in (GIT_OUTPUT_MODULE, NEXT_STEP_LINES_MODULE, REPOSITORY_NAMES_MODULE):
         (root / "nn-systems" / "general-tools" / module.name).write_text(
             module.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "scripts" / "already-here.py").write_text("# a file that exists\n", encoding="utf-8")
@@ -133,6 +134,57 @@ def commit_change(root: Path, relative: str, text: str, executable=False):
         path.chmod(0o755)
     git(root, "add", "-A")
     git(root, "commit", "-qm", f"change {relative}")
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    build_repository(root)
+    (root / "docs/bad.txt").write_bytes(b"scripts/already-here.py\xff\n")
+    (root / "docs/good.md").write_text("See `scripts/already-here.py`.\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "citations")
+    base = git(root, "rev-parse", "HEAD").stdout.strip()
+    git(root, "rm", "-q", "scripts/already-here.py")
+    git(root, "commit", "-qm", "remove cited file")
+    code, out, err = run_check(root, base, "--only-citations-of-removed-paths")
+    check("an unreadable candidate for a removed path is named beside the confirmed citation",
+          code == 2 and "docs/bad.txt" in err and "docs/good.md:1:" in out, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    base = build_repository(root)
+    (root / "docs/bad.txt").write_bytes(b"bad\xff\n")
+    (root / "docs/picture.bin").write_bytes(b"\x00\xff")
+    (root / "docs/good.md").write_text("See `scripts/does-not-exist.py`.\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "changed files")
+    code, out, err = run_check(root, base)
+    check("changed text that cannot be decoded leaves other findings visible and binary files alone",
+          code == 2 and "docs/bad.txt" in err and "docs/picture.bin" not in err
+          and "docs/good.md:1:" in out, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    build_repository(root)
+    (root / "scripts/undecodable.py").write_bytes(b"# \xff\n")
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\n")
+    base = git(root, "rev-parse", "HEAD").stdout.strip()
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/already-here.py`.\n")
+    code, out, err = run_check(root, base)
+    check("an unreadable script a Markdown file cites leaves the check of its changed lines complete",
+          code == 0 and "Could not check" not in err, (code, out, err))
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/absent.py`.\n")
+    code, out, err = run_check(root, base)
+    check("a dangling path beside a citation of an unreadable script is still found",
+          code == 1 and "docs/citing.md:2:" in out, (code, out, err))
+    (root / "docs/undecodable.md").write_bytes(b"\xff\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "undecodable Markdown")
+    code, out, err = run_check(root, base)
+    check("a changed Markdown file that cannot be decoded is still reported as unchecked",
+          code == 2 and "docs/undecodable.md" in err and "scripts/undecodable.py" not in err, (code, out, err))
 
 
 with tempfile.TemporaryDirectory() as workspace:
@@ -1089,7 +1141,7 @@ with tempfile.TemporaryDirectory() as workspace:
           "notes/naïve-dir" not in out, out)
 
 
-# --- an nc-architecture-overview is checked for paths only ---------------------
+# --- an nn-architecture-overview is checked for paths only ---------------------
 # md-drift-lint's overview checks query GitHub; this program reads only path
 # findings, so a changed overview must make no GitHub call.
 with tempfile.TemporaryDirectory() as workspace:
@@ -1115,7 +1167,7 @@ with tempfile.TemporaryDirectory() as workspace:
     completed = subprocess.run(
         [sys.executable, str(root / "scripts" / CHECK_SCRIPT.name), "--base", base],
         cwd=root, env=environment, capture_output=True, text=True, check=False)
-    check("a changed nc-architecture-overview makes no GitHub call",
+    check("a changed nn-architecture-overview makes no GitHub call",
           not gh_called.exists() and completed.returncode == 0
           and "GHI" not in completed.stdout,
           f"{completed.returncode} {completed.stdout!r} {completed.stderr!r}")

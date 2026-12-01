@@ -75,8 +75,9 @@ UNUSABLE_WALK_MESSAGE = (
 ALERT_UNREADABLE_MESSAGE = (
     "the alert {alert_id} cannot be read from {path}, so no file was changed: {error}.\n"
     "{rerun_line}"
-    "Then, if {path} no longer exists, nothing more is needed for {alert_id}: it is either offered again on the "
-    "user's next prompt or already recorded in walk-minutes.\n"
+    "Then, if {path} no longer exists, nothing more is needed for {alert_id}: it is either already recorded in "
+    "walk-minutes or offered again on the user's next prompt in the agent-session of the agent-seat the alert names "
+    "({seat_when_alert_names_none}'s, when the alert names none).\n"
     "If {path} still exists, it holds no readable alert: tell the user its path, because nobody else will see "
     "it.")
 ALERT_UNREADABLE_RERUN_LINE = "Run again with the other alerts, leaving out {alert_id}: {rerun}\n"
@@ -186,8 +187,9 @@ def insert(cwd, alert_ids, now=None):
             others = [other for other in alert_ids if other != alert_id]
             rerun_line = (ALERT_UNREADABLE_RERUN_LINE.format(alert_id=alert_id, rerun=rerun_command(cwd, others))
                           if others else "")
-            raise Refused(ALERT_UNREADABLE_MESSAGE.format(alert_id=alert_id, path=path, error=error,
-                                                          rerun_line=rerun_line))
+            raise Refused(ALERT_UNREADABLE_MESSAGE.format(
+                alert_id=alert_id, path=path, error=error, rerun_line=rerun_line,
+                seat_when_alert_names_none=user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE))
     waiting = numbers[-1]
     whole = waiting.split(".")[0]
     unit = next(unit for unit in units if waiting in unit[0])
@@ -215,9 +217,7 @@ def insert(cwd, alert_ids, now=None):
         date=date, count=len(alerts), whole=whole,
         titles="; ".join(map(walk_finder.text_wrapped_as_markdown_code_span, titles)))]
     minutes_lines += [f"#user_alert {alert.get('id')}" for alert in alerts]
-    existing = minutes.read_text(encoding="utf-8")
-    separator = "" if existing.endswith("\n") or not existing else "\n"
-    minutes.write_text(existing + separator + "\n".join(minutes_lines) + "\n", encoding="utf-8")
+    walk_finder.append_to_minutes(minutes, minutes_lines)
     output = [ADDED_LINE.format(title=title, document=document, whole=whole) for title in titles]
     category_tags = ", ".join(f"`{check_program.WALK_CATEGORY_TAG}{category}`"
                               for category in check_program.WALK_CATEGORIES)

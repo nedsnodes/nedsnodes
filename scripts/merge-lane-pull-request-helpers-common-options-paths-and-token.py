@@ -19,12 +19,21 @@ the gate, the retargets, the merge and every other gh call use one token.
 """
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
-REPOSITORY = "nedsnodes/nedsnodes"
+# merge-gate.sh reads the same module, so the merge command it prints and the
+# one this program compares it with name the same repository.
+_repository_names_spec = importlib.util.spec_from_file_location(
+    "repository_names", Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "github-repository-name-and-name-before-project-rename-common.py")
+_repository_names = importlib.util.module_from_spec(_repository_names_spec)
+_repository_names_spec.loader.exec_module(_repository_names)
+REPOSITORY = _repository_names.REPOSITORY
 DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers")
 REVIEW_WORKTREES_DIRECTORY_UNDER_HOME = Path(".cache") / "merge-lane-review-worktrees"
+CODEX_REVIEW_RUN_RECORD_FILE_NAME = "codex-review-run-record.json"
 # A clone or worktree of this repository, from which a missing review tools
 # worktree can be made.
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +42,12 @@ _runner_spec = importlib.util.spec_from_file_location(
     "run_all_test_suites", Path(__file__).resolve().with_name("run-all-test-suites.py"))
 run_all_test_suites = importlib.util.module_from_spec(_runner_spec)
 _runner_spec.loader.exec_module(run_all_test_suites)
+_git_output_spec = importlib.util.spec_from_file_location(
+    "git_machine_readable_output_runner_and_parser_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "git-machine-readable-output-runner-and-parser-common.py")
+git_output = importlib.util.module_from_spec(_git_output_spec)
+_git_output_spec.loader.exec_module(git_output)
 
 
 class MergeAccountTokenUnusable(Exception):
@@ -57,6 +72,48 @@ def read_merge_account_token():
     if not token:
         raise MergeAccountTokenUnusable(f"the token file {token_file} is empty")
     return token
+
+
+def commit_full_sha_or_none(directory, value):
+    """Return the full SHA of the commit `value` names in `directory`, or None when it names no object.
+
+    Raise git_output.GitCommandFailed when git cannot read the object, the object is not a commit,
+    or git fails in any other way.
+    """
+    # Trace output goes to standard error, where it would be read as git's error. Removing the
+    # GIT_TRACE2* variables is not enough: a trace2 target in git's global or system config then applies.
+    environment = {name: setting for name, setting
+                   in run_all_test_suites.environment_without_git_redirecting_variables().items()
+                   if not name.startswith("GIT_TRACE")}
+    environment.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
+    arguments = ["rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
+    completed = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, env=environment)
+    if completed.returncode == 0:
+        return completed.stdout.strip()
+    # --verify --quiet exits 1 and prints nothing when the value names no object. It also exits 1,
+    # with an error on standard error, when it cannot read the object or the object is not a commit.
+    if completed.returncode == 1 and not completed.stderr.strip():
+        return None
+    raise git_output.GitCommandFailed(arguments, directory, completed.returncode, completed.stderr)
+
+
+def fix_round_reviewed_whole_because(git, checkout, head_reviewed_before, head):
+    """Return why a fix-round is reviewed whole, from the merge base with main, or None.
+
+    `git(checkout, *arguments)` runs git and returns its stripped output. The same
+    two checks as pull-request-review-plan.py's for reviewing a fix-round whole: a
+    diff from the earlier head across a merge of main holds main's changes, and one
+    from a commit the head does not descend from holds the rewrite.
+    """
+    merges = git(checkout, "rev-list", "--merges", "--first-parent",
+                 f"{head_reviewed_before}..{head}").split()
+    if merges:
+        return (f"the commits since the nn-head-commit reviewed before hold merge commit(s) "
+                f"{', '.join(merge[:12] for merge in merges)}")
+    if int(git(checkout, "rev-list", "--count", f"{head}..{head_reviewed_before}")):
+        return "the head does not descend from the nn-head-commit reviewed before"
+    return None
 
 
 def add_directory_options(parser, holds):

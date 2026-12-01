@@ -230,7 +230,7 @@ for protocol in ("verdict: related #216", "verdict: related #216,#217",
                  "read #13, #24, #31", "read #13.",
                  "read #13, #31 (closed 2026-08-08)",
                  "read #31 (closed 2026-08-08), #13"):
-    check(f"a ghi-guide-agent reply line is skipped: {protocol}", found(protocol) == [], found(protocol))
+    check(f"a ghi-guide reply line is skipped: {protocol}", found(protocol) == [], found(protocol))
 check("read followed by a number mid-sentence is still read",
       found("We read #13 later.") == ["#13"], found("We read #13 later."))
 for sentence, expected in (("Read #931 before making changes; PR 932 contains the fix.",
@@ -239,7 +239,7 @@ for sentence, expected in (("Read #931 before making changes; PR 932 contains th
                            ("verdict: unrelated, see PR 5", ["PR 5"]),
                            ("Read #31 (closed 2026-08-08) before changing PR 5.", ["#31", "PR 5"]),
                            ("read #31 (merged 2026-08-08)", ["#31"])):
-    check(f"a sentence shaped like the start of a ghi-guide-agent reply is still read: {sentence}",
+    check(f"a sentence shaped like the start of a ghi-guide reply is still read: {sentence}",
           found(sentence) == expected, found(sentence))
 unclosed_quoted_fence = "> ~~~\n> code PR 1\n\nSee PR 931."
 check("a fence opened inside a block quote closes where the block quote ends",
@@ -1099,6 +1099,10 @@ SHARED_MODULE_NAME = "edited-file-path-within-checkout-root-and-git-check-ignore
 hook_without_shared_module = SCRATCH / "hook-without-its-git-helpers" / "scripts" / HOOK_PATH.name
 hook_without_shared_module.parent.mkdir(parents=True)
 shutil.copy(str(HOOK_PATH), str(hook_without_shared_module))
+REPOSITORY_NAMES_MODULE_NAME = "github-repository-name-and-name-before-project-rename-common.py"
+(hook_without_shared_module.parents[1] / "nn-systems" / "general-tools").mkdir(parents=True)
+shutil.copy(str(HOOK_PATH.parents[1] / "nn-systems" / "general-tools" / REPOSITORY_NAMES_MODULE_NAME),
+            str(hook_without_shared_module.parents[1] / "nn-systems" / "general-tools" / REPOSITORY_NAMES_MODULE_NAME))
 result = subprocess.run([sys.executable, str(hook_without_shared_module)],
                         input=json.dumps(tool_payload("Write", REPOSITORY / "docs" / "new.md",
                                                       content="Merged in PR 931.\n")),
@@ -1141,7 +1145,7 @@ with tempfile.TemporaryDirectory() as directory:
     check("a note record that is not an object is reported without Python's type name",
           read == ({}, "it holds JSON, but not an object"), read)
 
-old_name_link = hook.REPOSITORY_ITEM_URL_PATTERN.match(f"https://github.com/{hook.OLD_REPOSITORY}/pull/12")
+old_name_link = hook.REPOSITORY_ITEM_URL_PATTERN.match(f"https://github.com/{hook.repository_names.OLD_REPOSITORY}/pull/12")
 check("a link with the repository's old name, which GitHub redirects, is read as this repository's item",
       old_name_link is not None and old_name_link.group("number") == "12", repr(old_name_link))
 

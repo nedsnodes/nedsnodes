@@ -17,17 +17,34 @@ check() {
 
 WORKSPACE=$(mktemp -d)
 trap 'rm -rf "$WORKSPACE"' EXIT
+HOME="$WORKSPACE/negative-timeout-home" python3 "$SCRIPT_DIRECTORY/agent-binary-update-under-lock.py" \
+    --program-name test --timeout-seconds -1 -- /usr/bin/true 2>"$WORKSPACE/negative-timeout.err"
+update_status=$?
+[ "$update_status" -eq 2 ] && [ ! -e "$WORKSPACE/negative-timeout-home" ] && grep -q -- '--timeout-seconds' "$WORKSPACE/negative-timeout.err"
+check "a negative timeout is refused before the update lock is created" "$?"
+
 STUBS="$WORKSPACE/stubs"
-mkdir -p "$STUBS" "$WORKSPACE/home" "$WORKSPACE/agents"
+mkdir -p "$STUBS" "$WORKSPACE/home/Projects" "$WORKSPACE/agents"
+# The Mac launcher runs the handoff-supervisor of ~/Projects/nedsnodes and
+# refuses when that file is missing.
+ln -s "$(cd "$SCRIPT_DIRECTORY/.." && pwd)" "$WORKSPACE/home/Projects/nedsnodes"
+
+# The supervisor checks the machine account's token file before a detached start.
+mkdir -p "$WORKSPACE/home/.config/nedsnodes"
+for account in mac-claude ubuntu-claude; do
+    echo stand-in-token > "$WORKSPACE/home/.config/nedsnodes/$account.token"
+done
 
 # Stubs. `claude update` behavior comes from CLAUDE_UPDATE_MODE: hang, fail,
-# or ok — each leaves a marker so a test can assert whether update ran.
+# or ok — each leaves a marker so a test can assert whether update ran. A hang
+# that ends leaves a second marker, so a hang that was waited out is told from
+# one that was killed.
 cat > "$STUBS/claude" << 'EOF'
 #!/bin/sh
 [ "${1:-}" = "update" ] || exit 0
 touch "${CLAUDE_UPDATE_MARKER:?}"
 case "${CLAUDE_UPDATE_MODE:-ok}" in
-    (hang) sleep 600 ;;
+    (hang) sleep 600; touch "$CLAUDE_UPDATE_MARKER-hang-ended" ;;
     (fail) exit 1 ;;
     (ok) echo "stub: up to date" ;;
 esac
@@ -37,15 +54,15 @@ cat > "$STUBS/tmux" << 'EOF'
 echo "tmux $*" >> "${TMUX_CALL_LOG:?}"
 # Each argument bracketed, so a test can tell one argument from two.
 printf '<%s>' "$@" >> "${TMUX_CALL_LOG:?}.arguments"; echo >> "${TMUX_CALL_LOG:?}.arguments"
-# The transition-fallback case makes the SEAT's own server look empty: a
-# has-session against the socket named by TMUX_STUB_SEATLESS_SOCKET fails,
-# while every other call (the default socket's has-session included)
-# succeeds.
-if [ -n "${TMUX_STUB_SEATLESS_SOCKET:-}" ] \
-        && [ "${1:-}" = "-L" ] && [ "${2:-}" = "$TMUX_STUB_SEATLESS_SOCKET" ] \
-        && [ "${3:-}" = "has-session" ]; then
-    exit 1
+# Only the transition case has a pre-existing session on the default socket;
+# a session this launch started exists from its new-session on, so the
+# launcher's check after a detached start finds it.
+if [ "${3:-}" = "has-session" ]; then
+    [ -e "${TMUX_CALL_LOG:?}.session-created-$2" ] && exit 0
+    [ "${2:-}" = "default" ] && [ "${TMUX_STUB_DEFAULT_SESSION:-}" = "${5#=}" ]
+    exit $?
 fi
+[ "${3:-}" = "new-session" ] && : > "${TMUX_CALL_LOG:?}.session-created-$2"
 exit 0
 EOF
 cat > "$STUBS/git" << 'EOF'
@@ -86,11 +103,9 @@ run_mac_launcher() {
 # A HANGING update: the launch must still complete, fast, and say so — the
 # timeout is the one case the launcher reports, because it killed the command
 # before the command could report anything itself.
-start=$(date +%s)
 status=$(run_mac_launcher hang hangcase)
-elapsed=$(( $(date +%s) - start ))
 check "a hanging update does not block the launch" "$([ "$status" -eq 0 ]; echo $?)"
-check "the hang is cut off by the timeout, not waited out" "$([ "$elapsed" -lt 15 ]; echo $?)"
+check "the hang is cut off by the timeout, not waited out" "$([ ! -e "$WORKSPACE/update-ran-hangcase-hang-ended" ]; echo $?)"
 if launcher_wrote_to_stderr "$WORKSPACE/err-hangcase"; then hang_warned=0; else hang_warned=1; fi
 check "the hang is reported by the launcher" "$hang_warned"
 grep -q "still running after 2s and was stopped" "$WORKSPACE/err-hangcase"
@@ -116,12 +131,12 @@ grep -q "new-session" "$WORKSPACE/tmux-calls-failcase"; check "the seat is still
 
 # Per-seat tmux servers: the seat is created on its OWN server
 # (-L <name>) so one server crash cannot take the whole Mac fleet down, and
-# the set-titles options ride the same invocation (chained with \;) because
-# the seat's server does not exist before its first session does.
+# the set-titles options come after it because the seat's server does not
+# exist before its first session does.
 grep -q -- "-L seat-okcase new-session" "$WORKSPACE/tmux-calls-okcase"
 check "the mac seat is created on its own tmux server (-L <name>)" $?
-grep -q -- "-L seat-okcase new-session .*; set-option -g set-titles on" "$WORKSPACE/tmux-calls-okcase"
-check "the mac launcher chains set-titles onto the seat's own server" $?
+grep -q -- "-L seat-okcase set-option -g set-titles on" "$WORKSPACE/tmux-calls-okcase"
+check "the mac launcher turns set-titles on in the seat's own server" $?
 # The window title starts with the machine, so a Mac seat's window cannot be
 # mistaken for a box seat's window with a similar name.
 grep -qF -- "<set-titles-string><[mac] #S>" "$WORKSPACE/tmux-calls-okcase.arguments"
@@ -138,12 +153,12 @@ HOME="$WORKSPACE/home" NEDSNODES_AGENTS_ROOT="$WORKSPACE/agents" \
     PATH="$STUBS:$PATH" \
     CLAUDE_UPDATE_MARKER="$WORKSPACE/update-ran-transition" CLAUDE_UPDATE_MODE=ok \
     TMUX_CALL_LOG="$WORKSPACE/tmux-calls-transition" LAUNCH_CLAUDE_UPDATE_TIMEOUT_SECONDS=2 \
-    TMUX_STUB_SEATLESS_SOCKET="seat-transition" \
+    TMUX_STUB_DEFAULT_SESSION="seat-transition" \
     sh "$SCRIPT_DIRECTORY/launch-claude-mac" seat-transition --no-attach \
     > "$WORKSPACE/out-transition" 2>&1
 grep -q -- "-L default has-session" "$WORKSPACE/tmux-calls-transition"
 check "the launcher checks the default server for a pre-change seat" $?
-grep -q -- "-L default new-session" "$WORKSPACE/tmux-calls-transition"
+grep -q "already exists" "$WORKSPACE/out-transition" && ! grep -q "new-session" "$WORKSPACE/tmux-calls-transition"
 check "a seat live on the default server is reached there, not duplicated" $?
 
 # The ubuntu twin: its box-side command carries the same step, update before
@@ -235,11 +250,11 @@ else
 fi
 
 case "$box_command" in
-    (*'\; set-option -g set-titles on'*) check "ubuntu box command chains set-titles onto the seat's server" 0 ;;
-    (*) check "ubuntu box command chains set-titles onto the seat's server" 1 ;;
+    (*'tmux -L "$SEAT_TMUX_SOCKET" set-option -g set-titles on ||'*) check "ubuntu box command sets set-titles on the seat's server" 0 ;;
+    (*) check "ubuntu box command sets set-titles on the seat's server" 1 ;;
 esac
 case "$box_command" in
-    (*"\\; set-option -g set-titles-string '[box] #S'"*) check "ubuntu box command's window title reads [box] <seat>" 0 ;;
+    (*"tmux -L \"\$SEAT_TMUX_SOCKET\" set-option -g set-titles-string '[box] #S' ||"*) check "ubuntu box command's window title reads [box] <seat>" 0 ;;
     (*) check "ubuntu box command's window title reads [box] <seat>" 1 ;;
 esac
 

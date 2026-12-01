@@ -11,21 +11,22 @@ styles and fonts in walk-me-through-approval-walk-item-page-html-head-styles-and
 and a `<main>` with the walk's name and the item's text rendered from Markdown, its heading as the page's `<h1>`.
 N and M are the running count of the item's heading; the walk name is the walk-document's file name without `.md`.
 
-The item is found as the walk-me-through hooks and the walk check program find it, through
+The item is found as the walk-me-through hooks and the walk check program,
+walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py, find it, through
 walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py: its unit runs from the heading that
 names it to the next item, a sub-step such as `### Item 4.1 of 9` being an item of its own. An item that shares a
 heading with others keeps only its own lines, from its opening, such as `**Item 12:**`, to the next opening; with
 no opening of its own, it keeps the heading's lines. A `Withdrawn` heading ends the item it falls in, and a
-heading below it in its section starts no item, so the versions under it are on no page, with one exception: on
-item 4's page, a heading that names several of its sub-steps, as in `### Items 4.1 and 4.2 of 9`, is carried
-whole, its Withdrawn versions included.
+heading below it in its section starts no item, so the versions under it are on no page, with one exception: an
+item's page carries whole, its Withdrawn versions included, a heading that names several of its sub-steps, such as
+`### Items 4.1 and 4.2 of 9` on item 4's page.
 
-The skill links a sub-step's closing line to the page of the item the sub-step belongs to, such as item 4's page
-for sub-step 4.1, so item 4's page carries, after its own lines, each of its sub-steps under the sub-step's own
+The skill ends the message that shows a sub-step with a link to the page of the item the sub-step belongs to, such
+as item 4's page for sub-step 4.1, so item 4's page carries, after its own lines, each of its sub-steps under the sub-step's own
 heading. It takes them wherever they sit below item 4, as the walk finder's
 approval_walk_item_sub_step_units_below_item_in_walk_document says, so an item standing between two of them stays
-off item 4's page and the sub-steps after it are on it, while an older version's `### Item 4.2 of 8` below a later
-item stays off. A sub-step's own
+off item 4's page and the sub-steps after it are on it, while a sub-step below a later item whose
+total differs from item 4's, such as `### Item 4.2 of 8` under `## Item 4 of 9`, is an older version and stays off. A sub-step's own
 page, built with 4.1, holds that sub-step's lines and its own sub-steps, such as 4.1.1, and none of its siblings':
 under `### Items 4.1 and 4.2 of 9` it keeps only 4.1's lines, as for any heading shared by several items. Under a heading that names an item and its sub-steps, as in
 `## Items 12 to 12.2 of 13`, item 12's page also carries the lines of each sub-step that has an opening of its
@@ -33,8 +34,34 @@ own, such as `**Item 12.1:**`, and leaves off a sub-step with none; it puts thes
 order, each line once, so a sub-step's lines that item 12's own already hold are not repeated.
 
 The text is rendered with the shared
-CommonMark parser, each line break kept, as the walk-document shows it. A paragraph that opens with
-`Recommendation:` gets the class `rec`, and one that opens with `#approval_walk` gets the class `tag`.
+CommonMark parser, nn-systems/general-tools/markdown-commonmark-parser-with-tables-common.py, each line break kept, as the walk-document shows it. A paragraph that opens with
+`Recommendation:` gets the class `rec`, and one that opens with `#approval_walk_`, such as `#approval_walk_item_waits_on`, gets the class `tag`.
+
+LINKS BETWEEN PAGES. The walk-minutes, the walk-document's sibling `<walk name>-minutes.md`, record each page's link
+on an `#item_page` line, read through the walk finder's approval_walk_item_page_link_lines_oldest_first_from_walk_minutes. Above its heading,
+a page gets a "Previous" link to the page of the item before, when there is one: the item or sub-step with the
+highest number below this one's, in number order, so 4.2 before 4.10, whose newest `#item_page` line with a link
+gives that link. It gets a "Next" link to the page of the item after, the lowest such number above it, when there is
+one. So the links chain every page of its own: 4, 4.1, 4.2 … 4.10, then 5. A sub-step whose newest link any line of
+a lower number ever recorded, as when its line records its item's page, shares that page and stays out of the chain,
+even after that item gets a new page. A number no heading of the walk-document names, such as a sub-step whose heading
+is now marked Withdrawn, stays out too. A failed publish's line, `#item_page item N of M publish failed: <reason>`,
+is no link. When there is no Previous link, such as when the walk-minutes are missing, the program prints why.
+
+The item after has no link yet when this item's first page is built, so that page cannot be given its Next link in the
+same invocation of the program. On an item's or a sub-step's first page, built without --version, when that page has a Previous
+link, the program prints the command that rebuilds the earlier item's page, the one the Previous link opens, with --version
+set to that item's next version, to run once this item's page is published and its `#item_page` line recorded; the earlier
+item's page then gets its Next link to this one. When such a first page also has a Next link, because the page after
+was published first, the program prints the same kind of command for that later page, which then gets its Previous
+link to this one. An item's `#item_page`
+lines with a link, read oldest first, count versions from 1, each one more than the line before or the version it
+states when that is higher, so the last line's version is the highest; the item's next version is one more.
+A stated version can skip ahead, because an agent may republish a page without recording a line for it, as when
+`#item_page item 2 of 19 <link> (version 4)` follows a single earlier line for item 2; a bare line after it is then
+version 5, and the item's next version 6. Building a page with --version prints the link it is to be published to, its
+item's newest `#item_page` link, if any. It refuses --version for a sub-step whose newest link is a lower number's
+page, and names the number to build instead, because the page built would replace that item's page.
 
 It does not copy the files an item links into the page: each link stays as the walk-document writes it, so a
 `file:///Volumes/nedhome/...` link opens only on the user's Mac. Of the lines the paragraphs above put on the page,
@@ -45,6 +72,8 @@ that no heading names or that more than one heading names. It overwrites the out
 import argparse
 import html
 import importlib.util
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -77,6 +106,26 @@ CRASHED = (
     "FAILED: the item page builder crashed, so the page may not have been written: {error}\n"
     "Run it again once; if it crashes the same way, send the agent-seat ned-box-helper, which owns the walk-me-through skill, this error and the command you ran with the SendMessage tool, and meanwhile publish the item's text from the walk-document with the Artifact tool by hand.")
 WRITTEN = "Wrote {output}: publish it with the Artifact tool; its title is \"{title}\"."
+WRITTEN_REPUBLISH = ("Wrote {output}: publish it with the Artifact tool to {link}, the page's newest `#item_page` link; "
+                     "its title is \"{title}\".")
+NO_PREVIOUS_LINK = "The page has no Previous link: {reason}."
+NO_MINUTES = "the walk-minutes {minutes} do not exist"
+NO_ITEM_BEFORE = ("no item or sub-step numbered below {number} that a heading of the walk-document names has an "
+                  "`#item_page` line with a page of its own in {minutes}")
+SHARED_PAGE = (
+    "REFUSED: no page written: item {number}'s newest `#item_page` line in {minutes} records {link}, the page of item {owner}, so item {number} has no page of its own to republish, and a page built for it would replace item {owner}'s.\n"
+    "To change the text on that page, build item {owner} instead: run this program with {owner} in place of {number}.\n"
+    "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line.")
+ITEM_BEFORE_NEXT_LINK = (
+    "Item {before}'s page, {link}, has no Next link to this page yet, because this page has no link until it is published.\n"
+    "Once you have published {output} and recorded its `#item_page` line in {minutes}, run\n"
+    "{command}\n"
+    "and publish the file it writes as it says, to {link}, so that item {before}'s page links to this one.")
+ITEM_AFTER_PREVIOUS_LINK = (
+    "Item {after}'s page, {link}, was published before this one, so its Previous link skips this page.\n"
+    "Once you have published {output} and recorded its `#item_page` line in {minutes}, run\n"
+    "{command}\n"
+    "and publish the file it writes as it says, to {link}, so that item {after}'s page links back to this one.")
 
 
 class Refused(Exception):
@@ -88,6 +137,19 @@ def load_module(name, path):
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
+
+
+def walk_finder_and_parser_module():
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", FINDER_FILE)
+    return walk_finder, load_module("markdown_commonmark_parser_with_tables_common",
+                                    walk_finder.MARKDOWN_PARSER_MODULE_FILE)
+
+
+def markdown_parser(parser_module):
+    try:
+        return parser_module.markdown_parser()
+    except parser_module.MarkdownParserMissing as error:
+        raise Refused(PARSER_MISSING.format(output=error.install_output)) from error
 
 
 def item_lines_and_count(walk_finder, document, text, number, parser):
@@ -107,6 +169,53 @@ def item_lines_and_count(walk_finder, document, text, number, parser):
     return body, heading, unit[1]
 
 
+def number_order(number):
+    """Return the sort key that puts item numbers in number order, 4.2 before 4.10."""
+    return tuple(int(part) for part in number.split("."))
+
+
+def link_owners(item_page_lines, walk_finder):
+    """Return {link: the lowest number, in number order, of any `#item_page` line that records it}."""
+    owners = {}
+    for number, link, _ in item_page_lines:
+        if link != walk_finder.ITEM_PAGE_PUBLISH_FAILED and (
+                link not in owners or number_order(number) < number_order(owners[link])):
+            owners[link] = number
+    return owners
+
+
+def walk_item_page_previous_next_chain_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading):
+    """Return [(number, link)] of each item or sub-step in numbers_with_heading whose newest `#item_page` link is a
+    page of its own, one no line of a lower number ever recorded, in number order."""
+    newest = {number: link for number, link, _ in item_page_lines if link != walk_finder.ITEM_PAGE_PUBLISH_FAILED}
+    owners = link_owners(item_page_lines, walk_finder)
+    return [(number, newest[number]) for number in sorted(newest, key=number_order)
+            if number in numbers_with_heading and owners[newest[number]] == number]
+
+
+def next_version(item_page_lines, walk_finder, number):
+    """Return the version the next republish of item number's page gets, as the module docstring says."""
+    version = 0
+    for each, link, stated in item_page_lines:
+        if each == str(number) and link != walk_finder.ITEM_PAGE_PUBLISH_FAILED:
+            version = max(stated or 0, version + 1)
+    return version + 1
+
+
+def neighbour_links(links, number):
+    """Return ((number, link) of the page before, or None, (number, link) of the page after, or None)."""
+    own = number_order(number)
+    return (next((each for each in reversed(links) if number_order(each[0]) < own), None),
+            next((each for each in links if number_order(each[0]) > own), None))
+
+
+def navigation_html(before, after):
+    """Return the `<nav>` of Previous and Next links, or "" when there is neither."""
+    links = ([f'<a href="{html.escape(before[1])}">Previous: item {before[0]}</a>'] if before else []) + (
+        [f'<a href="{html.escape(after[1])}">Next: item {after[0]}</a>'] if after else [])
+    return f'<nav class="pages">{" ".join(links)}</nav>\n' if links else ""
+
+
 def rendered_item_html(parser, heading, body):
     """Return the HTML of the heading line as `<h1>` and of the body lines, each line break kept."""
     heading_tokens = parser.parse(heading.lstrip("#").strip() if heading.lstrip().startswith("#") else heading)
@@ -119,21 +228,19 @@ def rendered_item_html(parser, heading, body):
             content = tokens[index + 1].content
             if content.startswith("Recommendation:"):
                 token.attrSet("class", RECOMMENDATION_CLASS)
-            elif content.startswith("#approval_walk"):
+            elif content.startswith("#approval_walk_"):
                 token.attrSet("class", TAG_CLASS)
     options = type(parser.options)({**parser.options, "breaks": True})
     return f"<h1>{heading_html}</h1>\n" + parser.renderer.render(tokens, options, {})
 
 
-def approval_walk_item_page_html_and_title_build_from_walk_document(document, text, number, version):
-    """Return (the page's HTML, its title) for item number of text, the walk-document at document."""
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", FINDER_FILE)
-    parser_module = load_module("markdown_commonmark_parser_with_tables_common", walk_finder.MARKDOWN_PARSER_MODULE_FILE)
-    try:
-        parser = parser_module.markdown_parser()
-        render_parser = parser_module.markdown_parser()
-    except parser_module.MarkdownParserMissing as error:
-        raise Refused(PARSER_MISSING.format(output=error.install_output)) from error
+def approval_walk_item_page_html_and_title_build_from_walk_document(document, text, number, version,
+                                                                    before=None, after=None):
+    """Return (the page's HTML, its title) for item number of text, the walk-document at document; before and after
+    are (number, link) of the pages the Previous and Next links open, or None for no link."""
+    walk_finder, parser_module = walk_finder_and_parser_module()
+    parser = markdown_parser(parser_module)
+    render_parser = markdown_parser(parser_module)
     # The finder reads HTML blocks as the hooks do; the page shows them as text, so a placeholder such as
     # <walk name> outside backquotes is not taken for a tag that hides it or, like <style>, the rest of the page.
     render_parser.disable(["html_inline", "html_block"])
@@ -146,8 +253,30 @@ def approval_walk_item_page_html_and_title_build_from_walk_document(document, te
         title = f"Version {version}, {title}"
     page = (f"<title>{html.escape(title)}</title>\n" + HEAD_STYLES_AND_FONTS_FILE.read_text(encoding="utf-8")
             + "<main>\n" + f'<div class="eyebrow">Approval-walk {html.escape(walk_name)}</div>\n'
-            + rendered_item_html(render_parser, heading, body) + "</main>\n")
+            + navigation_html(before, after) + rendered_item_html(render_parser, heading, body) + "</main>\n")
     return page, title
+
+
+def numbers_with_heading(text):
+    """Return the item and sub-step numbers a heading or opening of text names, a Withdrawn heading's excepted."""
+    walk_finder, parser_module = walk_finder_and_parser_module()
+    return {number for unit in walk_finder.item_unit_spans(text, markdown_parser(parser_module)) for number in unit[0]}
+
+
+def rebuild_command(document, number, output, version):
+    """Return the command that builds item number's page again, as version version, into a file beside output."""
+    rebuilt = Path(output).with_name(f"item-{number}-version-{version}.html")
+    return shlex.join(["python3", str(Path(__file__).resolve()), str(document), str(number), str(rebuilt),
+                       "--version", str(version)])
+
+
+def item_page_lines_or_none(minutes):
+    """Return (the walk finder, the walk-minutes' `#item_page` lines), or None when the minutes file does not exist."""
+    if not minutes.exists():
+        return None
+    walk_finder, parser_module = walk_finder_and_parser_module()
+    return walk_finder, walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
+        minutes.read_text(encoding="utf-8"), markdown_parser(parser_module))
 
 
 def version_number(value):
@@ -171,8 +300,40 @@ def main(argv):
     except OSError as error:
         print(MISSING_DOCUMENT.format(document=document, error=error), file=sys.stderr)
         return 2
+    minutes = document.with_name(document.name.removesuffix(".md") + "-minutes.md")
+    before = after = link = None
+    notes = []
     try:
-        page, title = approval_walk_item_page_html_and_title_build_from_walk_document(document, text, arguments.item, arguments.version)
+        # An item number no heading can name, such as x, gets no links and is left to the build's refusal below.
+        numbered = re.fullmatch(r"\d+(?:\.\d+)*", arguments.item)
+        found = item_page_lines_or_none(minutes) if numbered else None
+        if not numbered:
+            pass
+        elif found is None:
+            notes.append(NO_PREVIOUS_LINK.format(reason=NO_MINUTES.format(minutes=minutes)))
+        else:
+            walk_finder, item_page_lines = found
+            link = next((each for number, each, _ in reversed(item_page_lines) if number == arguments.item
+                         and each != walk_finder.ITEM_PAGE_PUBLISH_FAILED), None)
+            owner = link_owners(item_page_lines, walk_finder).get(link)
+            if arguments.version is not None and link is not None and owner != arguments.item:
+                raise Refused(SHARED_PAGE.format(number=arguments.item, minutes=minutes, link=link, owner=owner))
+            before, after = neighbour_links(
+                walk_item_page_previous_next_chain_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading(text)), arguments.item)
+            if before is None:
+                notes.append(NO_PREVIOUS_LINK.format(reason=NO_ITEM_BEFORE.format(number=arguments.item, minutes=minutes)))
+            elif arguments.version is None:
+                command = rebuild_command(document, before[0], arguments.output,
+                                          next_version(item_page_lines, walk_finder, before[0]))
+                notes.append(ITEM_BEFORE_NEXT_LINK.format(before=before[0], link=before[1], output=arguments.output,
+                                                          minutes=minutes, command=command))
+            if after is not None and arguments.version is None:
+                command = rebuild_command(document, after[0], arguments.output,
+                                          next_version(item_page_lines, walk_finder, after[0]))
+                notes.append(ITEM_AFTER_PREVIOUS_LINK.format(after=after[0], link=after[1], output=arguments.output,
+                                                             minutes=minutes, command=command))
+        page, title = approval_walk_item_page_html_and_title_build_from_walk_document(
+            document, text, arguments.item, arguments.version, before, after)
     except Refused as refusal:
         print(refusal, file=sys.stderr)
         return 1
@@ -181,7 +342,12 @@ def main(argv):
     except OSError as error:
         print(WRITE_FAILED.format(output=arguments.output, error=error), file=sys.stderr)
         return 1
-    print(WRITTEN.format(output=arguments.output, title=title))
+    if arguments.version is not None and link is not None:
+        print(WRITTEN_REPUBLISH.format(output=arguments.output, link=link, title=title))
+    else:
+        print(WRITTEN.format(output=arguments.output, title=title))
+    for note in notes:
+        print(note)
     return 0
 
 

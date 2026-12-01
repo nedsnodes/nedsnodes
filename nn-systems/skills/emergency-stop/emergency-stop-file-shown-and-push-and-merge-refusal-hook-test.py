@@ -22,6 +22,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from unittest import mock
 
 HOOK = Path(__file__).with_name("emergency-stop-file-shown-and-push-and-merge-refusal-hook.py")
 SKILL = Path(__file__).resolve().parents[3] / ".claude" / "skills" / "emergency-stop" / "SKILL.md"
@@ -115,8 +116,9 @@ def main():
               and "permissionDecision" not in shown, shown)
 
         refused = decoded(hook.output_for(payload("PreToolUse", "git push origin b"), environment))
-        check("in force: push by another agent-seat refused, saying merging resumes too and how to ask the coordinator",
+        check("in force: push by another agent-seat refused, naming the coordinating agent-seat, saying merging resumes too and how to ask the coordinator",
               refused and refused["permissionDecision"] == "deny" and "md-skills" in refused["permissionDecisionReason"]
+              and "coordinating agent-seat (reboot-test)" in refused["permissionDecisionReason"]
               and "pushing and merging resume" in refused["permissionDecisionReason"]
               and "SendMessage" in refused["permissionDecisionReason"], refused)
         refused = decoded(hook.output_for(payload("PreToolUse", "gh pr -R o/r merge 5"), environment))
@@ -146,8 +148,9 @@ def main():
         stop.write_bytes(b"\xff\xfe")
         refused = decoded(hook.output_for(payload("PreToolUse", "git push"),
                                           {**environment, "GIT_AUTHOR_NAME": "reboot-test"}))
-        check("unreadable file: treated as in force, every push refused",
-              refused and refused.get("permissionDecision") == "deny", refused)
+        check("unreadable file: treated as in force, every push refused, saying no coordinating agent-seat is named",
+              refused and refused.get("permissionDecision") == "deny"
+              and "coordinating agent-seat (none named)" in refused["permissionDecisionReason"], refused)
         shown = decoded(hook.output_for(payload(), environment))
         check("unreadable file: says why, and to tell the user",
               shown and "cannot be read" in shown["additionalContext"]
@@ -177,25 +180,27 @@ def main():
             released.wait(30)
             return hook.common.NoStop(_folder)
 
-        started = time.monotonic()
-        state = hook.read_state_within_deadline(folder, deadline_seconds=0.5, reader=hung_read)
-        waited = time.monotonic() - started
-        hung = decoded(hook.output_for(payload(session=hung_session), environment,
-                                       read_state=lambda f: hook.read_state_within_deadline(f, 0.5, hung_read)))
+        with mock.patch.object(hook.common, "READ_DEADLINE_SECONDS", 0.5), \
+                mock.patch.object(hook.common, "read_state", hung_read):
+            started = time.monotonic()
+            state = hook.common.read_state_within_deadline(folder)
+            waited = time.monotonic() - started
+            hung = decoded(hook.output_for(payload(session=hung_session), environment))
         released.set()
         check("hung folder read: given up at the deadline, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
               and waited < 5 and hung and "emergency-stop state unknown" in hung["additionalContext"],
               (state, waited, hung))
-        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.READ_DEADLINE_SECONDS < 30)
+        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.common.READ_DEADLINE_SECONDS < 30)
         check("folder read returning in time: its state is used",
-              isinstance(hook.read_state_within_deadline(root / "gone"), hook.common.NoStop))
+              isinstance(hook.common.read_state_within_deadline(root / "gone"), hook.common.NoStop))
 
         def failing_read(_folder):
             raise RuntimeError("injected")
 
         try:
-            hook.read_state_within_deadline(folder, reader=failing_read)
+            with mock.patch.object(hook.common, "read_state", failing_read):
+                hook.common.read_state_within_deadline(folder)
             raised = None
         except RuntimeError as error:
             raised = error

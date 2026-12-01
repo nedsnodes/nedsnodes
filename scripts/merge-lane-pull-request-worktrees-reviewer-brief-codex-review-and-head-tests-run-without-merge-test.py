@@ -13,12 +13,15 @@ redirect git.
 Run: python3 scripts/merge-lane-pull-request-worktrees-reviewer-brief-codex-review-and-head-tests-run-without-merge-test.py
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -100,6 +103,44 @@ sys.exit(int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT
          if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP") == step else 0)
 '''
 
+REVIEW_PLAN = "pull-request-review-plan.py"
+# Appends its argv to MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG when set, then prints
+# MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier, with "head"
+# set to the pull request head the program under test fetched last unless the plan names
+# one, and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
+# nothing and writes to stderr a refusal shaped like the real plan's, its cause on the first
+# line and instructions for someone else after it, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT;
+# with MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH it instead crashes with a traceback.
+STUB_REVIEW_PLAN = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys
+if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"):
+    with open(os.environ["MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"], "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\n")
+exit_code = int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT", "0"))
+if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH"):
+    raise ModuleNotFoundError("No module named 'injected_sibling_module'")
+if exit_code == 1:
+    if not os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT"):
+        sys.stderr.write("pull-request-review-plan: injected refusal\n"
+                         "Send this whole message to the pull request's author: injected instruction\n")
+    sys.exit(1)
+text = os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN") or json.dumps(
+    {"tier": "claude-and-codex-review-and-head-tests-tier", "delta_tier": None,
+     "delta_only_review_applies": None})
+try:
+    plan = json.loads(text)
+except ValueError:
+    plan = None
+if isinstance(plan, dict) and "head" not in plan:
+    repository = sys.argv[sys.argv.index("--repository") + 1]
+    plan["head"] = subprocess.run(
+        ["git", "-C", repository, "rev-parse", "FETCH_HEAD"], capture_output=True,
+        text=True, check=True).stdout.strip()
+    text = json.dumps(plan)
+print(text)
+sys.exit(exit_code)
+'''
+
 failures = []
 
 
@@ -124,7 +165,7 @@ def commit_file(repository, name):
 
 
 def build_repositories(scratch):
-    """Return (checkout, main commit, nc-head-commit reviewed before, nc-head-commit, merge base)."""
+    """Return (checkout, main commit, nn-head-commit reviewed before, nn-head-commit, merge base)."""
     origin = scratch / "origin.git"
     author = scratch / "author"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True,
@@ -138,7 +179,7 @@ def build_repositories(scratch):
     checkout = scratch / "checkout"
     subprocess.run(["git", "clone", "-q", str(origin), str(checkout)], check=True,
                    env=GIT_ENVIRONMENT)
-    # The checkout fetched the earlier nc-head-commit in the earlier round.
+    # The checkout fetched the earlier nn-head-commit in the earlier round.
     git(checkout, "fetch", "-q", "origin", "refs/pull/7/head")
     head_commit = commit_file(author, "topic-round-2.txt")
     git(author, "checkout", "-q", "main")
@@ -148,6 +189,7 @@ def build_repositories(scratch):
     (checkout / "scripts").mkdir()
     for step in STEPS:
         (checkout / "scripts" / step).write_text(STUB_STEP)
+    (checkout / "scripts" / REVIEW_PLAN).write_text(STUB_REVIEW_PLAN)
     return checkout, main_commit, head_reviewed_before, head_commit, merge_base
 
 
@@ -172,6 +214,7 @@ def run_program(scratch, checkout, helpers, specifications, *options, failing_st
                 if not key.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))},
              "GIT_DIR": str(scratch / "no-such-git-directory"),
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_STEP_LOG": str(log),
+             "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG": str(scratch / "plan-argv.log"),
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP": failing_step or "",
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT": failing_exit,
              **(environment_changes or {})})
@@ -271,12 +314,13 @@ def main():
               "to 5, and exits 0",
               completed.returncode == 0 and ran_in_order_then_together(calls, STEPS), detail)
         check("each step gets the one head and main commit, the filled-in copy, the merge "
-              "base as the Codex base, and both directory options",
+              "base as the Codex base, the head as the Codex step's expected head, and both directory options",
               [argv_of(calls, step) for step in STEPS] == [
                   ["7", head_commit, main_commit, *directory_options],
                   [str(filled_in_file), *directory_options],
-                  ["7", merge_base, *directory_options],
-                  ["7", *directory_options],
+                  ["7", merge_base, "--expected-head-commit", head_commit, "--main-commit", main_commit,
+                   *directory_options],
+                  ["7", "--head-commit", head_commit, "--main-commit", main_commit, *directory_options],
                   ["7", "7a", head_commit, *directory_options]], detail)
         filled_in = json.loads(filled_in_file.read_text()) if filled_in_file.exists() else None
         check("the filled-in copy is the entry with origin's full head and main added",
@@ -307,8 +351,151 @@ def main():
               and f"step 5 of 5: {STEPS[4]}: skipped, because the entry's claude_reviewer is "
                   f"false" in completed.stdout
               and completed.stdout.rstrip().endswith(
-                  "PR 7: steps 1 to 4 exited 0 and step 5 was skipped; nothing was merged."),
+                  "PR 7: steps 1, 2, 3, 4 exited 0 and step 5 was skipped, as intended, for the "
+                  "reason on each skipped step's line above; nothing was merged."),
               detail)
+
+        no_reviewer = ("the review plan puts this round at no-reviewer-tier, which calls for "
+                       "no reviewer")
+        reviewed_before_option = ("--head-commit-reviewed-before", head_reviewed_before)
+        for case, entry, options, plan in (
+                ("a whole round the review plan puts at no-reviewer-tier", first_round, (),
+                 {"tier": "no-reviewer-tier", "delta_tier": None,
+                  "delta_only_review_applies": None}),
+                ("a fix-round reviewed by its new commits alone, whose delta tier is "
+                 "no-reviewer-tier", fix_round, reviewed_before_option,
+                 {"tier": "claude-and-codex-review-and-head-tests-tier",
+                  "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True,
+                  "earlier_reviewed_head": head_reviewed_before})):
+            (scratch / "plan-argv.log").unlink(missing_ok=True)
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers, [entry], *options,
+                environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(plan)})
+            plan_argv = (scratch / "plan-argv.log").read_text().splitlines()
+            check(f"{case}: the review plan is asked for pull request 7 in the review tools "
+                  f"worktree, as JSON",
+                  [json.loads(line) for line in plan_argv]
+                  == [["--pull-request", "7", "--repository", str(checkout), "--json"]],
+                  f"{plan_argv}")
+            detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+            check(f"{case} runs steps 1, 2 and 4, runs neither Codex nor the Claude reviewer, "
+                  f"says why, and exits 0",
+                  completed.returncode == 0
+                  and [call["step"] for call in calls] == [STEPS[0], STEPS[1], STEPS[3]]
+                  and f"step 3 of 5: {STEPS[2]}: skipped, because {no_reviewer}."
+                  in completed.stdout
+                  and f"step 5 of 5: {STEPS[4]}: skipped, because {no_reviewer}."
+                  in completed.stdout
+                  and "review tier of this round no-reviewer-tier" in completed.stdout
+                  and completed.stdout.rstrip().endswith(
+                      "PR 7: steps 1, 2, 4 exited 0 and steps 3 and 5 were skipped, as "
+                      "intended, for the reason on each skipped step's line above; nothing "
+                      "was merged."), detail)
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [fix_round], *reviewed_before_option,
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                {"tier": "no-reviewer-tier",
+                 "delta_tier": "claude-and-codex-review-and-head-tests-tier",
+                 "delta_only_review_applies": True,
+                 "earlier_reviewed_head": head_reviewed_before})})
+        check("a fix-round whose delta tier calls for reviewers runs all five steps, though the "
+              "whole pull request is at no-reviewer-tier",
+              completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        delta_plan_at_no_reviewer_tier = {
+            "tier": "claude-and-codex-review-and-head-tests-tier",
+            "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True,
+            "earlier_reviewed_head": head_reviewed_before}
+        for case, entry, options, plan in (
+                ("a whole run, started without --head-commit-reviewed-before, given a plan "
+                 "whose delta tier is no-reviewer-tier", first_round, (),
+                 delta_plan_at_no_reviewer_tier),
+                ("a fix-round whose plan's delta starts from another earlier reviewed head",
+                 fix_round, reviewed_before_option,
+                 {**delta_plan_at_no_reviewer_tier, "earlier_reviewed_head": merge_base})):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers, [entry], *options,
+                environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(plan)})
+            check(f"{case} takes the plan's whole tier and runs all five steps",
+                  completed.returncode == 0 and ran_in_order_then_together(calls, STEPS)
+                  and "review tier of this round claude-and-codex-review-and-head-tests-tier"
+                  in completed.stdout,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        other_head = "0" * 40
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [first_round],
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                {"tier": "no-reviewer-tier", "delta_tier": None,
+                 "delta_only_review_applies": None, "head": other_head})})
+        check("a review plan for another head than the one this run fetched exits 2 before any "
+              "step, naming both heads and saying to run again",
+              completed.returncode == 2 and calls == []
+              and completed.stdout.startswith("PR 7: no step run: ")
+              and f"its plan is for head '{other_head}', not for this run's head {head_commit}"
+              in completed.stdout
+              and "Run this program again with the same arguments." in completed.stdout,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [first_round],
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "3"})
+        check("a review plan that exits 3 has still printed its plan, so every step runs",
+              completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        user_text_start = ("tell the user this text, adding anything you already tried: \"On "
+                           + socket.gethostname() + ", the review of pull request 7 stopped "
+                           "before any step ran, because main's "
+                           "scripts/pull-request-review-plan.py exited 1")
+        subagent_line = ("If you are a subagent, pass that text, with anything you already "
+                         "tried, to the agent that dispatched you instead of telling the "
+                         "user.\n")
+        for case, changes, says in (
+                ("refuses, its whole message in the status line and only its first line, the "
+                 "cause, in the text for the user",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1"},
+                 "exited 1, so this round's review tier is not known. The review plan said: "
+                 "pull-request-review-plan: injected refusal\nSend this whole message to the "
+                 "pull request's author: injected instruction\nIf the review plan's message, "
+                 "quoted above after \"The review plan said:\", names a cause you can fix, "
+                 "fix it, then run this program again once with the same arguments.\nIf it "
+                 "names no cause you can fix, or this program refuses this way again after "
+                 "your fix, " + user_text_start + ", so the review tier is not known; the "
+                 "review cannot start until that failure is fixed. It said: "
+                 "pull-request-review-plan: injected refusal\"\n" + subagent_line),
+                ("crashes with a traceback, only the traceback's last line, the exception, "
+                 "in the text for the user",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH": "1"},
+                 "review cannot start until that failure is fixed. It said: "
+                 "ModuleNotFoundError: No module named 'injected_sibling_module'\"\n"
+                 + subagent_line),
+                ("exits 1 saying nothing",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1",
+                  "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT": "1"},
+                 "exited 1, so this round's review tier is not known. The review plan said "
+                 "nothing on stderr.\nTell the user this text: \"On " + socket.gethostname()
+                 + ", the review of pull request 7 stopped before any step ran, because "
+                 "main's scripts/pull-request-review-plan.py exited 1 and said nothing, so "
+                 "the review tier is not known; the review cannot start until that failure "
+                 "is fixed.\"\nIf you are a subagent, pass that text to the agent that "
+                 "dispatched you instead of telling the user.\n"),
+                ("prints no JSON", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": "not json"},
+                 "but its output is not a plan with this round's tier"),
+                ("prints a plan with no tier",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                     {"tier": None, "delta_tier": None, "delta_only_review_applies": None})},
+                 "but its plan's tier field for this round holds None, not a tier name such "
+                 "as 'no-reviewer-tier'")):
+            completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
+                                              environment_changes=changes)
+            check(f"a review plan that {case} exits 2 before any step, saying why",
+                  completed.returncode == 2 and calls == []
+                  and completed.stdout.startswith("PR 7: no step run: ")
+                  and says in completed.stdout,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
         completed, calls, _ = run_program(
             scratch, checkout, helpers, [{**fix_round, "head": head_commit[:10],
@@ -316,11 +503,12 @@ def main():
                                           "reviewed_before": head_reviewed_before[:10]}],
             "--head-commit-reviewed-before", head_reviewed_before[:12])
         detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
-        check("a fix-round's Codex base is the full nc-head-commit reviewed before, and "
-              "abbreviated commits in the file and the option are accepted",
+        check("a fix-round's Codex base is the full nn-head-commit reviewed before, its expected head the "
+              "full head commit, and abbreviated commits in the file and the option are accepted",
               completed.returncode == 0 and len(calls) == 5
-              and argv_of(calls, STEPS[2]) == ["7", head_reviewed_before, *directory_options]
-              and "(nc-head-commit reviewed before)" in completed.stdout, detail)
+              and argv_of(calls, STEPS[2]) == ["7", head_reviewed_before, "--expected-head-commit", head_commit,
+                                               "--main-commit", main_commit, *directory_options]
+              and "(nn-head-commit reviewed before)" in completed.stdout, detail)
         filled_in = json.loads(filled_in_file.read_text())
         check("a head named in the file is replaced by its full commit in the filled-in copy",
               filled_in[0]["head"] == head_commit and filled_in[0]["main"] == main_commit,
@@ -344,8 +532,35 @@ def main():
         check("git failing while resolving --head-commit-reviewed-before exits 2 with git's "
               "exit code and error, not as a commit missing from the checkout",
               completed.returncode == 2 and calls == []
-              and "exited 128: fatal: injected repository failure" in completed.stdout
+              and "exit 128: fatal: injected repository failure" in completed.stdout
               and "is not a commit in" not in completed.stdout, detail)
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [fix_round],
+            "--head-commit-reviewed-before", git(checkout, "rev-parse", f"{head_reviewed_before}^{{tree}}"))
+        detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+        check("a tree given as --head-commit-reviewed-before exits 2 with git's error and its own "
+              "instructions, not as a commit missing from the checkout",
+              completed.returncode == 2 and calls == []
+              and "expected commit type" in completed.stdout
+              and "is not a commit in" not in completed.stdout
+              and "If git's error says the value is not a commit, correct "
+                  "--head-commit-reviewed-before" in completed.stdout
+              and "If the message above names a cause you can fix" not in completed.stdout, detail)
+
+        for field, expected in (("head", head_commit), ("main", main_commit)):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers,
+                [{**first_round, field: git(checkout, "rev-parse", f"{expected}^{{tree}}")}])
+            detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+            check(f"a tree in the entry's {field} exits 2 with git's error, naming the field and "
+                  f"origin's {field} commit it should be",
+                  completed.returncode == 2 and calls == []
+                  and "expected commit type" in completed.stdout
+                  and f"the brief specifications file's entry's {field}," in completed.stdout
+                  and f"it should be origin's {field} commit, {expected}." in completed.stdout
+                  and f"delete {field} from the entry, and this program fills it in" in completed.stdout,
+                  detail)
 
         for position, step in enumerate(STEPS[:2], start=1):
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
@@ -382,7 +597,8 @@ def main():
                   and all(other in completed.stdout for other in others)
                   and "never met the other steps" not in completed.stdout
                   and completed.stdout.count("nothing was merged.") == 1, detail)
-            expected_arguments = {3: ["7", merge_base], 4: ["7"], 5: ["7", "7a", head_commit]}
+            expected_arguments = {3: ["7", merge_base, "--expected-head-commit", head_commit, "--main-commit", main_commit], 4: ["7", "--head-commit", head_commit, "--main-commit", main_commit],
+                                  5: ["7", "7a", head_commit]}
             rerun_line = (f"  step {position}: "
                           + shlex.join([sys.executable, str(checkout / "scripts" / step),
                                         *expected_arguments[position], *directory_options]))
@@ -400,6 +616,10 @@ def main():
               and f"PR 7: step 3 exited 0; step 4, {STEPS[3]}, exited 5; step 5 was skipped; "
                   f"nothing was merged." in completed.stdout,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+        check("a failed step 4's rerun command uses the same commits, main included",
+              "the command uses the same commits" in completed.stdout
+              and shlex.join(["--main-commit", main_commit]) in completed.stdout,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         completed, calls, _ = run_program(
             scratch, checkout, helpers, [first_round], environment_changes={
@@ -527,7 +747,7 @@ def main():
                   f"{helpers / 'cx' / ('pr7-' + merge_base[:8])}, and do not run it again\n"
                   in stderr
               and f"  step 4 exited 3: run it alone, with the same commits, to see its "
-                  f"message: {shlex.join([sys.executable, str(checkout / 'scripts' / STEPS[3]), '7', *directory_options])}\n"
+                  f"message: {shlex.join([sys.executable, str(checkout / 'scripts' / STEPS[3]), '7', '--head-commit', head_commit, '--main-commit', main_commit, *directory_options])}\n"
                   in stderr
               and f"  step 5 exited 0: read its records in "
                   f"{helpers / 'claude-reviews' / ('pr7-' + head_commit)}*, and do not run it "
@@ -656,7 +876,7 @@ def main():
               "not the generic one",
               "If the commit is right, fetch it into" in completed.stdout
               and completed.stdout.rstrip().endswith(
-                  "run this again with --head-commit-reviewed-before set to the nc-head-commit "
+                  "run this again with --head-commit-reviewed-before set to the nn-head-commit "
                   "that was reviewed before.")
               and generic_instruction not in completed.stdout, completed.stdout)
         completed, _, _ = run_program(scratch, checkout, helpers, "[{not json")
@@ -727,7 +947,7 @@ def main():
               completed.returncode == 2 and calls == []
               and "main-moved-on.txt" in completed.stdout
               and completed.stdout.rstrip().endswith(
-                  f"because they may be someone's unsaved work.")
+                  "because they may be someone's unsaved work.")
               and survived == "the only copy\n"
               and head_of(checkout) == merge_base,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}\n{survived}")
@@ -747,24 +967,13 @@ def main():
               and head_of(checkout) == merge_base,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
-        completed, calls, _ = run_program(scratch, scratch / "no-such-worktree", helpers,
-                                          [first_round])
-        check("a review tools worktree that does not exist exits 2 before git runs, with the "
-              "missing-tool instructions",
-              completed.returncode == 2 and calls == []
-              and f"{STEPS[0]} is missing" in completed.stdout
-              and "worktree add --detach" in completed.stdout
-              and "Then run this again." in completed.stdout
-              and generic_instruction not in completed.stdout,
-              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
-
         completed = subprocess.run([sys.executable, str(PROGRAM), "--help"],
                                    capture_output=True, text=True, env=GIT_ENVIRONMENT)
         check("--help says runs at the same time need separate review tools worktrees",
               "Runs at the same time need separate --review-tools-worktree-at-main worktrees"
               in " ".join(completed.stdout.split()), completed.stdout)
 
-        for step in STEPS:
+        for step in (*STEPS, REVIEW_PLAN):
             stub = checkout / "scripts" / step
             stub.rename(stub.with_suffix(".away"))
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round])
@@ -795,6 +1004,54 @@ def main():
               and "main has renamed or removed the script" in what_stopped
               and "is not main's" not in what_stopped, f"{what_stopped}\n{instruction}")
 
+        def run_in_process_with_repository_root(repository_root, tools_worktree):
+            # In-process, so the worktree is made from a scratch repository whose origin is
+            # the scratch origin, never from this repository and GitHub; under the same
+            # isolated git settings as run_program, so the caller's git config cannot refuse it.
+            saved_root = program.common.REPOSITORY_ROOT
+            saved_environment = dict(os.environ)
+            program.common.REPOSITORY_ROOT = repository_root
+            os.environ.clear()
+            os.environ.update(GIT_ENVIRONMENT)
+            output = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(output):
+                    exit_code = program.main([
+                        "7", str(scratch / "no-such-brief-specifications.json"),
+                        "--merge-lane-worktrees-and-outputs-directory", str(helpers),
+                        "--merge-lane-review-worktrees-directory", str(helpers / "wt"),
+                        "--review-tools-worktree-at-main", str(tools_worktree)])
+            finally:
+                program.common.REPOSITORY_ROOT = saved_root
+                os.environ.clear()
+                os.environ.update(saved_environment)
+            return exit_code, output.getvalue()
+
+        made_worktree = scratch / "review-tools-worktree-made-by-the-run"
+        exit_code, output = run_in_process_with_repository_root(checkout, made_worktree)
+        check("a review tools worktree that does not exist is made, and the run goes on to "
+              "fetch from its origin",
+              exit_code == 2 and (made_worktree / ".git").is_file()
+              and "could not read the brief specifications file" in output
+              and "is missing" not in output,
+              f"exit {exit_code}\n{output}")
+
+        # A path under a regular file, which git cannot create from the scratch clone, so
+        # the failure never reaches a checkout that encloses the scratch directory.
+        regular_file = scratch / "a-regular-file"
+        regular_file.write_text("not a directory\n")
+        unmade_worktree = regular_file / "review-tools-worktree-that-cannot-be-made"
+        worktrees_before = git(checkout, "worktree", "list", "--porcelain")
+        exit_code, output = run_in_process_with_repository_root(checkout, unmade_worktree)
+        check("a review tools worktree that cannot be made exits 2 before any step, naming "
+              "git's failure, with the generic instruction, and registers no worktree",
+              exit_code == 2 and not unmade_worktree.exists()
+              and git(checkout, "worktree", "list", "--porcelain") == worktrees_before
+              and f"git worktree add -q --detach {unmade_worktree} HEAD in {checkout} "
+                  f"exited" in output
+              and output.rstrip().endswith(generic_instruction),
+              f"exit {exit_code}\n{output}")
+
         # Last, because it moves origin's main: main gains a step script that the review
         # tools worktree's older commit lacks, so the scripts are looked for only after
         # the worktree is checked out at main.
@@ -812,6 +1069,42 @@ def main():
               "and all five steps run",
               completed.returncode == 0 and ran_in_order_then_together(calls, STEPS)
               and head_of(checkout) == main_with_step,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        # The author merges main into the reviewed head, then commits a fix.
+        git(author, "checkout", "-q", "topic")
+        git(author, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+        merged_main_head = commit_file(author, "topic-round-3-fix.txt")
+        git(author, "push", "-q", str(scratch / "origin.git"), "topic:refs/pull/7/head")
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [fix_round | {"reviewed_before": head_commit}],
+            "--head-commit-reviewed-before", head_commit)
+        codex_base = (argv_of(calls, STEPS[2]) or [None, None])[1]
+        codex_files = (git(checkout, "diff", "--name-only", codex_base, merged_main_head).split()
+                       if codex_base else [])
+        check("a fix-round whose head merged main gets the merge base with main as its Codex "
+              "base, so the Codex diff holds none of main's changes",
+              completed.returncode == 0 and codex_base == main_with_step
+              and codex_files == ["topic-round-1.txt", "topic-round-2.txt",
+                                  "topic-round-3-fix.txt"]
+              and "(merge base, because the commits since the nn-head-commit reviewed before "
+                  "hold merge commit(s) " in completed.stdout,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n"
+              f"Codex base {codex_base}, files {codex_files}")
+
+        git(author, "checkout", "-q", "-B", "rewritten", merge_base)
+        commit_file(author, "topic-rewritten.txt")
+        git(author, "push", "-q", "--force", str(scratch / "origin.git"),
+            "rewritten:refs/pull/7/head")
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [fix_round | {"reviewed_before": merged_main_head}],
+            "--head-commit-reviewed-before", merged_main_head)
+        check("a fix-round whose head does not descend from the nn-head-commit reviewed before "
+              "gets the merge base with main as its Codex base",
+              completed.returncode == 0
+              and argv_of(calls, STEPS[2])[:2] == ["7", merge_base]
+              and "(merge base, because the head does not descend from the nn-head-commit "
+                  "reviewed before)" in completed.stdout,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

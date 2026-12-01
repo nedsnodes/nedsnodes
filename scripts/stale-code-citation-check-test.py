@@ -52,6 +52,7 @@ GIT_OUTPUT_MODULE = (SCRIPTS.parent / "nn-systems" / "general-tools"
                      / "git-machine-readable-output-runner-and-parser-common.py")
 NEXT_STEP_LINES_MODULE = GIT_OUTPUT_MODULE.with_name(
     "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+REPOSITORY_NAMES_MODULE = GIT_OUTPUT_MODULE.with_name("github-repository-name-and-name-before-project-rename-common.py")
 
 failures = []
 
@@ -89,7 +90,7 @@ def new_repository(workspace: str) -> Path:
     shutil.copy(LINT, root / "scripts" / LINT.name)
     shutil.copy(LINT_OVERVIEW_PATH_MODULE, root / "scripts" / LINT_OVERVIEW_PATH_MODULE.name)
     (root / "nn-systems" / "general-tools").mkdir(parents=True)
-    for module in (GIT_OUTPUT_MODULE, NEXT_STEP_LINES_MODULE):
+    for module in (GIT_OUTPUT_MODULE, NEXT_STEP_LINES_MODULE, REPOSITORY_NAMES_MODULE):
         shutil.copy(module, root / "nn-systems" / "general-tools" / module.name)
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
@@ -160,6 +161,23 @@ def document(stamp="2026-05-01", status="design", body=""):
 
 
 CODE = "".join(f"line {n}\n" for n in range(1, 61))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = new_repository(workspace)
+    base = git(root, "rev-parse", "HEAD").strip()
+    write_code(root, "scripts/moved.py", CODE, date="2026-06-01")
+    write_document(root, "docs/moved.md",
+                   document(body="See `scripts/moved.py` lines 20-24."))
+    unreadable = write_document(root, "docs/bad.md", document())
+    unreadable.write_bytes(bytes([255]))
+    for mode, arguments in (("named documents", ["docs/bad.md", "docs/moved.md"]),
+                            ("changed paths", ["--base", base])):
+        code, out, err = run(root, *arguments)
+        check(f"{mode} reports unreadable documents alongside confirmed findings",
+              code == 2 and "docs/moved.md:" in out and "docs/bad.md" in err
+              and "Could not check" in err and "Traceback" not in err,
+              f"{code} {out} {err}")
 
 
 # --- The cited file's history since the stamp is the key ------------------
@@ -475,7 +493,7 @@ with tempfile.TemporaryDirectory() as workspace:
 
     # A NEGATED BUILT WORD IS NOT A CLAIM THAT THE CODE IS BUILT. The status
     # values here are the ones docs/design-to-main/design-to-main-state-machine-
-    # design.md and nn-systems/main-gatekeeper/main-gatekeeper-design.md carry
+    # design.md and nn-systems/main-gatekeeper/main-gatekeeper.system.design.md carry
     # on main, which a substring test read as built -- so the rider was silent
     # on the clearest unbuilt claim a status can make.
     write_document(root, "docs/not-built.md", document(
