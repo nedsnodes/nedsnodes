@@ -153,4 +153,4 @@ Unless named otherwise, files are in `~/.claude/handoffs/` on the agent-seat's m
 - GHI [The agent-crash-watcher puts a handoff-supervisor back on an unsupervised agent-seat whose session-handoff is waiting](https://github.com/nedsnodes/nedsnodes/issues/2541)
 - GHI [The handoff-supervisor writes the memory review's started mark when it puts the memory-review reminder into the initial-agent-instructions](https://github.com/nedsnodes/nedsnodes/issues/2545)
 
-**Checked against:** commit [b48e5b415266af7af1958463ba8573f56f77c0ff](https://github.com/nedsnodes/nedsnodes/commit/b48e5b415266af7af1958463ba8573f56f77c0ff)
+**Checked against:** commit [d22637d5ca99911b9e8a956740a0ccb4ae5e6c26](https://github.com/nedsnodes/nedsnodes/commit/d22637d5ca99911b9e8a956740a0ccb4ae5e6c26)
