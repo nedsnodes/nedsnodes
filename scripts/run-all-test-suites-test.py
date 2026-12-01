@@ -2418,17 +2418,67 @@ with tempfile.TemporaryDirectory() as scratch:
     git_cannot_start = CheckoutGitCannotStart(repo, module.checkout_files(repo), [],
                                               module.untracked_checkout_files(repo))
     after_rename = stored({"data.txt": "d" * 40}, "2026-11-06T00:00:00Z")
+    after_rename_file = directory / (module.recording_inputs_key(after_rename) + ".json")
+    others_before = [path for _, path, _ in
+                     module.recordings_of_suite_newest_first_with_files_and_identities(
+                         store, "a-test.py")]
     try:
         not_removed = module.save_recording(store, after_rename, git_cannot_start)
         raised = None
     except OSError as error:
         not_removed, raised = None, error
-    check("a save whose removal of other recordings fails after the rename reports a failed "
+    left = [path for _, path, _ in
+            module.recordings_of_suite_newest_first_with_files_and_identities(store, "a-test.py")]
+    check("a save whose comparison of other recordings fails after the rename reports a failed "
           "cleanup, not a failed save, and the save stands",
           raised is None and len(not_removed) == 1
-          and "could not be removed: " in not_removed[0] and "injected" in not_removed[0]
-          and (directory / (module.recording_inputs_key(after_rename) + ".json")).exists(),
+          and "could not be compared with the checkout" in not_removed[0]
+          and "injected" in not_removed[0] and after_rename_file.exists(), (raised, not_removed))
+    check("after the comparison fails, no older recording is left to let a later run skip the "
+          "suite", others_before != [] and left == [after_rename_file], (others_before, left))
+
+    real_lock = module.recording_publication_lock
+
+    @contextlib.contextmanager
+    def lock_failing_on_release(recordings_dir, suite):
+        with real_lock(recordings_dir, suite):
+            yield
+        raise OSError(5, "injected lock-file close error")
+
+    module.recording_publication_lock = lock_failing_on_release
+    lock_release = stored({"data.txt": "9" * 40}, "2026-11-06T00:00:01Z")
+    try:
+        not_removed = module.save_recording(store, lock_release, this_checkout)
+        raised = None
+    except OSError as error:
+        not_removed, raised = None, error
+    finally:
+        module.recording_publication_lock = real_lock
+    check("a save whose lock release fails after the rename reports a failed cleanup, not a "
+          "failed save, and the save stands",
+          raised is None and len(not_removed) == 1
+          and "injected lock-file close error" in not_removed[0]
+          and (directory / (module.recording_inputs_key(lock_release) + ".json")).exists(),
           (raised, not_removed))
+
+    @contextlib.contextmanager
+    def lock_failing_on_acquire(recordings_dir, suite):
+        raise OSError(5, "injected lock acquisition error")
+        yield
+
+    module.recording_publication_lock = lock_failing_on_acquire
+    before_rename = stored({"data.txt": "8" * 40}, "2026-11-06T00:00:02Z")
+    try:
+        module.save_recording(store, before_rename, this_checkout)
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        module.recording_publication_lock = real_lock
+    check("a save whose lock cannot be taken before the rename is a failed save, and leaves no "
+          "temporary file", raised is not None
+          and not (directory / (module.recording_inputs_key(before_rename) + ".json")).exists()
+          and not list(directory.glob("*.tmp")), raised)
 
 # --- Saving recordings while runs in other checkouts save them too -----------
 # A sitecustomize.py on the program's PYTHONPATH holds each run at a barrier

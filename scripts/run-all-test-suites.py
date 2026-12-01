@@ -4404,31 +4404,37 @@ def save_recording(recordings_dir, recording, checkout):
     # A temporary file of its own: runs in other checkouts may save this suite at the same time.
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".",
                                              suffix=".tmp")
+    published = False
+    not_removed = []
     try:
         with os.fdopen(descriptor, "w") as written:
             written.write(json.dumps(recording, indent=1, sort_keys=True) + "\n")
         with recording_publication_lock(recordings_dir, suite):
             os.replace(temporary, target)
+            published = True
+            not_removed = remove_other_recordings_matching_the_checkout_then_the_oldest(
+                directory, target, checkout)
+    except BaseException as error:
+        # The rename is the boundary: once the recording is in place, an OSError, the lock's
+        # release included, is a failed cleanup, not a failed save.
+        if published and isinstance(error, OSError):
+            return not_removed + [f"its other recordings on the same inputs and its oldest "
+                                  f"could not all be removed: {error}"]
+        if not published:
             try:
-                return remove_other_recordings_matching_the_checkout_then_the_oldest(
-                    directory, target, checkout)
-            except OSError as error:
-                # The recording is in place, so this is a failed cleanup, not a failed save.
-                return [f"its other recordings on the same inputs and its oldest could not be "
-                        f"removed: {error}"]
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+                os.unlink(temporary)
+            except OSError:
+                pass
         raise
+    return not_removed
 
 
 def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, saved, checkout):
     """Under the suite's lock, just after saved was put in place: remove each other recording
     in directory that matches checkout, since saved records the newer outcome on those inputs,
     then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
-    listing or removal that failed."""
+    listing, comparison or removal that failed. When they cannot be compared with checkout,
+    every other recording is removed."""
     failed = []
     try:
         names = sorted(os.listdir(directory))
@@ -4447,7 +4453,18 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
         if isinstance(recording, dict) \
                 and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION:
             others.append((recording, path))
-    hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+    try:
+        hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+    except OSError as error:
+        # Unknown which of them match, so none may stay to let a later run skip the suite.
+        for recording, path in others:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as removal_error:
+                failed.append(f"{path}, which could not be compared with the checkout, could "
+                              f"not be removed: {removal_error}")
+        return failed + [f"its other recordings could not be compared with the checkout, so "
+                         f"all {len(others)} of them are removed: {error}"]
     kept = []
     for recording, path in others:
         if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
