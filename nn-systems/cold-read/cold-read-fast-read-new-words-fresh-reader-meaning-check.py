@@ -150,7 +150,8 @@ def fast_clarify_cell_report_new_words_section_split_off_and_parse(report_text: 
 
 def known_words_in_glossaries_and_ordinary_hyphenated_words_list(checkout: pathlib.Path) -> set:
     """Every term a glossary git tracks in `checkout` lists, and every word of the ordinary hyphenated words
-    list, lowercase. Raises new_shared_names.GitFailure when git cannot list the glossaries."""
+    list, lowercase. Raises new_shared_names.GitFailure when git cannot list the glossaries, and OSError or
+    UnicodeDecodeError when a glossary or that list cannot be read."""
     return (new_shared_names.every_glossary_term(checkout)
             | new_shared_names.ordinary_hyphenated_words(checkout))
 
@@ -257,8 +258,8 @@ def new_words_fresh_reader_meaning_checks_run_into_report_section_and_stderr_lin
     if to_check:
         try:
             known = (known_words or (lambda: known_words_in_glossaries_and_ordinary_hyphenated_words_list(REPO_ROOT)))()
-        except new_shared_names.GitFailure as error:
-            problems.append(f"the glossaries could not be listed, so no word was dropped as one a glossary "
+        except (new_shared_names.GitFailure, OSError, UnicodeDecodeError) as error:
+            problems.append(f"the glossaries could not be listed or read, so no word was dropped as one a glossary "
                             f"has: {error}")
             known = set()
         dropped = list(dict.fromkeys(word for word, _ in to_check if word_is_known(word, known)))
