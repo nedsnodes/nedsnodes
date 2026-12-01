@@ -3099,6 +3099,18 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
               "GHI 570 was not fully filed: this run stopped early;")
           and f"The question is entry E1 of {resumed_store / resumed_question}"
           in lines[-1], (outcome, lines[-1:]))
+    _, lookup_lines, lookup_outcome = numbered_run(
+        "Handoff dialog: older words",
+        extra={"gh issue view 570": Completed("", returncode=1,
+                                              stderr="lookup failed")})
+    check("a create on a filed file whose resume lookup fails ends with "
+          "the open question an earlier run saved",
+          isinstance(lookup_outcome, tool.Refused)
+          and bool(lookup_lines)
+          and lookup_lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in lookup_lines[-1], (lookup_outcome, lookup_lines[-1:]))
     log_store_at(scratch / "resumed-filing-store-after")
     rerun, rerun_lines, rerun_outcome = numbered_run(
         "Handoff dialog: older words")

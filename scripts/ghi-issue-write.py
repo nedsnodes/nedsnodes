@@ -2359,7 +2359,17 @@ def issue_whose_filing_stopped_before_step_5(path: Path, repo: str, runner):
 
 def create(path: Path, repo: str, repository_root: Path, runner, report):
     """The whole sequence, and the one function the tests drive."""
-    filed_number = issue_whose_filing_stopped_before_step_5(path, repo, runner)
+    named_number = issue_number_in_file_name(path)
+    try:
+        filed_number = issue_whose_filing_stopped_before_step_5(path, repo,
+                                                                runner)
+    except Exception:
+        # Only a file named for an issue is looked up, so the name says
+        # which questions to show.
+        report_open_ruling_questions(
+            named_number, "filed", ghi_guide_prefixes(path.name, named_number),
+            runner, report, finished=False)
+        raise
     if filed_number is not None:
         report(f"resuming issue {filed_number} on its landed file: the "
                "issue's body still carries a pairing key, so an earlier run "
