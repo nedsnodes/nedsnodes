@@ -257,9 +257,11 @@ GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
 MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
-# A request starts its line, after at most a list marker; a quoted, fenced or backquoted one only shows the line.
+# A request starts a line of paragraph text; one in a block quote, a code span or a code block only shows the line.
 MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(
-    r" {0,3}(?:[-*+]\s+|\d+[.)]\s+)?#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$")
+    r"#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$")
+MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+                          / "markdown-commonmark-parser-with-tables-common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
 COMPONENTS_SECTION_HEADING_PATTERN = re.compile(r"^##\s+Components\s*$")
@@ -656,20 +658,52 @@ def hook_path_rule_reason(path, registered_paths):
     return None
 
 
-def markdown_paths_whose_code_the_description_asks_to_review(description):
+def markdown_parser_or_refusal():
+    """The project's CommonMark parser; a ReviewPlanRefusal when markdown-it-py cannot be loaded."""
+    specification = importlib.util.spec_from_file_location(
+        "markdown_commonmark_parser_with_tables_common", MARKDOWN_PARSER_MODULE)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    try:
+        return module.markdown_parser()
+    except module.MarkdownParserMissing as error:
+        raise ReviewPlanRefusal(
+            "the Markdown parser could not be loaded to read the description's review requests, so which Markdown "
+            f"files ask for a review of their code is not known:\n{error.install_output}\n"
+            "Install nn-systems/general-tools/python-libraries-pinned-requirements.txt for this python3, "
+            "then run this again.") from error
+
+
+def description_paragraph_lines_outside_block_quotes(description, parser):
+    """Each line of the description's paragraph text outside block quotes, with list markers and indentation
+    removed as CommonMark reads them; a line that starts with a code span starts with its backquote."""
+    lines = []
+    block_quote_depth = 0
+    tokens = parser.parse(description or "")
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            block_quote_depth += 1
+        elif token.type == "blockquote_close":
+            block_quote_depth -= 1
+        elif (token.type == "inline" and block_quote_depth == 0
+              and index > 0 and tokens[index - 1].type == "paragraph_open"):
+            lines.extend(line.strip() for line in token.content.splitlines())
+    return lines
+
+
+def markdown_paths_whose_code_the_description_asks_to_review(description, parser=None):
     """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
     paths = set()
-    fenced_lines = fenced_code_block_line_numbers_in_markdown(description)
-    for line_number, line in enumerate((description or "").splitlines(), 1):
-        match = None if line_number in fenced_lines else MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
+    for line in description_paragraph_lines_outside_block_quotes(description, parser or markdown_parser_or_refusal()):
+        match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
         if match is None:
             continue
         written = match[1].strip().strip("`").strip()
         path = posixpath.normpath(written)
         if (not written.endswith(".md") or " " in written or "," in written
-                or path.startswith(("/", "../")) or path == ".."):
+                or path.startswith(("/", "../"))):
             raise ReviewPlanRefusal(
-                f"the description's line {line.strip()!r} names no Markdown file.\n"
+                f"the description's line {line!r} names no Markdown file.\n"
                 "Write it as `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <repository-relative path ending in .md>`, "
                 "one file per line, and run this again.")
         paths.add(path)

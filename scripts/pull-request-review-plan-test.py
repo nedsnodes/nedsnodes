@@ -244,6 +244,26 @@ def refusal_has_expected_prefix(result):
 
 
 def run_unit_cases():
+    with tempfile.TemporaryDirectory(prefix="pull-request-review-plan-parser-missing-") as directory:
+        stand_in = Path(directory) / "markdown-parser-missing-stand-in.py"
+        stand_in.write_text(
+            "class MarkdownParserMissing(Exception):\n"
+            "    def __init__(self, install_output):\n"
+            "        super().__init__(install_output)\n"
+            "        self.install_output = install_output\n"
+            "def markdown_parser():\n"
+            "    raise MarkdownParserMissing('pip: no network')\n")
+        real_module_path = review_plan_module.MARKDOWN_PARSER_MODULE
+        review_plan_module.MARKDOWN_PARSER_MODULE = stand_in
+        try:
+            review_plan_module.markdown_paths_whose_code_the_description_asks_to_review("text")
+            refusal = None
+        except review_plan_module.ReviewPlanRefusal as error:
+            refusal = str(error)
+        finally:
+            review_plan_module.MARKDOWN_PARSER_MODULE = real_module_path
+        check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",
+              refusal is not None and "pip: no network" in refusal and "could not be loaded" in refusal, refusal)
     fence_source = "prose\n  ````python\nvalue\n```\n~~~~\n ```` \nend\n~~~sh\nlast\n"
     check("fence detection includes openers, closers and unclosed blocks",
           review_plan_module.fenced_code_block_line_numbers_in_markdown(fence_source) == {2, 3, 4, 5, 6, 8, 9})
@@ -394,7 +414,9 @@ def run_classification_cases(fixture):
     for name, description in [
             ("spelled with ./", f"{request} ./docs/review-note.md"),
             ("spelled with a doubled slash", f"{request} docs//review-note.md"),
-            ("in a list item", f"- {request} `docs/review-note.md`")]:
+            ("in a list item", f"- {request} `docs/review-note.md`"),
+            ("after a list item that opens a fenced block", f"- ```\n  print('x')\n  ```\n\n{request} docs/review-note.md"),
+            ("in a nested list item indented four spaces", f"- Tests:\n    - {request} docs/review-note.md")]:
         plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
         check(f"a request {name} is read in git's spelling and gets codex-review-and-head-tests-tier",
               plan["tier"] == "codex-review-and-head-tests-tier", plan)
