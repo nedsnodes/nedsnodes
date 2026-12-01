@@ -588,6 +588,17 @@ def main():
                   and "git could not check it" not in completed.stderr,
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
+        trace2_global_config = scratch / "trace2-global-config"
+        trace2_global_config.write_text("[trace2]\n\teventTarget = 2\n\tnormalTarget = 2\n\tperfTarget = 2\n")
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                environment_changes={"GIT_CONFIG_GLOBAL": str(trace2_global_config),
+                                                     "GIT_TRACE2_EVENT": "0"})
+        check("with trace2 targets in git's global config and GIT_TRACE2_EVENT=0, a reviewed_before that names no "
+              "commit is still reported as naming no commit, not as a commit git could not check",
+              completed.returncode == 1 and "which names no commit" in completed.stderr
+              and "git could not check it" not in completed.stderr,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
         git_stand_in = scratch / "gh-stand-in" / "git"
         git_stand_in.write_text("#!/bin/sh\n"
                                 'case "$*" in *"rev-parse --verify --quiet"*) kill -KILL $$ ;; esac\n'

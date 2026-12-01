@@ -80,10 +80,12 @@ def commit_full_sha_or_none(directory, value):
     Raise git_output.GitCommandFailed when git cannot read the object, the object is not a commit,
     or git fails in any other way.
     """
-    # Trace output goes to standard error, where it would be read as git's error.
+    # Trace output goes to standard error, where it would be read as git's error. Removing the
+    # GIT_TRACE2* variables is not enough: a trace2 target in git's global or system config then applies.
     environment = {name: setting for name, setting
                    in run_all_test_suites.environment_without_git_redirecting_variables().items()
                    if not name.startswith("GIT_TRACE")}
+    environment.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
     arguments = ["rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
     completed = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
                                stdin=subprocess.DEVNULL, env=environment)
