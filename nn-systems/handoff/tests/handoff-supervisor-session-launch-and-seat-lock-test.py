@@ -978,9 +978,9 @@ def run_launched_session_github_token_cases(workspace: Path):
             ("missing", lambda token_file: None, user_fills_the_file),
             ("empty", lambda token_file: token_file.write_text("\n", encoding="utf-8"),
              user_fills_the_file),
-            ("unreadable", lambda token_file: (token_file.write_text("x\n", encoding="utf-8"),
-                                               token_file.chmod(0)),
-             "readable by the Unix user"),
+            # A directory, because chmod(0) denies nothing to root or to an account with
+            # CAP_DAC_OVERRIDE, while reading a directory fails for every account.
+            ("unreadable", lambda token_file: token_file.mkdir(), "readable by the Unix user"),
     ):
         home = directory / f"home-with-{label}-token-file"
         (home / ".config" / "nedsnodes").mkdir(parents=True, exist_ok=True)
@@ -1002,8 +1002,6 @@ def run_launched_session_github_token_cases(workspace: Path):
                    "left one, and then to run "
                    f"`/Users/el/Projects/nedsnodes/scripts/{machine_launcher} merge-lane-2`.") in completed.stderr,
               f"{recorded!r}; exit {completed.returncode}: {completed.stderr[-800:]}")
-        if token_file.exists():
-            token_file.chmod(0o600)
 
     # A launcher runs the check outside the agent-seat's pane, where the task list is not
     # pinned yet, so the check must not stop at the pin.
