@@ -4387,9 +4387,11 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
     words = [f"--title-of-items={','.join(group_numbers)}:{title}"
              for group_titles, group_numbers in groups for title in group_titles]
     # As bytes: stderr is decoded with replacement, so a failed search's diagnostics always reach the agent; stdout,
-    # the user's words that are shown and saved, only strictly, below, once the search has succeeded.
+    # the user's words that are shown and saved, only strictly, below, once the search has succeeded. An inherited
+    # PYTHONIOENCODING would print them in another encoding, some of whose bytes are valid UTF-8 and so pass the
+    # strict decode altered; `-X utf8` does not override it, so it is set here.
     result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     stderr = result.stderr.decode("utf-8", "replace")
     # The load error is always added, since it stays after whatever the search's own FAILED line names is fixed.
     if load_error:
