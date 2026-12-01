@@ -117,7 +117,7 @@ spec = importlib.util.spec_from_file_location("run_all_test_suites", program_pat
 program = importlib.util.module_from_spec(spec)
 sys.argv = [program_path, *arguments]
 spec.loader.exec_module(program)
-program.other_recordings_on_the_same_inputs_and_the_oldest_removed = (
+program.remove_other_recordings_matching_the_checkout_then_the_oldest = (
     lambda directory, saved, checkout: ["injected: an older recording could not be removed"])
 sys.exit(program.main(arguments))
 '''
@@ -705,8 +705,8 @@ def main():
           adopted == [(SUITE, source)] and len(in_into) == 2
           and newest_passing in in_into and {**newest_passing, "exit": 1} not in in_into,
           (adopted, in_into))
-    real_removal = runner.other_recordings_on_the_same_inputs_and_the_oldest_removed
-    runner.other_recordings_on_the_same_inputs_and_the_oldest_removed = (
+    real_removal = runner.remove_other_recordings_matching_the_checkout_then_the_oldest
+    runner.remove_other_recordings_matching_the_checkout_then_the_oldest = (
         lambda directory, saved, checkout: ["injected: could not be removed"])
     try:
         shutil.rmtree(runner.suite_recordings_directory(into, SUITE))
@@ -716,7 +716,7 @@ def main():
     except OSError as error:
         raised = str(error)
     finally:
-        runner.other_recordings_on_the_same_inputs_and_the_oldest_removed = real_removal
+        runner.remove_other_recordings_matching_the_checkout_then_the_oldest = real_removal
     check("adoption that cannot remove a recording after a copy raises once every suite is "
           "done, naming what it adopted and what it could not remove",
           raised == f"1 recordings were adopted into {into}, but injected: could not be removed"

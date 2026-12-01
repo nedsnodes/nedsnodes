@@ -2187,9 +2187,9 @@ with tempfile.TemporaryDirectory() as scratch:
     repo = make_repo(root, {"a-test.py": PASSES})
     commit_files(repo, {"data.txt": "here\n"}, "data")
     data_blob = git(repo, "rev-parse", "HEAD:data.txt").stdout.strip()
-    this_checkout = module.CheckoutFiles(repo, module.checkout_files(repo), [])
+    this_checkout = module.CheckoutMatchedAgainstRecordings(repo, module.checkout_files(repo), [])
     # A checkout with no file, which no recording here matches, to save without removals.
-    nowhere = module.CheckoutFiles(repo, set(), [])
+    nowhere = module.CheckoutMatchedAgainstRecordings(repo, set(), [])
     store = root / "store"
     directory = module.suite_recordings_directory(store, "a-test.py")
 
@@ -3829,9 +3829,10 @@ with tempfile.TemporaryDirectory() as scratch:
     check("tracking a path check-ignore was given, which was on disk and ignored when "
           "recorded, selects the suite",
           result.returncode == 0 and ignore_suite in ran(root)
-          and no_recording_matches_line_names(
-              result, ignore_suite, "it looked for state.json where it was absent, and in the "
-                                    "checkout it is not"),
+          # Its two recordings can share one recorded_at second, so either may be the newest.
+          and any(no_recording_matches_line_names(result, ignore_suite, why) for why in (
+              "it looked for state.json where it was absent, and in the checkout it is not",
+              "it read another copy of .gitignore than the checkout holds")),
           (ran(root), [line for line in lines(result.stdout) if ignore_suite in line]))
 
     for recorded_file in (root / "recordings").glob(f"*/{log_suite}/*.json"):

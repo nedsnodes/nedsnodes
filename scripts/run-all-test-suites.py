@@ -4361,7 +4361,7 @@ def recordings_of_suite_newest_first(recordings_dir, suite):
 
 def save_recording(recordings_dir, recording, checkout):
     """Put the recording in place, then remove the suite's other recordings that match
-    checkout, the CheckoutFiles of the run that recorded it, then the oldest beyond
+    checkout, the CheckoutMatchedAgainstRecordings of the run that recorded it, then the oldest beyond
     RECORDINGS_KEPT_PER_SUITE; return a line for each listing or removal that failed.
 
     Raises OSError when the recording itself could not be put in place."""
@@ -4377,7 +4377,7 @@ def save_recording(recordings_dir, recording, checkout):
             written.write(json.dumps(recording, indent=1, sort_keys=True) + "\n")
         with recording_publication_lock(recordings_dir, suite):
             os.replace(temporary, target)
-            return other_recordings_on_the_same_inputs_and_the_oldest_removed(
+            return remove_other_recordings_matching_the_checkout_then_the_oldest(
                 directory, target, checkout)
     except BaseException:
         try:
@@ -4387,7 +4387,7 @@ def save_recording(recordings_dir, recording, checkout):
         raise
 
 
-def other_recordings_on_the_same_inputs_and_the_oldest_removed(directory, saved, checkout):
+def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, saved, checkout):
     """Under the suite's lock, just after saved was put in place: remove each other recording
     in directory that matches checkout, since saved records the newer outcome on those inputs,
     then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
@@ -4665,7 +4665,7 @@ def files_that_differ_since(top, commit):
     return differ
 
 
-class CheckoutFiles:
+class CheckoutMatchedAgainstRecordings:
     """The checkout's files as a test run found them, which a recording is matched against."""
 
     def __init__(self, top, files, suites_recordings):
@@ -4711,7 +4711,7 @@ class CheckoutFiles:
         return self.listed_now_by_git_ls_files[key]
 
 
-class CheckoutComparedWithCommit(CheckoutFiles):
+class CheckoutComparedWithCommit(CheckoutMatchedAgainstRecordings):
     """Checkout and commit facts used to compare recorded suite inputs."""
 
     def __init__(self, top, commit, differ, recordings):
@@ -4845,7 +4845,7 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     """Why the recording saw something the checkout holds otherwise; None when it matches:
     each file it read has the same blob hash, each path it looked for is there or absent as
     recorded, each directory it listed holds the recorded entries, and the files its git calls
-    on the checkout list are the same. checkout is a CheckoutFiles."""
+    on the checkout list are the same. checkout is a CheckoutMatchedAgainstRecordings."""
     tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
     stale = [path for path, blob in recording["reads"].items()
              if checkout.hashes_now.get(path, "not in the checkout") != blob]
@@ -5590,7 +5590,7 @@ def main(argv=None, platform=None):
         try:
             files = checkout_files(top)
             # A saved recording replaces the others that match the checkout as this run found it.
-            checkout_this_run_records_in = CheckoutFiles(top, files, [])
+            checkout_this_run_records_in = CheckoutMatchedAgainstRecordings(top, files, [])
             differs = None
             if changed_since is not None:
                 differs = [files_that_differ_since(top, commit) for commit in changed_since]
