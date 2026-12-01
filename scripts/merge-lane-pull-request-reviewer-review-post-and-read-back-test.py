@@ -1293,7 +1293,7 @@ def mac_claude_verdict_review_cases(scratch):
         check("the fix-round program reads each blocking finding of the two reviews once, one moved into the body "
               "before the review file's SHA-256 included",
               isinstance(found, list) and [(comment["path"], comment["body"]) for comment in found] == [
-                  ("scripts/thing.py", "**Blocks** Finding on line 2."), ("scripts/other.py", "**Blocks** Outside.")],
+                  ("scripts/thing.py", "**Blocks** #review_finding_blocks_merge# Finding on line 2."), ("scripts/other.py", "**Blocks** #review_finding_blocks_merge# Outside.")],
               found)
     overruled = post(review("APPROVE", comments=[finding(2, "fix-now")]))
     check("an APPROVE file with a fix-now comment is posted as a request for changes by both accounts",
@@ -1444,8 +1444,8 @@ def merge_account_comment_review_cases(scratch):
           "COMMENT, keeping the verdict line, the blocking count and the blocking mark",
           result.code == 0 and result.posted == {
               "commit_id": HEAD, "event": "COMMENT",
-              "body": "REQUEST_CHANGES\n\n**Blocking: 1**\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
-              "comments": [{"path": "scripts/thing.py", "line": 2, "body": "**Blocks** Finding on line 2."}]}
+              "body": "REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
+              "comments": [{"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."}]}
           and "by ned-review-merge as COMMENT, verdict REQUEST_CHANGES" in result.stdout
           and "reads back as COMMENTED" in result.stdout, result.detail)
     if result.posted:
@@ -1523,11 +1523,11 @@ def merge_lane_cases(scratch):
           "each other comment opened with its category in bold, and no finding_category key sent",
           result.code == 0 and result.posted == {
               "commit_id": HEAD, "event": "REQUEST_CHANGES",
-              "body": "REQUEST_CHANGES\n\n**Blocking: 2**\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
+              "body": "REQUEST_CHANGES\n\n**Blocking: 2** #review_blocking_finding_count#\n\n**Merge-lane: merge-lane-2**\n\nThe review body.",
               "comments": [
-                  {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** Finding on line 2."},
+                  {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."},
                   {"path": "scripts/thing.py", "line": 3, "body": "**fix-later** Finding on line 3."},
-                  {"path": "scripts/thing.py", "line": 4, "body": "**Blocks** Finding on line 4."},
+                  {"path": "scripts/thing.py", "line": 4, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 4."},
                   {"path": "scripts/thing.py", "line": 1,
                    "body": "**fix-later** Finding on line 1."}]}
           and len(result.calls) == 4 and all(call["token"] == MERGE_TOKEN for call in result.calls)
@@ -1541,7 +1541,7 @@ def merge_lane_cases(scratch):
     check("a merge-lane's request for changes names the merge-lane GIT_AUTHOR_NAME names on the line after the "
           "count, and the fix-round program reads that merge-lane back from the posted body",
           result.code == 0 and result.posted is not None
-          and result.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1**\n\n**Merge-lane: merge-lane-1**\n\n")
+          and result.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n**Merge-lane: merge-lane-1**\n\n")
           and fix_round.read_merge_lane_that_posted_changes_requested_review_from_body(result.posted) == "merge-lane-1",
           result.detail)
     for name in ("", "cold-read-research", "merge-lane-", "merge-lane-1 "):
@@ -1572,7 +1572,7 @@ def merge_lane_cases(scratch):
     check("merge-lane-2's APPROVE file with a fix-now comment is posted as REQUEST_CHANGES",
           result.code == 0 and result.posted is not None
           and result.posted["event"] == "REQUEST_CHANGES"
-          and result.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1**\n\n"),
+          and result.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n"),
           result.detail)
 
     for name, comments, verdict, reason in (
@@ -1589,6 +1589,9 @@ def merge_lane_cases(scratch):
              "comment on scripts/thing.py:2 whose body already opens with the blocking mark "
              "**Blocks**; this program writes that mark for each fix-now comment, so remove the mark "
              "from the start of its \"body\""),
+            ("a finding opening with a hand-written blocking mark and its hashtag",
+             [finding(2, "fix-now", "**Blocks** #review_finding_blocks_merge# b")], "REQUEST_CHANGES",
+             "already opens with the blocking mark **Blocks** #review_finding_blocks_merge#;"),
             ("a fix-later finding opening, after spaces, with a hand-written mark",
              [finding(3, "fix-later", "  **Blocks:** b")], "APPROVE",
              "already opens with the blocking mark **Blocks:**"),
@@ -1775,7 +1778,7 @@ def merge_lane_cases(scratch):
     check("two fix-now comments with the same path, line and body are posted once and "
           "counted once, as are two equal fix-later ones",
           duplicated.code == 0 and duplicated.posted is not None
-          and duplicated.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1**\n\n")
+          and duplicated.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n")
           and [comment["line"] for comment in duplicated.posted["comments"]] == [2, 3],
           duplicated.detail)
     found = fix_round_blocking_findings(fix_round, [duplicated.posted])
@@ -1788,9 +1791,9 @@ def merge_lane_cases(scratch):
     found = fix_round_blocking_findings(fix_round, [moved.posted])
     check("round trip: a fix-now comment moved into the body counts in the posted count, "
           "and the fix-round program briefs it beside the inline one",
-          isinstance(found, list) and moved.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 2**\n\n")
+          isinstance(found, list) and moved.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 2** #review_blocking_finding_count#\n\n")
           and [(item["path"], item["line"], item["body"]) for item in found]
-          == [("scripts/thing.py", 2, "**Blocks** Finding on line 2."), ("scripts/other.py", 1, "**Blocks** Outside.")],
+          == [("scripts/thing.py", 2, "**Blocks** #review_finding_blocks_merge# Finding on line 2."), ("scripts/other.py", 1, "**Blocks** #review_finding_blocks_merge# Outside.")],
           f"{found}\n{moved.detail}")
 
     marks = [load_posting_program().review_comment_opening_mark_for_finding_category("fix-later"),
@@ -1815,9 +1818,9 @@ def merge_lane_cases(scratch):
     check("a nit is posted opening with the nit mark and no nit key, a fix-later finding without the "
           "key keeps its plain mark, and the nit is not counted as blocking",
           with_nit.code == 0 and with_nit.posted is not None
-          and with_nit.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1**\n\n")
+          and with_nit.posted["body"].startswith("REQUEST_CHANGES\n\n**Blocking: 1** #review_blocking_finding_count#\n\n")
           and with_nit.posted["comments"] == [
-              {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** Finding on line 2."},
+              {"path": "scripts/thing.py", "line": 2, "body": "**Blocks** #review_finding_blocks_merge# Finding on line 2."},
               {"path": "scripts/thing.py", "line": 3, "body": "**fix-later, nit** A misspelt name."},
               {"path": "scripts/thing.py", "line": 4, "body": "**fix-later** Finding on line 4."}],
           with_nit.detail)
@@ -1828,6 +1831,9 @@ def merge_lane_cases(scratch):
           read_back == [("fix-now", "Finding on line 2.", False, False),
                         ("fix-later", "A misspelt name.", True, False),
                         ("fix-later", "Finding on line 4.", False, False)], str(read_back))
+    old_form = posting.finding_category_and_text_read_from_review_comment_opening_mark("**Blocks** Finding on line 2.")
+    check("the read-back reads a blocking mark posted without its hashtag as it reads one with it",
+          old_form == ("fix-now", "Finding on line 2.", False, False), str(old_form))
     with_dropped = run_program(scratch, review("APPROVE", comments=[
         dropped(3, "A failure that never happens."), finding(4, "fix-later"), finding(5, "fix-later")]),
         arguments=MERGE_LANE_ARGUMENTS)

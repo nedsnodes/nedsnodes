@@ -216,15 +216,22 @@ MERGE_LANE_2_REVIEWER_LOGIN = "ned-review-merge"
 # apart; a merge-lane named anywhere else in the body, such as "merge-lane-2 merges", names nothing.
 REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT = "**Merge-lane: {merge_lane}**"
 REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN = re.compile(
-    r"\AREQUEST_CHANGES\n\n\*\*Blocking: \d+\*\*\n\n\*\*Merge-lane: (merge-lane-\d+)\*\*(?:\n|\Z)")
+    r"\AREQUEST_CHANGES\n\n\*\*Blocking: \d+\*\*(?: #review_blocking_finding_count#)?"
+    r"\n\n\*\*Merge-lane: (merge-lane-\d+)\*\*(?:\n|\Z)")
 # merge-lane-2 reviewed every pull request before the posting program wrote the line.
 MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE = "merge-lane-2"
 # Reviewers spell the mark several ways, such as "**Blocks.**", "**Blocks:**", "**Blocks**" or "**Blocks** (...)"; no instruction fixes one.
-BLOCKING_MARKER_PATTERN = re.compile(r"\*\*Blocks\b[^*\n]*\*\*")
+# The posting program writes REVIEW_FINDING_BLOCKS_MERGE_HASHTAG after the bold word; a posted comment cannot be
+# rewritten, so the bold word alone is read too.
+REVIEW_FINDING_BLOCKS_MERGE_HASHTAG = "#review_finding_blocks_merge#"
+BLOCKING_MARKER_PATTERN = re.compile(r"\*\*Blocks\b[^*\n]*\*\*(?: #review_finding_blocks_merge#)?")
 BLOCKING_MARKER_DESCRIPTION = "the bold word **Blocks**"
 # merge-lane-pull-request-reviewer-review-post-and-read-back.py writes the count as a line of its own after
 # the verdict line and a blank line; the same words anywhere else, such as a reviewer quoting them, are prose.
-BLOCKING_COUNT_PATTERN = re.compile(r"\AREQUEST_CHANGES\n\n\*\*Blocking: (\d+)\*\*\n")
+# The line carries REVIEW_BLOCKING_FINDING_COUNT_HASHTAG; a posted review cannot be rewritten, so a count
+# line without it is read too.
+REVIEW_BLOCKING_FINDING_COUNT_HASHTAG = "#review_blocking_finding_count#"
+BLOCKING_COUNT_PATTERN = re.compile(r"\AREQUEST_CHANGES\n\n\*\*Blocking: (\d+)\*\*(?: #review_blocking_finding_count#)?\n")
 # merge-lane-pull-request-reviewer-review-post-and-read-back.py opens a fix-later finding's comment with
 # FIX_LATER_FINDING_REVIEW_COMMENT_MARK, and a nit's with NIT_MARK; BLOCKING_MARKER_PATTERN must never match either, or the finding would block.
 FIX_LATER_FINDING_REVIEW_COMMENT_MARK = "**fix-later** "

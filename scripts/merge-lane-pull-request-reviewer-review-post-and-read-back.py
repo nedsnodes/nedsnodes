@@ -60,7 +60,7 @@ and nits by, using its NIT_MARK, and the category marks that
 pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py
 reads non-blocking findings by:
 - each comment is posted opening with review_comment_opening_mark_for_finding_category() of its
-  category: "**Blocks** " for fix-now, the fix-round program's FIX_LATER_FINDING_REVIEW_COMMENT_MARK, "**fix-later** ",
+  category: "**Blocks** #review_finding_blocks_merge# " for fix-now, the fix-round program's FIX_LATER_FINDING_REVIEW_COMMENT_MARK, "**fix-later** ",
   for fix-later, its NIT_MARK, "**fix-later, nit** ", for a nit, and DROPPED_MARK, "**dropped** ",
   for a dropped finding; a comment whose body already opens with a blocking mark, a category mark,
   the nit mark or the dropped mark, or such a mark under a retired grade name, is refused. A posted review's marks
@@ -69,8 +69,8 @@ reads non-blocking findings by:
 - a comment with the same path, line and posted body as an earlier one is
   dropped, since the fix-round program counts such a repost once;
 - when N comments are fix-now, N at least 1, the body carries
-  "**Blocking: N**" alone on its line, after the verdict line and a blank
-  line, the only place the fix-round program's BLOCKING_COUNT_PATTERN reads
+  "**Blocking: N** #review_blocking_finding_count#" alone on its line, after
+  the verdict line and a blank line, the only place the fix-round program's BLOCKING_COUNT_PATTERN reads
   it, and only on merge-lane-2's reviews. No count is written when N is 0;
 - after the count, a blank line and the fix-round program's REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT
   naming the merge-lane that posts the review, the agent-seat GIT_AUTHOR_NAME names, which
@@ -267,8 +267,11 @@ DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS = (("#false_report_of_success_on_fail
 # be dropped when its harm is negligible.
 NEGLIGIBLE_HARM = "negligible"
 DROPPED_FINDING_FACT_LINE_ANSWERS_NEGLIGIBLE_HARM_ALLOWS = (("#defect_evidence", "record"),)
-BLOCKING_MARK = "**Blocks** "
+BLOCKING_MARK_BOLD_WORD = "**Blocks**"
+BLOCKING_MARK = f"{BLOCKING_MARK_BOLD_WORD} {fix_round.REVIEW_FINDING_BLOCKS_MERGE_HASHTAG} "
+# Messages name the count by BLOCKING_COUNT_FORMAT; BLOCKING_COUNT_LINE_FORMAT is the line a review carries.
 BLOCKING_COUNT_FORMAT = "**Blocking: {count}**"
+BLOCKING_COUNT_LINE_FORMAT = f"{BLOCKING_COUNT_FORMAT} {fix_round.REVIEW_BLOCKING_FINDING_COUNT_HASHTAG}"
 DOES_NOT_HOLD_GRADE = "does-not-hold"
 DROPPED_CODEX_FINDING_GRADE = "dropped"
 CODEX_FINDING_GRADES = (*FINDING_CATEGORIES, DROPPED_CODEX_FINDING_GRADE, DOES_NOT_HOLD_GRADE)
@@ -1264,7 +1267,7 @@ def with_finding_category_marks(body, comments, merge_lane):
     count = len(fix_round.marked(comments))
     verdict = "REQUEST_CHANGES" if count else "APPROVE"
     if count:
-        body = (BLOCKING_COUNT_FORMAT.format(count=count) + "\n\n"
+        body = (BLOCKING_COUNT_LINE_FORMAT.format(count=count) + "\n\n"
                 + fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT.format(merge_lane=merge_lane) + "\n\n" + body)
     return verdict, body, comments
 
@@ -1290,7 +1293,7 @@ def posted_verdict_review_missing_review_posting_program_marks_reason_or_none(re
         fix_round.marked(outside_the_diff_comments_read_back_from_review_body(body)))
     if found != stated:
         return (f"its body states {BLOCKING_COUNT_FORMAT.format(count=stated)}, but {found} of its comments "
-                f"open with {BLOCKING_MARK.strip()}")
+                f"open with {BLOCKING_MARK_BOLD_WORD}")
     return None
 
 
@@ -1372,7 +1375,7 @@ def is_merge_lane_name(name):
     """Whether the fix-round program would read name back from a posted review as the merge-lane that posted it."""
     line = fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT.format(merge_lane=name)
     return bool(fix_round.REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(
-        f"REQUEST_CHANGES\n\n{BLOCKING_COUNT_FORMAT.format(count=1)}\n\n{line}"))
+        f"REQUEST_CHANGES\n\n{BLOCKING_COUNT_LINE_FORMAT.format(count=1)}\n\n{line}"))
 
 
 def review_post_and_read_back(token, account, number, head, event, body, comments,
