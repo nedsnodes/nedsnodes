@@ -2,7 +2,7 @@
 
 This page says in what order to write a text and what to leave out.
 
-The order below applies to a text that explains or proposes something, such as an approval-walk item, a design, a wiki page, a GHI-MD, a pull request description, a report or a message. The sections after "Order" apply to every text, including tool-messages-to-agent and code comments.
+The order below applies to a text that explains or proposes something, such as an approval-walk item, a design, a wiki page, a GHI-MD, a pull request description, a report or a message. The sections "What to leave out" and "How to state it" apply to every text, including tool-messages-to-agent and code comments.
 
 ## Order
 
