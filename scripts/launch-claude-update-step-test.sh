@@ -246,11 +246,11 @@ else
 fi
 
 case "$box_command" in
-    (*'\; set-option -g set-titles on'*) check "ubuntu box command chains set-titles onto the seat's server" 0 ;;
-    (*) check "ubuntu box command chains set-titles onto the seat's server" 1 ;;
+    (*'tmux -L "$SEAT_TMUX_SOCKET" set-option -g set-titles on ||'*) check "ubuntu box command sets set-titles on the seat's server" 0 ;;
+    (*) check "ubuntu box command sets set-titles on the seat's server" 1 ;;
 esac
 case "$box_command" in
-    (*"\\; set-option -g set-titles-string '[box] #S'"*) check "ubuntu box command's window title reads [box] <seat>" 0 ;;
+    (*"tmux -L \"\$SEAT_TMUX_SOCKET\" set-option -g set-titles-string '[box] #S' ||"*) check "ubuntu box command's window title reads [box] <seat>" 0 ;;
     (*) check "ubuntu box command's window title reads [box] <seat>" 1 ;;
 esac
 
