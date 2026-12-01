@@ -1192,16 +1192,18 @@ def run_test_suite_runner_log_directories_cases():
         # what the runner picks there.
         if sys.platform.startswith("linux"):
             kept_in = (home / ".cache" / "run-all-test-suites-temporary-log-directories").resolve()
+            kept = sorted(kept_in.glob(
+                f"{survivors.TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX}*"))
+            nothing_else_left = parents == []
             where = "under ~/.cache, on disk, not the tmpfs /tmp"
         else:
-            kept_in = (Path(scratch_name) / "control" / "temporary-directory").resolve()
+            kept = parents
+            nothing_else_left = True
             where = "in the system temp directory, which the OS clears"
-        kept = sorted(kept_in.glob(f"{survivors.TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX}*"))
-        left_in_temporary_directory = [] if sys.platform.startswith("linux") else kept
         check(f"on {sys.platform}, with TMPDIR unset, the log directories parent is made where "
               f"the runner makes its own log directories, {where}, and stderr names it",
               completed.returncode == 2 and runner_log_directories == []
-              and len(kept) == 1 and parents == left_in_temporary_directory
+              and len(kept) == 1 and nothing_else_left
               and f"are kept in {kept[0]};" in completed.stderr,
               f"left={runner_log_directories + parents} kept={kept} err={completed.stderr}")
 
