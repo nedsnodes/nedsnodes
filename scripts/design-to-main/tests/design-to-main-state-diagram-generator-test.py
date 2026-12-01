@@ -66,7 +66,15 @@ def run_generator(*arguments):
 def run_generator_under_a_non_utf_8_locale(*arguments, cwd):
     return subprocess.run([sys.executable, str(GENERATOR_PATH)] + list(arguments),
                           capture_output=True, encoding="utf-8", cwd=cwd,
-                          env=dict(os.environ, LC_ALL="C", PYTHONUTF8="0"))
+                          env=_environment_under_a_non_utf_8_locale())
+
+
+def _environment_under_a_non_utf_8_locale():
+    # PYTHONIOENCODING would set the child's stdout encoding and hide the
+    # generator's own UTF-8 fix.
+    environment = dict(os.environ, LC_ALL="C", PYTHONUTF8="0")
+    environment.pop("PYTHONIOENCODING", None)
+    return environment
 
 
 def replace_transition_row(number, **changes):
