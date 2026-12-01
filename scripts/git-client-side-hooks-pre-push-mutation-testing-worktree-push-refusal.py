@@ -19,7 +19,7 @@ EXIT_ALLOW_PUSH = 0
 EXIT_REFUSE_PUSH = 10
 EXIT_CHECK_FAILED = 1
 MUTATION_TESTING_WORKTREE_LABEL = "-mutation-testing-worktree"
-MESSAGE_PREFIX = "pre-push: "
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 
 
 def git_output(*arguments):
@@ -31,7 +31,7 @@ def git_output(*arguments):
 
 
 def say(line):
-    print(MESSAGE_PREFIX + line, file=sys.stderr)
+    print(PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + line, file=sys.stderr)
 
 
 def mutation_testing_worktree_refusal(pushed_refs_text):

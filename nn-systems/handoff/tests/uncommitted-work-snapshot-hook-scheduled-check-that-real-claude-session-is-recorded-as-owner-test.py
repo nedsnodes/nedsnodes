@@ -14,6 +14,7 @@ copy of the module, with whatever owner, file or transcript the case needs.
 Run: python3 nn-systems/handoff/tests/uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner-test.py
 """
 
+import _thread
 import contextlib
 import importlib.util
 import io
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +51,10 @@ FAKE_CLAUDE = SCRATCH / "fake-claude.py"
 FAKE_CLAUDE.write_text(r'''#!/usr/bin/env python3
 import importlib.util, json, os, subprocess, sys, time
 from pathlib import Path
+def write_whole(path, text):
+    # A reader that sees the file must also see its text.
+    Path(path + ".partial").write_text(text)
+    os.replace(path + ".partial", path)
 mode = os.environ["FAKE_CLAUDE_MODE"]
 session = "11111111-2222-3333-4444-555555555555"
 if mode == "hook" and "FAKE_CLAUDE_RUNNING_AS_CLAUDE" not in os.environ:
@@ -59,9 +65,10 @@ if mode == "login-lapsed":
     print("Invalid API key · Please run /login", file=sys.stderr)
     sys.exit(1)
 if mode == "hang":
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_START_DELAY_SECONDS", "0")))
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    Path(os.environ["FAKE_CLAUDE_CHILD_PROCESS_ID_FILE"]).write_text(str(child.pid))
-    Path(os.environ["FAKE_CLAUDE_PROCESS_ID_FILE"]).write_text(str(os.getpid()))
+    write_whole(os.environ["FAKE_CLAUDE_CHILD_PROCESS_ID_FILE"], str(child.pid))
+    write_whole(os.environ["FAKE_CLAUDE_PROCESS_ID_FILE"], str(os.getpid()))
     time.sleep(600)
 if mode == "error-result":
     print(json.dumps({"is_error": True, "result": "API Error: Connection error.",
@@ -223,24 +230,414 @@ def process_is_running(process_id, wait_seconds=5):
         time.sleep(0.1)
 
 
+FAKE_CLAUDE_START_SECONDS = 60
+CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED = 30
+TIMEOUT_CASE_CLEANUP_SECONDS = 30
+
+
+class InterruptionRaisedByThisSuite(KeyboardInterrupt):
+    """Its own class, so that a case which catches it lets a real Ctrl-C through."""
+
+
+def fake_claude_process_ids_once_both_are_written(process, deadline=None):
+    """The fake claude's and its child's process ids, or None if process exits first or the
+    fake has not written both by deadline, a time.monotonic() value, or within
+    FAKE_CLAUDE_START_SECONDS."""
+    if deadline is None:
+        deadline = time.monotonic() + FAKE_CLAUDE_START_SECONDS
+    while not (FAKE_CLAUDE_PROCESS_ID_FILE.exists() and FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.exists()):
+        if process.poll() is not None or time.monotonic() > deadline:
+            return None
+        time.sleep(0.1)
+    return (int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
+            int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text()))
+
+
+class OsWhoseKillpgKillsOnlyTheGroupLeader:
+    """The os module, but killpg kills only the leader: the regression the timeout case must catch."""
+
+    killpg_was_called = False
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    @classmethod
+    def killpg(cls, process_group_id, signal_number):
+        cls.killpg_was_called = True
+        os.kill(process_group_id, signal_number)
+
+
+def print_only_what_goes_to_standard_error(*arguments, **options):
+    """The check's print with its standard output dropped, so the suite's output stays its own
+    while the check's errors, such as a record it could not write, still show."""
+    if options.get("file") is sys.stderr:
+        print(*arguments, **options)
+
+
+def claude_that_does_not_finish_case_failure(check_seconds_after_fake_claude_started,
+                                             claude_program=FAKE_CLAUDE,
+                                             interrupt_once_fake_has_started=False,
+                                             interrupt_once_the_check_has_begun=False,
+                                             cleanup_has_begun=None,
+                                             fake_claude_start_delay_seconds=2):
+    """None when the check kills a hanging fake claude and its child and fails; otherwise why not.
+
+    interrupt_once_fake_has_started and interrupt_once_the_check_has_begun raise an interruption
+    in the suite's thread, as a Ctrl-C of the suite would, once the fake claude has written both
+    process ids or once the check's thread has begun. cleanup_has_begun, a threading.Event, is
+    set when the cleanup begins, so a test can launch a fake claude during it."""
+    # The check's deadline starts only once the fake claude has written both process ids, so a
+    # loaded machine that starts the fake slowly cannot kill it before the test can find them;
+    # the fake's start delay, longer than the deadline, makes every run such a slow start.
+    for stale in (FAKE_CLAUDE_PROCESS_ID_FILE, FAKE_CLAUDE_CHILD_PROCESS_ID_FILE):
+        stale.unlink(missing_ok=True)
+    started = []
+    launched = []
+    fake_claude_has_started = threading.Event()
+    real_start_claude = owner_check.start_claude
+    real_wait_for_claude = owner_check.wait_for_claude
+
+    def start_claude_and_keep_its_handle(claude_program, clone):
+        process = real_start_claude(claude_program, clone)
+        launched.append(process)
+        return process
+
+    def wait_for_claude_once_it_has_started(process, timeout_seconds):
+        started.append(fake_claude_process_ids_once_both_are_written(process))
+        fake_claude_has_started.set()
+        return real_wait_for_claude(process, timeout_seconds)
+
+    records = SCRATCH / f"records-claude-that-does-not-finish-{time.monotonic_ns()}"
+    outcome = {}
+    # A Ctrl-C inside the_check.start() can come after the thread is launched but before it
+    # counts as alive; the lock makes the cleanup either see the check begun or stop it running.
+    entry_lock = threading.Lock()
+    cancelled = threading.Event()
+    the_check_has_begun = threading.Event()
+
+    def run_the_check():
+        try:
+            with entry_lock:
+                if cancelled.is_set():
+                    return
+                the_check_has_begun.set()
+            outcome["exit_code"] = owner_check.main(
+                ["--claude-program", str(claude_program), "--record-directory", str(records),
+                 "--timeout-seconds", "1"])
+        except BaseException as error:
+            outcome["error"] = repr(error)
+        finally:
+            fake_claude_has_started.set()
+
+    real_environment = dict(os.environ)
+    the_check = threading.Thread(target=run_the_check, daemon=True,
+                                 name="owner-check-of-the-timeout-case")
+    returned_in_time = False
+    try:
+        os.environ.update(FAKE_CLAUDE_MODE="hang",
+                          FAKE_CLAUDE_START_DELAY_SECONDS=str(fake_claude_start_delay_seconds))
+        owner_check.start_claude = start_claude_and_keep_its_handle
+        owner_check.wait_for_claude = wait_for_claude_once_it_has_started
+        # Not redirect_stdout, which swaps sys.stdout for every thread: a check still running
+        # when this helper returns would keep the suite's own output.
+        owner_check.print = print_only_what_goes_to_standard_error
+        the_check.start()
+        if interrupt_once_the_check_has_begun:
+            the_check_has_begun.wait(FAKE_CLAUDE_START_SECONDS)
+            raise InterruptionRaisedByThisSuite
+        fake_claude_has_started.wait(FAKE_CLAUDE_START_SECONDS + 10)
+        if interrupt_once_fake_has_started:
+            raise InterruptionRaisedByThisSuite
+        the_check.join(check_seconds_after_fake_claude_started)
+        returned_in_time = not the_check.is_alive()
+    finally:
+        with entry_lock:
+            cancelled.set()
+        if cleanup_has_begun is not None:
+            cleanup_has_begun.set()
+        try:
+            if not returned_in_time:
+                # The fake runs in a session of its own, so neither a Ctrl-C of the suite nor the
+                # check's end stops it. Killing its group by the group id, which can be reused
+                # only once the whole group has ended, closes the pipes the check is still
+                # reading. The check can launch the fake while this waits for it, so each turn
+                # kills what is launched by then, once it has written its process ids or at the
+                # deadline, whichever comes first.
+                deadline = time.monotonic() + TIMEOUT_CASE_CLEANUP_SECONDS
+                while True:
+                    check_is_running = the_check.is_alive()
+                    while launched:
+                        process = launched.pop()
+                        fake_claude_process_ids_once_both_are_written(process, deadline)
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                    if not check_is_running or time.monotonic() > deadline:
+                        break
+                    the_check.join(0.5)
+        finally:
+            # A finally of its own, so a Ctrl-C during the cleanup still restores these.
+            owner_check.start_claude = real_start_claude
+            owner_check.wait_for_claude = real_wait_for_claude
+            vars(owner_check).pop("print", None)
+            os.environ.clear()
+            os.environ.update(real_environment)
+    if not returned_in_time:
+        return (f"the check did not return within {check_seconds_after_fake_claude_started} s "
+                "of the fake claude starting")
+    written = list(records.glob("*.txt")) if records.is_dir() else []
+    record = written[0].read_text() if written else ""
+    if not (started and started[0]):
+        return f"the fake claude never wrote both process ids; {outcome}; {record}"
+    still_running = [process_id for process_id in started[0] if process_is_running(process_id)]
+    for process_id in still_running:
+        os.kill(process_id, signal.SIGKILL)
+    if outcome.get("exit_code") == 1 and "did not finish within 1.0 s" in record and not still_running:
+        return None
+    return f"{outcome}; still running: {still_running}; {record}"
+
+
 def test_claude_that_cannot_start_or_finish_fails():
     completed, record = run_check("pass", claude_program=SCRATCH / "no-such-claude")
     check(completed.returncode == 1 and "could not be started" in record,
           "a claude program that cannot be started fails the check", record or completed.stderr)
+    failure = claude_that_does_not_finish_case_failure(CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED)
+    check(failure is None,
+          "a claude that does not finish in time is killed with its child process "
+          "and fails the check", failure)
+
+
+def test_the_timeout_case_fails_in_bounded_time_when_the_check_kills_only_claude():
+    real_os = owner_check.os
+    OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called = False
+    owner_check.os = OsWhoseKillpgKillsOnlyTheGroupLeader()
+    began = time.monotonic()
     try:
-        completed, record = run_check("hang", "--timeout-seconds", "1", timeout=30)
-    except subprocess.TimeoutExpired:
-        completed, record = None, "the check itself did not finish within 30 s"
-    still_running = [process_id for process_id in (
-        int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
-        int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text())) if process_is_running(process_id)]
+        failure = claude_that_does_not_finish_case_failure(3)
+    finally:
+        owner_check.os = real_os
+    took = time.monotonic() - began
+    check(OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called
+          and failure is not None and "did not return within" in failure
+          and took < FAKE_CLAUDE_START_SECONDS + 60,
+          "the timeout case fails, and does not hang, when the check kills claude but not its child",
+          f"leader-only killpg ran: {OsWhoseKillpgKillsOnlyTheGroupLeader.killpg_was_called}; "
+          f"failure: {failure}; took {took:.1f} s")
+
+
+def test_the_timeout_case_returns_at_once_when_the_check_never_starts_claude():
+    began = time.monotonic()
+    failure = claude_that_does_not_finish_case_failure(
+        CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, claude_program=SCRATCH / "no-such-claude")
+    took = time.monotonic() - began
+    check(failure is not None and "never wrote both process ids" in failure and took < 20,
+          "the timeout case returns at once when the check exits before starting claude",
+          f"failure: {failure}; took {took:.1f} s")
+
+
+def fake_claude_processes_found_and_still_running():
+    """The process ids the fake claude wrote, and those still running, which this then kills."""
+    process_ids = [int(path.read_text())
+                   for path in (FAKE_CLAUDE_PROCESS_ID_FILE, FAKE_CLAUDE_CHILD_PROCESS_ID_FILE)
+                   if path.exists()]
+    still_running = [process_id for process_id in process_ids if process_is_running(process_id)]
     for process_id in still_running:
         os.kill(process_id, signal.SIGKILL)
-    check(completed is not None and completed.returncode == 1
-          and "did not finish within 1.0 s" in record and not still_running,
-          "a claude that does not finish in time is killed with its child process "
-          "and fails the check",
-          f"still running: {still_running}; {record or (completed and completed.stderr)}")
+    return process_ids, still_running
+
+
+def test_an_interrupted_timeout_case_kills_the_fake_claude_and_its_child():
+    # With the check killing only the fake itself, the fake's child outlives the check unless the
+    # timeout case kills the fake's group on its way out. The leader-only os stays until the
+    # processes have been looked at, or a check still running would kill the group itself.
+    interrupted = False
+    real_os = owner_check.os
+    owner_check.os = OsWhoseKillpgKillsOnlyTheGroupLeader()
+    try:
+        try:
+            claude_that_does_not_finish_case_failure(
+                CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, interrupt_once_fake_has_started=True)
+        except InterruptionRaisedByThisSuite:
+            interrupted = True
+        process_ids, still_running = fake_claude_processes_found_and_still_running()
+    finally:
+        owner_check.os = real_os
+    check(interrupted and len(process_ids) == 2 and not still_running,
+          "an interrupted timeout case kills the fake claude and its child",
+          f"interrupted: {interrupted}; process ids: {process_ids}; still running: {still_running}")
+
+
+def test_an_interrupted_timeout_case_kills_a_fake_claude_launched_after_the_interruption():
+    real_start_claude, real_os = owner_check.start_claude, owner_check.os
+    cleanup_has_begun = threading.Event()
+
+    def start_claude_once_the_cleanup_has_begun(claude_program, clone):
+        cleanup_has_begun.wait(FAKE_CLAUDE_START_SECONDS)
+        return real_start_claude(claude_program, clone)
+
+    interrupted = False
+    owner_check.start_claude = start_claude_once_the_cleanup_has_begun
+    owner_check.os = OsWhoseKillpgKillsOnlyTheGroupLeader()
+    try:
+        try:
+            claude_that_does_not_finish_case_failure(
+                CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, interrupt_once_the_check_has_begun=True,
+                cleanup_has_begun=cleanup_has_begun)
+        except InterruptionRaisedByThisSuite:
+            interrupted = True
+        process_ids, still_running = fake_claude_processes_found_and_still_running()
+    finally:
+        owner_check.start_claude, owner_check.os = real_start_claude, real_os
+    check(interrupted and len(process_ids) == 2 and not still_running,
+          "an interrupted timeout case kills a fake claude launched after the interruption, and "
+          "its child",
+          f"interrupted: {interrupted}; process ids: {process_ids}; still running: {still_running}")
+
+
+def test_an_interrupted_timeout_case_kills_a_late_fake_claude_slow_to_write_its_process_ids():
+    # The fake writes its process ids only after the cleanup's deadline, so the cleanup must
+    # already hold its handle then.
+    global TIMEOUT_CASE_CLEANUP_SECONDS
+    real_start_claude, real_cleanup_seconds = owner_check.start_claude, TIMEOUT_CASE_CLEANUP_SECONDS
+    cleanup_has_begun = threading.Event()
+    seen = []
+
+    def start_claude_once_the_cleanup_has_begun(claude_program, clone):
+        cleanup_has_begun.wait(FAKE_CLAUDE_START_SECONDS)
+        process = real_start_claude(claude_program, clone)
+        seen.append(process)
+        return process
+
+    owner_check.start_claude = start_claude_once_the_cleanup_has_begun
+    TIMEOUT_CASE_CLEANUP_SECONDS = 3
+    interrupted = False
+    try:
+        try:
+            claude_that_does_not_finish_case_failure(
+                CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, interrupt_once_the_check_has_begun=True,
+                cleanup_has_begun=cleanup_has_begun, fake_claude_start_delay_seconds=8)
+        except InterruptionRaisedByThisSuite:
+            interrupted = True
+    finally:
+        owner_check.start_claude = real_start_claude
+        TIMEOUT_CASE_CLEANUP_SECONDS = real_cleanup_seconds
+    ended = []
+    for process in seen:
+        try:
+            process.wait(timeout=5)
+            ended.append(True)
+        except subprocess.TimeoutExpired:
+            ended.append(False)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+    fake_claude_processes_found_and_still_running()
+    check(interrupted and ended == [True],
+          "an interrupted timeout case kills a late fake claude that has not written its process "
+          "ids by the cleanup's deadline",
+          f"interrupted: {interrupted}; launched fakes ended: {ended}")
+
+
+def test_a_ctrl_c_during_the_timeout_cases_cleanup_propagates_and_restores_what_it_patched():
+    real_start_claude = owner_check.start_claude
+    suite_thread = threading.main_thread().ident
+    cleanup_has_begun, release = threading.Event(), threading.Event()
+
+    def press_ctrl_c_during_the_cleanup(claude_program, clone):
+        cleanup_has_begun.wait(FAKE_CLAUDE_START_SECONDS)
+        signal.pthread_kill(suite_thread, signal.SIGINT)
+        release.wait(FAKE_CLAUDE_START_SECONDS)
+        raise FileNotFoundError(str(claude_program))
+
+    def patched():
+        return (owner_check.start_claude, owner_check.wait_for_claude, dict(os.environ))
+
+    # A suite started with SIGINT ignored, as by a shell's background job, would not raise it.
+    real_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    owner_check.start_claude = press_ctrl_c_during_the_cleanup
+    before = patched()
+    raised = None
+    restored = False
+    try:
+        try:
+            claude_that_does_not_finish_case_failure(
+                CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED, interrupt_once_the_check_has_begun=True,
+                cleanup_has_begun=cleanup_has_begun)
+        except KeyboardInterrupt as error:
+            raised = error
+        restored = patched() == before and "print" not in vars(owner_check)
+    finally:
+        signal.signal(signal.SIGINT, real_handler)
+        # The check, left running by the Ctrl-C, ends once released; its record is not this
+        # suite's output.
+        owner_check.print = lambda *arguments, **options: None
+        release.set()
+        for thread in threading.enumerate():
+            if thread.name == "owner-check-of-the-timeout-case":
+                thread.join(30)
+        vars(owner_check).pop("print", None)
+        owner_check.start_claude = real_start_claude
+    check(type(raised) is KeyboardInterrupt and restored,
+          "a Ctrl-C during the timeout case's cleanup propagates and restores what it patched",
+          f"raised: {raised!r}; restored: {restored}")
+
+
+def test_a_timeout_case_interrupted_while_its_check_thread_starts_never_runs_the_check():
+    # As a Ctrl-C inside Thread.start() after the thread is launched but before it counts as
+    # alive: the cleanup finds no thread alive, so the check must not run after it.
+    real_start, real_main = threading.Thread.start, owner_check.main
+    calls = []
+
+    def start_late_then_interrupt(thread):
+        _thread.start_new_thread(lambda: (time.sleep(1), real_start(thread)), ())
+        raise InterruptionRaisedByThisSuite
+
+    owner_check.main = lambda *arguments, **options: calls.append(arguments) or 0
+    threading.Thread.start = start_late_then_interrupt
+    interrupted = False
+    try:
+        try:
+            claude_that_does_not_finish_case_failure(CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED)
+        except InterruptionRaisedByThisSuite:
+            interrupted = True
+    finally:
+        threading.Thread.start = real_start
+    time.sleep(3)
+    owner_check.main = real_main
+    check(interrupted and not calls,
+          "a timeout case interrupted while its check's thread starts never runs the check",
+          f"interrupted: {interrupted}; check runs: {len(calls)}")
+
+
+def test_the_timeout_case_drops_only_the_checks_standard_output():
+    errors, output = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(output):
+        print_only_what_goes_to_standard_error("the record", end="")
+        print_only_what_goes_to_standard_error("the record was not written", file=sys.stderr)
+    check(output.getvalue() == "" and errors.getvalue() == "the record was not written\n",
+          "the timeout case drops the check's standard output and keeps its errors",
+          repr((output.getvalue(), errors.getvalue())))
+
+
+def test_a_timeout_case_interrupted_before_its_check_starts_restores_what_it_patched():
+    def start_interrupted(thread):
+        raise InterruptionRaisedByThisSuite
+
+    def patched():
+        return (owner_check.start_claude, owner_check.wait_for_claude, dict(os.environ))
+
+    before = patched()
+    real_start = threading.Thread.start
+    threading.Thread.start = start_interrupted
+    raised = None
+    try:
+        claude_that_does_not_finish_case_failure(CHECK_SECONDS_AFTER_FAKE_CLAUDE_STARTED)
+    except (InterruptionRaisedByThisSuite, Exception) as error:
+        raised = error
+    finally:
+        threading.Thread.start = real_start
+    restored = patched() == before and "print" not in vars(owner_check)
+    check(isinstance(raised, InterruptionRaisedByThisSuite) and restored,
+          "a timeout case interrupted before its check starts ends with the interruption and "
+          "restores what it patched", f"raised: {raised!r}; restored: {restored}")
 
 
 def test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone():
@@ -258,23 +655,27 @@ def test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone():
         # A Python started with SIGINT ignored keeps ignoring it, and this suite may be started
         # that way, as by a shell's background job.
         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-    deadline = time.monotonic() + 30
-    while not (FAKE_CLAUDE_PROCESS_ID_FILE.exists() and FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.exists()):
-        if time.monotonic() > deadline or check_process.poll() is not None:
+    process_ids = fake_claude_process_ids_once_both_are_written(check_process)
+    if process_ids is None:
+        # SIGINT makes the check kill whatever fake claude it started before it exits.
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(check_process.pid, signal.SIGINT)
+        try:
+            _, stderr = check_process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
             check_process.kill()
-            check(False, "an interrupted check kills claude and its child process",
-                  "the fake claude never started its child: " + check_process.communicate()[1])
-            return
-        time.sleep(0.1)
+            _, stderr = check_process.communicate()
+        check(False, "an interrupted check kills claude and its child process",
+              f"the fake claude did not write both process ids within {FAKE_CLAUDE_START_SECONDS} s: "
+              + stderr)
+        return
     os.kill(check_process.pid, signal.SIGINT)
     try:
         _, stderr = check_process.communicate(timeout=30)
     except subprocess.TimeoutExpired:
         check_process.kill()
         _, stderr = check_process.communicate()
-    still_running = [process_id for process_id in (
-        int(FAKE_CLAUDE_PROCESS_ID_FILE.read_text()),
-        int(FAKE_CLAUDE_CHILD_PROCESS_ID_FILE.read_text())) if process_is_running(process_id)]
+    still_running = [process_id for process_id in process_ids if process_is_running(process_id)]
     for process_id in still_running:
         os.kill(process_id, signal.SIGKILL)
     check(not still_running and "KeyboardInterrupt" in stderr,
@@ -526,6 +927,15 @@ def main():
     try:
         for case in (test_a_session_that_finds_itself_passes, test_failures_are_recorded,
                      test_claude_that_cannot_start_or_finish_fails,
+                     test_the_timeout_case_fails_in_bounded_time_when_the_check_kills_only_claude,
+                     test_the_timeout_case_returns_at_once_when_the_check_never_starts_claude,
+                     test_an_interrupted_timeout_case_kills_the_fake_claude_and_its_child,
+                     test_an_interrupted_timeout_case_kills_a_fake_claude_launched_after_the_interruption,
+                     test_an_interrupted_timeout_case_kills_a_late_fake_claude_slow_to_write_its_process_ids,
+                     test_a_ctrl_c_during_the_timeout_cases_cleanup_propagates_and_restores_what_it_patched,
+                     test_a_timeout_case_interrupted_while_its_check_thread_starts_never_runs_the_check,
+                     test_the_timeout_case_drops_only_the_checks_standard_output,
+                     test_a_timeout_case_interrupted_before_its_check_starts_restores_what_it_patched,
                      test_an_interrupted_check_kills_claude_and_removes_its_scratch_clone,
                      test_an_interruption_after_claude_was_reaped_still_propagates,
                      test_the_record_goes_to_the_log_store_by_default,

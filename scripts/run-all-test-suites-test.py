@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 import xml.etree.ElementTree
 
 # Before anything runs git: a run started with GIT_DIR set, or with another
@@ -84,7 +85,7 @@ def linux_only_cases_run_here(cases):
     """
     if sys.platform.startswith("linux"):
         return True
-    print(f"SKIP  {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
+    print(f"SKIP  [this machine cannot run it] {cases}: nn-test-sandboxes, bwrap and /proc exist only on Linux")
     return False
 
 
@@ -367,6 +368,142 @@ with tempfile.TemporaryDirectory() as scratch:
           in result.stdout and "passes-test.sh" in ran(root),
           (result.stdout, ran(root)))
 
+# --- A suite's raw traces go once its recording is saved -----------------------
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    result = run(root)
+    check("a run saves a suite's recording and keeps none of its raw traces in the log "
+          "directory, since nothing reads them once the recording is saved",
+          result.returncode == 0 and list((root / "recordings").glob("*/a-test.py.json"))
+          and (root / "logs" / "recorded-inputs").is_dir()
+          and not list((root / "logs" / "recorded-inputs").iterdir()),
+          (result.returncode, result.stderr,
+           sorted(str(path) for path in (root / "logs").rglob("*"))))
+
+# A trace exists only after its suite has run, so this fails the release, not the clearing.
+TRACE_RELEASE_FAILS_DRIVER = r'''
+import importlib.util, pathlib, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+real_unlink = pathlib.Path.unlink
+def unlink(path, missing_ok=False):
+    if path.name.endswith(".hook") and path.exists():
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_unlink(path, missing_ok=missing_ok)
+pathlib.Path.unlink = unlink
+sys.exit(program.main(arguments))
+'''
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"fails-test.py": "sys.exit(1)\n"})
+    result = run(root, driver=TRACE_RELEASE_FAILS_DRIVER)
+    check("when a suite's raw trace cannot be deleted, the suite's FAIL still stands, the run "
+          "exits 1, and a line names the trace left behind and the error",
+          result.returncode == 1
+          and any(line.startswith("FAIL") and "fails-test.py" in line
+                  for line in lines(result.stdout))
+          and any(line.startswith("could not delete ") and "fails-test.py read" in line
+                  and "Permission denied" in line and "result is unaffected" in line
+                  for line in lines(result.stdout)),
+          (result.returncode, result.stdout, result.stderr))
+
+
+def environment_without_tmpdir(root, home):
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in ("TMPDIR", "TEMP", "TMP")}
+    environment.update({"HOME": str(home), RAN_FILE_VARIABLE: str(root / "ran.txt")})
+    return environment
+
+
+def run_without_log_dir(root, home, driver=None):
+    """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
+    command = program_command_line(root)
+    del command[command.index("--log-dir"):command.index("--log-dir") + 2]
+    return subprocess.run([sys.executable, *(("-c", driver) if driver else ()), *command],
+                          capture_output=True, text=True,
+                          env=environment_without_tmpdir(root, home),
+                          stdin=subprocess.DEVNULL, check=False)
+
+
+RUN_AS_DARWIN_DRIVER = r'''
+import importlib.util, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+sys.exit(program.main(arguments, platform="darwin"))
+'''
+
+# --- Off Linux, with no --log-dir or TMPDIR, the report is under the system temp directory ---
+# The driver makes this case run the same on ned-box as on the Mac.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    make_repo(root, {"a-test.py": PASSES})
+    home = root / "home"
+    home.mkdir()
+    system_temp = pathlib.Path(subprocess.run(
+        [sys.executable, "-c", "import tempfile; print(tempfile.gettempdir())"],
+        capture_output=True, text=True, env=environment_without_tmpdir(root, home),
+        check=True).stdout.strip())
+    result = run_without_log_dir(root, home, driver=RUN_AS_DARWIN_DRIVER)
+    first = lines(result.stdout)[0] if result.stdout else ""
+    named = pathlib.Path(first.split("; logs in ", 1)[1]) if "; logs in " in first else None
+    check("off Linux, with no --log-dir and TMPDIR unset, the report is written in the log "
+          "directory the first line names, under the system temp directory, not ~/.cache",
+          result.returncode == 0 and named is not None and named.parent == system_temp
+          and (named / "test-run-report.txt").is_file()
+          and not (home / ".cache" / "run-all-test-suites-temporary-log-directories").exists(),
+          (result.returncode, first, result.stderr, system_temp))
+    if named is not None and named.parent == system_temp:
+        shutil.rmtree(named, ignore_errors=True)
+
+
+# --- On Linux, without --log-dir or TMPDIR, the log directory is on disk under ~/.cache ----
+if sys.platform.startswith("linux"):
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        make_repo(root, {"a-test.py": PASSES})
+        home = root / "home"
+        home.mkdir()
+        result = run_without_log_dir(root, home)
+        parent = home / ".cache" / "run-all-test-suites-temporary-log-directories"
+        made = list(parent.glob("run-all-test-suites-*"))
+        check("with no --log-dir and TMPDIR unset, the log directory is made under "
+              "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
+              result.returncode == 0 and len(made) == 1
+              and (made[0] / "test-run-report.txt").is_file(),
+              (result.returncode, result.stderr, made))
+        (home / ".cache").rename(home / "cache-moved-aside")
+        (home / ".cache").write_text("a file where the directory should be\n")
+        result = run_without_log_dir(root, home)
+        check("when that directory cannot be made, the program exits 2, names it and says "
+              "to give a --log-dir",
+              result.returncode == 2 and str(parent) in result.stderr
+              and "Run this again with a --log-dir" in result.stderr,
+              (result.returncode, result.stderr))
+else:
+    print("SKIP  2 cases: a run with no --log-dir and no TMPDIR uses ~/.cache only on Linux")
+
+# --- Off Linux, a run with no --log-dir and no TMPDIR uses the system temp directory ---
+module = load_program_module()
+saved = os.environ.pop("TMPDIR", None)
+try:
+    check("off Linux, with TMPDIR unset, the log directories' parent is the system temp "
+          "directory, which the OS clears, not ~/.cache, which no cleanup sweeps there",
+          module.temporary_log_directories_parent_from_tmpdir_or_home_cache("darwin")
+          == pathlib.Path(tempfile.gettempdir())
+          and module.temporary_log_directories_parent_from_tmpdir_or_home_cache("linux")
+          == module.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET,
+          module.temporary_log_directories_parent_from_tmpdir_or_home_cache("darwin"))
+finally:
+    if saved is not None:
+        os.environ["TMPDIR"] = saved
+
 # --- An all-passing checkout exits 0 -----------------------------------------
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -477,7 +614,7 @@ with tempfile.TemporaryDirectory() as scratch:
     lock_file = root / "waited.lock"
     flock_program = shutil.which("flock")
     if flock_program is None:
-        print("SKIP the case of a flock -w waiter beside a waiting run: flock is not installed")
+        print("SKIP  [this machine cannot run it] the case of a flock -w waiter beside a waiting run: flock is not installed")
     else:
         order_file = root / "order.txt"
         with open(lock_file, "a+") as held:
@@ -745,6 +882,18 @@ with tempfile.TemporaryDirectory() as scratch:
 # deciding against them was a measured decision and widening the list later
 # should trip a case.
 module = load_program_module()
+
+# --- Off Linux, the skip line carries the mark the runner counts -------------
+skip_helper_output = io.StringIO()
+with unittest.mock.patch.object(sys, "platform", "darwin"), \
+        contextlib.redirect_stdout(skip_helper_output):
+    cases_run_off_linux = linux_only_cases_run_here("some cases")
+skip_lines = lines(skip_helper_output.getvalue())
+check("on a simulated Mac the Linux-only cases are skipped, in one line the runner counts as "
+      "one this machine cannot run",
+      cases_run_off_linux is False and len(skip_lines) == 1
+      and module.SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN.match(skip_lines[0]),
+      (cases_run_off_linux, skip_lines))
 
 # --- Output from a runner before the file-path opener is still read ----------
 # A frozen-head, or a saved result, can come from a runner whose lines open with the bare name.
@@ -5057,6 +5206,7 @@ junit_directory = ran_to_the_end_directory / "junit"
 junit_directory.mkdir()
 module.write_case_times_suite_resources_and_junit_xml_of_run(junit_directory, [
     {"suite": "scripts/a-test.py", "exit": 1, "seconds": 1.0, "log": clean_log,
+     "output_complete": True,
      "skips": ["SKIP  case s: no Mac"],
      "cases": [dict(case_line("FAIL", "case a: x"), seconds=0.5, ended=0.5, unix_time=0.0)]},
     {"suite": "scripts/b-test.py", "exit": 2, "seconds": 0.0, "log": clean_log, "skips": [],
@@ -5080,6 +5230,10 @@ check("the JUnit XML names each skipped case, and says whether each suite ran to
       and junit_suites["scripts/a-test.py"].get("judged") == "true"
       and junit_suites["scripts/b-test.py"].get("ran_to_the_end") == "false"
       and junit_suites["scripts/b-test.py"].get("judged") == "false",
+      xml.etree.ElementTree.tostring(junit_root))
+check("the JUnit XML gives each suite's exit status and whether its output was complete",
+      [(junit_suites[name].get("exit"), junit_suites[name].get("output_complete"))
+       for name in ("scripts/a-test.py", "scripts/b-test.py")] == [("1", "true"), ("2", "false")],
       xml.etree.ElementTree.tostring(junit_root))
 check("the JUnit XML counts each skipped case among a suite's tests",
       junit_suites["scripts/a-test.py"].get("tests") == "2"

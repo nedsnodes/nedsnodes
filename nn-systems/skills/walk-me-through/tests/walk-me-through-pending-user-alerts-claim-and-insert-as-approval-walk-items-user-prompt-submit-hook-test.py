@@ -31,13 +31,19 @@ _attendance_check_spec.loader.exec_module(attendance_check)
 HERE = Path(__file__).resolve().parents[1]
 HOOK = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
+_alerts_spec = importlib.util.spec_from_file_location(
+    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+    HERE.parents[1] / "general-tools"
+    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+user_alerts = importlib.util.module_from_spec(_alerts_spec)
+_alerts_spec.loader.exec_module(user_alerts)
 WALK = "alerts-hook-test-walk-2026-10-27"
 AGENT_SEAT_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_AGENT_NAME"
 SESSION_ID_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_SESSION_ID"
 # The Claude Code session id of the agent-session each case runs the hook in.
 SESSION_ID = "session-under-test"
 # The agent-seat whose agent-session claims an alert naming none.
-DEFAULT_SEAT = "merge-lane-1"
+DEFAULT_SEAT = user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE
 failures = []
 
 
@@ -195,7 +201,8 @@ def run_typed_prompt_cases(root):
         check(f"when the insert program {name}, the agent is told it failed, with the command to run again, "
               "python3 then the program",
               result.returncode == 0 and f"failed, so no item was added. The program {code}" in context
-              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context,
+              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context
+              and f"or of {DEFAULT_SEAT} when it names none." in context,
               context + result.stderr)
 
     case = Case(root, "recorded-typed")
@@ -228,6 +235,8 @@ def run_agent_seat_cases(root):
     check(f"a typed prompt in {DEFAULT_SEAT}'s agent-session claims the alert naming none",
           case.names("claimed") == ["alert-none", "alert-x"] and "alert alert-none" in context,
           context + result.stderr)
+    check(f"with no approval-walk open, the agent is told an alert naming none is offered again in {DEFAULT_SEAT}'s "
+          "agent-session", f"or of {DEFAULT_SEAT} when it names none:" in context, context)
 
     case = Case(root, "child-agent-session")
     case.alert("alert-none")
