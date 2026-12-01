@@ -1,5 +1,5 @@
 ---
-issue: "[Keep the shell's diagnosis when a Mac-side ask cannot enter ghi-guide's agent-home, in `scripts/ghi-guide-ask.py`](https://github.com/nedsnodes/nedsnodes/issues/4329)"
+issue: "[Keep the shell's diagnosis when a Mac-side ask cannot enter ghi-guide-agent's agent-home, in `scripts/ghi-guide-agent-ask.py`](https://github.com/nedsnodes/nedsnodes/issues/4329)"
 ---
 
 # Keep the shell's diagnosis when a Mac-side ask cannot enter ghi-guide's agent-home, in `scripts/ghi-guide-ask.py`
