@@ -2252,6 +2252,23 @@ with tempfile.TemporaryDirectory() as scratch:
           and (directory / (module.recording_inputs_key(elsewhere) + ".json")).exists(),
           (removed, kept, failed, saved_names()))
 
+    gone = [entry for entry in read_at_start
+            if entry[1].name == module.recording_inputs_key(matching_b) + ".json"]
+    gone[0][1].unlink()
+    (directory / "a-directory.json").mkdir()
+    removed, kept, failed = module.remove_recordings_matching_the_checkout_if_unchanged(
+        store, "a-test.py", gone, this_checkout)
+    check("after a failed save, a matching recording another run removed meanwhile counts as "
+          "removed", removed == [gone[0][1]] and kept == [] and failed == [],
+          (removed, kept, failed))
+    found = module.recordings_of_suite_newest_first_with_files_and_identities(store, "a-test.py")
+    not_removed = module.save_recording(store, matching_a, this_checkout)
+    check("an entry named like a recording that cannot be opened is no recording, at a run's "
+          "start and when a save lists the directory again, and is left in place",
+          all(path.name != "a-directory.json" for _, path, _ in found) and not_removed == []
+          and (directory / "a-directory.json").is_dir(), (found, not_removed))
+    (directory / "a-directory.json").rmdir()
+
     real_unlink = pathlib.Path.unlink
 
     def unlink_failing_for(name):

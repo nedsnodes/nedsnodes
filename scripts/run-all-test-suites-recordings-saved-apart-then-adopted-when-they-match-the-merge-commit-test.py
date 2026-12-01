@@ -300,6 +300,20 @@ def head_test_runs_while_the_after_merge_test_run_runs():
               f"NOT SELECTED {SUITE}: its recordings in {where}, which this run only reads, "
               f"leave it out: a passing recording of "), selection_line(no_store_recording))
 
+    suite_changed_checkout, _ = scratch.worktree("pr-suite-changed", m1, {
+        SUITE: SUITE_BODY + "# changed\n"})
+    plant(where, {**matching, "reads": {**matching["reads"], SUITE: git(
+        suite_changed_checkout, "rev-parse", f"HEAD:{SUITE}")}})
+    suite_changed = scratch.run(suite_changed_checkout, since=m1, store="empty-store",
+                                save_to="pr-suite-changed-recordings", read_only="after-merge")
+    shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+    plant(where, matching)
+    check("a suite whose own file differs stays selected, though the store holds no recording "
+          "and the read-only directory holds a passing one that matches the checkout",
+          selection_line(suite_changed) == f"SELECTED {SUITE}: the suite itself differs",
+          selection_line(suite_changed))
+    before = directory_contents(after_merge)
+
     strace_store = runner.recordings_directory_for(scratch.root / "strace-store", scratch.repo)
     strace_store.mkdir(parents=True)
     plant(strace_store, {**matching, "reads": {**matching["reads"], "unread.txt": "0" * 40}})
