@@ -268,7 +268,7 @@ The state-and-node inventory of 2026-11-22 (`nedlern@ned-box:/home/nedlern/nedsn
 
 The user has no "strong opinions" on order beyond easy parts first. Each step is one or more pull requests, and each pull request leaves the project working:
 
-1. Finish the shared-module rename, then give every other Python file a snake_case name the same way.
+1. Finish the shared-module rename, then give every other Python file a snake_case name the same way, then, in a pull request of its own, switch every importlib load to plain `import`, with each loaded file's directory on Python's search path, which a shared mypy setting also lists.
 2. Take the shared contract module from overall-cleanup's work on GHI 3065, which builds it; the nodes work starts on it once it is on main. GHI 3065's contract module builds section 3's input schema and `idempotent` field; which pull request builds the twice-run `--schema` test suite is not yet settled.
 3. Build one shared fresh-agent call on the shared command-line prefix. Ten programs now use that prefix, but each reads the agent's answer its own way.
 4. Build the state-runner and the state-machine lint of section 4, extracted from the two step programs, with the JSONL record.
