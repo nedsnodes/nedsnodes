@@ -1314,9 +1314,9 @@ with tempfile.TemporaryDirectory() as temporary:
           and "installed:" not in printed, (exit_code, printed, errors))
     exit_code, printed, errors = run_main(["--check"] + FULL_TEST_RUN_JOB, MAC, stub)
     check("--check whose launchctl print fails with other than service-not-found reports the "
-          "job #scheduled_job_not_checked# with print's exit and error, not as unloaded, and exits 2",
+          "job #scheduled_job_state_could_not_be_checked# with print's exit and error, not as unloaded, and exits 2",
           exit_code == 2
-          and (f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# scheduled-full-test-run-of-main — `launchctl print {TARGET}` exited 5, "
+          and (f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# scheduled-full-test-run-of-main — `launchctl print {TARGET}` exited 5, "
                f"which is neither 0 (loaded) nor 113 (no such job loaded), with the error: "
                f"Could not print: injected launchctl failure; so whether launchd has {LABEL} "
                f"loaded is unknown.") in errors
@@ -1337,13 +1337,13 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"] + FULL_TEST_RUN_JOB, MAC, stub)
     check_rerun = f"{SCRIPT_PATH.resolve()} --check --job scheduled-full-test-run-of-main"
     check("--check whose launchctl print fails printing no error ends with the rerun and with "
-          "when to stop, which is #scheduled_job_not_checked# again, not a #scheduled_job_differs_from_table# line, and exits 2",
+          "when to stop, which is #scheduled_job_state_could_not_be_checked# again, not a #scheduled_job_differs_from_table# line, and exits 2",
           exit_code == 2 and errors.splitlines()[-3:] == [
               f"Run `{check_rerun}` once more, on this machine; it tries this job alone.",
               "A #scheduled_job_differs_from_table# line is not this failure: it is drift the check found, and does not "
               "count as the rerun failing.",
               installer.next_step_lines.agent_instruction_if_rerun_fails_too_stop_and_report_both_runs_line(
-                  "install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# scheduled-full-test-run-of-main")], (exit_code, errors))
+                  "install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# scheduled-full-test-run-of-main")], (exit_code, errors))
     exit_code, printed, errors = run_main(["--install"] + FULL_TEST_RUN_JOB, MAC, stub)
     install_rerun = f"{SCRIPT_PATH.resolve()} --install --job scheduled-full-test-run-of-main"
     check("--install whose launchctl print fails printing no error ends with the rerun and "
@@ -1523,8 +1523,8 @@ with tempfile.TemporaryDirectory() as temporary:
     unread = [env_option_takes_a_clone_directory, interpreter_option]
     check("and names on stderr each line that gives env or an interpreter an option as NOT "
           "CHECKED, and exits 2, not 1 or 0",
-          exit_code == 2 and errors.count("install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line ") == 2
-          and all(f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line {line} — it gives an interpreter or env an "
+          exit_code == 2 and errors.count("install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line ") == 2
+          and all(f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line {line} — it gives an interpreter or env an "
                   f"option" in errors for line in unread)
           and f"add its job to {FIXTURE_TABLE_PATH} through a pull request" in errors,
           (exit_code, errors))
@@ -1532,9 +1532,9 @@ with tempfile.TemporaryDirectory() as temporary:
         line + "\n" for line in [BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE, interpreter_option]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
     check("--check with every job matching and one line it cannot read does not report a clean "
-          "result: it marks the line #scheduled_job_not_checked# and exits 2",
+          "result: it marks the line #scheduled_job_state_could_not_be_checked# and exits 2",
           exit_code == 2 and printed.count("matches: ") == 3 and "#scheduled_job_not_in_table#" not in printed
-          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line {interpreter_option} — " in errors,
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line {interpreter_option} — " in errors,
           (exit_code, printed, errors))
     exit_code, printed, errors = run_main(["--check"] + TWO_JOBS, NED_BOX, stub)
     check("and --check limited by --job does not read that line",
@@ -1545,15 +1545,15 @@ with tempfile.TemporaryDirectory() as temporary:
         line + "\n" for line in [BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE, interpreter_option,
                                  defines_a_function, no_program_after_interpreter]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
-    check("each #scheduled_job_not_checked# line names its one cause: the option line its option, the function "
+    check("each #scheduled_job_state_could_not_be_checked# line names its one cause: the option line its option, the function "
           "line its function, the line with no program after its interpreter that, and none "
           "another's",
           exit_code == 2
-          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line {no_program_after_interpreter} — it names no "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line {no_program_after_interpreter} — it names no "
               f"program after its interpreter or env, so whether" in errors
-          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line {interpreter_option} — it gives an interpreter or "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line {interpreter_option} — it gives an interpreter or "
               f"env an option, which may take the next word, so whether" in errors
-          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_checked# the crontab line {defines_a_function} — it defines a function, "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked# the crontab line {defines_a_function} — it defines a function, "
               f"whose body may never run, so whether" in errors
           and errors.count("it defines a function") == 1
           and errors.count("it gives an interpreter or env an option") == 1
@@ -1566,9 +1566,9 @@ with tempfile.TemporaryDirectory() as temporary:
         line + "\n" for line in [BOX_MIRROR, full_test_run_behind_an_option, BOX_ALONE]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
     check("a table job's own line that gives its interpreter an option is that job's #scheduled_job_differs_from_table#, "
-          "exit 1, and not #scheduled_job_not_checked#",
+          "exit 1, and not #scheduled_job_state_could_not_be_checked#",
           full_test_run_behind_an_option != BOX_FULL_TEST_RUN and exit_code == 1
-          and "install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table# scheduled-full-test-run-of-main" in printed and "#scheduled_job_not_checked#" not in errors,
+          and "install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table# scheduled-full-test-run-of-main" in printed and "#scheduled_job_state_could_not_be_checked#" not in errors,
           (full_test_run_behind_an_option, exit_code, printed, errors))
     stub = MachineStub(crontab="".join(
         line + "\n" for line in [path_setting, BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE]

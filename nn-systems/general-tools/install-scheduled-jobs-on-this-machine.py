@@ -11,7 +11,7 @@ Usage:
   --check       compare what this machine has installed with the table; exit 1
                 when any job differs, or when this machine runs a job the
                 table does not name; exit 2 when a job or a crontab line is
-                #scheduled_job_not_checked#. Changes nothing.
+                #scheduled_job_state_could_not_be_checked#. Changes nothing.
   --install     make this machine's crontab and launchd jobs what the table
                 says. A job already installed as the table says is left alone.
   --start-once  with --install: after installing, ask launchd to run each
@@ -140,7 +140,7 @@ label is no launchd job's of the table.
 A plist written before that line existed is not found. A cron line whose
 programs this program cannot tell, because it gives an interpreter or env an
 option, defines a function, or names no program after its interpreter or env,
-is marked #scheduled_job_not_checked# instead, with which of these it does, and
+is marked #scheduled_job_state_could_not_be_checked# instead, with which of these it does, and
 --remove-not-in-table leaves it in place.
 --remove-not-in-table takes exactly the #scheduled_job_not_in_table# jobs off, except a cron line that also
 runs a job that is not a program of the clone: it reports that line as KEPT
@@ -198,7 +198,7 @@ _next_step_lines_spec.loader.exec_module(next_step_lines)
 PROGRAM = "install-scheduled-jobs-on-this-machine"
 DIFFERS_HASHTAG = "#scheduled_job_differs_from_table#"
 NOT_IN_TABLE_HASHTAG = "#scheduled_job_not_in_table#"
-NOT_CHECKED_HASHTAG = "#scheduled_job_not_checked#"
+NOT_CHECKED_HASHTAG = "#scheduled_job_state_could_not_be_checked#"
 TABLE_FILE_NAME = "scheduled-jobs-on-each-machine.json"
 SCHEDULERS = ("cron", "launchd")
 # Reject table overrides of program-owned plist keys to avoid conflicting definitions.
