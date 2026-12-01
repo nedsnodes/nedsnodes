@@ -80,12 +80,15 @@ by gh not starting, is tried once more, and a second try that passes is printed 
 because a pull request for the branch is already open, as after a first try that opened it but failed, after a
 run of the ready-for-review program that refused, or after
 the turn-end hook opened it as a draft with a placeholder description, gh pr edit gives that pull request the title
-and description gh pr create was given before the ready-for-review program runs on it. Once the pull request has that
-title and description, they are recorded with the topic branch in TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, and a
-run again on that branch reads no title and description file and edits nothing: the file can hold the next topic
-branch's text by then. Only once the
-ready-for-review program exits 0 is the link recorded and the file removed, so a failure of gh pr edit, or a
-refusal or failure of the ready-for-review program, leaves both for the same command run again, which finds the
+and description gh pr create was given before the ready-for-review program runs on it. The title and description are
+recorded with the topic branch in TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT before the push, and the pull request's
+link with them once gh opens or finds it; a run again on that branch reads no title and description file and gives
+the pull request no other text, and once that link is recorded it edits nothing: the file can hold the next topic
+branch's text by then. When every pull request gh lists for the branch is closed or merged, the recorded text is
+dropped and the file is read again, so a replacement pull request takes the file's text. Only once the
+ready-for-review program exits 0 is the link recorded against the findings and the file removed, so a failure of
+gh pr edit, or a refusal or failure of the ready-for-review program, leaves both for the same command run again,
+which finds the
 pull request open, a draft or, when a failed run marked it ready all the same, ready for review. The
 ready-for-review program can wait up to an hour for the machine's test lock, so open-pull-request
 is run as a background command. When gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
