@@ -1657,8 +1657,8 @@ Old.
 
 
 def test_close_numbers_and_names_an_unnumbered_sub_step_added_after_the_answered_sub_step_under_the_same_item():
-    # As in fleet-restart-at-login's cold-read-step-9 walk of 2026-11-28: two unnumbered `###` sub-steps were added
-    # under item 2 after the read step had numbered its sub-steps 2.1 and 2.2.
+    # Two unnumbered `###` sub-steps were added under item 2 after the read step had numbered its sub-steps 2.1
+    # and 2.2.
     case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_ADDED_AFTER_ITEM_WAS_SHOWN_DOCUMENT)
     case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
                             + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
