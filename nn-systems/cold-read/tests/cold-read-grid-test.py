@@ -2784,6 +2784,36 @@ try:
     check("a timed-out cell's stray-write line reaches the grid's piped stdout while another cell still runs",
           running_process.line_seen_while_running, repr(running_process.read_so_far))
 
+    # --- A Codex cell whose report is valid, but a process Codex left survived the kill ----
+    survivor_directory = scratch / "codex-cell-whose-leftover-process-survived"
+    survivor_directory.mkdir()
+    survivor_report = survivor_directory / "codex-hunt-deep.md"
+    survivor_report.write_text("STUB REVIEW\n", encoding="utf-8")
+    survivor_stderr = survivor_directory / "codex-hunt-deep.md.stderr.log"
+    survivor_line = ("cold-read-codex-cell: process 4321, which Codex left running when it ended, could not "
+                     "be killed: it still runs")
+    survivor_stderr.write_text(f"cold-read-codex-cell: progress\n{survivor_line}\n", encoding="utf-8")
+
+    class CellThatExitedWithTheLeftoverSurvivedStatus:
+        returncode = grid_module.left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS
+
+        def poll(self):
+            return self.returncode
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        survivor_outcome = grid_module.wait_for_cells(
+            {survivor_report: grid_module.CellAttempt(
+                survivor_report, ["unused"], 1, CellThatExitedWithTheLeftoverSurvivedStatus(), survivor_stderr,
+                "", time.monotonic())},
+            lambda: None, cell_poll_interval_seconds=0.01)
+    check("a Codex cell that exits with the leftover-survived status has its report saved, not retried, and "
+          "the grid prints the cell's line about the process",
+          survivor_outcome.landed == ["codex-hunt-deep"] and f"saved: {survivor_report}" in printed.getvalue()
+          and f"codex-hunt-deep: the report is saved, but: {survivor_line}" in printed.getvalue()
+          and "RETRYING" not in printed.getvalue() and "progress" not in printed.getvalue(),
+          printed.getvalue())
+
     # --- A cell that ran its own write check before it was stopped is reported once ----
     # Its log already holds the lines its own check printed when the grid finds it still
     # running, past its time limit or once the target moved, so only the grid's line may

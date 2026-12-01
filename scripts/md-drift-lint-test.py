@@ -652,15 +652,19 @@ REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT = (
     "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
 
 
+def overview_settings_restored(root):
+    (root / ".claude" / "settings.json").write_text(
+        '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/scripts/registered-hook.py"}]}]}}',
+        encoding="utf-8")
+
+
 def overview_repository(root: Path):
     (root / "docs" / "nedsnodes-wiki").mkdir(parents=True)
     (root / "scripts").mkdir()
     (root / "nn-systems" / "demo").mkdir(parents=True)
     (root / ".claude").mkdir()
-    (root / ".claude" / "settings.json").write_text(
-        '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '
-        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/scripts/registered-hook.py"}]}]}}',
-        encoding="utf-8")
+    overview_settings_restored(root)
     for name in ("registered-hook.py", "unregistered-hook.py"):
         (root / "scripts" / name).write_text("print()\n", encoding="utf-8")
     (root / "scripts" / "lock-holder.py").write_text(
@@ -691,6 +695,39 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     check("a hook registered under no event is reported",
           findings == ["hook scripts/unregistered-hook.py is not registered under "
                        "Stop in .claude/settings.json"], str(findings))
+    dispatcher = lint.bash_guard_hooks_dispatcher()
+    check("the lint names the dispatcher by the path the dispatcher gives itself",
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH == dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+    (root / ".claude" / "settings.json").write_text(
+        '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": '
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
+        encoding="utf-8")
+    guard_list = root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    guard_list.parent.mkdir(parents=True, exist_ok=True)
+    guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py", "timeout_seconds": 30}]}',
+                          encoding="utf-8")
+    findings = problems_for(
+        "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n"
+        "- `scripts/unregistered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a guard the Bash guard hooks dispatcher's guard list names is registered, and a guard it does not name "
+          "is not",
+          findings == ["hook scripts/unregistered-hook.py is not registered under PreToolUse in .claude/settings.json"],
+          str(findings))
+    guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py"}]}', encoding="utf-8")
+    unchecked = {}
+    check("a guard list the dispatcher refuses: the hook's registration is unchecked, with the dispatcher's refusal",
+          lint.registered_hook_commands(root, unchecked) is None
+          and "holds the entry" in unchecked.get(guard_list, ""), str(unchecked))
+    try:
+        lint.registered_hook_commands(root, None)
+        raised = None
+    except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+        raised = error
+    check("a guard list the dispatcher refuses, with no collector: the dispatcher's refusal is raised",
+          raised is not None and "holds the entry" in str(raised), str(raised))
+    guard_list.unlink()
+    overview_settings_restored(root)
     with tempfile.TemporaryDirectory() as outside_workspace:
         outside = Path(outside_workspace) / "nedsnodes-demo-architecture-overview.md"
         outside.write_text("- `scripts/unregistered-hook.py`, a `Stop` hook.\n",
@@ -835,6 +872,11 @@ def run_lint_with_fake_gh(gh_source):
             (root / "scripts" / script.name).write_text(
                 script.read_text(encoding="utf-8"), encoding="utf-8")
         (root / "nn-systems" / "demo" / "unnamed-program.py").write_text("", encoding="utf-8")
+        guard_hooks = LINT_SCRIPT.resolve().parents[1] / ".claude" / "guard-hooks"
+        (root / ".claude" / "guard-hooks").mkdir()
+        for name in ("bash-guard-hooks-dispatcher.py", "guard-hook-crash-fail-open-with-notice-common.py"):
+            (root / ".claude" / "guard-hooks" / name).write_text(
+                (guard_hooks / name).read_text(encoding="utf-8"), encoding="utf-8")
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True)
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).write_text(
             (LINT_SCRIPT.resolve().parents[1] / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).read_text(encoding="utf-8"), encoding="utf-8")

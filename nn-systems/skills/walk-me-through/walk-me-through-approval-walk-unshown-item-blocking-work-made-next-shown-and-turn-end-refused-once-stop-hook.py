@@ -181,7 +181,7 @@ def run(stdin_text, environment, check_program=CHECK_PROGRAM):
                    ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment):
         return None
     emergency_stop = load_module("emergency_stop_file_in_force_read_common", EMERGENCY_STOP_READER_FILE)
-    stop_state = emergency_stop.read_state(emergency_stop.emergency_stop_folder(environment))
+    stop_state = emergency_stop.emergency_stop_file_state_read(emergency_stop.emergency_stop_folder(environment))
     if isinstance(stop_state, (emergency_stop.InForce, emergency_stop.Unreadable)):
         return None
     if not payload.get("cwd"):

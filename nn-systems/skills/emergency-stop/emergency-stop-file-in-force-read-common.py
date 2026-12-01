@@ -13,7 +13,7 @@ ignored. The newest stop file is in force while its last line is not a lift
 line. A lift line counts only as the file's last line and only at the start
 of that line, so words inside a quote cannot lift a stop.
 
-read_state() returns one of:
+emergency_stop_file_state_read() returns one of:
 - NoStop: the folder is missing or holds no stop file, or the newest is lifted;
   a lifted newest file is reported as Lifted so a hook can say so once.
 - InForce: the newest stop file has no lift line; its text is returned.
@@ -42,7 +42,7 @@ LIFT_LINE_PREFIX = "#emergency_stop_lifted "
 COORDINATING_LINE_PREFIX = "coordinating agent-seat: "
 # Must fit in what Claude Code allows each hook that reads the state: 30 seconds for the
 # emergency-stop hook, and the 10 seconds between the turn-end push hook's budget and its timeout.
-READ_DEADLINE_SECONDS = 5
+READ_TIMEOUT_SECONDS = 5
 
 
 @dataclass
@@ -98,7 +98,7 @@ def coordinating_agent_seat(text):
     return named
 
 
-def read_state(folder):
+def emergency_stop_file_state_read(folder):
     try:
         names = sorted(entry.name for entry in folder.iterdir()
                        if STOP_FILE_NAME_PATTERN.fullmatch(entry.name))
@@ -121,24 +121,24 @@ def read_state(folder):
     return InForce(newest, text)
 
 
-def read_state_within_deadline(folder):
-    """read_state(folder), or FolderUnreachable when it has not returned within READ_DEADLINE_SECONDS.
+def emergency_stop_file_state_read_with_timeout(folder):
+    """emergency_stop_file_state_read(folder), or FolderUnreachable when it has not returned within READ_TIMEOUT_SECONDS.
 
     An error the read raises is raised here, so the caller reports it as its own failure."""
     outcome = {}
 
     def read():
         try:
-            outcome["state"] = read_state(folder)
+            outcome["state"] = emergency_stop_file_state_read(folder)
         except BaseException as error:
             outcome["error"] = error
 
     # A daemon thread, because a read blocked on a hung mount cannot be interrupted, and must not hold the exit.
     worker = threading.Thread(target=read, daemon=True)
     worker.start()
-    worker.join(READ_DEADLINE_SECONDS)
+    worker.join(READ_TIMEOUT_SECONDS)
     if "error" in outcome:
         raise outcome["error"]
     if "state" in outcome:
         return outcome["state"]
-    return FolderUnreachable(folder, f"reading {folder} took longer than {READ_DEADLINE_SECONDS:g} seconds")
+    return FolderUnreachable(folder, f"reading {folder} took longer than {READ_TIMEOUT_SECONDS:g} seconds")

@@ -34,10 +34,16 @@ the log.
 
 Runs `agy models` inside the same sandbox before starting the task, refusing
 unknown names with the known names. The default is gemini-4-neon-high.
-Closes stdin and logs both output streams to REPORT.run.log, or to
+Gives agy the task on stdin, as the one stream-json line that the
+cold-read agy cell sends, because Linux refuses any one argument of
+131,072 bytes or more; agy's output is then stream-json events. Logs both output
+streams to REPORT.run.log, or to
 --run-log; an existing log at that path is overwritten. The
 deadline covers model discovery and task execution after sandbox setup;
 the Codex launcher's process-group cleanup stops agy and its children.
+A deadline longer than the selector's millisecond timeout can hold, about
+24 days, is not handled: writing the prompt to agy's stdin then raises
+OverflowError.
 
 On ned-box, before its first agy starts, the run takes one of the agy run slots
 of nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py,
@@ -45,6 +51,8 @@ waiting while all are taken, and keeps it to its end. The deadline starts after
 the wait.
 
 Exits 0 with `report: PATH` for a nonblank report, 2 for invalid arguments,
+64 for a task longer than agy reads whole, the limit
+nn-systems/cold-read/cold-read-agy-cell.py names, before agy is run,
 and 1 with a diagnostic for file errors, unavailable sandbox, agy startup
 or model-list failures, unknown models, timeout, nonzero exit or no report.
 Requires bwrap on Linux or sandbox-exec on macOS; never runs unsandboxed.
@@ -91,12 +99,14 @@ def _parser():
     return parser
 
 
-def _run(command, checkout, log, deadline, environment, pass_fds):
-    process = subprocess.Popen(command, cwd=checkout, env=environment, stdin=subprocess.DEVNULL,
+def _run(command, checkout, log, deadline, environment, pass_fds, stdin_text=None):
+    process = subprocess.Popen(command, cwd=checkout, env=environment,
+                               stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                               pass_fds=pass_fds)
+                               text=True, pass_fds=pass_fds)
     try:
-        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        process.communicate(stdin_text, timeout=max(0, deadline - time.monotonic()))
+        code = process.returncode
     except subprocess.TimeoutExpired:
         codex_task.stop_process_group(process)
         raise RuntimeError("deadline passed; agy and its children were stopped") from None
@@ -129,6 +139,15 @@ def main(argv=None):
         prompt = brief.read_text(encoding="utf-8")
         if not prompt.strip():
             raise RuntimeError("the brief is empty")
+        try:
+            prompt_arguments, stdin_text = agy_cell.agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+                prompt + f"\n\nWrite the task's report to this exact file: {report}\n",
+                prompt_source=f"the --brief file {brief} and one line naming the report",
+                instead="run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o, giving it a "
+                        "codex model with -m in place of any Gemini one.")
+        except agy_cell.AgyPromptOverUserMessageLimitRefusal as refusal:
+            print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
+            return refusal.exit_code
         stage = "taking an agy run slot"
         slot.take()
         stage = "preparing the sandbox"
@@ -154,16 +173,15 @@ def main(argv=None):
                 raise RuntimeError(f"unknown model {args.model!r}; known names: {', '.join(known) or '(none listed)'}")
             command = [*prefix, "agy", "--add-dir", str(checkout),
                        "--dangerously-skip-permissions", "--model", args.model,
-                       "--print-timeout", f"{math.ceil(args.deadline_minutes * 60)}s",
-                       "--output-format", "text"]
+                       "--print-timeout", f"{math.ceil(args.deadline_minutes * 60)}s"]
             for root in roots:
                 command += ["--add-dir", str(root)]
             if args.effort:
                 command += ["--effort", args.effort]
-            command += ["--print", prompt + f"\n\nWrite the task's report to this exact file: {report}\n"]
+            command += prompt_arguments
             stage = "running the task"
             print(f"{PROGRAM}: running Gemini in {checkout}; log {log_path}", file=sys.stderr)
-            _run(command, checkout, log, deadline, environment, slot.pass_fds)
+            _run(command, checkout, log, deadline, environment, slot.pass_fds, stdin_text)
         stage = f"reading report {report}"
         if not report.is_file() or not report.read_text(encoding="utf-8").strip():
             raise RuntimeError(f"agy exited 0 but wrote no report at {report}")

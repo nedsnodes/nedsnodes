@@ -372,6 +372,19 @@ for arguments in (["--seats"], ["--every-task-list"], ["--seat", "list-a"]):
               and reader.unreadable_files_notice(["list-a"]) in output, (code, output, message))
 
 with tempfile.TemporaryDirectory() as root:
+    store = build_store(root, {"list-a": [task(1, "Unlistable")]})
+    (store / "list-a").chmod(0o000)
+    try:
+        output, message, code = run_and_code(["--seat", "list-a", "--task", "1", "--store", str(store)])
+    finally:
+        (store / "list-a").chmod(0o755)
+    check("--seat with --task names a task list directory that cannot be listed and refuses",
+          code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
+          and "No task 1 among the readable tasks in" in message
+          and reader.unreadable_files_notice(["list-a"]) in message
+          and "Unlistable" not in output, (code, output, message))
+
+with tempfile.TemporaryDirectory() as root:
     store = build_store(root, {"list-a": []})
     (store / "list-a" / ".json").write_text(json.dumps(task(1, "Named only .json")))
     output, message, code = run_and_code(["--seat", "list-a", "--store", str(store)])
@@ -1170,6 +1183,136 @@ for option in ("--seats", "--every-task-list"):
               and "No task lists on the machines read: none." in link_message
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
+
+# tar sends a second hard link as a link member and a symlink as the link alone,
+# so a copied task list kept only its plain task files and said nothing.
+def a_tar_with_a_linked_task_file(link_type, link_name, target):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(directory_member("."))
+        archive.addfile(directory_member(f"./{BOX_LIST}"))
+        payload = json.dumps(task(1, "Plain task")).encode("utf-8")
+        info = tarfile.TarInfo(f"./{BOX_LIST}/1.json")
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+        link = tarfile.TarInfo(f"./{BOX_LIST}/{link_name}")
+        link.type = link_type
+        link.linkname = target
+        archive.addfile(link)
+    return buffer.getvalue()
+
+
+for option in ("--seats", "--every-task-list"):
+    for label, link_type, link_name, target, total, named, code in (
+            ("a second hard link to a task file", tarfile.LNKTYPE, "2.json",
+             f"./{BOX_LIST}/1.json", 2, None,
+             reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
+            ("a symlinked task file", tarfile.SYMTYPE, "2.json",
+             "/elsewhere/2.json", 1,
+             "in ned-box's task store, ~/.claude/tasks, is a symlink to "
+             "/elsewhere/2.json, so it was not read",
+             reader.EXIT_SOMETHING_COULD_NOT_BE_READ),
+            ("a symlink whose name is not a task file's", tarfile.SYMTYPE,
+             "notes", "/elsewhere/notes", 1, None,
+             reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
+            ("a hard link to a file the archive does not hold", tarfile.LNKTYPE,
+             "2.json", f"./{BOX_LIST}/gone.json", 1,
+             "on ned-box could not be read out of the archive",
+             reader.EXIT_SOMETHING_COULD_NOT_BE_READ)):
+        with tempfile.TemporaryDirectory() as root:
+            store = build_store(root, {})
+            with pretending_the_host_is("Edwards-MacBook-Air.local"):
+                linked_out, linked_message, linked_code = run_and_code(
+                    [option, "--store", str(store), "--machine", "ned-box"],
+                    runner=a_runner_returning(stdout=a_tar_with_a_linked_task_file(
+                        link_type, link_name, target)))
+        said = linked_out + linked_message
+        counted = (f"{total} total" in linked_out if option == "--seats"
+                   else f"{total} of {total} task(s)" in linked_out)
+        notice = (f"./{BOX_LIST}/{link_name} {named}" in said if named
+                  else f"./{BOX_LIST}/{link_name}" not in said)
+        check(f"{option} reads a copied task list holding {label} as the "
+              f"other machine has it",
+              linked_code == code and counted and notice,
+              (linked_code, linked_out, linked_message))
+
+
+def a_tar_with_link_members(links):
+    """Return a task store tar holding BOX_LIST's task 1 and then each (name, type, target)."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        archive.addfile(directory_member("."))
+        archive.addfile(directory_member(f"./{BOX_LIST}"))
+        payload = json.dumps(task(1, "Plain task")).encode("utf-8")
+        info = tarfile.TarInfo(f"./{BOX_LIST}/1.json")
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+        for name, link_type, target in links:
+            link = tarfile.TarInfo(f"./{BOX_LIST}/{name}")
+            link.type = link_type
+            link.linkname = target
+            archive.addfile(link)
+    return buffer.getvalue()
+
+
+# tarfile's extractfile() follows a hard link's target when that target is a symlink,
+# so a hard link to a symlinked file read another task file in its place and exited 0.
+HARD_LINK_TO_A_SYMLINK = [("notes", tarfile.SYMTYPE, "1.json"),
+                          ("2.json", tarfile.LNKTYPE, f"./{BOX_LIST}/notes")]
+HARD_LINK_TO_A_SYMLINK_SAYS = (f"./{BOX_LIST}/2.json in ned-box's task store, "
+                               f"~/.claude/tasks, is a hard link to "
+                               f"./{BOX_LIST}/notes, which is a symlink to "
+                               f"1.json, so it was not read")
+for label, links, total, named, code in (
+        ("a hard link to a symlink", HARD_LINK_TO_A_SYMLINK, 1,
+         [HARD_LINK_TO_A_SYMLINK_SAYS], reader.EXIT_SOMETHING_COULD_NOT_BE_READ),
+        ("a hard link to a symlink in a loop",
+         [("s.json", tarfile.SYMTYPE, "t.json"), ("t.json", tarfile.SYMTYPE, "s.json"),
+          ("2.json", tarfile.LNKTYPE, f"./{BOX_LIST}/s.json")], 1,
+         [f"./{BOX_LIST}/2.json in ned-box's task store, ~/.claude/tasks, is a hard "
+          f"link to ./{BOX_LIST}/s.json, which is a symlink to t.json, so it was not read",
+          f"./{BOX_LIST}/s.json in ned-box's task store, ~/.claude/tasks, is a "
+          f"symlink to t.json, so it was not read"],
+         reader.EXIT_SOMETHING_COULD_NOT_BE_READ),
+        ("a hard link whose name is not a task file's, to a file the archive does "
+         "not hold", [("notes", tarfile.LNKTYPE, f"./{BOX_LIST}/gone")], 1, [],
+         reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ),
+        ("a FIFO named as a task file", [("2.json", tarfile.FIFOTYPE, "")], 1,
+         [f"./{BOX_LIST}/2.json in ned-box's task store, ~/.claude/tasks, is not a "
+          f"plain file, so it was not read"],
+         reader.EXIT_SOMETHING_COULD_NOT_BE_READ)):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {})
+        with pretending_the_host_is("Edwards-MacBook-Air.local"):
+            linked_out, linked_message, linked_code = run_and_code(
+                ["--seats", "--store", str(store), "--machine", "ned-box"],
+                runner=a_runner_returning(stdout=a_tar_with_link_members(links)))
+    said = linked_out + linked_message
+    notices = (all(line in said for line in named) if named
+               else "./" + BOX_LIST + "/notes" not in said)
+    check(f"--seats reads a copied task list holding {label} as the other "
+          f"machine has it, and no other file's task in its place",
+          linked_code == code and f"{total} total" in linked_out and notices,
+          (linked_code, linked_out, linked_message))
+
+# --seat and --seat --task leave through other paths than --seats; the notice must survive both.
+for arguments, shown in ((["--seat", "merge-lane-2"], "Plain task"),
+                         (["--seat", "merge-lane-2", "--task", "2"], None)):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {})
+        with pretending_the_host_is("Edwards-MacBook-Air.local"):
+            one_out, one_message, one_code = run_and_code(
+                arguments + ["--store", str(store), "--machine", "ned-box"],
+                runner=a_runner_returning(
+                    stdout=a_tar_with_link_members(HARD_LINK_TO_A_SYMLINK)))
+    said = one_out + one_message
+    check(f"{' '.join(arguments)} names a copied hard link to a symlink as not "
+          f"read, and shows no other file's task in its place",
+          one_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
+          and HARD_LINK_TO_A_SYMLINK_SAYS in said
+          and (shown is None or shown in one_out)
+          and said.count("Plain task") <= 1,
+          (one_code, one_out, one_message))
 
 # --- nothing is written outside the directory this run made ----------------
 

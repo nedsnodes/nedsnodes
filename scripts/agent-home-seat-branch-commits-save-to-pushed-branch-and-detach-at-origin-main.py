@@ -37,10 +37,12 @@ For each agent-home, in order:
      `git status` listed the file as changed before the move and no longer does, so a change
      origin/main also made, such as a local deletion of a file main deletes, is named too,
      though nothing was lost.
-It deletes nothing: the seat-branch, any other branch the agent-home was on, and every untracked
-or ignored file stay. It prints one line per agent-home. The line names the branch step 2
-pushed, if any, and a branch other than the seat-branch that the agent-home was on, when that
-branch holds commits origin/main lacks and no branch on origin holds.
+The seat-branch, any other branch the agent-home was on, and every untracked or ignored file
+stay, except an untracked symlink put in place of a tracked directory in which origin/main
+changed a file: git replaces the symlink with origin/main's directory. It prints one line per
+agent-home. The line names the branch step 2 pushed, if any, and a branch other than the
+seat-branch that the agent-home was on, when that branch holds commits origin/main lacks and no
+branch on origin holds.
 
 What it does not handle: an agent-home whose agent-session is running is moved under it, as the
 freshness hook moves a detached checkout; the agent-session's CLAUDE.md and skills may then be
@@ -221,8 +223,10 @@ def move_agent_home(home: Path, today: datetime.date):
         git(home, "checkout", "--quiet", "--no-overwrite-ignore", "--detach", "origin/main")
     except GitStepFailed as error:
         return False, f"{home}: marked as an agent-home but not moved: {error}; {saved}"
+    changed_before = changed_tracked_paths(before)
     try:
-        lost = sorted(changed_tracked_paths(before) - changed_tracked_paths(status_entries(home)))
+        lost = (sorted(changed_before - changed_tracked_paths(status_entries(home)))
+                if changed_before else [])
     except GitStepFailed as error:
         return False, (f"{home}: now detached at origin/main and marked as an agent-home, but "
                        f"whether the move kept its uncommitted changes could not be read: {error}; "

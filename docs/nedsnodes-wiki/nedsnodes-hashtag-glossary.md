@@ -50,6 +50,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#not_asked_branch#` — the approval-walk item evidence line that names the branch on origin holding each file of the item's `#not_asked_touches#` line that does not exist in the checkout.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
+- `#not_asked_prerequisite#` — the approval-walk item evidence line that names a pull request, task, GHI or approval-walk item the item's work waits for, as in `#not_asked_prerequisite PR 5741`, one line for each, so an item that only defers that work can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.
 - `#not_asked_search#` — the approval-walk item evidence line that gives the first and last day of a search for a problem, its count of cases and the places searched.
 - `#not_asked_source#` — the approval-walk item evidence line that cites the ruling, merged code or command a change rests on.
@@ -60,6 +61,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#open_question#` — the line that opens an open question in a document.
 - `#pre_approved_change#` — the first line of `.walk-approved` when a change to a guarded-file needs no approval, with the exception it falls under on the second line.
 - `#prose#` — a project glossary label: the term of the entry it ends covers prose.
+- `#pull_request_review_plan_markdown_file_code_codex_review_tier_request#` — the pull request description line `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <path>` naming a Markdown file whose changed code and shell commands the review plan gives a code review tier.
 - `#pull_request_triggers_the_defect#` — a fact line ending each code finding of a pull request review: whether running the code as the pull request leaves it hits the defect where running main does not, `yes`, `no` or `not checked`.
 - `#reason#` — on a design's Deferred-decisions line, marks the reason the decision was deferred or rejected.
 - `#rejected#` — a design's Deferred-decisions line for a choice the design rejects, with its `#reason#`.
@@ -69,5 +71,9 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#root_cause#` — the pull request description line that names the root cause of a defect that the change removes.
 - `#root_cause_not_fixed#` — the pull request description line that names the root cause that stays, or says none was found, and why, with a `#follow_up#` link.
 - `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved or disapproved>` the walk check program posts on a pull request held on that ruling once the user rules.
+- `#scheduled_job_differs_from_table#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints for each way a job of the table is installed on this machine other than as the table says.
+- `#scheduled_job_not_in_table#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints for a crontab line or launchd plist that runs a program of the clone and that no job of the table names for this machine.
+- `#scheduled_job_state_could_not_be_checked#` — the line `install-scheduled-jobs-on-this-machine.py --check` prints, with exit 2, for a job or a crontab line whose state it could not tell, with the cause.
 - `#user_alert#` — the walk-minutes line `#user_alert <id>` that records a user-alert inserted into the approval-walk as an item.
-- `#walk_minutes_hand_written_lines_converted#` — the walk-minutes line that `nn-systems/skills/walk-me-through/walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py` writes after rewriting the hand-written decision lines, so it does not run twice on that file.
+- `#user_message_copied#` — the walk-minutes line into which a hook copies a message the user typed while the approval-walk is open; after the hashtag comes `needs_no_outcome` for a bare answer or navigation word, and an id for any other message. The line's two forms are in the docstring of `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`.
+- `#user_message_outcome#` — the walk-minutes line `#user_message_outcome <id> <changed, no change or open>` in which the agent records what became of the message copied under that id.

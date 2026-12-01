@@ -3,9 +3,9 @@
 locator after it says a file is gone.
 
 Every hook case runs the hook as a subprocess, its real stdin-to-stdout path,
-with the log file and the once-per-session marker directory pointed into a
-directory this suite made, so no case writes the live log-store or
-~/.local/state/claude. The exit code is asserted on every case: a Stop hook
+with the log file and the reminder-cooldown's state directory and events file
+pointed into a directory this suite made, so no case writes the live
+log-store or ~/.local/state/claude. The exit code is asserted on every case: a Stop hook
 that exits 2 blocks the turn from ending, so the hook exits 0, or 1 with one
 stderr line on a fault, and never 2; a log that cannot be written is told in
 a systemMessage.
@@ -44,8 +44,7 @@ REMINDER_FOR_B01 = (
     "missing, and where it is.\n"
     "If the locator finds nothing, say where you looked, not that the file "
     "does not exist.\n"
-    "If your reply was not about a stored file or record, carry on; this "
-    "reminder comes once per session."
+    "If your reply was not about a stored file or record, carry on."
 )
 SUBAGENT_REMINDER_FOR_B01 = (
     "[rule absence-claim-run-locator-before-saying-missing] absence-claim reminder: your reply says a file or record is gone, missing "
@@ -63,9 +62,29 @@ SUBAGENT_REMINDER_FOR_B01 = (
     "If the locator finds nothing, end with your whole report again, with "
     "that claim saying where you looked, not that the file does not exist.\n"
     "If your reply was not about a stored file or record, say so in one line, "
-    "then end with your whole report again, unchanged; this reminder comes "
-    "once per subagent."
+    "then end with your whole report again, unchanged."
 )
+REPLY_PROGRAM = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+                 / "reminder-cooldown-knew-or-useless-reply-stops-reminder-for-agent-session.py")
+
+
+def reply_lines(agent_session_key, holder="agent-session"):
+    lines = (f"\nIf you already knew this, run: python3 {REPLY_PROGRAM} knew --rule-id "
+             f"absence-claim-run-locator-before-saying-missing --agent-session {agent_session_key}\n"
+             "If this reminder did not help, run the same command with useless in place of knew.\n"
+             f"Either answer stops this reminder for the rest of this {holder}. Without one, it can "
+             f"come again once this {holder} has used 100,000 more tokens.")
+    if holder == "subagent":
+        lines += "\nRun the command, if you do, before you end with your whole report again."
+    return lines
+
+
+def reminder_for_b01(agent_session_key="session-one"):
+    return REMINDER_FOR_B01 + reply_lines(agent_session_key)
+
+
+def subagent_reminder_for_b01(agent_session_key):
+    return SUBAGENT_REMINDER_FOR_B01 + reply_lines(agent_session_key, "subagent")
 
 failures = []
 SUITE_ROOT = Path(tempfile.mkdtemp(prefix="absence-claim-locator-reminder-test-"))
@@ -80,7 +99,7 @@ def check(case_name, condition, detail=""):
 
 
 class Case:
-    """One case's own transcript, log file and marker directory."""
+    """One case's own transcript, log file, reminder-cooldown state directory and events file."""
 
     counter = 0
 
@@ -90,6 +109,7 @@ class Case:
         self.root.mkdir()
         self.log = self.root / "fires.jsonl"
         self.state = self.root / "state"
+        self.events = self.root / "reminder-cooldown-showings-held-back-triggers-and-replies.jsonl"
         self.transcript = self.root / "transcript.jsonl"
         self.records = []
 
@@ -148,11 +168,19 @@ class Case:
                                  "<task-notification>\n<status>completed</status>\n</task-notification>"}})
         return self
 
-    def assistant_text(self, text, message_id=None):
+    def assistant_text(self, text, message_id=None, context_tokens=None):
         Case.counter += 1
-        self.records.append({"type": "assistant", "message": {
-            "id": message_id or f"msg_{Case.counter}", "role": "assistant",
-            "content": [{"type": "text", "text": text}]}})
+        message = {"id": message_id or f"msg_{Case.counter}", "role": "assistant",
+                   "content": [{"type": "text", "text": text}]}
+        if context_tokens is not None:
+            message["usage"] = {"input_tokens": context_tokens}
+        self.records.append({"type": "assistant", "message": message})
+        return self
+
+    def compaction(self, cumulative_dropped_tokens):
+        # The record shape Claude Code writes at a compaction.
+        self.records.append({"type": "system", "subtype": "compact_boundary",
+                             "compactMetadata": {"cumulativeDroppedTokens": cumulative_dropped_tokens}})
         return self
 
     def tool_use(self, name, tool_input):
@@ -177,7 +205,8 @@ class Case:
         environment["CLAUDE_CODE_SESSION_ATTENDED"] = "1"
         environment["HOME"] = str(self.root / "home")
         environment["NEDSNODES_ABSENCE_CLAIM_REMINDER_LOG"] = str(self.log)
-        environment["NEDSNODES_ABSENCE_CLAIM_REMINDER_STATE_DIRECTORY"] = str(self.state)
+        environment["NEDSNODES_REMINDER_COOLDOWN_STATE_DIRECTORY"] = str(self.state)
+        environment["NEDSNODES_REMINDER_COOLDOWN_EVENTS_FILE"] = str(self.events)
         environment.update(overrides)
         return environment
 
@@ -196,6 +225,17 @@ class Case:
         if not self.log.exists():
             return []
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def event_lines(self):
+        if not self.events.is_file():
+            return []
+        return [json.loads(line) for line in self.events.read_text().splitlines()]
+
+    def reply(self, answer, agent_session_key="session-one"):
+        return subprocess.run([sys.executable, str(REPLY_PROGRAM), answer, "--rule-id",
+                               "absence-claim-run-locator-before-saying-missing",
+                               "--agent-session", agent_session_key],
+                              capture_output=True, text=True, env=self.environment(), timeout=60)
 
 
 def reported(result, fault_words):
@@ -410,26 +450,73 @@ for case_name, text in [
     check(f"trigger: silent on {case_name}", not hook.absence_claim_matches(text),
           hook.absence_claim_matches(text))
 
-# --- reminds once, with the exact text ----------------------------------------
+# --- reminds once per reminder-cooldown, with the exact text ----------------------
 
-case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM).write()
+case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM, context_tokens=20_000).write()
 first = case.run()
 check("first claim: exit 0", first.returncode == 0, first.returncode)
-check("first claim: blocks with the exact reminder",
-      blocked_reason(first) == REMINDER_FOR_B01, first.stdout)
+check("first claim: blocks with the exact reminder, ending with the reply lines",
+      blocked_reason(first) == reminder_for_b01(), first.stdout)
 second = case.run()
-check("second claim in the same session: exit 0, silent",
+check("second claim in the same session, no tokens used since: exit 0, silent",
       second.returncode == 0 and second.stdout == "", (second.returncode, second.stdout))
 lines = case.log_lines()
-check("both claims are logged, as reminded then already_reminded",
-      [line.get("outcome") for line in lines] == ["reminded", "already_reminded"], lines)
+check("both claims are logged, as reminded then held_back_by_reminder_cooldown",
+      [line.get("outcome") for line in lines] == ["reminded", "held_back_by_reminder_cooldown"], lines)
 check("the log line carries the event, session, matched phrase and reply",
       lines and lines[0].get("event") == "Stop" and lines[0].get("session_id") == "session-one"
       and lines[0].get("matches") == [{"pattern": 2, "phrase": "are gone"}]
       and lines[0].get("reply") == B01_CLAIM and "time" in lines[0], lines[:1])
 other_session = case.run({"session_id": "session-two"})
 check("another session is reminded on its own",
-      blocked_reason(other_session) == REMINDER_FOR_B01, other_session.stdout)
+      blocked_reason(other_session) == reminder_for_b01("session-two"), other_session.stdout)
+case.user("And now?").assistant_text(B01_CLAIM, context_tokens=119_999).write()
+result = case.run()
+check("99,999 tokens after the showing: still held back",
+      result.returncode == 0 and result.stdout == "", (result.returncode, result.stdout))
+case.user("And now?").assistant_text(B01_CLAIM, context_tokens=120_000).write()
+result = case.run()
+check("100,000 tokens after the showing: reminded again",
+      blocked_reason(result) == reminder_for_b01(), result.stdout)
+check("the reminder-cooldown's events: shown, held back, shown for session-two, held back, shown",
+      [(line["event"], line["agent_session_key"], line["tokens_used"]) for line in case.event_lines()]
+      == [("shown", "session-one", 20_000), ("held_back", "session-one", 20_000),
+          ("shown", "session-two", 20_000), ("held_back", "session-one", 119_999),
+          ("shown", "session-one", 120_000)]
+      and case.event_lines()[3].get("tokens_since_shown") == 99_999
+      and case.event_lines()[3].get("held_back_by") == "reminder_cooldown", case.event_lines())
+
+case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM, context_tokens=150_000).write()
+case.run()
+case.compaction(140_000).user("Go on.").assistant_text(B01_CLAIM, context_tokens=20_000).write()
+result = case.run()
+check("tokens a compaction dropped count: 140,000 dropped plus 20,000 in context is 10,000 more, held back",
+      result.stdout == "", result.stdout)
+case.compaction(240_000).user("Go on.").assistant_text(B01_CLAIM, context_tokens=10_000).write()
+result = case.run()
+check("tokens a compaction dropped count: 240,000 dropped plus 10,000 is 100,000 more, reminded",
+      blocked_reason(result) == reminder_for_b01(), result.stdout)
+
+for answer in ("knew", "useless"):
+    case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM, context_tokens=1_000).write()
+    case.run()
+    replied = case.reply(answer)
+    check(f"the reply {answer}: exit 0, recorded",
+          replied.returncode == 0 and f"Recorded '{answer}'" in replied.stdout and replied.stderr == "",
+          (replied.returncode, replied.stdout, replied.stderr))
+    result = case.run({"stop_hook_active": True})
+    check(f"the Stop that ends the turn the reply ran in, after {answer}: silent",
+          result.stdout == "", result.stdout)
+    case.user("Go on.").assistant_text(B01_CLAIM, context_tokens=500_000).write()
+    result = case.run()
+    check(f"after {answer}, even 499,000 tokens later: silent, logged held_back_by_reply",
+          result.returncode == 0 and result.stdout == ""
+          and case.log_lines()[-1].get("outcome") == "held_back_by_reply",
+          (result.stdout, case.log_lines()[-1:]))
+    check(f"after {answer}: the reply and the trigger it held back are events",
+          [(line["event"], line.get("answer"), line.get("held_back_by"))
+           for line in case.event_lines()] == [("shown", None, None), ("reply", answer, None),
+                                               ("held_back", None, "reply")], case.event_lines())
 
 # --- silent when the locator ran this turn ------------------------------------
 
@@ -506,7 +593,7 @@ for case_name, add_message in (
     case.assistant_text(B01_CLAIM).write()
     result = case.run()
     check(f"the locator ran before {case_name}, which starts a turn: reminded",
-          blocked_reason(result) == REMINDER_FOR_B01, result.stdout)
+          blocked_reason(result) == reminder_for_b01(), result.stdout)
 
 case = (Case().user("Where are the transcripts?")
         .tool_use("Bash", {"command": "python3 scripts/locate-file-copies-across-machines.py x.jsonl"})
@@ -514,7 +601,7 @@ case = (Case().user("Where are the transcripts?")
         .user("And the other ones?").assistant_text(B01_CLAIM).write())
 result = case.run()
 check("the locator ran in an earlier turn only: reminded",
-      blocked_reason(result) == REMINDER_FOR_B01, result.stdout)
+      blocked_reason(result) == reminder_for_b01(), result.stdout)
 
 # --- only the last reply of the turn counts ------------------------------------
 
@@ -555,13 +642,25 @@ subagent_payload = {"hook_event_name": "SubagentStop", "agent_id": "agent-one",
                     "agent_transcript_path": str(case.transcript)}
 result = case.run(subagent_payload)
 check("a subagent's claim: reminded, read from agent_transcript_path, told to resend its report",
-      result.returncode == 0 and blocked_reason(result) == SUBAGENT_REMINDER_FOR_B01, result.stdout)
+      result.returncode == 0 and blocked_reason(result) == subagent_reminder_for_b01("session-one-agent-one"),
+      result.stdout)
 check("a subagent's claim: logged with its event and agent",
       [(line.get("event"), line.get("agent_id")) for line in case.log_lines()]
       == [("SubagentStop", "agent-one")], case.log_lines())
 result = case.run(dict(subagent_payload, agent_id="agent-two"))
 check("another subagent in the same session is reminded on its own",
-      blocked_reason(result) == SUBAGENT_REMINDER_FOR_B01, result.stdout)
+      blocked_reason(result) == subagent_reminder_for_b01("session-one-agent-two"), result.stdout)
+replied = case.reply("knew", "session-one-agent-one")
+case.user("Go on.").assistant_text(B01_CLAIM, context_tokens=200_000).write()
+result = case.run(subagent_payload)
+check("a subagent that answered knew: silent", result.returncode == 0 and result.stdout == "",
+      (replied.returncode, replied.stderr, result.stdout))
+result = case.run(dict(subagent_payload, agent_id="agent-two"))
+check("its sibling subagent, 200,000 tokens on: reminded, the reply was not its own",
+      blocked_reason(result) == subagent_reminder_for_b01("session-one-agent-two"), result.stdout)
+result = case.run()
+check("the parent agent-session, 200,000 tokens on: reminded on its own",
+      blocked_reason(result) == reminder_for_b01(), result.stdout)
 result = case.run({"hook_event_name": "SubagentStop", "agent_id": "agent-three",
                    "transcript_path": str(case.transcript)})
 check("a SubagentStop without agent_transcript_path: silent", result.stdout == "", result.stdout)
@@ -650,7 +749,7 @@ case.log.mkdir()
 result = case.run()
 check("a log path that cannot be written: still reminds, exit 0, and the systemMessage, not "
       "stderr, says the outcome was not logged and that the reminder was sent",
-      result.returncode == 0 and blocked_reason(result) == REMINDER_FOR_B01
+      result.returncode == 0 and blocked_reason(result) == reminder_for_b01()
       and result.stderr == ""
       and "'reminded'" in (system_message(result) or "")
       and "IsADirectoryError" in (system_message(result) or "")
@@ -666,6 +765,22 @@ check("a log path that cannot be written, with no reminder due: exit 0, no decis
       and "'headless'" in (system_message(result) or "")
       and "none was sent to the agent" in (system_message(result) or ""),
       (result.returncode, result.stdout, result.stderr))
+
+case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM).write()
+case.events.mkdir()
+result = case.run()
+check("a reminder-cooldown events file that cannot be written: still reminds, exit 0, and the "
+      "systemMessage says the showing was not logged",
+      result.returncode == 0 and blocked_reason(result) == reminder_for_b01() and result.stderr == ""
+      and "reminder-cooldown event was not written" in (system_message(result) or "")
+      and "will miss this showing" in (system_message(result) or ""),
+      (result.returncode, result.stdout, result.stderr))
+
+case = Case().user("Where are the transcripts?").assistant_text(B01_CLAIM).write()
+case.state.write_text("not a directory")
+result = case.run()
+check("a reminder-cooldown state directory that cannot be made: reported on stderr, exit 1, nothing on stdout",
+      reported(result, "NotADirectoryError"), (result.returncode, result.stdout, result.stderr))
 
 shutil.rmtree(SUITE_ROOT, ignore_errors=True)
 print()

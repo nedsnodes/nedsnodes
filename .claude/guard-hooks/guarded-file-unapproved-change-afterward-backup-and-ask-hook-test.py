@@ -1579,6 +1579,7 @@ def cases(scratch):
     mac_cases(scratch)
     store_answer_deadline_and_long_run_cases(scratch)
     origin_main_version_not_copied_cases(scratch)
+    first_run_cut_off_cases(scratch)
     durable_ref_cases(scratch)
     reflog_copy_and_saved_state_cases(scratch)
 
@@ -2280,7 +2281,7 @@ def cases(scratch):
         os.chdir(fixture)
         texts = hook.run_hook({"session_id": "session-a", "hook_event_name": "PostToolUse",
                                "tool_name": "Bash", "cwd": str(fixture),
-                               "tool_input": {"command": "x"}})
+                               "tool_input": {"command": "x"}}).texts
     finally:
         os.chdir(saved_directory)
         os.environ.clear()
@@ -2419,7 +2420,7 @@ def run_hook_in_this_process(world, hook, session, owner, directory=None):
         os.chdir(directory)
         return hook.run_hook({"session_id": session, "hook_event_name": "PostToolUse",
                               "tool_name": "Bash", "cwd": str(directory),
-                              "tool_input": {"command": "x"}})
+                              "tool_input": {"command": "x"}}).texts
     finally:
         os.chdir(saved_directory)
         os.environ.clear()
@@ -2885,6 +2886,10 @@ def store_answer_deadline_and_long_run_cases(scratch):
         marks.append(os.read(read_end, 1024))
         store.read(path, "approved")
         marks.append(os.read(read_end, 1024))
+        store.append(path, "log", "a line")
+        marks.append(os.read(read_end, 1024))
+        store.copy(path, hook.blob_hash(b"a copy"), b"a copy")
+        marks.append(os.read(read_end, 1024))
     except BlockingIOError:
         marks.append(b"")
     finally:
@@ -2893,9 +2898,9 @@ def store_answer_deadline_and_long_run_cases(scratch):
         os.environ.update(saved_environment)
         os.close(write_end)
         os.close(read_end)
-    # read opens the directory through path_directory, so it marks once for each.
-    check("a Store directory open marks one answer for the parent, and a Store read one more",
-          marks == [b".", b".."], marks)
+    # Each of the other three opens the directory through path_directory, so it marks once for each.
+    check("a Store directory open marks one answer for the parent, and a Store read, append and "
+          "copy each one more once they have returned", marks == [b".", b"..", b"..", b".."], marks)
 
     world = mac_world(scratch, "mac-child-answers")
     (world.repo / "CLAUDE.md").write_text("project v2, its store work answered from a child\n")
@@ -2982,6 +2987,17 @@ def store_answer_deadline_and_long_run_cases(scratch):
     result = world.command(LONG_RUN)
     check("a second long run while the merge is stopped, with no file changed since, names it too",
           names_unapproved(result, claude), (result.returncode, result.stdout))
+    racing_hook = load_hook_in_this_process()
+    write_state = racing_hook.write_state
+
+    def another_runs_older_state_lands_last(path, state):
+        write_state(path, {**state, "files": {}} if str(world.repo) in str(path) else state)
+
+    racing_hook.write_state = another_runs_older_state_lands_last
+    code, output = main_in_this_process(world, racing_hook, [LONG_RUN])
+    check("a long run whose saved state another run then replaces with an older one names the file "
+          "this run left unapproved", code == 0 and "has not approved" in output
+          and str(claude) in output, (code, output))
     merge_head.unlink()
     world.run(session="session-a")
     world.run(session="session-b", owner="owner-b")
@@ -3029,6 +3045,85 @@ def origin_main_version_not_copied_cases(scratch):
     check("--restore of a later declined version puts back origin/main's version, read from git",
           result.returncode == 0 and claude.read_text() == "project v2, merged on main\n",
           (result.returncode, result.stdout, result.stderr))
+
+
+def first_run_cut_off_cases(scratch):
+    """A first run whose store work is cut off once it has settled the files, or before it starts."""
+    for settled, name in ((True, "after settling"), (False, "before its store work")):
+        directory = Path(scratch) / f"first-run-cut-off-{name.replace(' ', '-')}"
+        directory.mkdir()
+        world = World(directory)
+        claude, seat_brief = world.repo / "CLAUDE.md", world.repo / "CLAUDE.local.md"
+        kept = world.repo / "sub" / "CLAUDE.md"
+        kept.parent.mkdir()
+        kept.write_text("sub v1\n")
+        world.git("add", "sub")
+        world.git("commit", "-q", "-m", "sub")
+        committed = world.key(claude)
+        # Edited before the first run, so HEAD holds another version of it.
+        kept.write_text("sub v2, not committed at the first run\n")
+        seat_brief.write_text("seat brief v1\n")
+        hook = load_hook_in_this_process()
+        original_with_store = hook.with_store
+
+        def cut_off(machine, work, run_limit_seconds=math.inf):
+            if settled:
+                original_with_store(machine, work, run_limit_seconds)
+            raise hook.StoreUnreachable("injected: cut off")
+
+        hook.with_store = cut_off
+        texts = run_hook_in_this_process(world, hook, "session-a", "owner-a")
+        check(f"a first run cut off {name} says the backup did not run",
+              len(texts) == 1 and "injected: cut off" in texts[0], texts)
+        claude.write_text("project v2, by a shell edit after the cut-off first run\n")
+        seat_brief.write_text("seat brief v2, by a shell edit after the cut-off first run\n")
+        message = world.run()
+        check(f"a shell edit after a first run cut off {name} is asked about at the next run, "
+              "and not approved",
+              str(claude) in message and "has not approved" in message
+              and world.key(claude) not in world.store_file(claude, "approved"), message)
+        check(f"after a first run cut off {name}, so is an edit of a file outside every checkout",
+              str(seat_brief) in message
+              and world.key(seat_brief) not in world.store_file(seat_brief, "approved"), message)
+        check(f"after a first run cut off {name}, the version it found at HEAD is approved before "
+              "the edit and is the one the diff is against",
+              world.store_file(claude, "approved").split()[:1] == [committed]
+              and "-project v1" in message, message)
+        check(f"after a first run cut off {name}, an unchanged file whose version HEAD does not "
+              "hold is approved and not asked about",
+              f"{kept} " not in message and f"{kept}\n" not in message
+              and world.key(kept) in world.store_file(kept, "approved"), message)
+        states = [state_file_of_checkout(world), *(directory / "cache").rglob("*-state.json")]
+        check(f"after a first run cut off {name}, the run that finishes leaves no unfinished "
+              "versions in either state file",
+              len(states) == 2 and all(hook.GUARDED_FILE_BACKUP_HOOK_FIRST_RUN_FOUND_VERSIONS_BY_PATH_KEPT_UNTIL_STORE_WORK_FINISHES_STATE_KEY
+                                       not in json.loads(path.read_text()) for path in states),
+              states)
+
+    directory = Path(scratch) / "first-run-cut-off-then-switch"
+    directory.mkdir()
+    world = World(directory)
+    claude = world.repo / "CLAUDE.md"
+    world.git("checkout", "-q", "-b", "topic")
+    claude.write_text("project v2, committed on a branch before the first run\n")
+    world.git("commit", "-qam", "v2")
+    world.git("checkout", "-q", "main")
+    hook = load_hook_in_this_process()
+
+    def cut_off_before_store_work(machine, work, run_limit_seconds=math.inf):
+        raise hook.StoreUnreachable("injected: cut off")
+
+    hook.with_store = cut_off_before_store_work
+    run_hook_in_this_process(world, hook, "session-a", "owner-a")
+    check("a first run cut off before its store work saves no reflog position",
+          json.loads(state_file_of_checkout(world).read_text()).get("reflog") is None,
+          state_file_of_checkout(world).read_text())
+    world.git("checkout", "-q", "topic")
+    message = world.run()
+    check("a version git wrote between a first run cut off before its store work and the next "
+          "run is asked about, not approved as git's own work",
+          str(claude) in message and "has not approved" in message
+          and world.key(claude) not in world.store_file(claude, "approved"), message)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ Usage:
                          another run holds the lock. The exit codes are the same. Cron runs it so, each minute, from
                          nn-systems/general-tools/scheduled-jobs-on-each-machine.json, so its log holds failures only.
 
-This is the index program of the ruling-agent design, docs/issues/2118-ruling-agent-keeps-user-rulings-
+This is the index program of the ruling-guide design, docs/issues/2118-ruling-agent-keeps-user-rulings-
 checks-approval-walk.md, part 1 of its build order. It runs on ned-box and writes three files in
 <log-store>/user-rulings/:
 
@@ -53,7 +53,7 @@ program's prompt goes from standing to the status not-the-user's-words, which th
 leave out, and one marked so whose text the reader no longer tells is a prompt goes back to standing. So a prompt
 stored before the reader knew it drops out once the reader learns it, and fixing a reader that recognized too
 much clears the wrong marks at the next run. Pairs are not
-made: the design links two entries as a pair only when ruling-agent's prompt judges that they conflict, and
+made: the design links two entries as a pair only when ruling-guide's prompt judges that they conflict, and
 that prompt is part 2, so entry_pairs stays empty, ready, with its unreviewed state.
 
 TAGS. From his own words: each GHI, pull request, task, system and repository file he names. From the
@@ -87,11 +87,16 @@ An anchor is a literal string a hook finds in a tool's file path: "/<path>" for 
 "/nn-systems/<system>/" for a tagged system, and "/docs/issues/<number>-<words>.md" for a tagged GHI whose
 GHI-MD is on origin/main; a GHI without one has no anchor, nor has a pull request or a task. The leading
 "/" keeps "scripts/x.py" from matching "other-scripts/x.py". Each file is written beside itself and renamed
-over the old one, so a reader sees a whole file; the index file is written first, and when it cannot be
-written the anchor list is not written either, so the two stay in step.
+over the old one, so a reader sees a whole file; the index file is written first. The anchor list is written
+from this run's anchors when the index file was replaced, and otherwise from the earlier run's index file on
+disk, so whenever the anchor list is written the two files agree. When this run's index file was not written
+and the one on disk holds a different number of entries from its header's standing_entry_count (the two must be
+equal), that is reported FAILED, and the anchor list is left as it was.
 
-OUTPUT AND EXIT. One line on stdout, none with --failures-only: what was added, and the two files' entries, anchors and sizes. Each
-failure prints a line on stderr starting FAILED. Exit 0 when nothing failed; 1 when a transcript or
+OUTPUT AND EXIT. One line on stdout, none with --failures-only: what was added, and the two files' entries, anchors and sizes, or
+"not written" for a file this run did not write. Each failure found once the store is open prints a line on stderr
+starting FAILED, after the write of this run's index_program_runs row is tried; a failure before that, which
+exits 2, prints its FAILED line at once. Exit 0 when nothing failed; 1 when a transcript or
 walk-minutes file could not be read (the others are still added, and the next run tries it again) or the
 index file or the anchor list could not be written (the store keeps what was added); 2 when it could not
 run at all: the store cannot be opened, or origin/main cannot be read in the repository checkout, since
@@ -309,7 +314,9 @@ NOT_THE_USERS_WORDS_CHECK_FAILED_INSTRUCTIONS = (
 OUTPUT_FAILED_INSTRUCTIONS = (
     "The store keeps every entry this run added. Each file a FAILED line above names is left as an earlier run "
     "wrote it whole, since each is renamed into place only once written, and hooks go on reading it; a file no "
-    "FAILED line names was replaced with this run's.",
+    "FAILED line names was replaced with this run's. When this run replaced the index file but not the anchor "
+    "list, the two disagree until a later run writes the anchor list, which it always writes to agree with the "
+    "index file on disk.",
     "If the error says the disk is full, free space on the log-store's disk first.",
     "Then run `" + RUN_AGAIN_COMMAND + "` once more; if it fails the same way again, send prime-intellect, the "
     "agent-seat that owns this program, the FAILED line above with SendMessage.",
@@ -340,8 +347,9 @@ LOCK_HELD_LINE = ("standing-user-rulings index program: another run holds {lock}
 SUMMARY_LINE = ("standing-user-rulings index program: added {user_words} user-words and {walk} "
                 "walk-minutes-user-ruling entries; set the status not-the-user's-words on {set_count} user-words "
                 "entries that are a program's prompt, and set {cleared_count} back to standing; "
-                "index file {index} holds {entries} standing entries "
-                "({index_bytes} bytes); anchor list {anchors_path} holds {anchors} anchors ({anchor_bytes} bytes)")
+                "index file {index} {index_written}; anchor list {anchors_path} {anchor_list_written}")
+INDEX_FILE_WRITTEN = "holds {entries} standing entries ({size} bytes)"
+ANCHOR_LIST_WRITTEN = "holds {anchors} anchors ({size} bytes)"
 
 
 def load_transcript_reader():
@@ -736,6 +744,7 @@ def known_agent_seats(agents_directory, mirror_directory):
 
 
 def index_lines(connection, repository, built_at):
+    """Return the index file's lines, and the anchors they hold, sorted."""
     tags_by_entry = {}
     for entry_id, tag in connection.execute(
             "SELECT entry_tags.entry_id, tag FROM entry_tags JOIN entries USING (entry_id) WHERE state = ?",
@@ -756,6 +765,25 @@ def index_lines(connection, repository, built_at):
                                  "link": link_to(source_path, source_line), "tags": tags, "anchors": anchors,
                                  "text": shown}, ensure_ascii=False))
     return lines, sorted(all_anchors)
+
+
+def anchors_in_index_file(path):
+    """Return the anchors of the index file at path, sorted. Raises OSError, or ValueError or KeyError for a
+    file this program did not write whole, such as one that ends before the header's standing_entry_count."""
+    anchors = set()
+    with open(path, encoding="utf-8") as stream:
+        expected = json.loads(next(stream, "null") or "null")
+        if not isinstance(expected, dict):
+            raise ValueError(f"the index file {path} has no header line")
+        rows = 0
+        for line in stream:
+            anchors.update(json.loads(line)["anchors"])
+            rows += 1
+    if rows != expected["standing_entry_count"]:
+        raise ValueError(f"the index file {path} holds {rows} entries, but its header's standing_entry_count is "
+                         f"{expected['standing_entry_count']}, and the two must be equal, so the anchor list was "
+                         "left as it was")
+    return sorted(anchors)
 
 
 def write_whole(path, lines):
@@ -829,42 +857,44 @@ def run(log_store, agents_directory, repository_checkout, failures_only=False):
             failures_with_instructions.append((FAILED_LINE.format(what=f"walk-minutes {path}", error=error),
                                                SOURCE_FAILED_INSTRUCTIONS))
     built_at = utc_now_text()
-    lines, anchors = index_lines(connection, repository, built_at)
+    lines, anchors_of_this_run = index_lines(connection, repository, built_at)
     index_path, anchor_path = store_directory / INDEX_FILE_NAME, store_directory / ANCHOR_LIST_FILE_NAME
-    written_bytes = {index_path: "not written", anchor_path: "not written"}
+    index_written = anchor_list_written = "not written"
+    anchors = None
     try:
-        written_bytes[index_path] = write_whole(index_path, lines)
+        index_written = INDEX_FILE_WRITTEN.format(entries=len(lines) - 1, size=write_whole(index_path, lines))
+        anchors = anchors_of_this_run
     except OSError as error:
         failures_with_instructions.append((FAILED_LINE.format(what=f"the index file {index_path}", error=error),
                                            OUTPUT_FAILED_INSTRUCTIONS))
-        # The anchor list must hold the anchors of the index file on disk, which is the earlier run's.
-        failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
-                                                              error="not written, because the index file was not, "
-                                                                    "and the two must hold the same entries"),
+    # When this run's index file was not written, the anchors come from the earlier run's on disk, so that a
+    # successful anchor write brings the two files back in step even when the index write failed.
+    try:
+        if anchors is None:
+            anchors = anchors_in_index_file(index_path)
+        anchor_list_written = ANCHOR_LIST_WRITTEN.format(anchors=len(anchors), size=write_whole(anchor_path, anchors))
+    except (OSError, ValueError, KeyError) as error:
+        failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}", error=error),
                                            OUTPUT_FAILED_INSTRUCTIONS))
-    else:
-        try:
-            written_bytes[anchor_path] = write_whole(anchor_path, anchors)
-        except OSError as error:
-            failures_with_instructions.append((FAILED_LINE.format(what=f"the anchor list {anchor_path}",
-                                                                  error=error), OUTPUT_FAILED_INSTRUCTIONS))
     failures = [line for line, _ in failures_with_instructions]
-    # Printed before the run-history write, so a full disk that fails that write too cannot hide them.
-    for instructions in dict.fromkeys(instructions for _, instructions in failures_with_instructions):
-        for line, its_instructions in failures_with_instructions:
-            if its_instructions == instructions:
-                print(line, file=sys.stderr)
-        print("\n".join(instructions), file=sys.stderr)
-    with connection:
-        connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
-                           "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
-                           (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
-    connection.close()
+    try:
+        with connection:
+            connection.execute("INSERT INTO index_program_runs (started_at_utc, finished_at_utc, user_words_added, "
+                               "walk_minutes_user_rulings_added, failures) VALUES (?, ?, ?, ?, ?)",
+                               (started, utc_now_text(), user_words_added, walk_added, "\n".join(failures) or None))
+        connection.close()
+    finally:
+        # After the index_program_runs row, so a stderr that cannot be written loses no row; and printed even when the
+        # row's write fails, as on a full disk.
+        for instructions in dict.fromkeys(instructions for _, instructions in failures_with_instructions):
+            for line, its_instructions in failures_with_instructions:
+                if its_instructions == instructions:
+                    print(line, file=sys.stderr)
+            print("\n".join(instructions), file=sys.stderr)
     if not failures_only:
         print(SUMMARY_LINE.format(user_words=user_words_added, walk=walk_added, set_count=set_count,
-                                  cleared_count=cleared_count, index=index_path, entries=len(lines) - 1,
-                                  index_bytes=written_bytes[index_path], anchors_path=anchor_path,
-                                  anchors=len(anchors), anchor_bytes=written_bytes[anchor_path]))
+                                  cleared_count=cleared_count, index=index_path, index_written=index_written,
+                                  anchors_path=anchor_path, anchor_list_written=anchor_list_written))
     return EXIT_SOURCE_OR_OUTPUT_FAILED if failures else EXIT_OK
 
 

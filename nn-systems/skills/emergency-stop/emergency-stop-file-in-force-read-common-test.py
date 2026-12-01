@@ -33,23 +33,23 @@ def main():
         root = Path(scratch)
         folder = root / "emergency-stop"
 
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("missing folder under a reachable log-store: no stop", isinstance(state, common.NoStop), state)
 
-        state = common.read_state(root / "gone" / "emergency-stop")
+        state = common.emergency_stop_file_state_read(root / "gone" / "emergency-stop")
         check("missing log-store: folder unreachable", isinstance(state, common.FolderUnreachable), state)
 
         folder.mkdir()
         (folder / "2026-10-30T01-00-00Z-repair-brief.md").write_text("brief\n")
         (folder / "notes.md").write_text("x\n")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("only non-stop files: no stop", isinstance(state, common.NoStop), state)
 
         older = folder / "2026-10-29T01-00-00Z.md"
         older.write_text("started\n#emergency_stop_lifted ok\n")
         newer = folder / "2026-10-30T01-00-00Z.md"
         newer.write_text("started\ncoordinating agent-seat: reboot-test\nwords: \"#emergency_stop_lifted\" quoted\n")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("newest without a lift line is in force, brief ignored",
               isinstance(state, common.InForce) and state.path == newer, state)
         check("a lift tag inside a quote does not lift", isinstance(state, common.InForce), state)
@@ -59,23 +59,23 @@ def main():
               common.coordinating_agent_seat("coordinating agent-seat: a\ncoordinating agent-seat: b\n") == "b")
 
         newer.write_text(newer.read_text() + "#emergency_stop_lifted the user said lift it\n\n")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("lift line as the last line lifts", isinstance(state, common.Lifted)
               and state.lift_line == "#emergency_stop_lifted the user said lift it", state)
 
         newer.write_text(newer.read_text() + "#emergency_stop_lifted# the user said lift it\n")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("a lift line in the closed form, with the closing `#`, lifts", isinstance(state, common.Lifted), state)
 
         newer.write_bytes(b"\xff\xfe broken")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("undecodable newest file is unreadable", isinstance(state, common.Unreadable), state)
 
         if os.geteuid() != 0:
             newer.write_text("started\n")
             folder.chmod(0o000)
             try:
-                state = common.read_state(folder)
+                state = common.emergency_stop_file_state_read(folder)
                 check("folder that cannot be listed: unreachable", isinstance(state, common.FolderUnreachable), state)
             finally:
                 folder.chmod(0o755)

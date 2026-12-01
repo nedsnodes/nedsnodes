@@ -20,9 +20,7 @@ Usage:
                 where this program keeps its one directory, which holds the
                 worktree, the run's logs, the record's local copies and this
                 program's lock; default, the directory the runner makes its
-                own log directories in: TMPDIR when it is set, and otherwise
-                ~/.cache/run-all-test-suites-temporary-log-directories, on
-                disk, since ned-box's /tmp is a tmpfs that holds RAM
+                own log directories in, as its --log-dir help says
   --recorded-inputs-directory
                 passed through to the runner, as its --recorded-inputs-directory
                 and its --suite-files-only-strace-saw-lists-directory; default,

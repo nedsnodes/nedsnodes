@@ -143,8 +143,12 @@ def record_text(record):
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(block.get("text", "") for block in content
-                       if isinstance(block, dict) and block.get("type") == "text")
+        texts = [block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"]
+        unreadable = next((text for text in texts if not isinstance(text, str)), "")
+        if unreadable != "":
+            # AttributeError, which both callers of typed_by_user handle as a failed transcript read.
+            raise AttributeError(f"a transcript record's text block holds {type(unreadable).__name__}, not a string")
+        return "".join(texts)
     return None
 
 

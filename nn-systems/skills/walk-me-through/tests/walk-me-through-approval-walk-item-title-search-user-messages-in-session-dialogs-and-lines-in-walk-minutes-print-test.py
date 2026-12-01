@@ -24,6 +24,8 @@ RULING = ("I had a discussion on this topic - check the session dialogs. I thoug
           "those that could and should be backgrounded and others that should not")
 EXTRACTOR_PATH = Path(__file__).resolve().parents[4] / "scripts" / "handoff-extract-conversation.py"
 PROJECT_KEY = "-home-nedlern-agents-MD-skills"
+# A search with no failure says on stderr only the line naming its output format.
+OUTPUT_FORMAT_STDERR = "title search output format 1\n"
 PROGRAM_PROJECT_KEY = "-home-nedlern--local-state-nedsnodes-agent-seat-idle-sweep"
 
 failures = []
@@ -284,7 +286,7 @@ def test_nothing_found_exits_3(root):
     result = store.run("--title", ITEM_6_TITLE, "--item-number", "6")
     check("nothing found exits 3, not 1, which an uncaught exception exits with, and says so",
           result.returncode == 3 and "was named before: 0 agent-session(s)" in result.stdout
-          and "Walk-minutes lines naming the title: 0." in result.stdout and result.stderr == "",
+          and "Walk-minutes lines naming the title: 0." in result.stdout and result.stderr == OUTPUT_FORMAT_STDERR,
           result.stdout + result.stderr)
 
 
@@ -317,7 +319,7 @@ def test_a_dialog_whose_transcript_is_gone_is_named_for_the_agent_to_read(root):
     result = store.run("--title", ITEM_6_TITLE, "--item-number", "6")
     check("a dialog naming the title whose transcript is not in the log-store is named for the agent to read, "
           "and is no failure",
-          result.returncode == 0 and result.stderr == ""
+          result.returncode == 0 and result.stderr == OUTPUT_FORMAT_STDERR
           and "its transcript " in result.stdout and f'read its "## User" turns in {dialog} yourself.' in result.stdout,
           result.stdout + result.stderr)
 
@@ -421,6 +423,33 @@ def test_no_log_store_on_ned_box_is_a_failure_and_from_another_machine_runs_ned_
                                 + PROGRAM.name + " --title ")
           and "--item-number 6" in remote,
           on_mac.stdout + on_mac.stderr + str(remote))
+
+
+def test_the_user_words_reach_the_caller_as_utf_8_from_ned_box_copy_whose_stdout_encoding_is_latin_1(root):
+    # Latin-1 encodes "Keep \xc2\xa3.md." as the UTF-8 bytes of "Keep \xa3.md.", which the read step's strict
+    # decode would accept altered.
+    words = "Keep \xc2\xa3.md."
+    remote = Store(root / "ned-box")
+    remote.session("s1", [agent_record(f"## {ITEM_6_TITLE}"), user_record(words)])
+    ssh = root / "ssh-stand-in.py"
+    # Runs this checkout's program for ned-box's copy, which inherits a Latin-1 stdout encoding there.
+    ssh.write_text(f"#!{sys.executable}\nimport os, shlex, subprocess, sys\n"
+                   f"words = shlex.split(sys.argv[-1])[2:]\n"
+                   f"environment = dict(os.environ, PYTHONIOENCODING='latin-1', "
+                   f"{LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE}={str(remote.log_store)!r}, "
+                   f"{AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE}={str(remote.agent_homes)!r})\n"
+                   f"sys.exit(subprocess.run([sys.executable, {str(PROGRAM)!r}, *words], env=environment).returncode)\n")
+    ssh.chmod(0o755)
+    environment = dict(os.environ, **{
+        LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE: str(root / "no-log-store"),
+        LOG_STORE_PAST_DISCUSSIONS_SEARCH_THIS_MACHINE_OVERRIDE_ENVIRONMENT_VARIABLE: "mac",
+        LOG_STORE_PAST_DISCUSSIONS_SEARCH_SSH_OVERRIDE_ENVIRONMENT_VARIABLE: str(ssh)})
+    result = subprocess.run([sys.executable, str(PROGRAM), "--title", ITEM_6_TITLE, "--item-number", "6"],
+                            capture_output=True, env=environment)
+    check("ned-box's copy prints the user's words as UTF-8 whatever stdout encoding it inherits",
+          result.returncode == 0 and words.encode("utf-8") in result.stdout
+          and "Keep \xa3.md.".encode("utf-8") not in result.stdout,
+          repr(result.stdout) + result.stderr.decode("utf-8", "replace"))
 
 
 def main():
