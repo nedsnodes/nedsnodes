@@ -18,9 +18,15 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 
 PROGRAM = Path(__file__).resolve().parent / "project-rename-repository-contents-rewrite-hack.py"
 failures = []
+# A case's own check names the run's exit only through run(); this carries a wrong exit into that check too.
+run_exited_wrongly_since_last_check = False
 
 
 def check(name, condition, detail=""):
+    global run_exited_wrongly_since_last_check
+    if run_exited_wrongly_since_last_check:
+        condition, detail = False, f"a run before this check exited other than expected; {detail}"
+        run_exited_wrongly_since_last_check = False
     print(("PASS  " if condition else "FAIL  ") + name + ("" if condition else f": {detail}"))
     if not condition:
         failures.append(name)
@@ -45,14 +51,19 @@ def scratch_checkout(files):
     return checkout
 
 
-def run(checkout, *arguments, expect=0):
-    """Run the program and fail the suite when it exits other than `expect`, so a case that checks files stayed
-    unchanged cannot pass on a run that exited before writing anything."""
-    result = subprocess.run([sys.executable, str(PROGRAM), "--checkout", str(checkout), *arguments],
-                            capture_output=True, text=True)
+def run_program(*arguments, expect=0, program=PROGRAM):
+    """Run the program and fail the suite, and the case's next check, when it exits other than `expect`, so a
+    case that checks files stayed unchanged cannot pass on a run that exited before writing anything."""
+    global run_exited_wrongly_since_last_check
+    result = subprocess.run([sys.executable, str(program), *arguments], capture_output=True, text=True)
     check(f"{' '.join(arguments)} exits {expect}", result.returncode == expect,
           (result.returncode, result.stdout, result.stderr))
+    run_exited_wrongly_since_last_check = result.returncode != expect
     return result
+
+
+def run(checkout, *arguments, expect=0):
+    return run_program("--checkout", str(checkout), *arguments, expect=expect)
 
 
 def read(checkout, path):
@@ -513,17 +524,28 @@ check("the residue report does not let a covered span cover an old name that sta
       and f"a.py:3: {LONG_LINE[:200]}\n" in uncovered.stdout, uncovered.stdout)
 
 # --- The command line -------------------------------------------------------------------------------
-help_text = subprocess.run([sys.executable, str(PROGRAM), "--help"], capture_output=True, text=True).stdout
+help_text = run_program("--help").stdout
 # argparse wraps the description at the terminal's COLUMNS, so a line break can fall inside the phrase checked.
 help_words = " ".join(help_text.split())
 check("--help describes the program by its docstring's first line alone",
       "Rewrite one git checkout's tracked files" in help_words and "WHAT IT DOES NOT DO" not in help_words, help_text)
-no_checkout = subprocess.run([sys.executable, str(PROGRAM), "--stage", "1"], capture_output=True, text=True)
-no_action = subprocess.run([sys.executable, str(PROGRAM), "--checkout", str(checkout)], capture_output=True, text=True)
+no_checkout = run_program("--stage", "1", expect=2)
+no_action = run(checkout, expect=2)
 check("--checkout and one of --stage or --residue-report are required",
       no_checkout.returncode == 2 and "--checkout" in no_checkout.stderr
       and no_action.returncode == 2 and "--stage" in no_action.stderr,
       (no_checkout.returncode, no_checkout.stderr, no_action.returncode, no_action.stderr))
+
+# --- run() itself: a wrong exit fails the suite and the case's next check ------------------------------
+stub = Path(tempfile.mkdtemp(prefix="project-rename-rewrite-test-stub-")) / "stub.py"
+stub.write_text("import sys\nprint('Rewrite one git checkout\\'s tracked files')\nsys.exit(3)\n", encoding="utf-8")
+failures_before = len(failures)
+stubbed = run_program("--help", program=stub)
+check("a case whose output matches still fails after its run exited 3", "tracked files" in stubbed.stdout)
+recorded = failures[failures_before:]
+del failures[failures_before:]
+check("a run that exits 3 where 0 is expected records a failure for the run and for the case's next check",
+      recorded == ["--help exits 0", "a case whose output matches still fails after its run exited 3"], recorded)
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)
