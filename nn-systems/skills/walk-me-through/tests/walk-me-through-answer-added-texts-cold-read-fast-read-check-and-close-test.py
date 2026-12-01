@@ -6202,7 +6202,8 @@ def test_an_item_deferring_work_until_a_prerequisite_is_ready_settles_at_any_rat
               "<accepted>\n" in case.minutes.read_text()
           and marker(case).startswith("#next_to_present item 2 of "), described(closed) + case.minutes.read_text())
     for prerequisite in ("pull request 5741", "task #879", "GHI 940",
-                         "item `Write a task for reboot-test when the idle sweep gives up`",
+                         "item `a new option for the counter`", "item a new option for the counter.",
+                         "PR #5741", "https://github.com/nedsnodes/nedsnodes/pull/5741",
                          "PR [Idle sweep: a rule 2 wait ends from reply lines](https://github.com/nedsnodes/nedsnodes/pull/5741)",
                          "GHI [Tasks raise themselves](https://github.com/nedsnodes/nedsnodes/issues/940)"):
         case = deferral_case(prerequisite=f"#not_asked_prerequisite {prerequisite}\n\n")
@@ -6216,7 +6217,18 @@ def test_an_item_deferring_work_is_refused_without_a_named_prerequisite_or_with_
                                "line for each pull request, task, GHI or approval-walk item the deferred work waits for"))
     check("a prerequisite line that names nothing it could wait for is refused",
           *refused_as_deferral(deferral_case(prerequisite="#not_asked_prerequisite the idle sweep rewrite\n\n"),
-                               "line `the idle sweep rewrite` names no pull request, task, GHI or approval-walk item"))
+                               "line `the idle sweep rewrite` is not one pull request, task, GHI or approval-walk "
+                               "item and nothing else"))
+    for prerequisite in ("The other item is not ready", "when the item is ready", "the task 3 times",
+                         "https://github.com/nedsnodes/nedsnodes/pull/5741-draft", "PR 5741 and the idle sweep"):
+        check(f"a prerequisite line `{prerequisite}`, which holds a reference only inside other words or none, is "
+              "refused as one to correct",
+              *refused_as_deferral(deferral_case(prerequisite=f"#not_asked_prerequisite {prerequisite}\n\n"),
+                                   f"line `{prerequisite}` is not one pull request"))
+    check("a prerequisite line naming an item by a title no item heading of the walk has is refused",
+          *refused_as_deferral(deferral_case(prerequisite="#not_asked_prerequisite item `Write a task for reboot-test "
+                                                          "when the idle sweep gives up`\n\n"),
+                               "names an item by a title no item heading in"))
     check("an item with a `#new` text is refused, since a deferral adds none",
           *refused_as_deferral(deferral_case(extra="#new The counter prints its total.\n\n"),
                                "it has a `#new` line, which A would add"))
@@ -6227,6 +6239,13 @@ def test_an_item_deferring_work_is_refused_without_a_named_prerequisite_or_with_
     check("an item with a `Part N.` paragraph is refused, since each part is answered on its own",
           *refused_as_deferral(deferral_case(extra="Part 1. Wait for PR 5741.\n\nPart 2. Then build it.\n\n"),
                                "its line `Part 1. Wait for PR 5741.` opens", "its line `Part 2. Then build it.`"))
+    check("an item whose `Part N.` paragraphs are indented two spaces is refused, as the short-answer hook reads them",
+          *refused_as_deferral(deferral_case(extra="  Part 1. Wait for PR 5741.\n\n  Part 2. Then build it.\n\n"),
+                               "its line `Part 1. Wait for PR 5741.` opens", "its line `Part 2. Then build it.`"))
+    case = deferral_case(extra="Waiting is shown by `the counter\nPart 1. of its output` alone.\n\n")
+    result = case.run("check", "--not-asked", DEFERRAL)
+    check("a `Part N.` that starts a source line inside a code span opens no part, so the item settles",
+          result.returncode == 0, described(result))
 
 
 def test_read_step_offers_the_deferral_row_by_what_its_prerequisite_line_needs():
