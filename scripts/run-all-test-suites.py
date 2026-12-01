@@ -1080,12 +1080,13 @@ GIT_OPTION_PREFIXES_NOT_TYING_A_CALL_TO_THE_FILE_LIST = {
 GIT_LOG_COUNT_OPTION = re.compile(r"^-\d+$")
 # git log options that choose and format commits without comparing files, so what a call given
 # only these prints does not depend on file contents. Any other option, such as -p, --stat,
-# --name-only or -S, can. An option that does not tie a call to the file list is one of them.
+# --name-only, -S or --cherry-pick (which compares commits by their diffs), can. An option that
+# does not tie a call to the file list is one of them.
 GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS = (
     GIT_OPTIONS_NOT_TYING_A_CALL_TO_THE_FILE_LIST["log"] | frozenset((
         "--author-date-order", "--decorate", "--abbrev-commit", "--no-abbrev-commit", "--all",
         "--branches", "--tags", "--remotes", "--graph", "--no-walk", "--boundary", "--left-right",
-        "--cherry-pick", "--cherry-mark", "--ancestry-path", "--parents", "--children",
+        "--ancestry-path", "--parents", "--children",
         "--regexp-ignore-case", "-i", "--extended-regexp", "-E", "--fixed-strings", "-F",
         "--all-match", "--invert-grep", "--no-patch", "-s", "--pretty", "--format", "--grep",
         "--author", "--committer", "--since", "--after", "--until", "--before", "--max-count",

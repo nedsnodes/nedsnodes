@@ -2270,7 +2270,8 @@ check("a matching passing recording made while the suite ran a content-reading g
                           "here saw, and other.txt differs", why)
 for arguments, option in ((["log", "-p"], "-p"), (["log", "--stat=80"], "--stat=80"),
                           (["-C", ".", "log", "-U5", "HEAD"], "-U5"),
-                          (["log", "--oneline", "--remerge-diff"], "--remerge-diff")):
+                          (["log", "--oneline", "--remerge-diff"], "--remerge-diff"),
+                          (["log", "--cherry-pick", "A...B"], "--cherry-pick")):
     log_printing_diffs = recording_for_selection(HERE, NEWER, git_commands=["log"],
                                                  git_calls=[arguments])
     selected, why, _ = selected_for([log_printing_diffs], differ={"other.txt": "M"})
