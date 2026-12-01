@@ -18,10 +18,10 @@ split its own review of one head into several changes-requested reviews, or re-p
 one's blockers in a later one. The brief names that latest review first. A round record is a pull request comment whose first line matches
 ROUND_RECORD_PATTERN; --check posts one when a round ends, naming the frozen-head and the round's
 reviews, because nothing else on GitHub tells that round's reviews apart from those of a later round on
-the same head. A record matching FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN also names the review comment ids
+the same head. A record matching ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN also names the review comment ids
 of the findings the round settled, those whose answer opens with one of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING;
 pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py leaves exactly those comments out of
-its #follow_up_request block. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
+its #follow_up_request block, reading each review from the latest record naming it; a rerun of --check whose answers settle other findings than that record lists posts a corrected one. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
 stays in the block, and a finding moved into a review's body has no comment id, so it stays too. A record in
 the older wording, "answered without a commit", names no findings. The round's number counts merge-lane-2's changes-requested
 reviews, taking as one those of the same commit that no round record tells apart. The blocking
@@ -253,7 +253,7 @@ ROUND_RECORD_FORMAT = ("Fix-round answered every finding: frozen-head {frozen_he
                        "after this comment starts a new fix-round.")
 ROUND_RECORD_PATTERN = re.compile(r"Fix-round answered (?:without a commit|every finding): frozen-head ([0-9a-f]+), "
                                   r"reviews (\d+(?: \d+)*)\.")
-FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN = re.compile(
+ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN = re.compile(
     r"Fix-round answered every finding: frozen-head ([0-9a-f]+), reviews (\d+(?: \d+)*)\. "
     r"Settled findings' comment ids: (none|\d+(?: \d+)*)\.")
 ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP = "Left for the follow-up"
@@ -456,6 +456,19 @@ def round_records(number):
         if match:
             records.append((match.group(1), {int(review_id) for review_id in match.group(2).split()}))
     return records
+
+
+def latest_recorded_settled_comment_ids(number, review_ids):
+    """The settled comment ids of the latest round record matching ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN
+    that names any of review_ids, or None when no such record does."""
+    comments = gh_json_lines(["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
+                              "--jq", ".[]"])
+    settled = None
+    for comment in comments:
+        match = ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN.match(comment.get("body") or "")
+        if match and {int(review_id) for review_id in match.group(2).split()} & set(review_ids):
+            settled = set() if match.group(3) == "none" else {int(comment_id) for comment_id in match.group(3).split()}
+    return settled
 
 
 def round_count(requested_reviews, records):
@@ -793,7 +806,7 @@ def round_facts(number, reviewer_login):
                              and does_merge_lane_review_ask_for_fix_round(review, author, reviewer_login)), anchor)
     return (url, head, branch, review_links(latest_first(anchor, reviews)), frozen_head,
             findings, fix_later, fix_round_number,
-            None if recorded else [review.get("id") for review in reviews], anchor.get("submitted_at"),
+            [review.get("id") for review in reviews], anchor.get("submitted_at"),
             first_requesting.get("id"), frozen_head_review_ids, merge_lane)
 
 
@@ -1276,9 +1289,11 @@ def read_answers(path, blocking_count, fix_later_count):
 
 def answer_opening(answer):
     """The opening of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING or ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP the answer
-    starts with as whole words, in any case, or None."""
+    starts with, in any case, followed by its delimiter, or None: a colon, a full stop or the end of the entry,
+    or for MOVED_TO_PULL_REQUEST_PREFIX a space or a colon, so "Fixed paths still fail" opens with none."""
     for opening in (*ANSWER_OPENINGS_THAT_SETTLE_A_FINDING, ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP):
-        if re.match(re.escape(opening) + r"(?![\w-])", answer, re.IGNORECASE):
+        delimiter = "[ :]" if opening == MOVED_TO_PULL_REQUEST_PREFIX.rstrip() else r"(?:[:.]|$)"
+        if re.match(re.escape(opening) + delimiter, answer, re.IGNORECASE):
             return opening
     return None
 
@@ -1723,7 +1738,7 @@ def check_round(number, reviewer_login, answers_path, commit_name,
                 confirm_dispatching_agent_checked_new_shared_names,
                 overview_claim_check_report_directory):
     (url, _github_head, branch, review_link, frozen_head, blocking, fix_later,
-     _fix_round_number, unrecorded_review_ids, review_submitted_at, _round_review_id,
+     _fix_round_number, round_review_ids, review_submitted_at, _round_review_id,
      _frozen_head_review_ids, merge_lane) = round_facts(number, reviewer_login)
     findings = blocking + fix_later
     answers_path = answers_path or default_answers_path(number)
@@ -1806,10 +1821,12 @@ def check_round(number, reviewer_login, answers_path, commit_name,
     if recorded_suites:
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
-    if unrecorded_review_ids:
+    settled = settled_finding_comment_ids(answers, findings)
+    # A rerun after an answer changed posts a corrected record; the follow-up program reads the latest one.
+    if latest_recorded_settled_comment_ids(number, round_review_ids) != set(settled):
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
-            frozen_head=frozen_head, review_ids=" ".join(map(str, unrecorded_review_ids)),
-            settled_comment_ids=" ".join(map(str, settled_finding_comment_ids(answers, findings))) or "none",
+            frozen_head=frozen_head, review_ids=" ".join(map(str, round_review_ids)),
+            settled_comment_ids=" ".join(map(str, settled)) or "none",
             program=f"scripts/{Path(PROGRAM).name}")])
     lines += ["", f"Send {merge_lane} this message with SendMessage:", "", *message]
     print("\n".join(lines))

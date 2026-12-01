@@ -279,12 +279,15 @@ def gh_calls(root):
     return [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
 
 
-def round_record(frozen_head, review_ids, comment_id=900, wording="every finding"):
+def round_record(frozen_head, review_ids, comment_id=900, wording="every finding", settled_comment_ids=None):
     """An issue comment as GitHub returns it, holding the record --check posts when a round ends; wording "without a
-    commit" is the record earlier versions posted only for a round with no commit."""
+    commit" is the record earlier versions posted only for a round with no commit, and settled_comment_ids, when
+    given, are the findings the record names as settled."""
+    settled = ("" if settled_comment_ids is None else
+               f" Settled findings' comment ids: {' '.join(map(str, settled_comment_ids)) or 'none'}.")
     return {"id": comment_id, "html_url": f"{URL}#issuecomment-{comment_id}",
             "body": f"Fix-round answered {wording}: frozen-head {frozen_head}, reviews "
-                    f"{' '.join(map(str, review_ids))}.\nSomething else on the next line."}
+                    f"{' '.join(map(str, review_ids))}.{settled}\nSomething else on the next line."}
 
 
 def lines(objects):
@@ -1843,11 +1846,19 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
                                      "reviews 20 21. Settled findings' comment ids: 1 3.\n")
           and f"Posted by scripts/{PROGRAM.name} --check." in posts[0][3]
           and str(PROGRAM.resolve()) not in posts[0][3], err + out + json.dumps(posts))
-    recorded = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21])])}})
+    recorded = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                                 settled_comment_ids=[1, 3])])}})
     del recorded[ROUND_RECORD_POST + "*"]
     code, out, err = run(root, repository, recorded, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: run again after the record is posted, it prints the message and posts no second record",
           code == 0 and "Send merge-lane-2 this message" in out, err + out)
+    stale = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                              settled_comment_ids=[1])])}})
+    code, out, err = run(root, repository, stale, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: run again after an answer changed, it posts a corrected record naming the findings now settled",
+          code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
+          and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
     failing = dict(one_round, **{ROUND_RECORD_POST + "*": {"exit": 1, "stderr": "HTTP 403"}})
     code, out, err = run(root, repository, failing, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: when the record cannot be posted, it fails with exit 2 and prints no message for merge-lane-2",
@@ -3263,6 +3274,20 @@ def fix_later_cases(root, repository, base, frozen_head):
         root, "1. fixed: the error is raised.\n2. LEFT FOR THE FOLLOW-UP: later.\n3. Fixed: spelt the name right.\n"))
     check("fix-later: --check refuses a blocking finding left for the follow-up, reading the opening in any case",
           code == 1 and "leaves blocking finding 2 for the follow-up" in err, err + out)
+    settled_record = dict(pushed, **{ISSUE_COMMENTS: {"stdout": lines([{
+        "id": 901, "body": "Fix-round answered every finding: frozen-head " + frozen_head + ", reviews "
+                           + "11. Settled findings' comment ids: 1 3 6.\n"}])}})
+    code, out, err = run(root, repository, settled_record, "--check", "--answers", answers_file(
+        root, GOOD_ANSWERS + "3. Left for the follow-up: the name is spelt the same in another file.\n"))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("fix-later: a rerun that turns a settled answer into one left for the follow-up posts a corrected record "
+          "that no longer names that finding",
+          code == 0 and len(posts) == 1 and "Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, GOOD_ANSWERS + "3. Fixed paths still fail elsewhere, so this waits.\n"))
+    check("fix-later: --check refuses an entry whose first word is an opening without its delimiter",
+          code == 1 and "has entry 3, which does not open with one of" in err, err + out)
 
 
 REPLACED_NUMBER = 5

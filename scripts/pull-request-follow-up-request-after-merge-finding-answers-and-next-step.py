@@ -154,8 +154,8 @@ the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
 joined onto one line; a nit is a fix-later finding, so it is printed as one. A comment whose id a round record
-names as settled, a record matching the fix-round program's FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN on this
-pull request or one it replaces, is left out once its category mark is read: that program's --check names there
+names as settled, a record matching the fix-round program's ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN on this
+pull request or one it replaces, each review read from the latest record naming it, is left out once its category mark is read: that program's --check names there
 only the findings a fix-round fixed, moved or showed do not hold. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
@@ -1310,17 +1310,21 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
 
 def comment_ids_a_fix_round_settled(number, fix_round):
     """The review comment ids that the pull request's round records matching fix_round's
-    FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN name as settled."""
-    ids = set()
+    ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN name as settled, each review read from the latest record that
+    names it, since a rerun of --check after an answer changed posts a corrected record."""
+    latest_per_review = {}
     try:
         for comment in gh_api_pages(f"issues/{number}/comments"):
-            record = fix_round.FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN.match(comment.get("body") or "")
-            if record and record.group(3) != "none":
-                ids |= {int(comment_id) for comment_id in record.group(3).split()}
+            record = fix_round.ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN.match(comment.get("body") or "")
+            if record:
+                settled = set() if record.group(3) == "none" else {int(comment_id)
+                                                                   for comment_id in record.group(3).split()}
+                for review_id in record.group(2).split():
+                    latest_per_review[int(review_id)] = settled
     except AttributeError as error:
         raise StepFailed(f"GitHub's comments on pull request {number} were not in the expected shape: "
                          f"{type(error).__name__}: {error}") from None
-    return ids
+    return set().union(*latest_per_review.values())
 
 
 def replaced_pull_request_numbers(number, description):
