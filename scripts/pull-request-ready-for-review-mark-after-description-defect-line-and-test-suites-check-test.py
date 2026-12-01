@@ -706,12 +706,10 @@ def main():
         try:
             finished = program.command_run_reaped_without_popen_wait(
                 [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); "
-                                       "sys.exit(4)"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+                                       "sys.exit(4)"], timeout=30)
             try:
                 program.command_run_reaped_without_popen_wait(
-                    [sys.executable, "-c", "import time; time.sleep(60)"],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=0.3)
+                    [sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.3)
                 timed_out = False
             except subprocess.TimeoutExpired:
                 timed_out = True
@@ -722,8 +720,7 @@ def main():
                 timer.start()
                 try:
                     program.command_run_reaped_without_popen_wait(
-                        ["sleep", "60"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        text=True, timeout=30)
+                        ["sleep", "60"], timeout=30)
                 except BaseException as error:
                     stop_raised = type(error).__name__
             stop_seconds = time.monotonic() - started
@@ -735,6 +732,50 @@ def main():
               and timed_out and stop_raised == "SystemExit" and stop_seconds < 10
               and program.main.__defaults__[1] is program.command_run_reaped_without_popen_wait,
               (finished, timed_out, stop_raised, stop_seconds))
+
+    # Output that cannot be decoded, such as a git status path in invalid UTF-8 with
+    # core.quotePath false, must fail the step, not read as empty output.
+    try:
+        program.run_command([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'?? \\xff\\n')"],
+                            program.command_run_reaped_without_popen_wait, 30, "git status",
+                            "Retry.")
+        undecodable = "no error"
+    except UnicodeDecodeError:
+        undecodable = "UnicodeDecodeError"
+    check("a git or gh step whose output cannot be decoded fails, rather than reading as empty output",
+          undecodable == "UnicodeDecodeError", undecodable)
+
+    # A stop signal landing just after the child starts must still kill it, so a gh pr ready
+    # cannot go on after this command has exited. A SystemExit raised at the first step after
+    # Popen, and at any thread start, stands in for that signal.
+    with tempfile.TemporaryDirectory() as scratch:
+        marker = Path(scratch) / "child-went-on"
+        saved_ended_within, saved_start = program.process_ended_within, threading.Thread.start
+        calls = []
+
+        def ended_within_stopped_first(process, seconds):
+            calls.append(seconds)
+            if len(calls) == 1:
+                raise SystemExit(143)
+            return saved_ended_within(process, seconds)
+
+        def start_stopped(self):
+            raise SystemExit(143)
+
+        program.process_ended_within, threading.Thread.start = ended_within_stopped_first, start_stopped
+        try:
+            try:
+                program.command_run_reaped_without_popen_wait(
+                    [sys.executable, "-c", "import sys, time; time.sleep(1); "
+                                           "open(sys.argv[1], 'w').close()", str(marker)], timeout=30)
+                stop_raised = None
+            except SystemExit:
+                stop_raised = "SystemExit"
+        finally:
+            program.process_ended_within, threading.Thread.start = saved_ended_within, saved_start
+        time.sleep(2)
+        check("a stop signal landing just after a git or gh step's child starts kills the child",
+              stop_raised == "SystemExit" and not marker.exists(), (stop_raised, marker.exists()))
 
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
@@ -1337,7 +1378,7 @@ def main():
             if command[0] == "python3":
                 (clone / "tracked.txt").write_text("edited during the run\n")
             options.setdefault("cwd", clone)
-            return subprocess.run(command, **options)
+            return subprocess.run(command, capture_output=True, text=True, **options)
 
         status, output, errors = run(real_git_with_fake_gh)
         worktrees = subprocess.run(["git", "worktree", "list"], cwd=clone, text=True, check=True,

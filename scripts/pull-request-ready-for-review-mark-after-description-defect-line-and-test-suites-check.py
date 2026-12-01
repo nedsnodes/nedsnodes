@@ -149,8 +149,7 @@ def run_or_failure_cause(argv, runner, timeout, ok_codes):
     """Run argv; return (completed, None) when it exits with one of ok_codes, else (None, the
     cause of the failure in words)."""
     try:
-        completed = runner(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                           timeout=timeout, check=False)
+        completed = runner(argv, timeout=timeout)
     except subprocess.TimeoutExpired:
         return None, f"{' '.join(argv[:3])} did not answer within {timeout:.0f} seconds"
     except OSError as error:
@@ -191,34 +190,28 @@ def process_ended_within(process, seconds):
     return True
 
 
-def command_run_reaped_without_popen_wait(argv, stdout, stderr, text, timeout, check=False):
+def command_run_reaped_without_popen_wait(argv, timeout):
     """subprocess.run for this program's git and gh steps, which reaps the process itself, as
     process_ended_within says why: subprocess.run, unwinding from a stop signal, waits on its
-    Popen again."""
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                               text=text)
-    captured = {}
-    readers = [threading.Thread(target=lambda name=name, pipe=pipe: captured.update({name: pipe.read()}),
-                                daemon=True)
-               for name, pipe in (("stdout", process.stdout), ("stderr", process.stderr)) if pipe]
-    for reader in readers:
-        reader.start()
-    try:
-        if not process_ended_within(process, timeout):
-            raise subprocess.TimeoutExpired(argv, timeout)
-        for reader in readers:
-            reader.join()
-    except BaseException:
-        if process.returncode is None:
-            process.kill()
-            process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS)
-        raise
-    finally:
-        for pipe in (process.stdout, process.stderr):
-            if pipe:
-                pipe.close()
-    return subprocess.CompletedProcess(argv, process.returncode, captured.get("stdout"),
-                                       captured.get("stderr"))
+    Popen again. Output goes to files, not pipes, so no thread reads it and a failed decode
+    reaches the caller."""
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = None
+        try:
+            # First in the try, so that a stop signal landing after the child starts kills it.
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout,
+                                       stderr=stderr)
+            if not process_ended_within(process, timeout):
+                raise subprocess.TimeoutExpired(argv, timeout)
+        except BaseException:
+            if process is not None and process.returncode is None:
+                process.kill()
+                process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS)
+            raise
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(),
+                                           stderr.read().decode())
 
 
 def test_runner_stop_outcome(process):
