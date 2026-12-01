@@ -1022,6 +1022,8 @@ DEFAULT_RECORDED_INPUTS_DIRECTORY = (
     Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")
 # Bump when the recording format changes so older recordings trigger a fresh run.
 RECORDED_INPUTS_FORMAT_VERSION = 6
+# A recorded or current blob hash git could not give.
+UNHASHED_BLOB = "unknown"
 # Enough for main and the pull requests tested at once; most suites hold far fewer.
 RECORDINGS_KEPT_PER_SUITE = 32
 RECORDED_INPUTS_LOG_VARIABLE = "RUN_ALL_TEST_SUITES_RECORDED_INPUTS_LOG"
@@ -1597,7 +1599,16 @@ def git_ls_files_call_whose_answer_can_change_only_when_a_file_its_pathspecs_mat
             or not pathspecs \
             or not all(git_pathspec_matches_by_the_path_alone(pathspec) for pathspec in pathspecs):
         return None
-    return {"directory": relative, "pathspecs": pathspecs}
+    others = bool(options & {"--others", "-o"})
+    which_files = (("both" if options & {"--cached", "-c"} else "untracked") if others
+                   else "tracked")
+    return {"directory": relative, "pathspecs": pathspecs, "which_files": which_files}
+
+
+def files_a_git_ls_files_call_lists_from(files, untracked, which_files):
+    """The files of the checkout's list that a git ls-files call can list: tracked ones, untracked
+    ones or both, as its recorded "which_files" says."""
+    return {"tracked": files - untracked, "untracked": files & untracked, "both": files}[which_files]
 
 
 def submodule_paths_in_the_git_index_plus_an_optional_commit_tree(top, commit=None):
@@ -3983,7 +3994,7 @@ def blob_hashes(top, paths):
                                 text=True, env=environment_without_git_redirecting_variables(),
                                 check=False)
         hashed[link] = (answer.stdout.strip() if answer.returncode == 0 and answer.stdout.strip()
-                        else "unknown")
+                        else UNHASHED_BLOB)
     others = [path for path in paths if path not in hashed]
     if others:
         # A suite can write the checkout's .gitattributes; --no-filters runs no filter it names.
@@ -3993,12 +4004,23 @@ def blob_hashes(top, paths):
             env=environment_without_git_redirecting_variables(), check=False)
         hashes = answer.stdout.split()
         hashed.update(dict(zip(others, hashes)) if answer.returncode == 0
-                      and len(hashes) == len(others) else dict.fromkeys(others, "unknown"))
+                      and len(hashes) == len(others) else dict.fromkeys(others, UNHASHED_BLOB))
     return {path: hashed[path] for path in paths}
 
 
 def inside_git_directory(relative):
     return relative == ".git" or relative.startswith(".git/")
+
+
+def untracked_checkout_files(top):
+    """Return the nonignored untracked files currently in the checkout."""
+    listed = git(top, "ls-files", "--others", "--exclude-standard", "-z")
+    if listed.returncode != 0:
+        error = git_failure_stderr_first_line_or_printed_no_error_text(listed)
+        raise CouldNotRun(
+            f"{PROGRAM}: not run — git ls-files failed in {top}: {error}\n"
+            + git_failure_next_step_lines(error))
+    return {path for path in listed.stdout.split("\0") if path}
 
 
 def checkout_files(top):
@@ -4033,13 +4055,19 @@ def directory_entries(files):
     return entries
 
 
-def file_list_fingerprint(files):
-    return hashlib.sha256("\0".join(sorted(files)).encode(
-        "utf-8", "surrogateescape")).hexdigest()
+def file_list_fingerprint(files, untracked=frozenset()):
+    """untracked names the files of `files` git does not track: committing one changes what a
+    git call that lists only tracked files, or only untracked ones, answers."""
+    text = "\0".join(sorted(files))
+    marked = sorted(set(untracked) & set(files))
+    if marked:
+        # No path is empty, so a doubled separator cannot occur inside the list of files.
+        text += "\0\0" + "\0".join(marked)
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
 def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
-                 files_only_strace_saw=None):
+                 files_only_strace_saw=None, *, untracked):
     """Return the suite's recorded files, path checks, directory listings and git calls.
 
     In a run without strace, files_only_strace_saw, the suite's kept list from its last strace
@@ -4092,7 +4120,9 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
                         submodules, _ = (
                             submodule_paths_in_the_git_index_plus_an_optional_commit_tree(top))
                     listed_files, _ = (files_git_ls_files_lists_of_these(
-                        top, files, through_pathspecs["directory"],
+                        top, files_a_git_ls_files_call_lists_from(
+                            files, untracked, through_pathspecs["which_files"]),
+                        through_pathspecs["directory"],
                         through_pathspecs["pathspecs"], submodules)
                         if submodules is not None else (None, None))
                     if listed_files is None:
@@ -4171,7 +4201,7 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
             tied_only_through_pathspecs[key]
             for key in sorted(tied_only_through_pathspecs)],
         "git_calls_run_from_the_checkout": [git_calls[key] for key in sorted(git_calls)],
-        "files_fingerprint": file_list_fingerprint(files),
+        "files_fingerprint": file_list_fingerprint(files, untracked),
     }
     if strace_used:
         recording["files_only_strace_saw"] = sorted((touched - seen_by_hook) & files)  # pragma: no mutate, seen_by_hook is a copy of touched, which only grows after the copy, so ^ gives what - gives
@@ -4653,27 +4683,22 @@ def files_that_differ_since(top, commit):
     fields = [field for field in diff.stdout.split("\0") if field]
     for status, path in zip(fields[0::2], fields[1::2]):
         differ[path] = "A" if status.startswith("A") else "D" if status.startswith("D") else "M"
-    untracked = git(top, "ls-files", "--others", "--exclude-standard", "-z")
-    if untracked.returncode != 0:
-        error = git_failure_stderr_first_line_or_printed_no_error_text(untracked)
-        raise CouldNotRun(
-            f"{PROGRAM}: not run — git ls-files failed in {top}: {error}\n"
-            + git_failure_next_step_lines(error))
-    for path in untracked.stdout.split("\0"):
-        if path:
-            differ.setdefault(path, "A")
+    for path in untracked_checkout_files(top):
+        differ.setdefault(path, "A")
     return differ
 
 
 class CheckoutMatchedAgainstRecordings:
     """The checkout's files as a test run found them, which a recording is matched against."""
 
-    def __init__(self, top, files, suites_recordings):
-        """suites_recordings holds a list of recordings, or None, per suite."""
+    def __init__(self, top, files, suites_recordings, untracked):
+        """suites_recordings holds a list of recordings, or None, per suite; untracked names the
+        files of `files` git does not track."""
         self.top = top
         self.files_now = files
+        self.untracked_now = untracked
         self.entries_now = directory_entries(files)
-        self.fingerprint_now = file_list_fingerprint(files)
+        self.fingerprint_now = file_list_fingerprint(files, untracked)
         self.hashes_now = self.blob_hashes_of_files_read(suites_recordings)
         self.listed_now_by_git_ls_files = {}
         self.submodules_now_or_why = None
@@ -4696,9 +4721,9 @@ class CheckoutMatchedAgainstRecordings:
     def there_now(self, path):
         return path in self.files_now or path in self.entries_now
 
-    def files_git_ls_files_lists_now(self, directory, pathspecs):
+    def files_git_ls_files_lists_now(self, directory, pathspecs, which_files):
         """(the files in the checkout the call lists, None), or (None, why git could not say)."""
-        key = (directory, tuple(pathspecs))
+        key = (directory, tuple(pathspecs), which_files)
         if self.submodules_now_or_why is None:
             self.submodules_now_or_why = (
                 submodule_paths_in_the_git_index_plus_an_optional_commit_tree(self.top))
@@ -4707,7 +4732,9 @@ class CheckoutMatchedAgainstRecordings:
             return None, why
         if key not in self.listed_now_by_git_ls_files:
             self.listed_now_by_git_ls_files[key] = files_git_ls_files_lists_of_these(
-                self.top, self.files_now, directory, pathspecs, submodules)
+                self.top, files_a_git_ls_files_call_lists_from(
+                    self.files_now, self.untracked_now, which_files),
+                directory, pathspecs, submodules)
         return self.listed_now_by_git_ls_files[key]
 
 
@@ -4721,7 +4748,7 @@ class CheckoutComparedWithCommit(CheckoutMatchedAgainstRecordings):
         self.submodules_or_why = None
         self.files_then = files_at_commit(top, commit)
         self.entries_then = directory_entries(self.files_then)
-        super().__init__(top, checkout_files(top), recordings)
+        super().__init__(top, checkout_files(top), recordings, untracked_checkout_files(top))
 
     def files_git_ls_files_lists_then_and_now(self, directory, pathspecs):
         """(files at COMMIT the call lists, files in the checkout it lists, None), or
@@ -4769,7 +4796,8 @@ def recorded_git_commands_tied_and_ls_files_calls(recording):
     git_commands = recording["git_commands_on_the_checkout"]
     # A recording saved before this key existed ties every git command it ran on the checkout.
     tied = recording.get("git_commands_tied_to_the_file_list", git_commands)
-    # A recording saved before these keys existed ties its git ls-files calls to the whole list.
+    # A recording saved before these keys, or a call's "which_files", existed ties its git
+    # ls-files calls to the whole list.
     through_pathspecs = recording.get(
         RECORDED_GIT_LS_FILES_CALLS_CHANGED_ONLY_BY_A_FILE_THEIR_PATHSPECS_MATCH_KEY)
     if isinstance(recording.get(RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY), list) \
@@ -4778,6 +4806,7 @@ def recorded_git_commands_tied_and_ls_files_calls(recording):
                     and isinstance(call.get("pathspecs"), list) and call["pathspecs"]
                     and all(isinstance(pathspec, str) for pathspec in call["pathspecs"])
                     and isinstance(call.get("files_fingerprint"), str)
+                    and call.get("which_files") in ("tracked", "untracked", "both")
                     for call in through_pathspecs):
         tied = recording[RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY]
     else:
@@ -4847,6 +4876,12 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     recorded, each directory it listed holds the recorded entries, and the files its git calls
     on the checkout list are the same. checkout is a CheckoutMatchedAgainstRecordings."""
     tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
+    # Two hashes git could not give are equal strings, and say nothing of whether the file changed.
+    unhashed = sorted(path for path, blob in recording["reads"].items()
+                      if UNHASHED_BLOB in (blob, checkout.hashes_now.get(path)))
+    if unhashed:
+        return (f"git could not hash {unhashed[0]}{and_how_many_more(unhashed)}, when it was "
+                f"recorded or now, so whether the checkout holds another copy is unknown")
     stale = [path for path, blob in recording["reads"].items()
              if checkout.hashes_now.get(path, "not in the checkout") != blob]
     if stale:
@@ -4865,7 +4900,8 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     if tied and recording.get("files_fingerprint") != checkout.fingerprint_now:
         return f"it runs git {', '.join(tied)} on the checkout, and was made on another set of files"
     for call in through_pathspecs:
-        now, why = checkout.files_git_ls_files_lists_now(call["directory"], call["pathspecs"])
+        now, why = checkout.files_git_ls_files_lists_now(
+            call["directory"], call["pathspecs"], call["which_files"])
         named = git_ls_files_call_as_run(call)
         if why is not None:
             return (f"it runs {named} on the checkout, and git could not say which files that "
@@ -5588,9 +5624,10 @@ def main(argv=None, platform=None):
         newest_recordings = {suite: found[0] if found else None
                              for suite, found in recordings.items()}
         try:
-            files = checkout_files(top)
+            files, untracked = checkout_files(top), untracked_checkout_files(top)
             # A saved recording replaces the others that match the checkout as this run found it.
-            checkout_this_run_records_in = CheckoutMatchedAgainstRecordings(top, files, [])
+            checkout_this_run_records_in = CheckoutMatchedAgainstRecordings(
+                top, files, [], untracked)
             differs = None
             if changed_since is not None:
                 differs = [files_that_differ_since(top, commit) for commit in changed_since]
@@ -5775,7 +5812,7 @@ def main(argv=None, platform=None):
             try:
                 recording = recording_of(
                     top, suite, result, recording_dir, files, commit, strace is not None,
-                    files_only_strace_saw_by_suite.get(suite))
+                    files_only_strace_saw_by_suite.get(suite), untracked=untracked)
                 if strace is not None:
                     save_files_only_strace_saw(files_only_strace_saw_dir, recording)
                 not_removed = save_recording(saved_recordings_dir, recording,

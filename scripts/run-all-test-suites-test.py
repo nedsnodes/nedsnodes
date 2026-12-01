@@ -2114,6 +2114,20 @@ for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
           reason == f"none of its 1 recordings matches the checkout; the newest: it read "
                     f"another copy of one.txt{more} than the checkout holds", reason)
 
+unhashed = {'"odd': "unknown", "data.txt": "unknown"}
+reason = selection_reason_for(unhashed, {}, hashes_now=unhashed)
+check("a recording whose read files git could not hash, then or now, does not match the "
+      "checkout, though the two hashes are the same word",
+      reason == "none of its 1 recordings matches the checkout; the newest: git could not hash "
+                '"odd and 1 more, when it was recorded or now, so whether the checkout holds '
+                "another copy is unknown", reason)
+with tempfile.TemporaryDirectory() as scratch:
+    repo = make_repo(pathlib.Path(scratch), {'"odd': "", "data.txt": "one\n"})
+    hashed = module.blob_hashes(repo, ['"odd', "data.txt"])
+    check('git hash-object failing on a path it reads as badly quoted, such as "odd, gives '
+          "every path of the batch the unhashed blob, which the line above then selects",
+          hashed == dict.fromkeys(['"odd', "data.txt"], module.UNHASHED_BLOB), hashed)
+
 # --- Several recordings per suite: which one decides --------------------------
 def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40):
     return {"format": module.RECORDED_INPUTS_FORMAT_VERSION, "suite": "a-test.py",
@@ -2187,9 +2201,10 @@ with tempfile.TemporaryDirectory() as scratch:
     repo = make_repo(root, {"a-test.py": PASSES})
     commit_files(repo, {"data.txt": "here\n"}, "data")
     data_blob = git(repo, "rev-parse", "HEAD:data.txt").stdout.strip()
-    this_checkout = module.CheckoutMatchedAgainstRecordings(repo, module.checkout_files(repo), [])
+    this_checkout = module.CheckoutMatchedAgainstRecordings(
+        repo, module.checkout_files(repo), [], module.untracked_checkout_files(repo))
     # A checkout with no file, which no recording here matches, to save without removals.
-    nowhere = module.CheckoutMatchedAgainstRecordings(repo, set(), [])
+    nowhere = module.CheckoutMatchedAgainstRecordings(repo, set(), [], set())
     store = root / "store"
     directory = module.suite_recordings_directory(store, "a-test.py")
 
@@ -3202,21 +3217,25 @@ THROUGH_PATHSPECS = (
 TOP = pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
 (TOP / "sub").mkdir()
 for arguments, directory, variables, expected in (
-        (["ls-files", "-z", "--", "*.py"], str(TOP), [], (".", ["*.py"])),
+        (["ls-files", "-z", "--", "*.py"], str(TOP), [], (".", ["*.py"], "tracked")),
         (["-C", str(TOP), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-          "*.py"], "/elsewhere", ["GIT_AUTHOR_NAME", "GIT_EDITOR"], (".", ["*.py"])),
-        (["ls-files", "*-glossary.md"], str(TOP), [], (".", ["*-glossary.md"])),
+          "*.py"], "/elsewhere", ["GIT_AUTHOR_NAME", "GIT_EDITOR"], (".", ["*.py"], "both")),
+        (["ls-files", "-o", "--exclude-standard", "--", "*.py"], str(TOP), [],
+         (".", ["*.py"], "untracked")),
+        (["ls-files", "*-glossary.md"], str(TOP), [], (".", ["*-glossary.md"], "tracked")),
         (["-C", "sub", "ls-files", "--", "*.txt", ":(exclude)old/*", ":!x", ":/top.md",
           ":(icase,glob)**/A.md"], str(TOP), [],
-         ("sub", ["*.txt", ":(exclude)old/*", ":!x", ":/top.md", ":(icase,glob)**/A.md"])),
+         ("sub", ["*.txt", ":(exclude)old/*", ":!x", ":/top.md", ":(icase,glob)**/A.md"],
+          "tracked")),
         (["ls-files", "--", "-starts-with-a-dash"], str(TOP), [],
-         (".", ["-starts-with-a-dash"]))):
+         (".", ["-starts-with-a-dash"], "tracked"))):
     call = {"arguments": arguments, "directory": directory, "GIT_DIR": None,
             "GIT_WORK_TREE": None, "GIT_variables": variables}
     answer = through_pathspecs(call, TOP)
     check(f"git {' '.join(arguments)} is tied to the list of files only through its "
-          f"pathspecs {expected[1]}, from {expected[0]}",
-          answer == {"directory": expected[0], "pathspecs": expected[1]}, answer)
+          f"pathspecs {expected[1]}, from {expected[0]}, listing {expected[2]} files",
+          answer == {"directory": expected[0], "pathspecs": expected[1],
+                     "which_files": expected[2]}, answer)
 
 for arguments, variables, why in (
         (["ls-files", "-z"], [], "no pathspec"),
@@ -3984,6 +4003,33 @@ with tempfile.TemporaryDirectory() as scratch:
           and no_recording_matches_line_names(
               result, "sub-test.py", "it looked for sub where it was there, and in the checkout "
                                      "it is not"),
+          (ran(root), result.stdout, result.stderr))
+
+    commit_files(repo, {"sub/kept.txt": "kept\n"}, "bring back sub, which sub-test.py enters")
+    (repo / "docs").mkdir(exist_ok=True)
+    (repo / "docs" / "late.txt").write_text("untracked while the suites ran\n")
+    result = run(root)
+    check("the full run with docs/late.txt untracked passes", result.returncode == 0,
+          (result.stdout, result.stderr))
+    check("a git ls-files call is recorded with which files it lists: tracked ones, untracked "
+          "ones or both",
+          [call["which_files"] for call in recording(root, "exclude-test.py")[THROUGH_PATHSPECS]]
+          == ["tracked"]
+          and [call["which_files"] for call in recording(root, "py-test.py")[THROUGH_PATHSPECS]]
+          == ["both"], (recording(root, "exclude-test.py"), recording(root, "py-test.py")))
+    commit_files(repo, {}, "commit docs/late.txt, untracked while the suites ran")
+    result = select_since(root, head(repo))
+    check("committing a file that was untracked when the suites passed selects a suite whose "
+          "git ls-files lists only tracked files, with pathspecs or without, and not one that "
+          "lists both",
+          result.returncode == 0 and "exclude-test.py" in ran(root)
+          and "whole-test.py" in ran(root) and "py-test.py" not in ran(root)
+          and no_recording_matches_line_names(
+              result, "exclude-test.py",
+              "it runs git ls-files -- '*.txt' ':(exclude)notes/*' " + other_pathspec_files)
+          and no_recording_matches_line_names(
+              result, "whole-test.py", "it runs git ls-files on the checkout, and was made on "
+                                       "another set of files"),
           (ran(root), result.stdout, result.stderr))
 
 # The recorder resolves a git operand from the last -C, as git does.
