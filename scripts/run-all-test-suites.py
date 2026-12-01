@@ -4423,7 +4423,8 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
     in directory that matches checkout, since saved records the newer outcome on those inputs,
     then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
     listing, comparison or removal that failed. When they cannot be compared with checkout,
-    every other recording is removed."""
+    every other recording of a run that passed is removed, since only such a recording can
+    leave the suite out of a later selective run; the others stay for eviction."""
     failed = []
     try:
         names = sorted(os.listdir(directory))
@@ -4445,15 +4446,21 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
     try:
         hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
     except OSError as error:
-        # Unknown which of them match, so none may stay to let a later run skip the suite.
-        for recording, path in others:
+        # Unknown which of them match, so no passing one may stay to let a later run skip the
+        # suite.
+        passing = [path for recording, path in others
+                   if recorded_run_passed_and_skipped_only_cases_this_machine_cannot_run(recording)]
+        removed = 0
+        for path in passing:
             try:
                 path.unlink(missing_ok=True)
+                removed += 1
             except OSError as removal_error:
                 failed.append(f"{path}, which could not be compared with the checkout, could "
                               f"not be removed: {removal_error}")
         return failed + [f"its other recordings could not be compared with the checkout, so "
-                         f"all {len(others)} of them are removed: {error}"]
+                         f"{removed} of the {len(passing)} of runs that passed are removed: "
+                         f"{error}"]
     kept = []
     for recording, path in others:
         if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
