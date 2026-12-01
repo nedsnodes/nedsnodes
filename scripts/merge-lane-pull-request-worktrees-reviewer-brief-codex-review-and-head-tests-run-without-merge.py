@@ -300,9 +300,13 @@ def review_tier_of_this_round(checkout, number):
     what_ran = f"{shlex.join(command)} exited {completed.returncode}"
     if completed.returncode not in REVIEW_PLAN_PRINTED_EXIT_CODES:
         raise RefusedBeforeAnyStep(
-            f"{what_ran}, so this round's review tier is not known: "
-            f"{completed.stderr.strip()}",
-            instruction="Act on the review plan's message above, then run this again.")
+            f"{what_ran}, so this round's review tier is not known. The review plan said: "
+            f"{completed.stderr.strip() or '(nothing on stderr)'}",
+            instruction="Do what the review plan's message, quoted above after \"The review "
+                        "plan said:\", asks, then run this program again with the same "
+                        "arguments.\n"
+                        "If the review plan said nothing, or its message names no cause you "
+                        "can fix, tell the user this message.")
     try:
         plan = json.loads(completed.stdout)
         tier = plan["delta_tier"] if plan["delta_only_review_applies"] else plan["tier"]
@@ -312,8 +316,8 @@ def review_tier_of_this_round(checkout, number):
             f"so this round's review tier is not known.") from None
     if not isinstance(tier, str):
         raise RefusedBeforeAnyStep(
-            f"{what_ran}, but its plan gives this round's tier as {tier!r}, so this round's "
-            f"review tier is not known.")
+            f"{what_ran}, but its plan's tier field for this round holds {tier!r}, not a tier "
+            f"name such as {NO_REVIEWER_TIER!r}, so this round's review tier is not known.")
     return tier
 
 
@@ -579,7 +583,8 @@ def main(argv=None):
         skipped = [str(position) for position in sorted(skipped_because)]
         outcome = (f"steps {', '.join(ran)} exited 0 and "
                    f"{'step' if len(skipped) == 1 else 'steps'} {' and '.join(skipped)} "
-                   f"{'was' if len(skipped) == 1 else 'were'} skipped")
+                   f"{'was' if len(skipped) == 1 else 'were'} skipped, as intended, for the "
+                   f"reason on each skipped step's line above")
     print(f"PR {number}: {outcome}; nothing was merged.", flush=True)
     return 0
 

@@ -104,13 +104,14 @@ sys.exit(int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT
 
 REVIEW_PLAN = "pull-request-review-plan.py"
 # Prints MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier,
-# and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT, writing a refusal to stderr
-# when that is 1.
+# and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
+# nothing and writes a refusal to stderr, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT.
 STUB_REVIEW_PLAN = r'''#!/usr/bin/env python3
 import json, os, sys
 exit_code = int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT", "0"))
 if exit_code == 1:
-    sys.stderr.write("pull-request-review-plan: injected refusal\n")
+    if not os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT"):
+        sys.stderr.write("pull-request-review-plan: injected refusal\n")
     sys.exit(1)
 print(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN") or json.dumps(
     {"tier": "claude-and-codex-review-and-head-tests-tier", "delta_tier": None,
@@ -327,7 +328,8 @@ def main():
               and f"step 5 of 5: {STEPS[4]}: skipped, because the entry's claude_reviewer is "
                   f"false" in completed.stdout
               and completed.stdout.rstrip().endswith(
-                  "PR 7: steps 1, 2, 3, 4 exited 0 and step 5 was skipped; nothing was merged."),
+                  "PR 7: steps 1, 2, 3, 4 exited 0 and step 5 was skipped, as intended, for the "
+                  "reason on each skipped step's line above; nothing was merged."),
               detail)
 
         no_reviewer = ("the review plan puts this round at no-reviewer-tier, which calls for "
@@ -354,7 +356,8 @@ def main():
                   in completed.stdout
                   and "review tier of this round no-reviewer-tier" in completed.stdout
                   and completed.stdout.rstrip().endswith(
-                      "PR 7: steps 1, 2, 4 exited 0 and steps 3 and 5 were skipped; nothing "
+                      "PR 7: steps 1, 2, 4 exited 0 and steps 3 and 5 were skipped, as "
+                      "intended, for the reason on each skipped step's line above; nothing "
                       "was merged."), detail)
 
         completed, calls, _ = run_program(
@@ -377,14 +380,21 @@ def main():
 
         for case, changes, says in (
                 ("refuses", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1"},
-                 "exited 1, so this round's review tier is not known: pull-request-review-plan: "
-                 "injected refusal"),
+                 "exited 1, so this round's review tier is not known. The review plan said: "
+                 "pull-request-review-plan: injected refusal\nDo what the review plan's "
+                 "message, quoted above after \"The review plan said:\", asks, then run this "
+                 "program again with the same arguments."),
+                ("exits 1 saying nothing",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1",
+                  "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT": "1"},
+                 "The review plan said: (nothing on stderr)"),
                 ("prints no JSON", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": "not json"},
                  "but its output is not a plan with this round's tier"),
                 ("prints a plan with no tier",
                  {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
                      {"tier": None, "delta_tier": None, "delta_only_review_applies": None})},
-                 "but its plan gives this round's tier as None")):
+                 "but its plan's tier field for this round holds None, not a tier name such "
+                 "as 'no-reviewer-tier'")):
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
                                               environment_changes=changes)
             check(f"a review plan that {case} exits 2 before any step, saying why",
