@@ -309,7 +309,7 @@ with tempfile.TemporaryDirectory(prefix="seat-shared-file-ship-test-") as scratc
           "two kinds' rules having parted",
           first_record_ship.returncode == 0
           and second_record_ship.returncode == 2
-          and second_record_ship.stdout.startswith("REFUSED:"),
+          and second_record_ship.stdout.startswith("cold-read-record-ship: #cold_read_record_ship_refused# REFUSED:"),
           first_record_ship.stdout + second_record_ship.stdout
           + second_record_ship.stderr)
     check("the refused record kept the bytes the store already had",

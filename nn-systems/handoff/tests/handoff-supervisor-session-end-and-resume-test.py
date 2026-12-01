@@ -967,7 +967,7 @@ def run_handoff_worktree_cleanup_cases_without_git_redirection(workspace: Path):
           and "1 worktree(s) kept because a record did not reach the log-store: "
           "record-holding-worktree: record shipment FAILED, worktree kept — removing it would "
           "delete a record the log-store does not hold: cold-read-records/foo-2026-10-19 "
-          "(REFUSED:" in refused_report
+          "(cold-read-record-ship: #cold_read_record_ship_refused# REFUSED:" in refused_report
           # The shipper's line names the record's path, which holds the worktree's name.
           and refused_report.count("record-holding-worktree: ") == 1
           and "exited 1" not in refused_report and "failed:" not in refused_report,

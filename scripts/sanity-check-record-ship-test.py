@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="sanity-check-record-ship-test-") as scr
         DISPOSITIONS + "finding two: set aside.\n", encoding="utf-8")
     result = ship(local_destination, str(record))
     check("a dispositions file edited after it shipped is REFUSED, exit 2",
-          result.returncode == 2 and result.stdout.startswith("REFUSED: "),
+          result.returncode == 2 and result.stdout.startswith("cold-read-record-ship: #cold_read_record_ship_refused# REFUSED: "),
           f"exit {result.returncode}: {result.stdout}")
     check("the refusal names the differing file and leaves the store's copy alone",
           "sanity-check-finding-dispositions.md" in result.stdout
