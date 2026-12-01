@@ -138,8 +138,11 @@ two more. Reads commits, refs and diffs from the local repository,
 the cold-read-records the description names, and, under rule 4, the
 claim-check reports.
 Never fetches, pushes or writes refs. git merge-tree --write-tree may write
-tree objects. Writes no file except the cold-read-fast-read target files and
-the optional --brief-skeleton file. The program refuses, with exit 1 and no
+tree objects. Writes no file except the cold-read-fast-read target files, the
+optional --brief-skeleton file, and, when markdown-it-py is missing, what
+nn-systems/general-tools/markdown-commonmark-parser-with-tables-common.py
+writes to install it: an install lock, a record of a failed attempt, and the
+pinned packages. The program refuses, with exit 1 and no
 plan, to write --brief-skeleton over an existing file, because a rerun must not
 erase the checks the merge-lane wrote into it by hand.
 Exit 0: success. Exit 1: refusal, including malformed arguments or unavailable
@@ -170,6 +173,7 @@ import difflib
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shlex
 import socket
@@ -256,7 +260,11 @@ GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
 MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
-MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(r"^\W*#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$", re.MULTILINE)
+# A request starts a line of inline text; one in a block quote, a code span or a code block only shows the line.
+MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(
+    r"#pull_request_review_plan_markdown_file_code_codex_review_tier_request\b(.*)$")
+MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+                          / "markdown-commonmark-parser-with-tables-common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
 COMPONENTS_SECTION_HEADING_PATTERN = re.compile(r"^##\s+Components\s*$")
@@ -653,18 +661,76 @@ def hook_path_rule_reason(path, registered_paths):
     return None
 
 
+def markdown_parser_or_refusal():
+    """The project's CommonMark parser; a ReviewPlanRefusal when markdown-it-py cannot be loaded."""
+    specification = importlib.util.spec_from_file_location(
+        "markdown_commonmark_parser_with_tables_common", MARKDOWN_PARSER_MODULE)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    try:
+        return module.markdown_parser()
+    except module.MarkdownParserMissing as error:
+        raise ReviewPlanRefusal(
+            "the Markdown parser could not be loaded to read the description's review requests, so which Markdown "
+            f"files ask for a review of their code is not known:\n{error.install_output}\n"
+            "Install nn-systems/general-tools/python-libraries-pinned-requirements.txt for this python3, "
+            "then run this again.") from error
+
+
+def description_text_lines_outside_block_quotes(description):
+    """Each line of the description's inline text outside block quotes, in any block, as the parser reads it:
+    list markers and indentation removed, and each code span kept whole as `its text`, so a line holding or
+    continuing a code span shows it from its opening backquote."""
+    lines = []
+    block_quote_depth = 0
+    for token in markdown_parser_or_refusal().parse(description or ""):
+        if token.type == "blockquote_open":
+            block_quote_depth += 1
+        elif token.type == "blockquote_close":
+            block_quote_depth -= 1
+        elif token.type == "inline" and block_quote_depth == 0:
+            line = ""
+            for child in token.children or []:
+                if child.type in ("softbreak", "hardbreak"):
+                    lines.append(line.strip())
+                    line = ""
+                elif child.type == "code_inline":
+                    line += f"`{child.content}`"
+                elif child.type == "text":
+                    line += child.content
+            lines.append(line.strip())
+    return lines
+
+
 def markdown_paths_whose_code_the_description_asks_to_review(description):
-    """The repository-relative .md paths the description's #pull_request_review_plan_markdown_file_code_codex_review_tier_request lines name."""
+    """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
     paths = set()
-    for match in MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.finditer(description or ""):
-        path = match[1].strip().strip("`").strip()
-        if not path.endswith(".md") or " " in path:
+    for line in description_text_lines_outside_block_quotes(description):
+        match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
+        if match is None:
+            continue
+        written = match[1].strip().strip("`").strip()
+        path = posixpath.normpath(written)
+        if (not written.endswith(".md") or " " in written or "," in written
+                or path.startswith(("/", "../"))):
             raise ReviewPlanRefusal(
-                f"the description's line {match[0].strip()!r} names no Markdown file.\n"
+                f"the description's line {line!r} names no Markdown file.\n"
                 "Write it as `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <repository-relative path ending in .md>`, "
                 "one file per line, and run this again.")
         paths.add(path)
     return paths
+
+
+def requested_markdown_paths_not_changed_refusal_message(requested_paths, changed_files):
+    """None when each requested path is a changed .md path; else the refusal, since that review would be lost unseen."""
+    changed_markdown_paths = {entry["path"] for entry in changed_files if entry["path"].endswith(".md")}
+    unchanged = sorted(set(requested_paths) - changed_markdown_paths)
+    if not unchanged:
+        return None
+    return (f"the description asks for a review of the code in {', '.join(unchanged)}, which this pull request does not change, "
+            "so that review would never happen.\n"
+            "Edit the pull request's description so that each such line names one Markdown file the pull request changes, "
+            "spelled as `git diff --name-only` lists it (docs/a.md, not ./docs/a.md), or remove the line; then run this again.")
 
 
 # Passed as code_review_markdown_paths, asks for the code of every changed Markdown file to be classed.
@@ -1256,6 +1322,9 @@ def compute_pull_request_review_plan(arguments):
     changed_files = changed_files_with_classes_and_tiers(
         repository, merge_base, head, hook_registration_old_revision=diff_base,
         code_review_markdown_paths=code_review_markdown_paths)
+    unchanged_request_refusal = requested_markdown_paths_not_changed_refusal_message(code_review_markdown_paths, changed_files)
+    if unchanged_request_refusal:
+        raise ReviewPlanRefusal(unchanged_request_refusal)
     # A merged pull request is past the gate; its plan is read only to see what it changed.
     if pull_request["state"] != "MERGED":
         checked_against_problems = architecture_overview_checked_against_commit_problems(repository, head, changed_files)
