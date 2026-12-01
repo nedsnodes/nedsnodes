@@ -54,11 +54,15 @@ cat > "$STUBS/tmux" << 'EOF'
 echo "tmux $*" >> "${TMUX_CALL_LOG:?}"
 # Each argument bracketed, so a test can tell one argument from two.
 printf '<%s>' "$@" >> "${TMUX_CALL_LOG:?}.arguments"; echo >> "${TMUX_CALL_LOG:?}.arguments"
-# Only the transition case has a pre-existing session on the default socket.
+# Only the transition case has a pre-existing session on the default socket;
+# a session this launch started exists from its new-session on, so the
+# launcher's check after a detached start finds it.
 if [ "${3:-}" = "has-session" ]; then
+    [ -e "${TMUX_CALL_LOG:?}.session-created-$2" ] && exit 0
     [ "${2:-}" = "default" ] && [ "${TMUX_STUB_DEFAULT_SESSION:-}" = "${5#=}" ]
     exit $?
 fi
+[ "${3:-}" = "new-session" ] && : > "${TMUX_CALL_LOG:?}.session-created-$2"
 exit 0
 EOF
 cat > "$STUBS/git" << 'EOF'
