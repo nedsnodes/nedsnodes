@@ -667,6 +667,10 @@ def markdown_paths_whose_code_the_description_asks_to_review(description):
     return paths
 
 
+# Passed as code_review_markdown_paths, asks for the code of every changed Markdown file to be classed.
+PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST = object()
+
+
 def classify_changed_file_into_class_tier_and_reason(repository, old_revision, new_revision,
                                                       path, status, registered_paths,
                                                       code_review_markdown_paths=frozenset()):
@@ -678,7 +682,7 @@ def classify_changed_file_into_class_tier_and_reason(repository, old_revision, n
     if path_is_test_file(path):
         return "test", "codex-review-and-head-tests-tier", f"{path} is a test file"
     if path.endswith(".md"):
-        if path not in code_review_markdown_paths:
+        if code_review_markdown_paths is not PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST and path not in code_review_markdown_paths:
             return "prose", "no-reviewer-tier", f"{path} is Markdown, and the description does not ask for a review of its code"
         old_lines = fenced_code_block_line_numbers_in_markdown(read_revision_blob_or_none(repository, old_revision, path))
         new_lines = fenced_code_block_line_numbers_in_markdown(read_revision_blob_or_none(repository, new_revision, path))
