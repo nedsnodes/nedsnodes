@@ -26,8 +26,8 @@ why no test can kill the mutants of its line.
 
 THE FULL MUTATION PASS mutates every changed line, one mutant per line (ONE
 MUTANT PER CHANGED LINE below), and tests each mutant
-with every suite whose recorded inputs read that file (the recordings
-scripts/run-all-test-suites.py keeps), plus the file's sibling
+with every suite one of whose passing recordings read that file (the
+recordings scripts/run-all-test-suites.py keeps), plus the file's sibling
 `<name>-test.py` or `<name>-test.sh` when there is one.
 
 THE QUICK MUTATION PASS mutates only the changed lines that are
@@ -47,8 +47,8 @@ CHANGE. The quick mutation pass's mutants are tested with the full mutation
 pass's suites less the
 repository-wide checks, which check one rule across a whole class of the
 repository's files and are listed in REPOSITORY_WIDE_CHECKS, and less
-every suite whose recorded inputs read every Python file git tracked at the
-commit the recording was made at. Those suites still run on the unmutated
+every suite whose newest recording read every Python file git tracked at the
+commit that recording was made at. Those suites still run on the unmutated
 code before a push and every day on main, and against mutants in the full
 mutation pass.
 
@@ -541,12 +541,12 @@ def suites_at_head(checkout, head, environment):
 
 
 def suites_for_file(path, suites_at_head, recordings_directory, runner):
-    """Suites whose recorded inputs read the file, plus its sibling suite."""
+    """Suites one of whose passing recordings read the file, plus its sibling suite."""
     chosen = []
     for suite in suites_at_head:
-        recording = runner.load_recording(recordings_directory, suite)
-        if (isinstance(recording, dict) and recording.get("exit") == 0
-                and path in recording.get("reads", {})):
+        if any(recording.get("exit") == 0 and path in recording.get("reads", {})
+               for recording in runner.recordings_of_suite_newest_first(
+                   recordings_directory, suite)):
             chosen.append(suite)
     stem = path[:-len(".py")]
     for sibling in (f"{stem}-test.py", f"{stem}-test.sh"):
@@ -566,13 +566,14 @@ def tracked_python_files_at(commit, checkout, environment, cache):
 
 def quick_mutation_pass_suites(suites, recordings_directory, runner, checkout, environment,
                                tracked_python_files_cache):
-    """The suites less the repository-wide checks and every suite whose recording read every
-    Python file git tracked at the commit it was recorded at."""
+    """The suites less the repository-wide checks and every suite whose newest recording read
+    every Python file git tracked at the commit it was recorded at."""
     chosen = []
     for suite in suites:
         if suite in REPOSITORY_WIDE_CHECKS:
             continue
-        recording = runner.load_recording(recordings_directory, suite)
+        recording = next(iter(runner.recordings_of_suite_newest_first(recordings_directory, suite)),
+                         None)
         commit = recording.get("commit") if isinstance(recording, dict) else None
         # A commit this clone lacks leaves the suite in: it only costs time.
         tracked = (tracked_python_files_at(commit, checkout, environment,
@@ -859,7 +860,8 @@ def default_mutant_timeout_seconds_from_test_suites_own_time_limits(
         suites, recordings_directory, runner, in_test_sandboxes):
     """The longest of the suites' own limits, times the runner's rounds of them, plus its start-up."""
     longest = max(runner.suite_timeout_and_the_recorded_seconds_it_came_from(
-        runner.load_recording(recordings_directory, suite))[0] for suite in suites)
+        next(iter(runner.recordings_of_suite_newest_first(recordings_directory, suite)), None))[0]
+        for suite in suites)
     at_once = runner.suites_run_at_once(None, len(suites), os.cpu_count(),
                                         admission_decides=in_test_sandboxes)
     return longest * math.ceil(len(suites) / at_once) + TEST_SUITE_RUNNER_START_UP_SECONDS
