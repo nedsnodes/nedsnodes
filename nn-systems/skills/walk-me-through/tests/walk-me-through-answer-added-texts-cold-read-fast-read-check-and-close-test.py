@@ -2001,6 +2001,117 @@ def test_close_that_releases_a_held_sub_step_numbers_and_names_a_sub_step_writte
           described(checked) + described(closed) + after + case.minutes.read_text())
 
 
+HELD_SUB_STEP_THEN_LIVE_THIRD = (
+    "# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+    "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+    "#case_against none.\n\nRecommendation: approve.\n\n### live third\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 4 of 4: raised\n\n#case_against none.\n\nRecommendation: approve.\n")
+
+
+def held_sub_step_minutes(held="item 2.2 of 4"):
+    """Minutes in which held, under item 2, waits on item 4's answer, and item 4 is next."""
+    return ("# Minutes\n\n" + approved_line("item 1 of 4")
+            + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+            + f"{held}: answer held: item 4 of 4, raised by a fast-read finding, waits for the user's answer. <open>\n"
+            + "#next_to_present item 4 of 4\n")
+
+
+def test_close_that_releases_a_held_sub_step_finds_its_heading_by_its_own_count_when_its_number_is_reused():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace(
+        "### Item 2.2 of 4: second", "### Item 2.2 of 3: old second\n\nOld.\n\n### old third\n\nOld third.\n\n"
+        "### Item 2.2 of 4: second").replace("## Item 4 of 4: raised", "## Item 4 of 3: raised")
+    case = Case(next_to_present="item 4 of 3", document=document)
+    case.minutes.write_text(held_sub_step_minutes().replace("#next_to_present item 4 of 4",
+                                                            "#next_to_present item 4 of 3")
+                            .replace("raised by a fast-read finding", "item 4 of 3, raised by a fast-read finding")
+                            .replace("item 4 of 4, item 4 of 3", "item 4 of 3"))
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4 of 3, which releases the held 2.2 of 4 while an older `### Item 2.2 of 3` stands above "
+          "it, numbers the `### live third` after 2.2 of 4 and leaves the `### old third` after 2.2 of 3 as it is",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.3 of 4: live third\n" in after
+          and "\n### old third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_of_a_deferred_item_numbers_no_sub_step_after_the_sub_step_held_on_it():
+    case = Case(next_to_present="item 4 of 4", document=HELD_SUB_STEP_THEN_LIVE_THIRD)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check", "--deferred", reply="Z")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4 after a deferral releases no held answer, so the `### live third` after the held "
+          "sub-step 2.2 stays unnumbered",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### live third\n" in after
+          and "Item 2.3" not in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_that_releases_a_held_heading_of_two_sub_steps_numbers_on_from_the_last_of_them():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace("### Item 2.2 of 4: second", "### Items 2.2 and 2.3 of 4: second")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes("items 2.2 and 2.3 of 4"))
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases the held `Items 2.2 and 2.3 of 4`, numbers the `### live third` "
+          "after them Item 2.4 instead of refusing over 2.3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.4 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_numbers_a_sub_step_below_an_amendment_heading_after_the_item_s_kept_version():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "#### Withdrawn version 1 of item 2\n\nOld body.\n\n### old third\n\nOld third.\n\n"
+                "## Item 2, amended: a later point\n\nMore.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 passes over item 2's kept version, leaves its `### old third` as it is, numbers the "
+          "`### live third` below `## Item 2, amended: ...` Item 2.3, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "\n### Item 2.3 of 3: live third\n" in after and "\n### old third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_refused_on_a_held_sub_step_keeps_the_headings_its_answered_sub_step_numbered_and_says_so():
+    document = ("# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n\n### held third\n\nHeld.\n\n"
+                "### Item 2.3 of 4: already\n\nTaken.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 4 of 4: four\n\n### Item 4.1 of 4: first\n\nWhy.\n\n"
+                "### Item 4.2 of 4: second\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "### live third\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 4.2 of 4", document=document)
+    before = ("# Minutes\n\n" + approved_line("item 1 of 4")
+              + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+              + "item 2.2 of 4: answer held: item 4.2 of 4, raised by a fast-read finding, waits for the user's "
+                "answer. <open>\n"
+              + "item 4.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+              + "#next_to_present item 4.2 of 4\n")
+    case.minutes.write_text(before)
+    checked = case.run("check")
+    minutes_after_check = case.minutes.read_text()
+    closed = case.run("close", expected_exit=1)
+    after = walk_document(case)
+    check("close on sub-step 4.2 numbers the `### live third` after it Item 4.3, then refuses on the held 2.2, whose "
+          "next heading's count 2.3 another heading holds; the refusal names the 4.3 heading it left written, and "
+          "the walk-minutes are as check left them",
+          checked.returncode == 0 and closed.returncode == 1 and "\n### Item 4.3 of 4: live third\n" in after
+          and "\n### held third\n" in after and "### Item 4.3 of 4: live third" in closed.stderr
+          and case.minutes.read_text() == minutes_after_check,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
 def test_close_refuses_to_number_a_sub_step_after_the_answered_one_with_a_count_another_heading_holds():
     document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
                 "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\nHow.\n\n"
