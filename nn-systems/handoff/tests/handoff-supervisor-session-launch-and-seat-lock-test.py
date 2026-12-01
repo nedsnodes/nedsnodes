@@ -611,12 +611,18 @@ def run_liveness_or_cannot_tell_cases(workspace: Path):
               answer == supervisor.SUPERVISOR_LIVENESS_WATCHING
               and explanation.startswith("supervisor alive — "), explanation)
 
-        state_path.chmod(0)
+        # Injected, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
+        read_supervisor_state = supervisor.read_supervisor_state
+
+        def read_denied(path):
+            raise PermissionError(13, "Permission denied", str(path))
+
+        supervisor.read_supervisor_state = read_denied
         try:
             answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(
                 state_path, read_command_line=lambda _p: ("python3 /x/handoff-supervisor.py --agent threeway", True))
         finally:
-            state_path.chmod(0o600)
+            supervisor.read_supervisor_state = read_supervisor_state
         check("an identified supervisor whose state file cannot be read is watching, and the "
               "explanation reports the read's failure",
               answer == supervisor.SUPERVISOR_LIVENESS_WATCHING

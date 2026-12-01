@@ -277,6 +277,46 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
     check("a process first found after the deadline is sent SIGKILL before it is reported as a survivor",
           102 in signalled and "process 102, which Codex left running" in stderr.getvalue(), (signalled, stderr.getvalue()))
+
+    # Every listing after the deadline finds a pid not seen before: the loop must still end.
+    listing_count = [0]
+
+    def fresh_pid_each_listing(marker):
+        listing_count[0] += 1
+        if listing_count[0] > 50:
+            raise RuntimeError("the last kill listed /proc 50 times")
+        return {1000 + listing_count[0]: "fresh"}
+    stderr = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(stderr), \
+                patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
+                patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                             fresh_pid_each_listing), \
+                patch.object(module, "kill_process_whose_environment_holds_codex_run_marker", lambda pid, marker: True):
+            module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+        loop_ended = True
+    except RuntimeError:
+        loop_ended = False
+    check("pids first found after the deadline get one more wait, and the last kill ends",
+          loop_ended and listing_count[0] <= 4, listing_count[0])
+
+    # SIGKILL cannot be sent to a pid first found after the deadline: it is tried again once, and,
+    # when it still cannot be sent, reported as not signalled rather than as having survived SIGKILL.
+    for kill_results, case_name, expected in (
+            ([False, True], "a pid whose kill could not be sent is tried again before it is reported",
+             "it still runs after"),
+            ([False, False], "a pid whose kill could never be sent is reported as such, not as having survived SIGKILL",
+             "SIGKILL could not be sent to it")):
+        attempts = []
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), \
+                patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
+                patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                             lambda marker: {103: "late"}), \
+                patch.object(module, "kill_process_whose_environment_holds_codex_run_marker",
+                             lambda pid, marker: attempts.append(pid) or kill_results[min(len(attempts), 2) - 1]):
+            module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+        check(case_name, len(attempts) == 2 and expected in stderr.getvalue(), (attempts, stderr.getvalue()))
     # The first entry is the real survivor, which the exit code checks below rely on.
     del module.killed_processes_still_running[1:]
     exit_code = module.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status
@@ -378,8 +418,10 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
                 codex.communicate(timeout=30)
                 waited = time.monotonic() - started
             except subprocess.TimeoutExpired:
-                codex.kill()
-                codex.communicate()
+                # The shell has exited, so killing it closes nothing; what it left holds the pipes.
+                codex.stdout.close()
+                codex.stderr.close()
+                codex.wait()
                 waited = "the 30 s timeout"
     pid = left_pid_after_run()
     check("what a Codex that exits at once left holding its output pipes is killed, not waited for until the timeout",
@@ -438,13 +480,24 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
 
     # A child of this process whose environment cannot be read, as one made non-dumpable, may be a
     # Codex that still runs, so what holds the marker is not killed while it runs.
-    unreadable = []
+    unreadable, unreadable_raised_in_watcher = [], []
     real_environment_of_process = module.environment_of_process
 
     def environment_unreadable_for_child(pid):
         if int(pid) in unreadable:
+            if threading.current_thread() is not threading.main_thread():
+                unreadable_raised_in_watcher.append(pid)
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
         return real_environment_of_process(pid)
+
+    def watcher_raised_again(raised, before, seconds=30):
+        """Under load the watcher may make no look for a while: wait for four raises. One look raises
+        at most three times, in its two child checks and its listing, so the fourth is in a later
+        look, and the first look, kill included, has finished."""
+        deadline = time.monotonic() + seconds
+        while len(raised) < before + 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return len(raised) >= before + 4
     with contextlib.redirect_stderr(io.StringIO()), \
             patch.object(module, "environment_of_process", environment_unreadable_for_child):
         with run_environment("a-program", environment_with_fake_codex) as environment:
@@ -453,8 +506,10 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
             pid = left_pid_after_run()
-            time.sleep(4 * module.CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS)
-            left_alone_while_unreadable_child_ran = running(pid)
+            wait_until_environment_readable(pid)
+            left_alone_while_unreadable_child_ran = (
+                watcher_raised_again(unreadable_raised_in_watcher, len(unreadable_raised_in_watcher))
+                and running(pid))
             unreadable_codex.kill()
             unreadable_codex.wait()
             killed_once_it_ended = ended(pid)
@@ -462,6 +517,56 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
           left_alone_while_unreadable_child_ran and killed_once_it_ended,
           (left_alone_while_unreadable_child_ran, killed_once_it_ended))
     kill_if_running(pid)
+
+    # A live child's stat read fails with too many open files, while the marker listing succeeds.
+    stat_unreadable, stat_raised_in_watcher = [], []
+    real_state_and_parent_pid = module.state_and_parent_pid
+
+    def stat_unreadable_for_child(pid):
+        if int(pid) in stat_unreadable and threading.current_thread() is not threading.main_thread():
+            stat_raised_in_watcher.append(pid)
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real_state_and_parent_pid(pid)
+    with contextlib.redirect_stderr(io.StringIO()), \
+            patch.object(module, "state_and_parent_pid", stat_unreadable_for_child):
+        with run_environment("a-program", environment_with_fake_codex) as environment:
+            stat_unreadable_codex = subprocess.Popen(["sleep", "600"], env=environment)
+            stat_unreadable.append(stat_unreadable_codex.pid)
+            subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+            pid = left_pid_after_run()
+            wait_until_environment_readable(pid)
+            left_alone_while_stat_unreadable = (
+                watcher_raised_again(stat_raised_in_watcher, len(stat_raised_in_watcher)) and running(pid))
+            stat_unreadable_codex.kill()
+            stat_unreadable_codex.wait()
+    check("a child whose stat cannot be read, but that has not ended, may be Codex, so what holds the marker is left alone",
+          left_alone_while_stat_unreadable and ended(pid), left_alone_while_stat_unreadable)
+    kill_if_running(pid)
+
+    # /proc cannot be listed at any look: the watcher stops after its limit, and the last kill still runs.
+    def proc_listing_refused_in_watcher(path="."):
+        if path == "/proc" and threading.current_thread() is not threading.main_thread():
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+        return real_listdir(path)
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr), patch.object(module.os, "listdir", proc_listing_refused_in_watcher), \
+            patch.object(module, "CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS", 3):
+        with run_environment("a-program", environment_with_fake_codex) as environment:
+            left_in_block = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
+            wait_until_environment_readable(left_in_block.pid)
+            deadline = time.monotonic() + 30
+            while "times in a row" not in stderr.getvalue() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(4 * module.CODEX_CHILD_PROCESS_START_AND_EXIT_WATCH_POLL_SECONDS)
+            failed_look_lines = stderr.getvalue().count("looking in /proc for processes Codex left running failed")
+    left_in_block.wait(timeout=30)
+    check("a /proc listing that fails at every look is retried up to the limit, then the watcher stops and says so",
+          failed_look_lines == 3 and "failed 3 times in a row" in stderr.getvalue()
+          and "no more looks are made while this run lasts" in stderr.getvalue(),
+          (failed_look_lines, stderr.getvalue()))
+    check("after the watcher stops, the last kill still runs when the block ends",
+          f"left process {left_in_block.pid} running, so it was killed" in stderr.getvalue(), stderr.getvalue())
 
     # SIGTERM reaches the program while its last kill runs, as the cold-read grid may send it then.
     stopped_in_last_kill = subprocess.run(
@@ -522,6 +627,63 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
     check("a program stopped by SIGTERM at the first line of the block's cleanup still runs the last kill, then exits as SIGTERM's SystemExit",
           stopped_at_cleanup_start.returncode == 128 + signal.SIGTERM and ended(pid),
           (stopped_at_cleanup_start.returncode, stopped_at_cleanup_start.stderr[-1500:]))
+    kill_if_running(pid)
+
+    # SIGTERM arrives after the stop handlers are installed and before the yield.
+    flag_line = next(number for number, line in enumerate(module_lines, 1)
+                     if line.strip() == "cleanup_holds_stop_signals = True")
+    stopped_before_body = subprocess.run(
+        [sys.executable, "-c",
+         "import importlib.util, os, signal, sys\n"
+         "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+         "m = importlib.util.module_from_spec(spec)\n"
+         "spec.loader.exec_module(m)\n"
+         "flag_line, sent = int(sys.argv[2]), []\n"
+         "def on_line(frame, event, argument):\n"
+         "    if event == 'line' and frame.f_lineno == flag_line and not sent:\n"
+         "        sent.append(1)\n"
+         "        os.kill(os.getpid(), signal.SIGTERM)\n"
+         "    return on_line\n"
+         "def on_call(frame, event, argument):\n"
+         "    return on_line if frame.f_code.co_filename == sys.argv[1] else None\n"
+         "sys.settrace(on_call)\n"
+         "with m.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit('a-program') as environment:\n"
+         "    sys.settrace(None)\n"
+         "    print('body ran', flush=True)\n",
+         str(MODULE_PATH), str(flag_line)],
+        capture_output=True, text=True, timeout=60)
+    check("a program stopped by SIGTERM before the block's body starts exits at once, without running the body",
+          stopped_before_body.returncode == 128 + signal.SIGTERM and "body ran" not in stopped_before_body.stdout,
+          (stopped_before_body.returncode, stopped_before_body.stdout, stopped_before_body.stderr[-1500:]))
+
+    # SIGTERM is handled in contextlib's __exit__, before the generator resumes: it is raised there,
+    # and the generator's cleanup runs when contextlib's object, and so the generator, is closed.
+    stopped_in_contextlib_exit = subprocess.run(
+        [sys.executable, "-c",
+         "import contextlib, importlib.util, os, signal, subprocess, sys, time\n"
+         "spec = importlib.util.spec_from_file_location('m', sys.argv[1])\n"
+         "m = importlib.util.module_from_spec(spec)\n"
+         "spec.loader.exec_module(m)\n"
+         "exit_code, sent = contextlib._GeneratorContextManager.__exit__.__code__, []\n"
+         "def on_call(frame, event, argument):\n"
+         "    if frame.f_code is exit_code and not sent:\n"
+         "        sent.append(1)\n"
+         "        os.kill(os.getpid(), signal.SIGTERM)\n"
+         "    return None\n"
+         "with m.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit('a-program') as environment:\n"
+         "    left = subprocess.Popen(['sleep', '600'], env=environment, start_new_session=True,\n"
+         "                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+         "    print(left.pid, flush=True)\n"
+         "    while not (open(f'/proc/{left.pid}/comm').read().strip() == 'sleep'\n"
+         "               and open(f'/proc/{left.pid}/environ', 'rb').read()):\n"
+         "        time.sleep(0.01)\n"
+         "    sys.settrace(on_call)\n",
+         str(MODULE_PATH)],
+        capture_output=True, text=True, timeout=60)
+    pid = int(stopped_in_contextlib_exit.stdout.split()[0])
+    check("a program stopped by SIGTERM in contextlib's __exit__, before the generator resumes, still runs the last kill",
+          stopped_in_contextlib_exit.returncode == 128 + signal.SIGTERM and ended(pid),
+          (stopped_in_contextlib_exit.returncode, stopped_in_contextlib_exit.stderr[-1500:]))
     kill_if_running(pid)
 
     # The cold-read grid stops a cell by SIGTERM to the launcher's process group.

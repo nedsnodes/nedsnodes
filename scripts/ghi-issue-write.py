@@ -42,7 +42,9 @@ THE SEQUENCE, and what makes each step safe to run twice:
 
   1. Validate   the file exists, opens with a heading, and is not already
                 filed under an issue whose filing finished; a new filing's
-                heading carries no date.
+                heading carries no date; a new filing that is a design has
+                every line under `Deferred-decisions` and
+                `Rejected-decisions` in that section's form.
   2. Adjudicate ask ghi-guide-agent whether an open issue already covers this.
                 Fail-open: unreachable means the write proceeds. A ruling
                 question is written to a proposed-improvements-or-changes-
@@ -172,7 +174,10 @@ its name wherever it sits — and does four things:
   2. Adjudicate as create does, with this issue left out of the comparison,
                 which the cold-start prompt's item 2 asks for. Asked only
                 where step 3 has new content to land, which a rerun
-                finishing an earlier run's last steps has not.
+                finishing an earlier run's last steps has not. Before it, a
+                design is refused for a line under `Deferred-decisions` or
+                `Rejected-decisions` not in that section's form, unless
+                main's copy holds that line word for word.
   3. Land       the author's file, when it differs from main's copy, on a
                 pull request, the way create's step 4 lands a new one —
                 including the move: a file the author took out of
@@ -339,12 +344,15 @@ that on the front-loading layer, as it does routing.
 Exit codes:
   0   the work is done — or the run resumed and said what is still
       outstanding
-  1   an operating failure — gh, git or the network
+  1   an operating failure — gh, git, the network, or the Markdown parser
+      the design line check loads
   64  the caller's input is wrong: no such file, no heading, filed when
       create wants it unfiled or unfiled when edit wants it filed,
       already on main under an issue, a filing of the same heading already
       in flight, a heading about to become a title that carries a date,
-      a path this tool does not write, a name carrying a number
+      a path this tool does not write, a design with a line under
+      `Deferred-decisions` or `Rejected-decisions` not in that section's
+      form, a name carrying a number
       that names no issue — one no issue has, or one a pull request has, or
       a bad command line. argparse's own errors are given this code rather
       than its 2, which this list has no entry for and a caller could not
@@ -430,6 +438,9 @@ def _load_sibling_script(module_name, file_name):
 pre_push_conflict_check = _load_sibling_script(
     "git_client_side_hooks_pre_push_conflict_check",
     "git-client-side-hooks-pre-push-conflict-check.py")
+design_to_main_deferred_and_rejected_decisions_line_form_check_module = _load_sibling_script(
+    "design_to_main_deferred_and_rejected_decisions_line_form_check",
+    Path("design-to-main", "design-to-main-deferred-and-rejected-decisions-line-form-check.py"))
 
 DEFAULT_REPO = "nedsnodes/nedsnodes"
 GHI_MD_DIRECTORY = "docs/issues"
@@ -728,6 +739,48 @@ def refuse_heading_with_date(heading: str):
             f"Remove {date.group()} from the first heading; when the date "
             f"matters, put it in the text below the heading.\n"
             "Then rerun the same command.", 64)
+
+
+DESIGN_KIND_LINE = re.compile(r"^kind: design\s*$", re.MULTILINE)
+
+
+def refuse_malformed_decisions_lines(label: str, text: str, not_done: str,
+                                     text_on_main=None):
+    """Refuses a design carrying a line under `Deferred-decisions` or
+    `Rejected-decisions` that the line-form check reports, leaving out each
+    line text_on_main holds word for word under the same heading, so an edit
+    is refused only for lines it brings. A file is a design when its name
+    ends LANDED_DESIGN_NAME_ENDING or it has a DESIGN_KIND_LINE.
+
+    Called by `create` and `create --dry-run` for a new filing, after the
+    refusals for a filing in flight and one already on main, for the reason
+    `refuse_heading_with_date` gives; and by `edit` only when it has new
+    content to land, so a rerun that finishes an edit already pushed is not
+    refused."""
+    if not (label.endswith(LANDED_DESIGN_NAME_ENDING)
+            or DESIGN_KIND_LINE.search(text)):
+        return
+    check = design_to_main_deferred_and_rejected_decisions_line_form_check_module
+    try:
+        found = check.malformed_deferred_and_rejected_decisions_lines(check.markdown_parser(), text,
+                                      text_on_main)
+    except check.CouldNotRun as error:
+        raise Refused(
+            f"{label} was not {not_done}: it is a design, and the "
+            "Deferred-decisions and Rejected-decisions line check could not "
+            f"run, because {error}.\n"
+            "Tell the user this whole message.", 1) from error
+    if not found:
+        return
+    held = ("" if text_on_main is None else
+            " Lines main's copy of the file already holds word for word are "
+            "not listed.")
+    raise Refused(
+        f"{label} was not {not_done}: it is a design, and these lines under "
+        "its `Deferred-decisions` or `Rejected-decisions` heading are not in "
+        f"the form the section needs.{held}\n"
+        + check.report(label, found) + "\n" + check.instructions() + "\n"
+        "Then rerun the same command.", 64)
 
 
 def balanced_close(text: str, start: int, opening: str, closing: str) -> int:
@@ -2303,6 +2356,7 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         refuse_if_already_landed_on_main(repo, text, title, repository_root,
                                          runner)
         refuse_heading_with_date(title)
+        refuse_malformed_decisions_lines(str(path), text, "filed")
         question_name = _landed_name_without_number(title, path.name)
         if earlier_ruling_question(question_name, text, runner, report) is None:
             conflict = adjudicate(repo, title, text, repository_root, runner,
@@ -3250,6 +3304,8 @@ def edit_saying_whether_this_run_opened_its_pull_request(
         # states mean that, and testing main's copy alone saw one of them:
         # see `edit_landing_state`. A question ghi-guide-agent already raised
         # about this same text is the third: an earlier run asked.
+        refuse_malformed_decisions_lines(relative, text, "landed",
+                                         document_before_this_edit)
         prefix = Path(relative).name[:-len(".md")]
         conflict = None
         if earlier_ruling_question(prefix, text, runner, report) is None:
@@ -3511,6 +3567,7 @@ def main_with_stop_signals_raising_system_exit(argv):
                 return 0
             text, title = validate(path)
             refuse_heading_with_date(title)
+            refuse_malformed_decisions_lines(str(path), text, "filed")
             report(f"would file: {title}")
             report(f"pairing key: {pairing_key(text)}")
             report("would land at: "

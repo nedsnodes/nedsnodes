@@ -6,6 +6,7 @@ real clone of a bare origin made in a temporary directory, with a fake `gh` firs
 records its calls and answers as the test sets.
 """
 
+import ast
 import importlib.util
 import json
 import os
@@ -60,6 +61,35 @@ GIT_ENVIRONMENT = {
     "GIT_AUTHOR_NAME": SEAT, "GIT_AUTHOR_EMAIL": "t@example.invalid",
     "GIT_COMMITTER_NAME": SEAT, "GIT_COMMITTER_EMAIL": "t@example.invalid",
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def python_string_literals_starting_with(source, text):
+    return sum(1 for node in ast.walk(ast.parse(source))
+               if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(text))
+
+
+def sh_source_without_comments(source):
+    # sh starts a comment only at an unquoted # that begins a word, so "$#" and ${x#y} stay code.
+    kept, quote, index = [], None, 0
+    while index < len(source):
+        character = source[index]
+        if quote == "'":
+            quote = None if character == "'" else quote
+        elif character == "\\":
+            kept.append(source[index:index + 2])
+            index += 2
+            continue
+        elif quote == '"':
+            quote = None if character == '"' else quote
+        elif character in "'\"":
+            quote = character
+        elif character == "#" and (index == 0 or source[index - 1] in " \t\n;&|()"):
+            newline = source.find("\n", index)
+            index = len(source) if newline == -1 else newline
+            continue
+        kept.append(character)
+        index += 1
+    return "".join(kept)
 
 
 def git(directory, *arguments):
@@ -409,7 +439,8 @@ class StopHookTest(unittest.TestCase):
                 mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
             stdout = self.run_hook_in_process_with_seconds_left(5)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("branch topic-a: not pushed, because reading the emergency-stop state in ", context)
+        self.assertIn(f"branch topic-a: not pushed, because reading the emergency-stop state in "
+                      f"{self.root / 'emergency-stop'} used up", context)
         self.assertNotIn("git push", context)
         self.assertNotIn("so the hook stopped there", context)
         self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
@@ -520,8 +551,11 @@ class StopHookTest(unittest.TestCase):
 
     def test_pre_push_hook_and_its_programs_print_the_prefix_the_hook_looks_for(self):
         scripts = REPO_ROOT / "scripts"
-        self.assertIn(f'echo "{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}',
-                      (scripts / "git-client-side-hooks" / "pre-push").read_text())
+        shell_hook = (scripts / "git-client-side-hooks" / "pre-push").read_text()
+        self.assertIn(f'\npre_push_hook_message_line_prefix="{hook.PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX}"\n', shell_hook)
+        self.assertEqual(sh_source_without_comments(shell_hook).count('"pre-push: '), 1,
+                         "only the prefix variable's own definition spells it out")
+        self.assertIn('echo "${pre_push_hook_message_line_prefix}', shell_hook)
         for name in ("git-client-side-hooks-pre-push-conflict-check.py",
                      "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py"):
             with self.subTest(name=name):
@@ -530,8 +564,16 @@ class StopHookTest(unittest.TestCase):
 
     def test_pre_push_conflict_check_prints_the_push_goes_on_line_with_the_prefix_constant(self):
         source = (REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-conflict-check.py").read_text()
-        self.assertEqual(source.count('"pre-push: '), 1, "only the prefix constant's own definition spells it out")
+        self.assertEqual(python_string_literals_starting_with(source, "pre-push: "), 1,
+                         "only the prefix constant's own definition spells it out")
         self.assertIn("PUSH_GOES_ON_LINE = PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + (", source)
+
+    def test_prefix_counts_leave_out_a_comment_after_code_and_keep_every_string(self):
+        self.assertEqual(python_string_literals_starting_with(
+            'X = 1  # "pre-push: " quoted\nY = f"pre-push: {X}"\nZ = "pre-push: "\n', "pre-push: "), 2)
+        self.assertEqual(sh_source_without_comments(
+            'a="pre-push: "  # "pre-push: " quoted\n# "pre-push: "\n'
+            'echo "$# x # y" ${a#p} \\# \'#\' "pre-push: "\n').count('"pre-push: '), 2)
 
     def test_branch_is_pushed_when_the_pre_push_hooks_programs_are_missing(self):
         self.worktree("topic-a")

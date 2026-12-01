@@ -104,9 +104,10 @@ with a tool call and a fresh promise is escalated, unless the re-check finds eve
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
 and never escalated. An agent-seat whose agent-session runs on after its handoff-supervisor ended,
-with no session record or with one that names no socket, is taken for down, so the missed send is
-only logged. A run that meets a handoff-supervisor between two launches opens a task, though the next
-agent-session is about to start.
+with no session record or with one that names no socket, is taken for down when the
+handoff-supervisor is known not to run, so the missed send is only logged. A run that tries to reach
+an agent-seat while its handoff-supervisor is between two launches, and finds no entry, opens a task,
+though the next agent-session is about to start.
 
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat
@@ -351,6 +352,7 @@ SEND_ANSWER_SCHEMA = {"type": "object", "required": ["sent", "reason"],
 OPEN_TASK_IDS_RAISED = "open_task_ids_raised"
 # On a rule 5 nudge's wait_step event and its open wait: the listing sentence code added.
 NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE = "nudge_open_tasks_raised_listing_sentence"
+OPEN_TASKS_LISTING_OPENING = " Open tasks nothing holds: "
 OPEN_TASK_IDS_OFFERED_NOT_RAISED = "open_task_ids_offered_not_raised"
 IDLE_JUDGE_ANSWER_SCHEMA = {
     "type": "object", "required": ["send", "message", "reason", OPEN_TASK_IDS_RAISED],
@@ -1672,11 +1674,13 @@ class Sweep:
             # A send reported failed leaves a rule 2 message due in this step to be sent: one
             # stopped at a usage limit holds it back until the reset.
             sent = self.send(seat, verdict, text, ESCALATE, unsent, mark_irrelevant_offered=True)
-            # The escalation quotes the nudge's listing, so it reminds of every listed task when the
-            # nudge did not arrive or its sender dropped the listing. A wait opened before nudges
-            # logged their listing compares the escalation's whole text instead.
-            self.open_tasks_reminder_sent(seat, verdict, sent, wait[NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE] or text,
-                                          wait[OPEN_TASK_IDS_RAISED])
+            # The escalation quotes the nudge, listing included, so it reminds of every listed task
+            # when the nudge did not arrive or its sender dropped the listing. A wait opened before
+            # nudges logged their listing finds the entries in the nudge's stored text.
+            self.open_tasks_reminder_sent(
+                seat, verdict, sent,
+                wait[NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE] or wait["nudge_text"],
+                wait[OPEN_TASK_IDS_RAISED])
         return None
 
     def nudge(self, seat, verdict, rule, text, stretch):
@@ -1808,15 +1812,19 @@ class Sweep:
                      and event["message_id"] not in not_found
                      and named.search(" ".join(event["text"].split()))), None)
 
-    def open_tasks_reminder_sent(self, seat, verdict, sent, listing, task_ids):
-        """Count the tasks as reminded of when the text the delivery check looks for holds the
-        listing sentence code wrote for them, compared as that check compares. Only that sentence
-        is compared, so a sender that rewords the judge's words or drops the closing sentence still
-        counts; one that changes the listing counts for none, since which tasks it names is not
-        known, so a later rule 5 message may name them again."""
-        if sent and " ".join(listing.split()) in " ".join(sent["text"].split()):
-            self.reminder_sent(seat, verdict, sent,
-                               [open_task_subject(task_id) for task_id in task_ids])
+    def open_tasks_reminder_sent(self, seat, verdict, sent, listed_in, task_ids):
+        """Count as reminded of each task whose listing entry, as listed_in holds it, is in the text
+        the delivery check looks for, compared as that check compares. Only the entries are
+        compared, not the rest of the text: a sender that rewords the judge's words, or drops the
+        closing sentence, still counts for every entry it keeps, and one that drops or changes an
+        entry counts for that task alone, so a later rule 5 message may name it again."""
+        if not sent:
+            return
+        sent_text = " ".join(sent["text"].split())
+        entries = open_tasks_listing_entries(listed_in, task_ids)
+        self.reminder_sent(seat, verdict, sent,
+                           [open_task_subject(task_id) for task_id in task_ids
+                            if task_id in entries and " ".join(entries[task_id].split()) in sent_text])
 
     def reminder_sent(self, seat, verdict, sent, subjects):
         if sent and subjects:
@@ -2075,12 +2083,45 @@ def open_task_subject(task_id):
     return f"open task: {task_id}"
 
 
+def open_task_listing_entry(task):
+    """A task's entry in the listing. Its subject goes on one line, since the escalation's quote of
+    the nudge marks the start of each line, which would split the entry."""
+    return f'#{task["id"]} "{" ".join((task.get("subject") or "").split())}"'
+
+
 def open_tasks_raised_listing(tasks):
     """The sentence code adds to a rule 5 message naming every open task the judge raised, or ""."""
     if not tasks:
         return ""
-    return " Open tasks nothing holds: " + "; ".join(
-        f'#{task["id"]} "{task.get("subject") or ""}"' for task in tasks) + "."
+    return (OPEN_TASKS_LISTING_OPENING + "; ".join(open_task_listing_entry(task) for task in tasks)
+            + ".")
+
+
+def open_tasks_listing_entries(text, task_ids):
+    """Each listed task's entry as text holds it, by task id: the listing is found by its opening
+    and its first task's entry, each entry runs to the next task's, and the last to its closing
+    quote and full stop. An entry text does not hold is left out. A subject that holds the next
+    task's entry opening, or a quote and full stop, cuts an entry short, which still matches a
+    send that kept it."""
+    if not task_ids:
+        return {}
+    start = text.find(f'{OPEN_TASKS_LISTING_OPENING}#{task_ids[0]} "')
+    if start < 0:
+        return {}
+    position = start + len(OPEN_TASKS_LISTING_OPENING)
+    entries = {}
+    for index, task_id in enumerate(task_ids):
+        if index + 1 < len(task_ids):
+            end = text.find(f'"; #{task_ids[index + 1]} "', position)
+            if end < 0:
+                break
+            entries[task_id] = text[position:end + 1]
+            position = end + 3
+        else:
+            end = text.find('".', position)
+            if end >= 0:
+                entries[task_id] = text[position:end + 1]
+    return entries
 
 
 def idle_judge_answer_problem(answer, open_task_ids):
