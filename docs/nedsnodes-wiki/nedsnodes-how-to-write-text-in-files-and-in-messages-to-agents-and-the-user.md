@@ -27,3 +27,7 @@ Write no shorthand, no sentence fragments outside headings, tables and short lis
 Be concrete: use a real, relevant or well-known example or specific, not an abstraction.
 
 Prefer short sentences that are easy to understand.
+
+## Absolutes in agent-instructions and tool-messages-to-agent
+
+When writing agent-instructions or a tool-message-to-agent, absolute words like "always", "never", "every", "all" or "cannot" can backfire in unforeseen conditions. Before you write such a word, look for an exception; if you find any, name each or soften the wording; if you find none, the absolute stands.
