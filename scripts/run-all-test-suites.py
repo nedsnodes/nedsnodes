@@ -1023,7 +1023,7 @@ DEFAULT_RECORDED_INPUTS_DIRECTORY = (
     Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")
 # Bump when the recording format changes so older recordings trigger a fresh run.
 RECORDED_INPUTS_FORMAT_VERSION = 7
-# A recorded or current blob hash git could not give.
+# A recorded or current blob hash the test runner could not give.
 UNHASHED_BLOB = "unknown"
 # Enough for main and the pull requests tested at once; most suites hold far fewer.
 RECORDINGS_KEPT_PER_SUITE = 32
@@ -3985,31 +3985,20 @@ def source_of_cached_bytecode(relative):
 
 
 def blob_hashes(top, paths):
-    """Each path's git blob hash as the checkout has it now; a symbolic link's is the hash of
-    the path it holds, as git stores a link."""
-    if not paths:
-        return {}
+    """Each path's git blob hash as the checkout has it now, its bytes unfiltered, as git
+    hash-object --no-filters gives it; a symbolic link's is the hash of the path it holds, as
+    git stores a link. A path that cannot be read, such as a directory, is UNHASHED_BLOB."""
     hashed = {}
-    # git hash-object reads the file a link leads to, and fails on a directory.
-    links = [path for path in paths if os.path.islink(os.path.join(top, path))]
-    for link in links:
-        answer = subprocess.run(["git", "-C", str(top), "hash-object", "--stdin"],
-                                input=os.readlink(os.path.join(top, link)), capture_output=True,
-                                text=True, env=environment_without_git_redirecting_variables(),
-                                check=False)
-        hashed[link] = (answer.stdout.strip() if answer.returncode == 0 and answer.stdout.strip()
-                        else UNHASHED_BLOB)
-    others = [path for path in paths if path not in hashed]
-    if others:
-        # A suite can write the checkout's .gitattributes; --no-filters runs no filter it names.
-        answer = subprocess.run(
-            ["git", "-C", str(top), "hash-object", "--no-filters", "--stdin-paths"],
-            input="\n".join(others) + "\n", capture_output=True, text=True,
-            env=environment_without_git_redirecting_variables(), check=False)
-        hashes = answer.stdout.split()
-        hashed.update(dict(zip(others, hashes)) if answer.returncode == 0
-                      and len(hashes) == len(others) else dict.fromkeys(others, UNHASHED_BLOB))
-    return {path: hashed[path] for path in paths}
+    for path in paths:
+        whole = os.path.join(top, path)
+        try:
+            content = (os.fsencode(os.readlink(whole)) if os.path.islink(whole)
+                       else Path(whole).read_bytes())
+        except OSError:
+            hashed[path] = UNHASHED_BLOB
+            continue
+        hashed[path] = hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+    return hashed
 
 
 def inside_git_directory(relative):
@@ -4877,8 +4866,8 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     unhashed = sorted(path for path, blob in recording["reads"].items()
                       if UNHASHED_BLOB in (blob, checkout.hashes_now.get(path)))
     if unhashed:
-        return (f"git could not hash {unhashed[0]}{and_how_many_more(unhashed)}, when it was "
-                f"recorded or now, so whether the checkout holds another copy is unknown")
+        return (f"the test runner could not hash {unhashed[0]}{and_how_many_more(unhashed)}, "
+                f"when it was recorded or now, so whether the checkout holds another copy is unknown")
     stale = [path for path, blob in recording["reads"].items()
              if checkout.hashes_now.get(path, "not in the checkout") != blob]
     if stale:

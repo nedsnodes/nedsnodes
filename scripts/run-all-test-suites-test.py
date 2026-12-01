@@ -2175,17 +2175,51 @@ for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
 
 unhashed = {'"odd': "unknown", "data.txt": "unknown"}
 reason = selection_reason_for(unhashed, {}, hashes_now=unhashed)
-check("a recording whose read files git could not hash, then or now, does not match the "
-      "checkout, though the two hashes are the same word",
-      reason == "none of its 1 recordings matches the checkout; the newest: git could not hash "
-                '"odd and 1 more, when it was recorded or now, so whether the checkout holds '
+check("a recording whose read files the test runner could not hash, then or now, does not "
+      "match the checkout, though the two hashes are the same word",
+      reason == "none of its 1 recordings matches the checkout; the newest: the test runner "
+                'could not hash "odd and 1 more, when it was recorded or now, so whether the checkout holds '
                 "another copy is unknown", reason)
+
+
+def hashes_git_gives_when_named_as_arguments(repo, paths):
+    named = git(repo, "hash-object", "--no-filters", "--", *paths).stdout.split()
+    return dict(zip(paths, named))
+
+
+# A name git would parse when read from a line: one in double quotes, one holding a newline.
 with tempfile.TemporaryDirectory() as scratch:
-    repo = make_repo(pathlib.Path(scratch), {'"odd': "", "data.txt": "one\n"})
-    hashed = module.blob_hashes(repo, ['"odd', "data.txt"])
-    check('git hash-object failing on a path it reads as badly quoted, such as "odd, gives '
-          "every path of the batch the unhashed blob, which the line above then selects",
-          hashed == dict.fromkeys(['"odd', "data.txt"], module.UNHASHED_BLOB), hashed)
+    repo = make_repo(pathlib.Path(scratch), {})
+    for relative, body in (('"data.txt"', "quoted\n"), ("data.txt", "plain\n"),
+                           ('"odd', "odd\n"), ("new\nline.txt", "first\n")):
+        (repo / relative).write_text(body)
+    for names, case in (
+            (['"data.txt"', "data.txt"], 'a file named "data.txt", quotes included, beside '
+                                         "data.txt"),
+            (['"odd', "data.txt"], 'a file named "odd, which no file unquotes to'),
+            (["new\nline.txt", "data.txt"], "a file whose name holds a newline")):
+        hashed = module.blob_hashes(repo, names)
+        check(f"{case} gets the blob hash git gives it named as an argument, and the file "
+              f"beside it its own",
+              hashed == hashes_git_gives_when_named_as_arguments(repo, names), hashed)
+    before = module.blob_hashes(repo, ['"data.txt"', "new\nline.txt"])
+    (repo / '"data.txt"').write_text("quoted, edited\n")
+    (repo / "new\nline.txt").write_text("second\n")
+    after = module.blob_hashes(repo, ['"data.txt"', "new\nline.txt"])
+    check('an edit to "data.txt" or to a file whose name holds a newline changes its hash',
+          all(before[name] != after[name] for name in before), (before, after))
+
+# An edit to a file named "data.txt" selects the suite that read it, though data.txt is unchanged.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {
+        "reads-quoted-test.py": "pathlib.Path('\"data.txt\"').read_text()\n"})
+    base = commit_files(repo, {'"data.txt"': "quoted\n", "data.txt": "plain\n"}, "inputs")
+    run(root)
+    (repo / '"data.txt"').write_text("quoted, edited\n")
+    selected = select_since(root, base)
+    check('a suite that read "data.txt" is selected when that file is edited and data.txt is not',
+          ran(root) == ["reads-quoted-test.py"], selected.stdout)
 
 # --- Several recordings per suite: which one decides --------------------------
 def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40):
@@ -3567,14 +3601,11 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a symbolic link's hash is git's blob of the path it holds, beside a file's",
           answer == {"link": staged["link"], "plain.txt": staged["plain.txt"],
                      "file-link": staged["file-link"]}, (answer, staged))
-    previous = os.environ["PATH"]
-    os.environ.update(stand_in_git_failing_on(top, "hash-object --stdin"))
-    try:
-        answer = module.blob_hashes(top, ["link", "plain.txt"])
-    finally:
-        os.environ["PATH"] = previous
-    check("a link git cannot hash is unknown, and the files beside it are still hashed",
-          answer == {"link": "unknown", "plain.txt": staged["plain.txt"]}, answer)
+    answer = module.blob_hashes(top, ["target", "gone.txt", "link", "plain.txt"])
+    check("a directory or a file that is gone is unknown, and the link and file beside it are "
+          "still hashed",
+          answer == {"target": "unknown", "gone.txt": "unknown", "link": staged["link"],
+                     "plain.txt": staged["plain.txt"]}, answer)
 
 # A suite whose git call walks a -C path is selected when a directory or link on the way changes.
 with tempfile.TemporaryDirectory() as scratch:
