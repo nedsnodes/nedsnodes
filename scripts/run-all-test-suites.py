@@ -5103,18 +5103,17 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
         top, commit, differ,
         [recordings.get(suite) for suite in suites]
         + [(read_only_recordings or {}).get(suite) for suite in suites])
-    read_only_checkout = checkout if read_only_recordings else None
     selection = []
     for suite in suites:
         suite_recordings = recordings.get(suite)
         files_only_strace_saw = files_only_strace_saw_by_suite.get(suite)
         selected, why = selection_reason(suite, suite_recordings, checkout, commit,
                                          files_only_strace_saw)
-        if selected and read_only_checkout is not None and not any(
+        if selected and read_only_recordings and not any(
                 changed_input_reason_or_none(suite, recording, checkout, files_only_strace_saw)
                 is not None for recording in suite_recordings or ()):
             selected_by_read_only, why_read_only = selection_reason(
-                suite, read_only_recordings.get(suite), read_only_checkout, commit,
+                suite, read_only_recordings.get(suite), checkout, commit,
                 files_only_strace_saw)
             if not selected_by_read_only:
                 selected, why = False, (f"its recordings in {read_only_directory}, which "

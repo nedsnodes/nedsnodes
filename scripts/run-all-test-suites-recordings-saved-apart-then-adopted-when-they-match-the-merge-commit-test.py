@@ -353,30 +353,52 @@ def head_test_runs_while_the_after_merge_test_run_runs():
         hash_batches.append(paths)
         return real_blob_hashes(top, paths)
 
+    # Each store's recording reads a file the other's does not: second.txt only the store's,
+    # unread.txt only the read-only directory's.
     unreadable = a_checkout / "unread.txt"
     shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
-    plant(where, {**matching, "reads": {**matching["reads"],
+    read_only_reads = {path: blob for path, blob in matching["reads"].items()
+                       if path != "second.txt"}
+    plant(where, {**matching, "reads": {**read_only_reads,
                                         "unread.txt": git(a_checkout, "hash-object",
                                                           "unread.txt")}})
-    unreadable.chmod(0)
+    store_suite_recordings = runner.recordings_of_suite_newest_first(store_recordings, SUITE)
+    read_only_suite_recordings = runner.recordings_of_suite_newest_first(where, SUITE)
+    both_stores_reads = {path for recording in store_suite_recordings
+                         + read_only_suite_recordings for path in recording["reads"]}
+    real_read_bytes = pathlib.Path.read_bytes
+    refused_reads = []
+
+    def read_bytes_refusing_unreadable(path):
+        if pathlib.Path(path) == unreadable:
+            refused_reads.append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read_bytes(path)
+
+    pathlib.Path.read_bytes = read_bytes_refusing_unreadable
     runner.blob_hashes = blob_hashes_counted
     try:
         selection = runner.suites_selected_since(
-            a_checkout, [SUITE],
-            {SUITE: runner.recordings_of_suite_newest_first(store_recordings, SUITE)}, m1,
+            a_checkout, [SUITE], {SUITE: store_suite_recordings}, m1,
             runner.files_that_differ_since(a_checkout, m1), {},
-            {SUITE: runner.recordings_of_suite_newest_first(where, SUITE)}, where)
+            {SUITE: read_only_suite_recordings}, where)
     finally:
         runner.blob_hashes = real_blob_hashes
-        unreadable.chmod(0o644)
+        pathlib.Path.read_bytes = real_read_bytes
         shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
         plant(where, matching)
+    check("each store's recording reads a file the other's does not",
+          "second.txt" in {path for recording in store_suite_recordings
+                           for path in recording["reads"]}
+          and "second.txt" not in read_only_reads,
+          (store_suite_recordings, read_only_reads))
     check("when the test runner cannot read an input only the read-only recording read, the "
           "suite stays selected for the store's reason, and both stores' inputs are hashed in "
           "one pass",
-          len(hash_batches) == 1 and "unread.txt" in hash_batches[0]
+          refused_reads == [str(unreadable)] and len(hash_batches) == 1
+          and set(hash_batches[0]) == both_stores_reads
           and selection == [(SUITE, True, store_reason[len(f"SELECTED {SUITE}: "):])],
-          (hash_batches, selection))
+          (refused_reads, hash_batches, both_stores_reads, selection))
 
     for name, read_only, save_to, extra in (
             ("where it saves recordings", "store", None, ()),
