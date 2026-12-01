@@ -1,5 +1,5 @@
 ---
-issue: "[Two more guide-agents: wiki-guide for the wiki, and agent-instructions-and-hooks-guide for how the project instructs and controls its agents](https://github.com/nedsnodes/nedsnodes/issues/2266)"
+issue: "[Two more guide-agents: wiki-guide-agent for the wiki, and agent-instructions-and-hooks-guide-agent for how the project instructs and controls its agents](https://github.com/nedsnodes/nedsnodes/issues/2266)"
 kind: design
 ---
 
