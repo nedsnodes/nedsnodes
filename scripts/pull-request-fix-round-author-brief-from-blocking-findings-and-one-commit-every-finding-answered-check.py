@@ -165,7 +165,6 @@ while git worktree remove ran: git is then stopped with no message, and git work
 
 import argparse
 import datetime
-import functools
 import importlib.util
 import json
 import os
@@ -478,9 +477,8 @@ def finding_comment_ids_settled_by_round_records(records):
     return set().union(*(settled for _head, _review_ids, settled in round_records_in_force(records)))
 
 
-@functools.lru_cache(maxsize=None)
 def round_records(number):
-    """round_records_read_from_issue_comments for the pull request, read once a run."""
+    """round_records_read_from_issue_comments for the pull request, as GitHub holds them now."""
     return round_records_read_from_issue_comments(gh_json_lines(
         ["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "--jq", ".[]"]))
 
@@ -1836,7 +1834,8 @@ def check_round(number, reviewer_login, answers_path, commit_name,
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
     settled = settled_finding_comment_ids(answers, findings)
-    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects.
+    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects. The records
+    # are read again here, not kept from the run's start: another --check run may have posted one during the suites.
     if (frozen_head, set(round_review_ids), set(settled)) not in round_records_in_force(round_records(number)):
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
             frozen_head=frozen_head, review_ids=" ".join(map(str, round_review_ids)),

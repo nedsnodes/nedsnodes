@@ -3,7 +3,8 @@
 
 Each case runs the program in a scratch git repository with a fake `gh` first on PATH. The fake
 answers from a routes file the case writes, keyed by its arguments joined with spaces, or by a
-prefix of them when the key ends with "*"; it exits 1 on an unarranged call, and appends each
+prefix of them when the key ends with "*"; a route that is a list answers its key's nth call with its nth entry,
+and every later call with its last; it exits 1 on an unarranged call, and appends each
 call's arguments to the calls file. A fake `git` beside it answers `git ls-remote` with FAKE_GIT_LS_REMOTE_STDOUT,
 FAKE_GIT_LS_REMOTE_STDERR and FAKE_GIT_LS_REMOTE_EXIT, by default origin's branch at the head and branch the case's gh pr view route
 names; FAKE_GIT_MERGE_TREE_EXIT makes `git merge-tree` fail with that exit code; it hands every other git command to the real git.
@@ -73,11 +74,14 @@ key = " ".join(sys.argv[1:])
 with open(os.environ["FAKE_GH_CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\n")
 routes = json.load(open(os.environ["FAKE_GH_ROUTES"]))
+earlier_calls = sum(" ".join(json.loads(line)) == key for line in open(os.environ["FAKE_GH_CALLS"])) - 1
 key = next((pattern for pattern in routes if pattern.endswith("*") and key.startswith(pattern[:-1])), key)
 if key not in routes:
     sys.stderr.write("fake gh: unarranged call %r\n" % key)
     sys.exit(1)
 route = routes[key]
+if isinstance(route, list):
+    route = route[min(earlier_calls, len(route) - 1)]
 sys.stdout.write(route.get("stdout", ""))
 sys.stderr.write(route.get("stderr", ""))
 sys.exit(route.get("exit", 0))
@@ -1859,9 +1863,16 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     check("check: run again after an answer changed, it posts a corrected record naming the findings now settled",
           code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
           and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
-    reads = [call for call in gh_calls(root) if call[:3] == ["api", "--paginate",
-                                                              f"repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments"]]
-    check("check: a run reads the pull request's issue comments once", len(reads) == 1, json.dumps(reads))
+    in_force = round_record(frozen_head, [20, 21], settled_comment_ids=[1, 3])
+    overlapping = dict(one_round, **{ISSUE_COMMENTS: [
+        {"stdout": lines([in_force])},
+        {"stdout": lines([in_force, round_record(frozen_head, [20, 21], comment_id=901, settled_comment_ids=[1])])}]})
+    code, out, err = run(root, repository, overlapping, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: when an overlapping run posts a record settling other findings after this run read the records, "
+          "this run reads them again before deciding and posts a corrected record",
+          code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
     dismissed = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [19, 20, 21],
                                                                                   settled_comment_ids=[1, 3])])}})
     code, out, err = run(root, repository, dismissed, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
