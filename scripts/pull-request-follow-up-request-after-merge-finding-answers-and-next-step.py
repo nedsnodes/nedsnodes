@@ -659,9 +659,11 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
             # Keeping the recorded text can at worst open a replacement with an old description, which its review reads.
             states_of_pull_requests = []
             print(f"Notice: the pull requests of {branch} could not be listed ({' '.join(str(failure).split())}), so "
-                  "open-pull-request uses the title and description it recorded. If it opens a new pull request in "
-                  "place of one closed or merged, check that pull request's title and description, and correct them "
-                  "with gh pr edit if they are the closed one's.", file=sys.stderr)
+                  "open-pull-request uses the title and description it recorded, as it does while the branch's pull "
+                  "request is open. If it opens a new pull request in place of one closed or merged, check that new "
+                  "pull request's title and description, and if they are the closed or merged one's, correct them "
+                  "with gh pr edit <new pull request> --title <title> --body-file <file>, keeping the description's "
+                  f"last line, \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\".", file=sys.stderr)
         if "OPEN" not in states_of_pull_requests and states_of_pull_requests:
             given = given_to = None
     # The text is recorded before GitHub is changed, so a run again gives the pull request no other, such as the next
@@ -898,8 +900,10 @@ def mark_ready_for_review_after_its_test_suites_pass(number, branch, worktree, l
             + (f"Its output, which says what it changed:\n{printed}" if printed else "It printed nothing."),
             ("Do what that output says, such as fixing a failing test suite and committing the fix on "
              f"{branch}. If the fix alters what the pull request does, correct its title and description with "
-             f"gh pr edit {link} --title <title> --body-file <file>: the run again gives it no other text than the "
-             f"one it was opened with. Then, with {branch} checked out, run the "
+             f"gh pr edit {link} --title <title> --body-file <file>, keeping the description's last line, "
+             f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\": the run again does not read {description_file} "
+             f"and leaves the pull request's title and description as they are. Then, with {branch} checked out, run "
+             "the "
              "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
              "program again.\n"
              "If the output names a cause you cannot fix, "
@@ -1085,8 +1089,9 @@ def next_step(number):
               "On that branch, make the change with its tests, and commit, unless you have.\n"
               + (f"open-pull-request already recorded the title and description it gives {branch}'s pull request, "
                  f"and does not read {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} again for it. If your "
-                 "change alters what that pull request does, first correct its title and description with "
-                 f"gh pr edit {branch} --title <title> --body-file <file>.\n"
+                 "change alters what that pull request does, correct its title and description, once open-pull-request "
+                 f"has opened it, with gh pr edit {branch} --title <title> --body-file <file>, keeping the "
+                 f"description's last line, \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\".\n"
                  if branch_title_and_description_given(states, number, branch) else
                  f"Write {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: "
                  f"{TITLE_AND_DESCRIPTION_FORM}.\n"

@@ -1009,7 +1009,8 @@ def test_open_records_nothing_when_the_ready_for_review_program_refuses():
                                      f"review. {description} is kept and no link was recorded. Its output, which says what it changed:\n"
                                      "pull request ready for review: REFUSED: suite x failed\n")
                   and "committing the fix on topic-one. If the fix alters what the pull request does, correct its "
-                      f"title and description with gh pr edit {opened_link} --title <title> --body-file <file>" in err
+                      f"title and description with gh pr edit {opened_link} --title <title> --body-file <file>, "
+                      "keeping the description's last line" in err
                   and "Then, with topic-one checked out, run the same open-pull-request command again" in err
                   and description.exists() and "answers" not in case.answers(), out + err)
             code, out, err = case.run(worktree, "open-pull-request", FAKE_GH_CREATE_ERROR=ALREADY_OPEN)
@@ -1576,7 +1577,8 @@ def test_next_step_after_the_text_was_recorded_points_to_gh_pr_edit():
         code, out, err = case.run(worktree, "next-step")
         check("next-step, once the text is recorded and no link yet, says to correct the pull request with gh pr edit "
               "and does not ask for the file",
-              code == 0 and "gh pr edit topic-one --title <title> --body-file <file>" in out
+              code == 0 and "once open-pull-request has opened it, with gh pr edit topic-one --title <title> "
+              "--body-file <file>, keeping the description's last line, \"#follow_up_request pull request 1964\"" in out
               and f"Write {program.FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME}" not in out, out + err)
     finally:
         case.close()
