@@ -957,6 +957,32 @@ def codex_finding_grade_cases(scratch):
                          findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
     check("a review not posted because a decide failed names no row as already dropped",
           result.code == 2 and "already holds these rows" not in result.stderr, result.detail)
+    for name, replies, stated in (
+            ("GitHub's copy differs from what was asked for", {"FAKE_GH_READ_BACK_STATE": "PENDING"},
+             "review 42 was posted on pull request 7, but GitHub's copy differs"),
+            ("reading it back fails", {"FAKE_GH_FAILS": "read-back"}, "review 42 was posted, but reading it back"),
+            ("mac-claude's review with the same verdict fails",
+             {"FAKE_GH_AUTHOR": "ned-review-merge", "FAKE_GH_EARLIER_REVIEWS": "[[]]",
+              "review_plan": CODEX_ONLY_PLAN, "FAKE_GH_FAILS": "second-post"},
+             "review 42 by ned-review-merge stands on pull request 7")):
+        result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                             codex_runs=((HEAD, 0, on_main_report),),
+                             findings_record_match={**new_then_added, "decide": (0, "", "")}, **replies)
+        check(f"a review posted after its dropped finding's row was decided, when {name}, exits 2 and asks for no "
+              f"reopening of the row, since the review is on the pull request",
+              result.code == 2 and result.posted is not None and stated in result.stderr
+              and "already holds these rows" not in result.stderr and "merge-lane-2" not in result.stderr,
+              result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")}, FAKE_GH_FAILS="post")
+    check("a review whose post failed after its dropped finding's row was decided says the review may or may not be "
+          "posted, and asks for the row's reopening only if it is not on the pull request",
+          result.code == 2 and "review may or may not be posted" in result.stderr
+          and f"already holds these rows as dropped by this review, which may or may not be posted: row 21 "
+              f"(Codex finding {happened_id})" in result.stderr
+          and "though the review was not posted" not in result.stderr
+          and "If the review is not on the pull request and you will not post it" in result.stderr, result.detail)
     earlier_graded = (f"REQUEST_CHANGES\n\n**Codex findings graded:**\n"
                       f"- {happened_id} (P2): fix-in-maintenance: {happened}")
     result = run_program(scratch, graded(comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")]),

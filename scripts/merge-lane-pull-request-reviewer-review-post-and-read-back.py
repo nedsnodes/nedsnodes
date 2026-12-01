@@ -355,6 +355,16 @@ DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED = (
     "If you post this review file again, nothing more is needed: the rerun decides the same rows again.\n"
     "If you will not post it, tell merge-lane-2 with SendMessage the rows above, so that it reopens them, because "
     "a later review would otherwise read a drop from a review that never appeared.")
+DROPS_RECORDED_THOUGH_REVIEW_MAY_NOT_BE_POSTED = (
+    "The findings record already holds these rows as dropped by this review, which may or may not be posted: "
+    "{rows}.\n"
+    "If the review is on the pull request, or you post this review file again, nothing more is needed: a rerun "
+    "decides the same rows again.\n"
+    "If the review is not on the pull request and you will not post it, tell merge-lane-2 with SendMessage the "
+    "rows above, so that it reopens them, because a later review would otherwise read a drop from a review that "
+    "never appeared.")
+# A failed post may still have made the review on GitHub.
+REVIEW_POSTED, REVIEW_MAY_BE_POSTED = "posted", "may be posted"
 NOT_POSTED = (
     "review not posted: {reason}.\n"
     "Do not post the review any other way.\n"
@@ -1407,16 +1417,20 @@ def exit_on_sigterm(signal_number, frame):
 
 
 def main(argv=None):
-    decided_rows = []
-    code = review_post(argv, decided_rows)
-    if code == EXIT_NOT_POSTED and decided_rows:
-        print(DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED.format(
+    decided_rows, review_state = [], []
+    code = review_post(argv, decided_rows, review_state)
+    if code == EXIT_NOT_POSTED and decided_rows and REVIEW_POSTED not in review_state:
+        message = (DROPS_RECORDED_THOUGH_REVIEW_MAY_NOT_BE_POSTED if REVIEW_MAY_BE_POSTED in review_state
+                   else DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED)
+        print(message.format(
             rows=", ".join(f"row {record_id} (Codex finding {finding})" for record_id, finding in decided_rows)),
             file=sys.stderr)
     return code
 
 
-def review_post(argv, decided_rows):
+def review_post(argv, decided_rows, review_state):
+    """Post the review; return EXIT_POSTED or EXIT_NOT_POSTED. review_state gets REVIEW_POSTED once a review stands
+    on GitHub, or REVIEW_MAY_BE_POSTED when its post failed."""
     # SIGTERM must raise, as an interrupt does, so the post and the read-back can report
     # what they leave on GitHub.
     signal.signal(signal.SIGTERM, exit_on_sigterm)
@@ -1544,6 +1558,7 @@ def review_post(argv, decided_rows):
     if review_id is None:
         review_id, failure = review_post_and_read_back(
             token, account, number, head, event, body, comments, post_failed, read_back_failed)
+        review_state.append(REVIEW_MAY_BE_POSTED if review_id is None else REVIEW_POSTED)
         if failure:
             print(failure, file=sys.stderr)
             return EXIT_NOT_POSTED
@@ -1556,6 +1571,7 @@ def review_post(argv, decided_rows):
         print(f"{posted_review_line(review_id, number, account, event, verdict, head)}"
               f"{lacking}{moved}{findings_record_summary(matched, added)}", flush=True)
     else:
+        review_state.append(REVIEW_POSTED)
         print(f"review {review_id}, which an earlier run posted on pull request {number} by {account} from this "
               f"review file, stands and is not posted again", flush=True)
     if mac_claude_token is None:
