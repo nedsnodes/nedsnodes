@@ -2500,6 +2500,19 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
          [[(2404, "The handler prints a read warning (Codex finding aaaaaaaaaaaa).")], [(2423, dropped_in_round_2)]],
          reworded),
     ]
+    read_test = "Add a test for the reader (Codex finding cccccccccccc)."
+    dropped_rename, dropped_helper = ("**dropped** Rename it (Codex finding aaaaaaaaaaaa).",
+                                      "**dropped** Rename the helper (Codex finding aaaaaaaaaaaa).")
+    cases += [
+        ("prints the other findings when a later review drops a comment worded as an earlier dropped finding but "
+         "under a new Codex finding id, since either reading asks nothing of anyone",
+         [[(2404, "**dropped** The handler prints a read warning (Codex finding aaaaaaaaaaaa).")],
+          [(2423, "**dropped** The handler prints a read warning (Codex finding bbbbbbbbbbbb)."), (50, read_test)]],
+         block((50, read_test))),
+        ("refuses a drop reworded under a dropped finding's Codex finding id when a later review regrades that "
+         "finding fix-later and a fourth drops the reworded comment again, which may withdraw it",
+         [[(3, dropped_rename)], [(3, dropped_helper)], [(3, rename)], [(3, dropped_helper)]], reworded),
+    ]
     for name, reviews, expected in cases:
         code, out, err = run(*reviews)
         if expected == "":
@@ -2509,6 +2522,15 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
         else:
             check(f"{PRINT_BLOCK} {name}", code == 1 and out == "" and expected in err
                   and "write the block by hand" in err, out + err)
+    saved_limit = program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT
+    program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = 1
+    try:
+        code, out, err = run([(2404, "**dropped** The handler prints a read warning (Codex finding aaaaaaaaaaaa).")],
+                             [(2423, "**dropped** The handler prints a read warning (Codex finding bbbbbbbbbbbb).")])
+    finally:
+        program.FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT = saved_limit
+    check(f"{PRINT_BLOCK} refuses, as for readings that differ, when there are more readings than it may build",
+          code == 1 and out == "" and lookalike in err and "write the block by hand" in err, out + err)
 
 
 def test_print_block_with_replaced_pull_requests():
