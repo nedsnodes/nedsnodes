@@ -94,4 +94,4 @@ check("with text=True, bytes that are not UTF-8 in a failed first run do not sto
       "whose output is text with its line ends as \\n",
       given == ("one\ntwo\n", "hint\n", 0) and len(calls) == 2, f"gave {given!r} after {len(calls)} call(s)")
 
-verdict_line.test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))
+verdict_line.nn_test_suite_verdict_line_print_and_exit(results.count(True), results.count(False))

@@ -2832,23 +2832,23 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     return text
 
 
-TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
-                                       / "general-tools"
-                                       / "nn-test-suite-verdict-line-print-and-exit-common.py")
+NN_TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
+                                          / "general-tools"
+                                          / "nn-test-suite-verdict-line-print-and-exit-common.py")
 
 
 @functools.cache
-def test_suite_verdict_line_module():
+def load_nn_test_suite_verdict_line_print_and_exit_common_module():
     """The shared module that prints a suite's verdict line."""
     # Loaded only when asked for: test suites copy this runner into scratch trees without it.
     specification = importlib.util.spec_from_file_location(
-        "nn_test_suite_verdict_line_print_and_exit_common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
+        "nn_test_suite_verdict_line_print_and_exit_common", NN_TEST_SUITE_VERDICT_LINE_MODULE_PATH)
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
 
 
-def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
+def does_nn_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
     """Whether the suite's log ends with a line that is, whole, its failed verdict line, counting
     failed_count failed test cases.
 
@@ -2862,7 +2862,8 @@ def does_test_suite_log_end_with_its_failed_verdict_line(log, failed_count):
     except (OSError, TypeError):
         return False
     last_line = text.removesuffix("\n").split("\n")[-1]
-    pattern = test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
+    module = load_nn_test_suite_verdict_line_print_and_exit_common_module()
+    pattern = module.NN_TEST_SUITE_FAILED_VERDICT_LINE_PATTERN
     verdict_line = pattern.fullmatch(last_line)
     return verdict_line is not None and int(verdict_line["failed"]) == failed_count
 
