@@ -39,7 +39,7 @@ with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps([os.getcwd(), args, sys.stdin.read()]) + "\n")
 print("agy stderr", file=sys.stderr, flush=True)
 if args == ["--version"]:
-    print("1.5.20", flush=True)
+    print("1.5.21", flush=True)
     sys.exit(0)
 if "GEMINI_API_KEY" in os.environ:
     print("agy was given GEMINI_API_KEY", flush=True)
@@ -180,7 +180,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn(runner.agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER,
                       result.stderr.splitlines()[0])
         self.assertIn(f"is {limit + 1:,} bytes of UTF-8, over {limit:,}", result.stderr)
-        self.assertIn("the installed agy is version 1.5.20.", result.stderr)
+        self.assertIn("the installed agy is version 1.5.21.", result.stderr)
         self.assertIn("Otherwise: run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o", result.stderr)
         self.assertIn("If you may edit that input and can cut it by 1 bytes or more", result.stderr)
         self.assertTrue(all(line.startswith("run-gemini-task-from-brief: ")

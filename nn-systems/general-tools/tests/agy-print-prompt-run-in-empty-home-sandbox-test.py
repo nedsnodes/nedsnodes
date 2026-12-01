@@ -253,7 +253,7 @@ def cases_with_the_stand_in_sandbox(root, home):
     for case, size in (("at-limit", limit), ("one-byte-over", limit + 1)):
         limit_recording = root / f"limit-recording-agy-{case}"
         limit_stdin_path = root / f"limit-recording-agy-{case}-stdin.txt"
-        stub_agy(limit_recording, 'if [ "$1" = "--version" ]; then echo 1.5.20; exit 0; fi\n'
+        stub_agy(limit_recording, 'if [ "$1" = "--version" ]; then echo 1.5.21; exit 0; fi\n'
                                   f'cat > "{limit_stdin_path}"\n'
                                   'echo \'{"event":"result","result":{"status":"SUCCESS","response":"answer"}}\'\n')
         prompt = ("filler line of a prompt at agy's limit\n" * (size // 39 + 1))[:size - 5] + "TAIL\n"
@@ -272,7 +272,7 @@ def cases_with_the_stand_in_sandbox(root, home):
                   and marker in result.stderr.splitlines()[0]
                   and received_line is None and result.stdout == ""
                   and f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
-                  and "the installed agy is version 1.5.20." in result.stderr
+                  and "the installed agy is version 1.5.21." in result.stderr
                   and "Otherwise: no codex launcher takes this program's place" in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and all(line.startswith(f"{program.PROGRAM}: ") for line in result.stderr.splitlines()),

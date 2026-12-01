@@ -191,7 +191,7 @@ SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 # outside the stub's process group, that holds the stub's stdout and stderr
 # open for that many seconds,
 # and "exit" is the code to exit with. `agy --version` prints the plan's
-# "--version" step's "stdout", 1.5.20 by default, and exits with its "exit".
+# "--version" step's "stdout", 1.5.21 by default, and exits with its "exit".
 # The report path arrives by
 # environment, as in the other cell tests, so a reworded template cannot
 # unhook the stub.
@@ -203,7 +203,7 @@ plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
 if argv[1:] == ["--version"]:
     version_step = plan.get("--version", {})
-    sys.stdout.write(version_step.get("stdout", "1.5.20\\n"))
+    sys.stdout.write(version_step.get("stdout", "1.5.21\\n"))
     sys.exit(version_step.get("exit", 0))
 prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
 stdin_line = ""
@@ -742,7 +742,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
             check("the refusal names the prompt's size, the limit, the installed agy's version and what to do",
                   f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
-                  and "the installed agy is version 1.5.20." in result.stderr
+                  and "the installed agy is version 1.5.21." in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
                   and "also tell the user" not in result.stderr
@@ -759,7 +759,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
           result.returncode == 64
           and "the installed agy is version unknown: agy --version exited 3." in result.stderr
-          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.20, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
+          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.21, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
           repr(result.stderr))
     saved_run = agy_cell.subprocess.run
 

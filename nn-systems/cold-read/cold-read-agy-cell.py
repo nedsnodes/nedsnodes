@@ -204,7 +204,7 @@ AGY_RESULT_SUCCESS_STATUS = "SUCCESS"
 # nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/agy-user-message-cut-size-bisect-2026-11-24/,
 # at this size and the sizes around it.
 AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES = 191_985
-AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION = "1.5.20"
+AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION = "1.5.21"
 # The refusal exits common.EXIT_BAD_INVOCATION like the launchers' other refusals; a caller that must tell it
 # apart finds this token on the refusal's first stderr line.
 AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER = "agy-prompt-too-long-for-agy-to-read-whole-refusal"
