@@ -544,15 +544,16 @@ seat_tmux_option_set -g set-titles on
 seat_tmux_option_set -g set-titles-string "$SEAT_WINDOW_TITLE_FORMAT"
 seat_tmux_option_set -g mouse on
 seat_tmux_option_set -s copy-command pbcopy
-if [ -n "$SEAT_TMUX_OPTIONS_FAILED" ]; then
-    if tmux -L "$SEAT_TMUX_SOCKET" has-session -t "=$AGENT_NAME" 2>/dev/null; then
-        echo "launch-claude-mac: $AGENT_NAME is running, but tmux could not set these options of its session, for the reason tmux printed above:$SEAT_TMUX_OPTIONS_FAILED. The launch exits 0." >&2
-        echo "If you are the user: nothing is needed until you attach to $AGENT_NAME; before you do, fix the reason tmux printed, then attach with: launch-claude-mac $AGENT_NAME, which sets the options again. Attached without the fix, its window title, mouse scrolling or mouse copying may not work." >&2
-        echo "If you are an agent that ran this launch: nothing more is needed, because these options change only a window the user attaches." >&2
-    else
-        echo "launch-claude-mac: $AGENT_NAME is not running: its tmux session closed right after it started, which happens when its handoff-supervisor exits at once or its tmux server stops, so tmux could not set these options:$SEAT_TMUX_OPTIONS_FAILED. The launch exits 1." >&2
-        echo "If you are the user: run launch-claude-mac $AGENT_NAME, which starts the seat attached, so the handoff-supervisor's reason for exiting stays on screen." >&2
-        echo "If you are an agent that ran this launch: tell the user that $AGENT_NAME did not start, and that running launch-claude-mac $AGENT_NAME on the Mac shows why." >&2
-        exit 1
-    fi
+# The session check runs even when every option was set: the options are
+# global, so on a tmux server another session keeps alive they succeed after
+# the seat's own session has closed.
+if ! tmux -L "$SEAT_TMUX_SOCKET" has-session -t "=$AGENT_NAME" 2>/dev/null; then
+    echo "launch-claude-mac: $AGENT_NAME is not running: its tmux session closed right after it started, which happens when its handoff-supervisor exits at once or its tmux server stops. The launch exits 1." >&2
+    echo "If you are the user: run launch-claude-mac $AGENT_NAME, which starts the seat attached, so the handoff-supervisor's reason for exiting stays on screen." >&2
+    echo "If you are an agent that ran this launch: tell the user that $AGENT_NAME did not start, and that running launch-claude-mac $AGENT_NAME on the Mac shows why." >&2
+    exit 1
+elif [ -n "$SEAT_TMUX_OPTIONS_FAILED" ]; then
+    echo "launch-claude-mac: $AGENT_NAME is running, but tmux could not set these options of its session, for the reason tmux printed above:$SEAT_TMUX_OPTIONS_FAILED. The launch exits 0." >&2
+    echo "If you are the user: nothing is needed until you attach to $AGENT_NAME; before you do, fix the reason tmux printed, then attach with: launch-claude-mac $AGENT_NAME, which sets the options again. Attached without the fix, its window title, mouse scrolling or mouse copying may not work." >&2
+    echo "If you are an agent that ran this launch: nothing more is needed, because these options change only a window the user attaches." >&2
 fi

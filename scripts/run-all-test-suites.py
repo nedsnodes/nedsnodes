@@ -273,8 +273,9 @@ was before it became a dict, as an older checkout does, is taken from this
 file instead; the report names each file that supplied a list. A run refuses, exit 2, when the last
 top-level assignment to one of the four gives it a value not written out literally, such as a dict
 built by a call, or when the file binds it only by another statement, such as a `for` loop, an
-augmented assignment or an assignment inside an `if` block. Such a statement after a literal
-assignment is not seen, so the literal value is read. A `def`, `class` or `import ... as` of
+augmented assignment or an assignment inside an `if` block. One of those three after a literal
+assignment is not seen, so the literal value is read; a later top-level assignment is the last
+one, so a value it does not write out literally makes the run refuse. A `def`, `class` or `import ... as` of
 the name is not seen either, so the list is taken from this file as if the checkout lacked it.
 A suite bwrap reports as exiting 128+N is reported as killed by signal N;
 sandbox-exec replaces itself with the suite, so a suite's exit passes through.
@@ -1023,7 +1024,7 @@ DEFAULT_RECORDED_INPUTS_DIRECTORY = (
     Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")
 # Bump when the recording format changes so older recordings trigger a fresh run.
 RECORDED_INPUTS_FORMAT_VERSION = 7
-# A recorded or current blob hash git could not give.
+# A recorded or current blob hash the test runner could not give.
 UNHASHED_BLOB = "unknown"
 # Enough for main and the pull requests tested at once; most suites hold far fewer.
 RECORDINGS_KEPT_PER_SUITE = 32
@@ -1768,9 +1769,8 @@ def suite_sandbox_lists_read_from_checkout_under_test(top):
                     and bound.id in SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST):
                 found.setdefault(bound.id, None)
     # A checkout committed before a run read a list from it lacks the list, or assigns it the
-    # set it was then, as the nightly mutation pass's checkouts do. It gets this program's own
-    # list, with each suite also under the path it had before the project rename, since such a
-    # checkout may predate the rename.
+    # set it was then. It gets this program's own list, with each suite also under the path it
+    # had before the project rename, since such a checkout may predate the rename.
     supplied_by_this_program = []
     for name in SUITE_SANDBOX_LIST_NAMES_READ_FROM_CHECKOUT_UNDER_TEST:
         if name not in found or isinstance(found[name], set):
@@ -3985,31 +3985,20 @@ def source_of_cached_bytecode(relative):
 
 
 def blob_hashes(top, paths):
-    """Each path's git blob hash as the checkout has it now; a symbolic link's is the hash of
-    the path it holds, as git stores a link."""
-    if not paths:
-        return {}
+    """Each path's git blob hash as the checkout has it now, its bytes unfiltered, as git
+    hash-object --no-filters gives it; a symbolic link's is the hash of the path it holds, as
+    git stores a link. A path that cannot be read, such as a directory, is UNHASHED_BLOB."""
     hashed = {}
-    # git hash-object reads the file a link leads to, and fails on a directory.
-    links = [path for path in paths if os.path.islink(os.path.join(top, path))]
-    for link in links:
-        answer = subprocess.run(["git", "-C", str(top), "hash-object", "--stdin"],
-                                input=os.readlink(os.path.join(top, link)), capture_output=True,
-                                text=True, env=environment_without_git_redirecting_variables(),
-                                check=False)
-        hashed[link] = (answer.stdout.strip() if answer.returncode == 0 and answer.stdout.strip()
-                        else UNHASHED_BLOB)
-    others = [path for path in paths if path not in hashed]
-    if others:
-        # A suite can write the checkout's .gitattributes; --no-filters runs no filter it names.
-        answer = subprocess.run(
-            ["git", "-C", str(top), "hash-object", "--no-filters", "--stdin-paths"],
-            input="\n".join(others) + "\n", capture_output=True, text=True,
-            env=environment_without_git_redirecting_variables(), check=False)
-        hashes = answer.stdout.split()
-        hashed.update(dict(zip(others, hashes)) if answer.returncode == 0
-                      and len(hashes) == len(others) else dict.fromkeys(others, UNHASHED_BLOB))
-    return {path: hashed[path] for path in paths}
+    for path in paths:
+        whole = os.path.join(top, path)
+        try:
+            content = (os.fsencode(os.readlink(whole)) if os.path.islink(whole)
+                       else Path(whole).read_bytes())
+        except OSError:
+            hashed[path] = UNHASHED_BLOB
+            continue
+        hashed[path] = hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+    return hashed
 
 
 def inside_git_directory(relative):
@@ -4403,26 +4392,38 @@ def save_recording(recordings_dir, recording, checkout):
     # A temporary file of its own: runs in other checkouts may save this suite at the same time.
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=target.name + ".",
                                              suffix=".tmp")
+    published = False
+    not_removed = []
     try:
         with os.fdopen(descriptor, "w") as written:
             written.write(json.dumps(recording, indent=1, sort_keys=True) + "\n")
         with recording_publication_lock(recordings_dir, suite):
             os.replace(temporary, target)
-            return remove_other_recordings_matching_the_checkout_then_the_oldest(
+            published = True
+            not_removed = remove_other_recordings_matching_the_checkout_then_the_oldest(
                 directory, target, checkout)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+    except BaseException as error:
+        # The rename is the boundary: once the recording is in place, an OSError, the lock's
+        # release included, is a failed cleanup, not a failed save.
+        if published and isinstance(error, OSError):
+            return not_removed + [f"its other recordings on the same inputs and its oldest "
+                                  f"could not all be removed: {error}"]
+        if not published:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
         raise
+    return not_removed
 
 
 def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, saved, checkout):
     """Under the suite's lock, just after saved was put in place: remove each other recording
     in directory that matches checkout, since saved records the newer outcome on those inputs,
     then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
-    listing or removal that failed."""
+    listing, comparison or removal that failed. When they cannot be compared with checkout,
+    every other recording of a run that passed is removed, since only such a recording can
+    leave the suite out of a later selective run; the others stay for eviction."""
     failed = []
     try:
         names = sorted(os.listdir(directory))
@@ -4441,7 +4442,24 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
         if isinstance(recording, dict) \
                 and recording.get("format") == RECORDED_INPUTS_FORMAT_VERSION:
             others.append((recording, path))
-    hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+    try:
+        hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+    except OSError as error:
+        # Unknown which of them match, so no passing one may stay to let a later run skip the
+        # suite.
+        passing = [path for recording, path in others
+                   if recorded_run_passed_and_skipped_only_cases_this_machine_cannot_run(recording)]
+        removed = 0
+        for path in passing:
+            try:
+                path.unlink(missing_ok=True)
+                removed += 1
+            except OSError as removal_error:
+                failed.append(f"{path}, which could not be compared with the checkout, could "
+                              f"not be removed: {removal_error}")
+        return failed + [f"its other recordings could not be compared with the checkout, so "
+                         f"{removed} of the {len(passing)} of runs that passed are removed: "
+                         f"{error}"]
     kept = []
     for recording, path in others:
         if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
@@ -4712,9 +4730,8 @@ class CheckoutMatchedAgainstRecordings:
         return blob_hashes(self.top, sorted(read & self.files_now))
 
     def compared_by_hashes_of(self, suites_recordings):
-        """A copy whose hashes are only those of the files the recordings read, hashed now: git
-        hashes a batch of paths all or none, so a path one set cannot hash leaves the other
-        set's known."""
+        """A copy whose hashes are those of the files the recordings read, hashed now rather
+        than when this checkout was made, as a save after a suite's run needs."""
         other = copy.copy(self)
         other.hashes_now = self.blob_hashes_of_files_read(suites_recordings)
         return other
@@ -4877,8 +4894,8 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     unhashed = sorted(path for path, blob in recording["reads"].items()
                       if UNHASHED_BLOB in (blob, checkout.hashes_now.get(path)))
     if unhashed:
-        return (f"git could not hash {unhashed[0]}{and_how_many_more(unhashed)}, when it was "
-                f"recorded or now, so whether the checkout holds another copy is unknown")
+        return (f"the test runner could not hash {unhashed[0]}{and_how_many_more(unhashed)}, "
+                f"when it was recorded or now, so whether the checkout holds another copy is unknown")
     stale = [path for path, blob in recording["reads"].items()
              if checkout.hashes_now.get(path, "not in the checkout") != blob]
     if stale:
@@ -5081,10 +5098,11 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
     if everything:
         return [(suite, True, f"{everything[0]} differs, and every suite runs under it")
                 for suite in suites]
-    checkout = CheckoutComparedWithCommit(top, commit, differ,
-                                          [recordings.get(suite) for suite in suites])
-    read_only_checkout = checkout.compared_by_hashes_of(
-        [read_only_recordings.get(suite) for suite in suites]) if read_only_recordings else None
+    checkout = CheckoutComparedWithCommit(
+        top, commit, differ,
+        [recordings.get(suite) for suite in suites]
+        + [(read_only_recordings or {}).get(suite) for suite in suites])
+    read_only_checkout = checkout if read_only_recordings else None
     selection = []
     for suite in suites:
         suite_recordings = recordings.get(suite)

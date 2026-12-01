@@ -2175,17 +2175,54 @@ for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
 
 unhashed = {'"odd': "unknown", "data.txt": "unknown"}
 reason = selection_reason_for(unhashed, {}, hashes_now=unhashed)
-check("a recording whose read files git could not hash, then or now, does not match the "
-      "checkout, though the two hashes are the same word",
-      reason == "none of its 1 recordings matches the checkout; the newest: git could not hash "
-                '"odd and 1 more, when it was recorded or now, so whether the checkout holds '
+check("a recording whose read files the test runner could not hash, then or now, does not "
+      "match the checkout, though the two hashes are the same word",
+      reason == "none of its 1 recordings matches the checkout; the newest: the test runner "
+                'could not hash "odd and 1 more, when it was recorded or now, so whether the checkout holds '
                 "another copy is unknown", reason)
+
+
+def hashes_git_gives_when_named_as_arguments(repo, paths):
+    named = git(repo, "hash-object", "--no-filters", "--", *paths).stdout.split()
+    return dict(zip(paths, named))
+
+
+# A name git would parse when read from a line: one in double quotes, one holding a newline.
 with tempfile.TemporaryDirectory() as scratch:
-    repo = make_repo(pathlib.Path(scratch), {'"odd': "", "data.txt": "one\n"})
-    hashed = module.blob_hashes(repo, ['"odd', "data.txt"])
-    check('git hash-object failing on a path it reads as badly quoted, such as "odd, gives '
-          "every path of the batch the unhashed blob, which the line above then selects",
-          hashed == dict.fromkeys(['"odd', "data.txt"], module.UNHASHED_BLOB), hashed)
+    repo = make_repo(pathlib.Path(scratch), {})
+    for relative, body in (('"data.txt"', "quoted\n"), ("data.txt", "plain\n"),
+                           ('"odd', "odd\n"), ("new\nline.txt", "first\n")):
+        (repo / relative).write_text(body)
+    for names, case in (
+            (['"data.txt"', "data.txt"], 'a file named "data.txt", quotes included, beside '
+                                         "data.txt"),
+            (['"odd', "data.txt"], 'a file named "odd, which no file unquotes to'),
+            (["new\nline.txt", "data.txt"], "a file whose name holds a newline")):
+        hashed = module.blob_hashes(repo, names)
+        check(f"{case} gets the blob hash git gives it named as an argument, and the file "
+              f"beside it its own",
+              hashed == hashes_git_gives_when_named_as_arguments(repo, names), hashed)
+    before = module.blob_hashes(repo, ['"data.txt"', "new\nline.txt"])
+    (repo / '"data.txt"').write_text("quoted, edited\n")
+    (repo / "new\nline.txt").write_text("second\n")
+    after = module.blob_hashes(repo, ['"data.txt"', "new\nline.txt"])
+    check('an edit to "data.txt" or to a file whose name holds a newline changes its hash',
+          all(before[name] != after[name] for name in before), (before, after))
+
+# An edit to a file named "data.txt" selects the suite that read it, though data.txt is unchanged.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {
+        "reads-quoted-test.py": "pathlib.Path('\"data.txt\"').read_text()\n"})
+    base = commit_files(repo, {'"data.txt"': "quoted\n", "data.txt": "plain\n"}, "inputs")
+    run(root)
+    left_out = select_since(root, base)
+    check('before the edit, the same comparison leaves out the suite that read "data.txt"',
+          ran(root) == [], left_out.stdout)
+    (repo / '"data.txt"').write_text("quoted, edited\n")
+    selected = select_since(root, base)
+    check('a suite that read "data.txt" is selected when that file is edited and data.txt is not',
+          ran(root) == ["reads-quoted-test.py"], selected.stdout)
 
 # --- Several recordings per suite: which one decides --------------------------
 def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40):
@@ -2410,6 +2447,99 @@ with tempfile.TemporaryDirectory() as scratch:
               stored({"data.txt": "e" * 40}, "2026-11-05T00:00:00Z")) + ".json")).exists(),
           not_removed)
     check("a directory that cannot be listed holds no recording", listed_at_start == [])
+
+    class CheckoutGitCannotStart(module.CheckoutMatchedAgainstRecordings):
+        def compared_by_hashes_of(self, suites_recordings):
+            raise FileNotFoundError(2, "injected: git cannot start", "git")
+
+    git_cannot_start = CheckoutGitCannotStart(repo, module.checkout_files(repo), [],
+                                              module.untracked_checkout_files(repo))
+    failing_other = stored({"data.txt": "c" * 40}, "2026-11-05T12:00:00Z", exit_code=1)
+    module.save_recording(store, failing_other, this_checkout)
+    failing_other_file = directory / (module.recording_inputs_key(failing_other) + ".json")
+    after_rename = stored({"data.txt": "d" * 40}, "2026-11-06T00:00:00Z")
+    after_rename_file = directory / (module.recording_inputs_key(after_rename) + ".json")
+    others_before = [path for _, path, _ in
+                     module.recordings_of_suite_newest_first_with_files_and_identities(
+                         store, "a-test.py")]
+    try:
+        not_removed = module.save_recording(store, after_rename, git_cannot_start)
+        raised = None
+    except OSError as error:
+        not_removed, raised = None, error
+    left = [path for _, path, _ in
+            module.recordings_of_suite_newest_first_with_files_and_identities(store, "a-test.py")]
+    check("a save whose comparison of other recordings fails after the rename reports a failed "
+          "cleanup, not a failed save, and the save stands",
+          raised is None and len(not_removed) == 1
+          and "could not be compared with the checkout" in not_removed[0]
+          and "injected" in not_removed[0] and after_rename_file.exists(), (raised, not_removed))
+    check("after the comparison fails, no older passing recording is left to let a later run "
+          "skip the suite, and a failing one, which cannot, stays for eviction",
+          len(others_before) > 2 and sorted(left) == sorted([after_rename_file,
+                                                              failing_other_file]),
+          (others_before, left))
+
+    passing_a = stored({"data.txt": "b" * 40}, "2026-11-06T00:00:02Z")
+    passing_b = stored({"data.txt": "a" * 40}, "2026-11-06T00:00:03Z")
+    for passing in (passing_a, passing_b):
+        module.save_recording(store, passing, this_checkout)
+    stuck_name = module.recording_inputs_key(passing_a) + ".json"
+    pathlib.Path.unlink = unlink_failing_for(stuck_name)
+    try:
+        not_removed = module.save_recording(
+            store, stored({"data.txt": "7" * 40}, "2026-11-06T00:00:04Z"), git_cannot_start)
+    finally:
+        pathlib.Path.unlink = real_unlink
+    check("after the comparison fails, a passing recording that cannot be removed is reported "
+          "and not counted as removed",
+          len(not_removed) == 2 and stuck_name in not_removed[0]
+          and "could not be removed" in not_removed[0]
+          and "2 of the 3 of runs that passed are removed" in not_removed[1]
+          and (directory / stuck_name).exists(), not_removed)
+
+    real_lock = module.recording_publication_lock
+
+    @contextlib.contextmanager
+    def lock_failing_on_release(recordings_dir, suite):
+        with real_lock(recordings_dir, suite):
+            yield
+        raise OSError(5, "injected lock-file close error")
+
+    module.recording_publication_lock = lock_failing_on_release
+    lock_release = stored({"data.txt": "9" * 40}, "2026-11-06T00:00:01Z")
+    try:
+        not_removed = module.save_recording(store, lock_release, this_checkout)
+        raised = None
+    except OSError as error:
+        not_removed, raised = None, error
+    finally:
+        module.recording_publication_lock = real_lock
+    check("a save whose lock release fails after the rename reports a failed cleanup, not a "
+          "failed save, and the save stands",
+          raised is None and len(not_removed) == 1
+          and "injected lock-file close error" in not_removed[0]
+          and (directory / (module.recording_inputs_key(lock_release) + ".json")).exists(),
+          (raised, not_removed))
+
+    @contextlib.contextmanager
+    def lock_failing_on_acquire(recordings_dir, suite):
+        raise OSError(5, "injected lock acquisition error")
+        yield
+
+    module.recording_publication_lock = lock_failing_on_acquire
+    before_rename = stored({"data.txt": "8" * 40}, "2026-11-06T00:00:02Z")
+    try:
+        module.save_recording(store, before_rename, this_checkout)
+        raised = None
+    except OSError as error:
+        raised = error
+    finally:
+        module.recording_publication_lock = real_lock
+    check("a save whose lock cannot be taken before the rename is a failed save, and leaves no "
+          "temporary file", raised is not None
+          and not (directory / (module.recording_inputs_key(before_rename) + ".json")).exists()
+          and not list(directory.glob("*.tmp")), raised)
 
 # --- Saving recordings while runs in other checkouts save them too -----------
 # A sitecustomize.py on the program's PYTHONPATH holds each run at a barrier
@@ -3567,14 +3697,11 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a symbolic link's hash is git's blob of the path it holds, beside a file's",
           answer == {"link": staged["link"], "plain.txt": staged["plain.txt"],
                      "file-link": staged["file-link"]}, (answer, staged))
-    previous = os.environ["PATH"]
-    os.environ.update(stand_in_git_failing_on(top, "hash-object --stdin"))
-    try:
-        answer = module.blob_hashes(top, ["link", "plain.txt"])
-    finally:
-        os.environ["PATH"] = previous
-    check("a link git cannot hash is unknown, and the files beside it are still hashed",
-          answer == {"link": "unknown", "plain.txt": staged["plain.txt"]}, answer)
+    answer = module.blob_hashes(top, ["target", "gone.txt", "link", "plain.txt"])
+    check("a directory or a file that is gone is unknown, and the link and file beside it are "
+          "still hashed",
+          answer == {"target": "unknown", "gone.txt": "unknown", "link": staged["link"],
+                     "plain.txt": staged["plain.txt"]}, answer)
 
 # A suite whose git call walks a -C path is selected when a directory or link on the way changes.
 with tempfile.TemporaryDirectory() as scratch:
@@ -5480,8 +5607,7 @@ with tempfile.TemporaryDirectory() as scratch:
           signalled[-2:] == [("kill", 205, signal.SIGKILL), ("killpg", 200, signal.SIGKILL)]
           and still_running == [], (signalled, still_running))
 
-# A checkout committed before runs read a list from it: the nightly mutation pass tests such
-# checkouts with main's module.
+# A checkout committed before runs read a list from it, tested with main's module.
 def checkout_runner_source(declarations):
     """A checkout's scripts/run-all-test-suites.py holding each list the runner reads: the
     declaration given for a name, none for a name given None, else the runner's own list."""

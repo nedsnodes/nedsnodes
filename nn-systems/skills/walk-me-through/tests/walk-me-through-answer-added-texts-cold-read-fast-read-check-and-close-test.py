@@ -50,6 +50,8 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 EXTRACTOR_PATH = Path(__file__).resolve().parents[4] / "scripts" / "handoff-extract-conversation.py"
 PROGRAM = (Path(__file__).resolve().parents[1]
            / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+TITLE_SEARCH_PROGRAM_PATH = (PROGRAM.parent / "walk-me-through-approval-walk-item-title-search-user-messages-in-"
+                             "session-dialogs-and-lines-in-walk-minutes-print.py")
 _cold_read_scratch_fixture_spec = importlib.util.spec_from_file_location(
     "cold_read_scratch_repository_test_fixture",
     Path(__file__).resolve().parents[3] / "cold-read" / "tests"
@@ -1032,7 +1034,7 @@ def title_search_lines_printed(result):
     return lines[1:end + 1]
 
 
-TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([3, 1, [[["the opening sentence"], ["3"]]]])
+TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([4, 1, [[["the opening sentence"], ["3"]]], []])
 
 
 def test_the_waiting_item_read_step_prints_the_user_messages_of_an_agent_session_that_named_the_item_title():
@@ -1091,8 +1093,10 @@ def test_the_waiting_item_read_step_searches_again_when_the_saved_titles_differ_
           and cache.read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE, described(result))
     for saved, what in [([2, [[["the opening sentence"], ["3"]]]], "saved before the search's output format "
                                                                    "version was in the first line"),
-                        ([3, 0, [[["the opening sentence"], ["3"]]]], "saved by a search of another output format "
-                                                                      "version")]:
+                        ([4, 0, [[["the opening sentence"], ["3"]]], []], "saved by a search of another output "
+                                                                          "format version"),
+                        ([3, 1, [[["the opening sentence"], ["3"]]]], "saved in cache format 3, before the linked "
+                                                                      "GHIs were in the first line")]:
         cache.write_text(cache.read_text().replace(cache.read_text().split("\n")[0], json.dumps(saved), 1))
         result = case.run(WAITING_ITEM_READ_STEP_NAME)
         # A saved file wrongly matched prints no search, so its lines are looked for only once the search printed.
@@ -1138,6 +1142,132 @@ def test_the_waiting_item_read_step_prints_the_title_search_in_full_and_why_when
               "prints it in full again: CLAUDE_CODE_SESSION_ID is not set, so the agent-session that ran the step is "
               "not known."),
           described(result))
+
+
+GHI_282_WHAT_IS_DECIDED = ["## What is decided", "", "Keep one poem per job.", "", "### Its one exception", "",
+                           "A job with no poem keeps none."]
+GHI_285_WHAT_IS_DECIDED = ["## What is decided: the refresh", "", "The refresh runs nightly."]
+LINKING_ITEM_BODY = (
+    "It follows [GHI 282, the poem rule](https://github.com/nedsnodes/nedsnodes/issues/282), "
+    "[GHI 283](https://github.com/nedsnodes/nedsnodes/issues/283#issuecomment-1), "
+    "[GHI 284](https://github.com/nedsnodes/nedsnodes/issues/284), "
+    "[its notes](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/285-the-refresh.md), "
+    "[PR 4607](https://github.com/nedsnodes/nedsnodes/pull/4607) and, written before the project rename, "
+    "[GHI 282 again](https://github.com/nedschorus/nedschorus/issues/282).\n")
+
+
+def case_with_an_item_linking_ghi_mds():
+    """A Case whose item 3 links GHIs 282 and 285, whose GHI-MDs have a "What is decided" section, 283, whose GHI-MD
+    has none, and 284, which has no GHI-MD; return it and the GHI-MDs of 282, 283 and 285."""
+    case = Case(document=marks_document(LINKING_ITEM_BODY))
+    issues = case.checkout / "docs" / "issues"
+    issues.mkdir(parents=True)
+    ghi_282 = issues / "282-the-poem-rule.md"
+    ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED, "", "## Open questions", "",
+                                  "None."]) + "\n")
+    ghi_283 = issues / "283-a-plan.md"
+    ghi_283.write_text("# A plan\n\n## What is open\n\nEverything.\n")
+    system = case.checkout / "nn-systems" / "refresh"
+    system.mkdir(parents=True)
+    ghi_285 = system / "285-the-refresh.md"
+    ghi_285.write_text("\n".join(["# The refresh", "", *GHI_285_WHAT_IS_DECIDED]) + "\n")
+    return case, ghi_282, ghi_283, ghi_285
+
+
+def ghi_md_lines_printed(result):
+    """The lines the read step printed from its "What is decided" header line to its next-step lines."""
+    lines = result.stdout.split("\n")
+    start = next((index for index, line in enumerate(lines) if line.startswith('"What is decided" in the GHI-MDs')),
+                 None)
+    if start is None:
+        return []
+    end = next(index for index in range(start + 1, len(lines)) if lines[index] and not lines[index].startswith("  "))
+    return lines[start:end]
+
+
+def test_the_waiting_item_read_step_prints_the_what_is_decided_section_of_each_ghi_md_the_item_links():
+    case, ghi_282, ghi_283, ghi_285 = case_with_an_item_linking_ghi_mds()
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    printed = ghi_md_lines_printed(result)
+    checkout = case.checkout
+    check("the read step prints, after the title search, the \"What is decided\" section of each GHI-MD the item "
+          "links, each GHI once and in the order first linked, a GHI-MD without that section and a GHI without a "
+          "GHI-MD each in one line, and no pull request",
+          result.returncode == 0
+          and printed == ['"What is decided" in the GHI-MDs of the 4 GitHub issue(s) item 3 of 9 links:',
+                          f"  GHI 282, {ghi_282}:3",
+                          *[f"    {line}".rstrip() for line in GHI_282_WHAT_IS_DECIDED],
+                          f'  GHI 283: no "What is decided" section in its GHI-MD file(s): {ghi_283}.',
+                          f"  GHI 284: no GHI-MD found, as no file named 284-*.md is in {checkout / 'docs' / 'issues'} "
+                          f"or directly in a system's directory under {checkout / 'nn-systems'}.",
+                          f"  GHI 285, {ghi_285}:3",
+                          *[f"    {line}".rstrip() for line in GHI_285_WHAT_IS_DECIDED]]
+          and result.stdout.index("Walk-minutes lines naming the title:") < result.stdout.index(printed[0])
+          if printed else False, described(result))
+    cache = title_search_cache_file(case)
+    check("the sections are saved with the title search, the linked GHIs' numbers in the saved key",
+          cache.is_file() and cache.read_text().split("\n")[0]
+          == json.dumps([4, 1, [[["the opening sentence"], ["3"]]], [282, 283, 284, 285]])
+          and "\n".join(printed) in cache.read_text(), cache.read_text() if cache.is_file() else f"no {cache}")
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a second run in the same agent-session prints neither the search nor the sections, only a line naming the "
+          "saved file",
+          again.returncode == 0 and ghi_md_lines_printed(again) == []
+          and again.stdout.split("\n")[1] == (
+              f"The user's words where item 3 of 9's title was named before, and the \"What is decided\" sections of "
+              f"the GHI-MDs it links, were printed in full by an earlier run of this step in this agent-session, and "
+              f"are saved in {cache}; read that file when they are no longer in your context."),
+          described(again))
+    unsaved = case.run(WAITING_ITEM_READ_STEP_NAME, agent_session_id=None)
+    check("without an agent-session id, the line saying why nothing was saved names the sections too",
+          ghi_md_lines_printed(unsaved) == printed
+          and "The search for the user's words and the GHI-MD sections above was not saved in " in unsaved.stdout,
+          described(unsaved))
+
+
+def test_the_waiting_item_read_step_prints_no_ghi_md_lines_for_an_item_that_links_no_ghi():
+    case = Case(document=marks_document("It links [PR 4607](https://github.com/nedsnodes/nedsnodes/pull/4607).\n"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("an item linking no GHI prints no GHI-MD lines and saves an empty list of GHI numbers",
+          result.returncode == 0 and ghi_md_lines_printed(result) == []
+          and title_search_cache_file(case).read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE,
+          described(result))
+
+
+def test_the_waiting_item_read_step_names_a_linked_ghi_md_it_cannot_read_and_goes_on():
+    case, ghi_282, _, _ = case_with_an_item_linking_ghi_mds()
+    ghi_282.unlink()
+    # A directory with a GHI-MD's name is found as one, and reading it raises IsADirectoryError.
+    ghi_282.mkdir()
+    ghi_283 = case.checkout / "docs" / "issues" / "283-a-plan.md"
+    ghi_283.write_bytes(b"# A plan\n\n## What is decided\n\n\xff\xfe not UTF-8\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    printed = ghi_md_lines_printed(result)
+    check("a GHI-MD that cannot be read, or is not UTF-8, is named with the error and the step goes on to the "
+          "next GHI and exits 0",
+          result.returncode == 0 and len(printed) > 3
+          and printed[1].startswith(f"  GHI 282, {ghi_282}: could not be read, so read its \"What is decided\" "
+                                    f"section by hand: [Errno 21] Is a directory")
+          and printed[2].startswith(f"  GHI 283, {ghi_283}: could not be read, so read its \"What is decided\" "
+                                    f"section by hand: 'utf-8' codec can't decode")
+          and printed[3].startswith("  GHI 284: no GHI-MD found"), described(result))
+    cache = title_search_cache_file(case)
+    check("a run that could not read a linked GHI-MD saves nothing, says to read its section yourself, and to rerun "
+          "or ask the user when that read fails too",
+          not cache.exists()
+          and "The search for the user's words and the GHI-MD sections above was not saved in " in result.stdout
+          and "a linked GHI-MD above could not be read, and a saved copy would make the next run skip its section.\n"
+              "For each GHI-MD above that could not be read: if you can read it, read its \"What is decided\" section "
+              "yourself, then go on with the item.\n"
+              "If your read fails too, as it will for a permission error, ask the user to make the file readable, "
+              "then rerun this step." in result.stdout,
+          described(result))
+    ghi_282.rmdir()
+    ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED]) + "\n")
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the next run in the same agent-session reads the GHI-MD again and prints its section in full",
+          again.returncode == 0 and "printed in full by an earlier run" not in again.stdout
+          and ghi_md_lines_printed(again)[1:2] == [f"  GHI 282, {ghi_282}:3"], described(again))
 
 
 def test_the_waiting_item_read_step_refuses_when_the_search_for_the_user_earlier_words_fails():
@@ -1474,8 +1604,8 @@ def test_the_waiting_item_read_step_refuses_when_the_search_program_cannot_be_lo
     result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONPATH=str(planted)), expected_exit=1)
     check("a search program that cannot be loaded is refused as a failed search, with what loading it raised",
           "the search for what the user said in earlier agent-sessions that named its title failed" in result.stderr
-          and "\nFAILED: loading the title search here raised ImportError('planted base64')." in result.stderr
-          and "Traceback (most recent call last)" not in result.stderr.split("loading the title search here raised")[1]
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr
+          and "Traceback (most recent call last)" not in result.stderr.split(" here raised ImportError")[1]
           and case.calls.read_text() == "", described(result))
 
 
@@ -1533,7 +1663,7 @@ def test_the_waiting_item_read_step_keeps_the_load_error_beside_the_search_own_f
     result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
     check("when the search fails with its own FAILED line and loading it here raises too, both FAILED lines are said",
           result.returncode == 1 and "FAILED: the planted search failed." in result.stderr
-          and "\nFAILED: loading the title search here raised ImportError('planted base64')." in result.stderr,
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr,
           described(result))
 
 
@@ -1545,6 +1675,40 @@ def test_the_waiting_item_read_step_refuses_with_the_search_failed_line_when_its
     check("a failed search whose stderr is not UTF-8 is refused with its FAILED line, not a decoding traceback",
           result.returncode == 1 and "FAILED: no dialog at /home/caf\ufffd." in result.stderr
           and "UnicodeDecodeError" not in result.stderr, described(result))
+
+
+def test_the_waiting_item_read_step_refuses_and_saves_nothing_when_a_successful_search_prints_words_not_utf_8():
+    case, _ = case_with_a_session_dialog_naming_the_item_title()
+    environment = title_search_planted_with(case, (
+        "class Latin:\n"
+        "    def write(self, text):\n"
+        "        return sys.__stdout__.buffer.write(text.replace('poem', 'caf\\xe9').encode('latin-1'))\n"
+        "    def flush(self):\n"
+        "        sys.__stdout__.buffer.flush()\n"
+        # The search sets its stdout to UTF-8; this stand-in keeps printing Latin-1 all the same.
+        "    def reconfigure(self, **_):\n"
+        "        pass\n"
+        "sys.stdout = Latin()"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
+    check("a successful search whose output is not UTF-8 is refused with a FAILED line, and nothing is saved",
+          result.returncode == 1 and "FAILED: the title search's output is not UTF-8" in result.stderr
+          and "\ufffd" not in result.stdout + result.stderr and "Traceback" not in result.stderr
+          and not title_search_cache_file(case).exists(), described(result))
+
+
+def test_the_waiting_item_read_step_saves_the_user_words_unaltered_when_it_inherits_a_latin_1_stdout_encoding():
+    # Latin-1 encodes "Keep \xc2\xa3.md." as the UTF-8 bytes of "Keep \xa3.md.", which a strict decode accepts.
+    words = "Keep \xc2\xa3.md."
+    case = Case(document=marks_document("The tests are still running.\n"))
+    session_dialog_with_its_transcript_write(case.log_store, "s1", [
+        "Shall I split the page?", words, "## Item 3 of 9: the opening sentence"])
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
+    cache = title_search_cache_file(case)
+    saved = cache.read_text(encoding="utf-8") if cache.is_file() else f"no {cache}"
+    check("with a Latin-1 stdout encoding inherited, the search prints UTF-8, so the user's words are saved as typed",
+          f"  {words}" in saved and "Keep \xa3.md." not in saved, saved)
+    check("with a Latin-1 stdout encoding inherited, the read step prints UTF-8, so the user's words are shown as typed",
+          f"  {words}" in result.stdout and "Keep \xa3.md." not in result.stdout, described(result))
 
 
 def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_settled_without_being_shown():

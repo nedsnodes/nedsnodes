@@ -34,7 +34,13 @@ worktrees and outputs directory, and step 2 reads that copy. Last,
 read from origin, so every step runs main's scripts, and step 5's Claude
 reviewer, though it reviews in pr<n>-head, runs main's project settings and
 hooks from there; only then is each step script looked for there, and
-a step script missing from main is refused with a message saying so.
+a step script missing from main is refused with a message saying so. Last
+before any step, main's pull-request-review-plan.py --json computes the
+tier of this round: its delta tier when it says the round is reviewed by its
+new commits alone and its earlier reviewed head is the commit this run's Codex
+review starts from, its tier otherwise. At no-reviewer-tier, steps 3 and 5
+are skipped, and the output says so, because that tier calls for no
+reviewer; step 4, the head test run, still runs.
 
 Runs at the same time need separate --review-tools-worktree-at-main
 worktrees: each run checks its worktree out at main, and moving a worktree
@@ -50,8 +56,8 @@ the pull request's, with those commits and all three directory options:
      --main-commit <main>
   5. merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py <n> <tag> <head>,
      which runs the Claude reviewer and posts its review, only when the entry's
-     claude_reviewer is true; when it is false, step 5 is skipped and the output
-     says so.
+     claude_reviewer is true and the round is not at no-reviewer-tier; otherwise
+     step 5 is skipped and the output says so.
 Steps 1 and 2 run one after the other, and the run stops at the first of
 them that fails, before steps 3 to 5 start, because those read what steps 1
 and 2 made. Steps 3, 4 and 5 then start at the same time, since none reads
@@ -75,7 +81,8 @@ stderr. Nothing here
 merges: merging is
 merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py.
 
-Exit codes: 0 every step that ran exited 0; 1 a step exited nonzero, named on
+Exit codes: 0 every step that ran exited 0, including a no-reviewer-tier
+round, whose skipped steps 3 and 5 the last line names; 1 a step exited nonzero, named on
 stdout: when it was step 1 or 2, no later step ran, and when it was one of
 steps 3 to 5, the others ran to their end; also 1 when this program's own
 output could not be written while steps 3 to 5 ran, named on stderr; 2 refused before any step ran: a step script
@@ -83,13 +90,15 @@ is missing, the missing review tools worktree could not be made, git could
 not fetch, read or check out a commit, the brief
 specifications file is unreadable, lacks a field, has a claude_reviewer that
 is not true or false, or disagrees with the
-commits, or the filled-in copy could not be written, named on stdout.
+commits, the filled-in copy could not be written, or the review plan exited
+other than 0 or 3, printed no tier, or planned another head, named on stdout.
 """
 
 import argparse
 import importlib.util
 import json
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -102,6 +111,10 @@ HEAD_TEST_RUN_STEP = "merge-lane-pull-request-head-test-run-on-merged-worktree.p
 CLAUDE_REVIEWER_STEP = "merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py"
 STEPS = (WORKTREES_REBUILD_STEP, REVIEWER_BRIEF_STEP, CODEX_REVIEW_STEP, HEAD_TEST_RUN_STEP,
          CLAUDE_REVIEWER_STEP)
+REVIEW_PLAN_SCRIPT = "pull-request-review-plan.py"
+# pull-request-review-plan.py's exit 3 still prints the whole plan.
+REVIEW_PLAN_PRINTED_EXIT_CODES = (0, 3)
+NO_REVIEWER_TIER = "no-reviewer-tier"
 CLAUDE_REVIEWER_STEP_STOP_SECONDS = 10
 
 # The fields REVIEWER_BRIEF_STEP reads from every entry and from a fix-round
@@ -279,6 +292,72 @@ def brief_specification_disagreement(checkout, specifications, number, head, mai
     return None
 
 
+def review_tier_of_this_round(checkout, number, head_commit, delta_base):
+    """Return the tier main's review plan gives this round of pull request `number`.
+
+    `delta_base` is the commit this run's Codex review starts from when it reviews the
+    round's new commits alone, else None. The plan's delta tier is this round's only when
+    the plan's earlier reviewed head is that same commit; a plan for another head refuses.
+    """
+    command = [sys.executable, str(checkout / "scripts" / REVIEW_PLAN_SCRIPT),
+               "--pull-request", str(number), "--repository", str(checkout), "--json"]
+    completed = subprocess.run(
+        command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        env=run_all_test_suites.environment_without_git_redirecting_variables())
+    what_ran = f"{shlex.join(command)} exited {completed.returncode}"
+    if completed.returncode not in REVIEW_PLAN_PRINTED_EXIT_CODES:
+        plan_said = completed.stderr.strip()
+        host, exit_code = socket.gethostname(), completed.returncode
+        if plan_said:
+            raise RefusedBeforeAnyStep(
+                f"{what_ran}, so this round's review tier is not known. The review plan said: "
+                f"{plan_said}",
+                instruction=f"If the review plan's message, quoted above after \"The review "
+                            f"plan said:\", names a cause you can fix, fix it, then run this "
+                            f"program again once with the same arguments.\n"
+                            f"If it names no cause you can fix, or this program refuses this "
+                            f"way again after your fix, tell the user this text, adding "
+                            f"anything you already tried: \"On {host}, the review of pull "
+                            f"request {number} stopped before any step ran, because main's "
+                            f"scripts/{REVIEW_PLAN_SCRIPT} exited {exit_code}, so the review "
+                            f"tier is not known; the review cannot start until that failure "
+                            f"is fixed. It said: {plan_said}\"\n"
+                            f"If you are a subagent, pass that text, with anything you already "
+                            f"tried, to the agent that dispatched you instead of telling the "
+                            f"user.")
+        raise RefusedBeforeAnyStep(
+            f"{what_ran}, so this round's review tier is not known. The review plan said "
+            f"nothing on stderr.",
+            instruction=f"Tell the user this text: \"On {host}, the review of pull request "
+                        f"{number} stopped before any step ran, because main's "
+                        f"scripts/{REVIEW_PLAN_SCRIPT} exited {exit_code} and said nothing, so "
+                        f"the review tier is not known; the review cannot start until that "
+                        f"failure is fixed.\"\n"
+                        f"If you are a subagent, pass that text to the agent that dispatched "
+                        f"you instead of telling the user.")
+    try:
+        plan = json.loads(completed.stdout)
+        plan_head = plan["head"]
+        tier = (plan["delta_tier"]
+                if plan["delta_only_review_applies"] and delta_base is not None
+                and plan["earlier_reviewed_head"] == delta_base else plan["tier"])
+    except (ValueError, TypeError, KeyError) as failure:
+        raise RefusedBeforeAnyStep(
+            f"{what_ran}, but its output is not a plan with this round's tier ({failure!r}), "
+            f"so this round's review tier is not known.") from None
+    if plan_head != head_commit:
+        raise RefusedBeforeAnyStep(
+            f"{what_ran}, but its plan is for head {plan_head!r}, not for this run's head "
+            f"{head_commit}, so this round's review tier is not known.",
+            instruction="The pull request's head moved while this program ran. Run this "
+                        "program again with the same arguments.")
+    if not isinstance(tier, str):
+        raise RefusedBeforeAnyStep(
+            f"{what_ran}, but its plan's tier field for this round holds {tier!r}, not a tier "
+            f"name such as {NO_REVIEWER_TIER!r}, so this round's review tier is not known.")
+    return tier
+
+
 def step_command(step, arguments, step_arguments):
     return [sys.executable, str(arguments.review_tools_worktree_at_main / "scripts" / step),
             *step_arguments, *common.directory_options_argv(arguments)]
@@ -380,13 +459,16 @@ def main(argv=None):
                                 f"--head-commit-reviewed-before set to the nn-head-commit that "
                                 f"was reviewed before.")
             base, base_kind = head_reviewed_before, "nn-head-commit reviewed before"
+            delta_base = head_reviewed_before
             reviewed_whole_because = common.fix_round_reviewed_whole_because(
                 git, checkout, head_reviewed_before, head_commit)
             if reviewed_whole_because:
                 base = git(checkout, "merge-base", main_commit, head_commit)
                 base_kind = f"merge base, because {reviewed_whole_because}"
+                delta_base = None
         else:
             base, base_kind = git(checkout, "merge-base", main_commit, head_commit), "merge base"
+            delta_base = None
         try:
             specifications = json.loads(arguments.brief_specifications_file.read_text())
         except (OSError, ValueError) as failure:
@@ -423,12 +505,13 @@ def main(argv=None):
                             f"suggests above: do not move, remove, discard, stash or "
                             f"overwrite them, because they may be someone's unsaved "
                             f"work.") from failure
-        for step in STEPS:
+        for step in (*STEPS, REVIEW_PLAN_SCRIPT):
             if not (checkout / "scripts" / step).is_file():
                 what_stopped, instruction = (
                     review_tools_worktree_at_main_step_script_missing_refusal_message(
                         step, checkout, main_commit))
                 raise RefusedBeforeAnyStep(what_stopped, instruction=instruction)
+        tier = review_tier_of_this_round(checkout, number, head_commit, delta_base)
     except RefusedBeforeAnyStep as refusal:
         print(f"PR {number}: no step run: {refusal}", flush=True)
         if refusal.instruction:
@@ -436,7 +519,7 @@ def main(argv=None):
         return 2
 
     print(f"PR {number}: head {head_commit}, main {main_commit}, Codex review base {base} "
-          f"({base_kind})", flush=True)
+          f"({base_kind}), review tier of this round {tier}", flush=True)
     steps = ((WORKTREES_REBUILD_STEP, [str(number), head_commit, main_commit]),
              (REVIEWER_BRIEF_STEP, [str(filled_in_specifications_file)]),
              (CODEX_REVIEW_STEP, [str(number), base, "--expected-head-commit", head_commit,
@@ -444,7 +527,13 @@ def main(argv=None):
              (HEAD_TEST_RUN_STEP, [str(number), "--head-commit", head_commit,
                                   "--main-commit", main_commit]),
              (CLAUDE_REVIEWER_STEP, [str(number), str(specifications[0]["tag"]), head_commit]))
-    claude_reviewer = specifications[0]["claude_reviewer"]
+    skipped_because = {}
+    if tier == NO_REVIEWER_TIER:
+        skipped_because[3] = skipped_because[5] = (
+            f"the review plan puts this round at {NO_REVIEWER_TIER}, which calls for no reviewer")
+    elif not specifications[0]["claude_reviewer"]:
+        skipped_because[5] = ("the entry's claude_reviewer is false: this pull request's review "
+                              "tier calls for no Claude reviewer")
     for position, (step, step_arguments) in enumerate(steps[:2], start=1):
         exit_code = run_step(position, step, arguments, step_arguments)
         if exit_code != 0:
@@ -456,10 +545,9 @@ def main(argv=None):
             return 1
     at_the_same_time = []
     for position, (step, step_arguments) in enumerate(steps[2:], start=3):
-        if step == CLAUDE_REVIEWER_STEP and not claude_reviewer:
-            print(f"step {position} of {len(STEPS)}: {step}: skipped, because the entry's "
-                  f"claude_reviewer is false: this pull request's review tier calls for no "
-                  f"Claude reviewer.", flush=True)
+        if position in skipped_because:
+            print(f"step {position} of {len(STEPS)}: {step}: skipped, because "
+                  f"{skipped_because[position]}.", flush=True)
             continue
         at_the_same_time.append((position, step, step_arguments))
     try:
@@ -493,7 +581,7 @@ def main(argv=None):
         ran = {positioned[0]: positioned for positioned in at_the_same_time}
         steps_to_do = "\n".join(
             f"  {what_to_do(*ran[position])}" if position in ran else
-            f"  step {position} was skipped: the entry's claude_reviewer is false"
+            f"  step {position} was skipped: {skipped_because[position]}"
             for position in range(3, len(STEPS) + 1))
         print(f"PR {number}: the stdout of scripts/{Path(__file__).name} failed while its "
               f"steps 3 to 5 ran at the same time ({failure}), so the lines they printed are "
@@ -527,8 +615,16 @@ def main(argv=None):
               f"steps that exited 0 do not run again, so no second Claude review is posted:\n"
               f"{rerun_commands}", flush=True)
         return 1
-    outcome = (f"all {len(STEPS)} steps exited 0" if claude_reviewer else
-               f"steps 1 to {len(STEPS) - 1} exited 0 and step {len(STEPS)} was skipped")
+    if not skipped_because:
+        outcome = f"all {len(STEPS)} steps exited 0"
+    else:
+        ran = [str(position) for position in range(1, len(STEPS) + 1)
+               if position not in skipped_because]
+        skipped = [str(position) for position in sorted(skipped_because)]
+        outcome = (f"steps {', '.join(ran)} exited 0 and "
+                   f"{'step' if len(skipped) == 1 else 'steps'} {' and '.join(skipped)} "
+                   f"{'was' if len(skipped) == 1 else 'were'} skipped, as intended, for the "
+                   f"reason on each skipped step's line above")
     print(f"PR {number}: {outcome}; nothing was merged.", flush=True)
     return 0
 
