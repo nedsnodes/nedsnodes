@@ -532,7 +532,7 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
     for index in range(operation_index + 1, len(events)):
         event = events[index]
         if event is None:
-            break
+            return 0
         if isinstance(event, dict):
             if event["operation"] == "enqueue" and isinstance(event["content"], str):
                 enqueued_later.append(event["content"].strip())
@@ -544,7 +544,7 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         claimed.add(index)
         sender = "peer" if event[0].startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n") else queued_text_sender_kind(event[0])
         return next((position for position, queued in enumerate(pending) if queued_text_sender_kind(queued) == sender), None)
-    return 0 if any(event is None for event in events[operation_index + 1:]) else None
+    return None
 
 
 def claude_code_session_transcript_queued_user_messages_never_read_by_agent(transcript_path: Path) -> list:
