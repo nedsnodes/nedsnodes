@@ -372,8 +372,11 @@ def prose_lines(text, parser, tokens=None):
 def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
     """Return the 0-based numbers of the lines between each pair's start mark and its end mark, marks in code
     left out; tokens are the parse of the lines. A pair's text is a proposed text, so a heading in it, such as a
-    drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading. A start mark with no
-    matching end mark makes no lines inside; the check step refuses it."""
+    drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading. A token is inside a pair when
+    any of its lines is: a setext heading can start on the start mark itself, as a start mark over a drafted
+    SKILL.md's opening `---` does. Pair numbers compare as whole numbers, as the check step reads them, so a
+    start mark numbered 3 pairs with an end mark numbered 03. A start mark with no matching end mark makes no lines inside; the
+    check step refuses it."""
     shown = prose_lines("\n".join(lines), None, tokens)
     inside, open_pair = set(), None
     for number, line in enumerate(shown):
@@ -381,8 +384,8 @@ def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
         if not mark:
             continue
         if mark[2] == "start" and open_pair is None:
-            open_pair = (mark[1], mark[3], number)
-        elif mark[2] == "end" and open_pair and open_pair[:2] == (mark[1], mark[3]):
+            open_pair = (mark[1], int(mark[3]), number)
+        elif mark[2] == "end" and open_pair and open_pair[:2] == (mark[1], int(mark[3])):
             inside.update(range(open_pair[2] + 1, number))
             open_pair = None
     return inside
@@ -407,7 +410,7 @@ def item_opening_lines(text, parser, tokens=None):
     for index, token in enumerate(tokens):
         if index in unit_starts:
             withdrawn_items = set()
-        if token.map is not None and token.map[0] in in_pairs:
+        if token.map is not None and not in_pairs.isdisjoint(range(*token.map)):
             continue
         if token.type == "heading_open" and token.map is not None and token.level == 0:
             if WITHDRAWN_HEADING.match(tokens[index + 1].content):
@@ -702,11 +705,11 @@ def item_unit_spans(document_text, parser):
     in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
-                 and token.map[0] not in in_pairs and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
+                 and in_pairs.isdisjoint(range(*token.map)) and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
     headings = [(token.map[0], heading_level(token), label_numbers(tokens[index + 1].content))
                 for index, token in enumerate(tokens)
                 if token.type == "heading_open" and token.map is not None and token.level == 0
-                and token.map[0] not in in_pairs]
+                and in_pairs.isdisjoint(range(*token.map))]
     raw_starts = item_unit_starts(tokens, lines)
     levels = [heading_level(tokens[start[0]]) if tokens[start[0]].type == "heading_open" else 0
               for start in raw_starts]
@@ -764,7 +767,7 @@ def item_unit_starts(tokens, lines):
     in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     for index, token in enumerate(tokens):
         if (token.type == "heading_open" and token.map is not None and token.level == 0
-                and token.map[0] not in in_pairs):
+                and in_pairs.isdisjoint(range(*token.map))):
             count = HEADING_COUNT.match(approval_walk_item_heading_with_deferred_note_removed(
                 tokens[index + 1].content.split("\n")[0]))
             if count and "." not in count[1]:
@@ -774,7 +777,7 @@ def item_unit_starts(tokens, lines):
     withdrawn_level = None
     for index, token in enumerate(tokens):
         if (token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open")
-                or token.map[0] in in_pairs):
+                or not in_pairs.isdisjoint(range(*token.map))):
             continue
         if token.type == "heading_open":
             if withdrawn_level is not None and heading_level(token) > withdrawn_level:
