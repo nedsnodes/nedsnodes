@@ -170,6 +170,7 @@ Usage:
 import argparse
 import ast
 import difflib
+import html
 import importlib.util
 import json
 import os
@@ -263,6 +264,7 @@ MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
 # A request starts a line of inline text; one in a block quote, a code span or a code block only shows the line.
 MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG = "#pull_request_review_plan_markdown_file_code_codex_review_tier_request"
 MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(re.escape(MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG) + r"\b(.*)$")
+MARKDOWN_BACKSLASH_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
                           / "markdown-commonmark-parser-with-tables-common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
@@ -705,7 +707,9 @@ def description_text_lines_outside_block_quotes(description):
 def markdown_paths_whose_code_the_description_asks_to_review(description):
     """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
     # Without the hashtag nothing is asked, so a python3 lacking markdown-it-py need not refuse the plan.
-    if MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG not in (description or ""):
+    # Escapes are undone first, as the parser undoes them, so #pull\_request... still reaches the parser.
+    if MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG not in html.unescape(
+            MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or "")):
         return set()
     paths = set()
     for line in description_text_lines_outside_block_quotes(description):

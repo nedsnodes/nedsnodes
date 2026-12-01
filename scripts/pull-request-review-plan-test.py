@@ -273,6 +273,12 @@ def run_unit_cases():
               without_request == set(), without_request)
         check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",
               refusal is not None and "pip: no network" in refusal and "could not be loaded" in refusal, refusal)
+    for spelling, escaped_request in (
+            ("a backslash escape", "#pull\\_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+            ("a character reference", "&#35;pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+            ("a named character reference", "&num;pull&lowbar;request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")):
+        requested = review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(escaped_request)
+        check(f"a request hashtag written with {spelling} is read as the request", requested == {"docs/a.md"}, requested)
     fence_source = "prose\n  ````python\nvalue\n```\n~~~~\n ```` \nend\n~~~sh\nlast\n"
     check("fence detection includes openers, closers and unclosed blocks",
           review_plan_module.fenced_code_block_line_numbers_in_markdown(fence_source) == {2, 3, 4, 5, 6, 8, 9})
