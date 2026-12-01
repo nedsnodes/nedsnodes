@@ -3077,9 +3077,15 @@ with tempfile.TemporaryDirectory() as temporary:
     saved_path_env = os.environ["PATH"]
     saved_home_env = os.environ.get("HOME")
     saved_agents_root_env = os.environ.get("NEDSNODES_AGENTS_ROOT")
+    real_launcher_path = recovery.launcher_path
     try:
         os.environ["PATH"] = f"{stub_directory}:/usr/bin:/bin:/usr/sbin:/sbin"
         os.environ["HOME"] = str(sandbox_home)
+        # Off macOS launcher_path() is None and launch_seat bypasses the
+        # launcher, so without this no ned-box run checks its detached path.
+        recovery.launcher_path = lambda: (
+            recovery.durable_checkout
+            / recovery.LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT)
         report = recovery.recover_seat(workspace.name, workspace.agents_root,
                                        workspace.handoffs, workspace.projects,
                                        False, False)
@@ -3104,6 +3110,7 @@ with tempfile.TemporaryDirectory() as temporary:
         attached_capture = (capture_path.read_text(encoding="utf-8")
                             if capture_path.is_file() else "")
     finally:
+        recovery.launcher_path = real_launcher_path
         os.environ["PATH"] = saved_path_env
         if saved_home_env is None:
             os.environ.pop("HOME", None)
