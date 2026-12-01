@@ -265,6 +265,22 @@ def run_ghi_md_text_cases():
     section = program.task_section_markdown("4", {"subject": "w", "description": "x = (1,  \n     2)  \n\nend"}, "s")
     check("a moved description keeps each line's trailing spaces, and its blank lines stay empty",
           "    x = (1,  \n         2)  \n\n    end\n" in section, repr(section))
+    section = program.task_section_markdown("5", {"subject": "v", "description": "  body  \n"}, "s", "##")
+    check("a new GHI's description is trimmed whole, as the pairing key of a retried filing needs",
+          section.endswith("session-handoff.\n\nbody\n"), repr(section))
+    for description in ("moved", "", "  \n "):
+        task = {"subject": "u", "description": description}
+        for name, base in (
+                ("two blank lines before the next heading",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n\n## Later\n\ntext\n"),
+                ("a trailing blank line after the provisional section",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n"),
+                ("a trailing blank line and no provisional section", "# A GHI\n\nBody.\n\n")):
+            added = program.ghi_md_with_tasks_added(base, [program.task_section_markdown("6", task, "s")])
+            problem = provisional_check.provisional_additions_only_problem(
+                provisional_check.markdown_parser(), base, added)
+            check(f"the check accepts a task with description {description!r} added to a GHI-MD with {name}",
+                  problem is None and "**Task #6" in added, (problem, added))
 
 
 def git(directory: Path, *arguments):
@@ -493,6 +509,21 @@ def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path)
           and len(rerun) == 1 and question in rerun[0].get("description", ""), (report, rerun))
 
 
+def run_ruling_question_block_of_a_run_that_stopped_early_found_case(workspace: Path):
+    module = program.ghi_issue_write_module()
+    for name, number, operation, unknown in (("not fully filed", 12, "filed", False),
+                                             ("not fully edited", 12, "edited", False),
+                                             ("this run filed no GHI", None, "filed", False),
+                                             ("whether a GHI was filed is unknown", None, "filed", True)):
+        opening = module.ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+            number, operation, False, unknown)
+        block = (f"{opening} ghi-guide-agent thinks "
+                 "it repeats GHI 9.\nDispatch a forked subagent now to settle the entry in that file.")
+        stdout = "wrote ghi-guide-agent's ruling question to somewhere\n" + block + "\n"
+        check(f"the block ghi-issue-write.py prints when a run stopped early saying {name} is found whole",
+              program.ruling_question_lines(stdout) == block, program.ruling_question_lines(stdout))
+
+
 def run_ghi_issue_write_timeout_case(workspace: Path):
     module = program.ghi_issue_write_module()
     real = program.ghi_issue_write_timeout_seconds(program.REPOSITORY_ROOT / program.GHI_ISSUE_WRITE_RELATIVE_PATH)
@@ -533,6 +564,7 @@ with tempfile.TemporaryDirectory() as temporary_directory_name:
     run_ghi_md_text_cases()
     run_move_into_ghi_real_git_cases(temporary_directory)
     run_ruling_question_carried_into_report_and_rerun_task_case(temporary_directory)
+    run_ruling_question_block_of_a_run_that_stopped_early_found_case(temporary_directory)
     run_ghi_issue_write_timeout_case(temporary_directory)
     if os.geteuid() != 0:
         run_rerun_task_write_failure_case(temporary_directory)

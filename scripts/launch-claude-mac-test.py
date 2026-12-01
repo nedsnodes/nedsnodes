@@ -988,14 +988,35 @@ def main() -> int:
               result.returncode == 1 and "cannot create test socket" in result.stderr
               and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
         sandbox = MacLaunchSandbox(root / "no-attach-tmux-option-fails")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; exit 0;; '
+                   '*" copy-command "*) echo "unknown option: copy-command" >&2; exit 1;; '
+                   f'*" set-option "*) echo "$*" >> "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        options_set = ((sandbox.captures / "options-set").read_text(encoding="utf-8")
+                       if (sandbox.captures / "options-set").exists() else "")
+        check("a detached launch whose session starts but whose tmux option fails exits 0, "
+              "names only the option that failed, and still sets the others",
+              result.returncode == 0 and "unknown option: copy-command" in result.stderr
+              and "is running, but tmux could not set these options of its session" in result.stderr
+              and "above: copy-command. The launch exits 0." in result.stderr
+              and "If you are an agent that ran this launch: nothing more is needed" in result.stderr
+              and all(name in options_set for name in ("set-titles on", "set-titles-string", "mouse on")),
+              (result.returncode, result.stdout, result.stderr, options_set))
+        sandbox = MacLaunchSandbox(root / "no-attach-session-gone-before-its-options")
         write_stub(sandbox.stubs, "tmux",
                    'case " $* " in *" has-session "*) exit 1;; '
                    '*" new-session "*) exit 0;; '
-                   '*" set-option "*) echo "unknown option: copy-command" >&2; exit 1;; esac\n')
+                   '*" set-option "*) echo "no server running on /tmp/tmux-501/seat-t" >&2; exit 1;; esac\n')
         result = sandbox.run("~/agents")
-        check("a detached launch whose session starts but whose tmux option fails exits 0 and says so",
-              result.returncode == 0 and "unknown option: copy-command" in result.stderr
-              and "failed to set a tmux option" in result.stderr and "The launch exits 0" in result.stderr,
+        check("a detached launch whose session closes before its options are set exits 1 "
+              "and says the seat is not running, not that an option failed",
+              result.returncode == 1 and "no server running" in result.stderr
+              and "is not running: its tmux session closed right after it started" in result.stderr
+              and "is running, but" not in result.stderr
+              and "If you are an agent that ran this launch: tell the user" in result.stderr,
               (result.returncode, result.stdout, result.stderr))
         sandbox = MacLaunchSandbox(root / "no-attach-another-launch-creates-the-session-first")
         created = sandbox.captures / "session-created"

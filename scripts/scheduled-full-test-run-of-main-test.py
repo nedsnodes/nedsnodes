@@ -23,6 +23,7 @@ Prints one line per case and exits non-zero if any case fails.
 import contextlib
 import errno
 import fcntl
+import functools
 import importlib.util
 import io
 import json
@@ -1398,34 +1399,41 @@ def pid_is_running(pid: int) -> bool:
 
 
 def run_cases_without_a_temporary_directory_argument(workspace: Path):
-    fixture = Fixture(workspace / "without-a-temporary-directory-argument")
     runner = program.run_all_test_suites
-    # Stand-ins for the two parents the runner chooses between, so a run here would not touch
-    # the machine's real scheduled run's directory in either.
-    home_cache = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
-    system_temporary = workspace / "system-temporary-directory"
-    system_temporary.mkdir()
-    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
-    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
-    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = home_cache
-    tempfile.tempdir = str(system_temporary)
-    try:
-        parent = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache()
-        result = fixture.run(temporary_directory_given=False)
-    finally:
-        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
-        tempfile.tempdir = saved_tempfile_tempdir
-        if saved_tmpdir is not None:
-            os.environ["TMPDIR"] = saved_tmpdir
-    not_chosen = system_temporary if parent == home_cache else home_cache
-    logs = parent / "nedschorus-scheduled-full-test-run-of-main" / "logs"
-    check("with no --temporary-directory and TMPDIR unset, as under cron, the run's directory "
-          "is in the parent the runner makes its own log directories in, and nothing is in "
-          "the other",
-          result.code == 0 and f"logs: {logs} on ned-box" in (fixture.record("ned-box") or "")
-          and not (not_chosen.exists() and any(not_chosen.iterdir())),
-          f"{result!r}\nrecord: {fixture.record('ned-box')}")
-
+    real_parent_function = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache
+    # Each case names its platform, since the runner picks the parent by platform.
+    for platform, where in (("linux", "the parent the runner makes its own log directories in, "
+                                      "on disk, not the tmpfs /tmp"),
+                            ("darwin", "the system temp directory, which the OS clears")):
+        root = workspace / f"without-a-temporary-directory-argument-on-{platform}"
+        fixture = Fixture(root)
+        home_cache = root / "home-cache-run-all-test-suites-temporary-log-directories"
+        # Stands in for /tmp, so a program that still used it would not touch the machine's
+        # real scheduled run's directory there.
+        system_temporary = root / "system-temporary-directory"
+        system_temporary.mkdir()
+        expected, other = ((home_cache, system_temporary) if platform == "linux"
+                           else (system_temporary, home_cache))
+        saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+        saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = home_cache
+        runner.temporary_log_directories_parent_from_tmpdir_or_home_cache = functools.partial(
+            real_parent_function, platform)
+        tempfile.tempdir = str(system_temporary)
+        try:
+            result = fixture.run(temporary_directory_given=False)
+        finally:
+            runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+            runner.temporary_log_directories_parent_from_tmpdir_or_home_cache = real_parent_function
+            tempfile.tempdir = saved_tempfile_tempdir
+            if saved_tmpdir is not None:
+                os.environ["TMPDIR"] = saved_tmpdir
+        logs = expected / "nedschorus-scheduled-full-test-run-of-main" / "logs"
+        check(f"on {platform}, with no --temporary-directory and TMPDIR unset, as under cron, "
+              f"the run's directory is in {where}",
+              result.code == 0 and f"logs: {logs} on ned-box" in (fixture.record("ned-box") or "")
+              and not (other.exists() and any(other.iterdir())),
+              f"{result!r}\nrecord: {fixture.record('ned-box')}")
 
 with tempfile.TemporaryDirectory() as temporary_directory:
     # Resolved, because the program resolves the paths it is given and the

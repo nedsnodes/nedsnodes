@@ -60,6 +60,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#open_question#` — the line that opens an open question in a document.
 - `#pre_approved_change#` — the first line of `.walk-approved` when a change to a guarded-file needs no approval, with the exception it falls under on the second line.
 - `#prose#` — a project glossary label: the term of the entry it ends covers prose.
+- `#pull_request_review_plan_markdown_file_code_codex_review_tier_request#` — the pull request description line `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <path>` naming a Markdown file whose changed code and shell commands the review plan gives a code review tier.
 - `#pull_request_triggers_the_defect#` — a fact line ending each code finding of a pull request review: whether running the code as the pull request leaves it hits the defect where running main does not, `yes`, `no` or `not checked`.
 - `#reason#` — on a design's Deferred-decisions line, marks the reason the decision was deferred or rejected.
 - `#rejected#` — a design's Deferred-decisions line for a choice the design rejects, with its `#reason#`.

@@ -38,7 +38,7 @@ The walk-minutes, `nedlern@ned-box:/home/nedlern/agents/ned-box-helper/docs/walk
 
 Item 35 gave this reason for the copy: the user's edits never skip review, and a half-finished edit never lands on main. Its cost is a second copy, which a program must refresh from main and compare with what the user wrote.
 
-GHI 3950's wiki-agent is designed but not built: it has three parts the user approved on 2026-11-20, and no agent-seat directory for it exists under `/home/nedlern/agents/` on ned-box (checked 2026-11-30). It changes files only through its own pull requests (GHI 3950, Part 2). GHI [Two more guide-agents: wiki-guide-agent for the wiki, and agent-instructions-and-hooks-guide-agent for how the project instructs and controls its agents](https://github.com/nedsnodes/nedsnodes/issues/2266) designs the wiki-guide-agent, which answers other agents' questions about the wiki and changes no page; it is the "wiki-guide" the user remembered, and has no part in carrying his edits back.
+GHI 3950's wiki-agent is designed but not built: it has three parts the user approved on 2026-11-20, and no agent-seat directory for it exists under `/home/nedlern/agents/` on ned-box (checked 2026-11-30). It changes files only through its own pull requests (GHI 3950, Part 2). GHI [Two more guide-agents: wiki-guide-agent for the wiki, and agent-instructions-and-hooks-guide-agent for how the project instructs and controls its agents](https://github.com/nedsnodes/nedsnodes/issues/2266) designs the wiki-guide, which answers other agents' questions about the wiki and changes no page; it is the wiki-guide the user remembered, and has no part in carrying his edits back.
 
 ## Open questions for the user
 

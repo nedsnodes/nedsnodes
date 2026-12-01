@@ -82,8 +82,9 @@ program holds merge-program.lock, which the merge program holds through its afte
 test run, so no merge starts while main's latest test run is still running.
 
 Each outcome writes one notice file for merge-lane-2 in the notice directory, whose first
-line opens with its outcome state: MERGED <pr> <merge commit> <author>, with the follow-up
-request the follow-up program printed; HELD <pr> <author>, with the queue line written;
+line opens with its outcome state: MERGED <pr> <merge commit> <author>, with what the follow-up
+program's TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND printed after ticking the fix-later findings issue boxes the merge
+answers: the follow-up request and its fix-later findings issue's link; HELD <pr> <author>, with the queue line written;
 STOPPED, with the reason and the merge program's STOP, FAIL and SUMMARY lines, and, when
 GitHub shows the pull request merged, its merge commit, author and follow-up request. A
 stop file written outside the merge batch ends it with a STOPPED notice quoting that file;
@@ -154,6 +155,9 @@ DEFAULT_MERGE_BATCHES_DIRECTORY = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-queue-merge-batches")
 MERGE_PROGRAM = SCRIPTS / "merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py"
 FOLLOW_UP_PROGRAM = SCRIPTS / "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
+# Ticks the boxes the merged pull request answers, files its fix-later findings issue, and prints its
+# #follow_up_request block and the issue's link.
+TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND = "tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue"
 MERGE_BATCH_LOCK_FILE_NAME = "merge-batch.lock"
 MERGE_BATCH_LOG_FILE_NAME = "merge-batch.log"
 PROSE_ONLY_MERGES_IN_A_ROW_FILE_NAME = "merge-batch-prose-only-merges-in-a-row.txt"
@@ -385,10 +389,13 @@ class MergeQueuePullRequestMergeBatchRunner:
             if fetch.returncode:
                 raise Stop(f"git fetch of {' '.join(missing)} in {repository} exited "
                            f"{fetch.returncode}: {fetch.stderr.strip()}")
+        # Every Markdown file is classed by its fenced code, whether or not the description
+        # asks for that code's review.
         return all(entry["path"].startswith("docs/") and entry["path"].endswith(".md")
                    and entry["class"] == "prose"
                    for entry in review_plan.changed_files_with_classes_and_tiers(
-                       repository, merge_base, head))
+                       repository, merge_base, head,
+                       code_review_markdown_paths=review_plan.PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST))
 
     def prose_only_merges_in_a_row(self):
         try:
@@ -714,7 +721,7 @@ class MergeQueuePullRequestMergeBatchRunner:
             self.in_progress_file.unlink(missing_ok=True)
             self.notice(f"merged-{number}-{merge_commit[:12]}.txt",
                         f"MERGED {number} {merge_commit} {author}\n"
-                        f"{self.follow_up_request(number)}")
+                        f"{self.follow_up_request(number, author)}")
             # Written after the MERGED notice, so a failed write cannot cost the author it.
             count_failure = self.prose_only_merge_counted()
             if count_failure:
@@ -739,7 +746,7 @@ class MergeQueuePullRequestMergeBatchRunner:
                             f"agent-seat is {author}. Send that agent-seat its merge notice, as "
                             f"for a MERGED notice, with Claude Code's SendMessage tool: the merge "
                             f"commit, and this follow-up request:\n"
-                            f"{self.follow_up_request(number)}")
+                            f"{self.follow_up_request(number, author)}")
         count_failure = self.prose_only_merge_counted() if on_github else None
         raise (ReadOrWriteFailed if count_failure else Stop)(
             f"pull request {number}: the merge program exited {exit_code} and GitHub "
@@ -748,16 +755,15 @@ class MergeQueuePullRequestMergeBatchRunner:
             f"; its output is in {output_file}" + (f"\n{report}" if report else "")
             + merge_notice + (f"\nAlso, {count_failure}" if count_failure else ""))
 
-    def follow_up_request(self, number):
+    def follow_up_request(self, number, author):
+        subcommand = [TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND, "--author-agent-seat", author]
         completed = subprocess.run(
-            [sys.executable, str(self.arguments.follow_up_program), str(number),
-             "print-follow-up-request-block-from-merge-lane-2-reviews"],
+            [sys.executable, str(self.arguments.follow_up_program), str(number), *subcommand],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
             cwd=self.arguments.follow_up_program.parent.parent)
         if completed.returncode != 0:
             return (f"The follow-up program exited {completed.returncode}; run it by hand: "
-                    f"python3 {self.arguments.follow_up_program} {number} "
-                    f"print-follow-up-request-block-from-merge-lane-2-reviews\n"
+                    f"python3 {self.arguments.follow_up_program} {number} {shlex.join(subcommand)}\n"
                     f"{completed.stdout}{completed.stderr}")
         return completed.stdout
 

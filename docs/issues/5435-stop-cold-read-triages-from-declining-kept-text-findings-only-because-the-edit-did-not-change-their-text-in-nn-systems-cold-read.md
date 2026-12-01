@@ -66,4 +66,4 @@ The owner reads GHIs 2158 and 3129 for a plan that overlaps this one, writes the
 
 ## How this GHI was found
 
-On 2026-11-28 `scripts/ghi-guide-agent-ask.py --include-closed` found no open or closed issue on these declines or on the outcomes flag accepting any reason, and named GHIs 4114, 2158 and 3129 as nearest. A search of `docs/issues/` on main at `66bebe65d` for `kept_text` found only GHI 4114.
+On 2026-11-28 `scripts/ghi-guide-ask.py --include-closed` found no open or closed issue on these declines or on the outcomes flag accepting any reason, and named GHIs 4114, 2158 and 3129 as nearest. A search of `docs/issues/` on main at `66bebe65d` for `kept_text` found only GHI 4114.

@@ -164,6 +164,15 @@ def stub_codex_exits(code, stderr_line="stub codex: simulated failure"):
 failures = []
 
 
+def codex_config_overrides(arguments):
+    # Codex takes an override as `-c key=value`, `--config key=value` or
+    # `--config=key=value`.
+    return ([value for flag, value in zip(arguments, arguments[1:])
+             if flag in ("-c", "--config")]
+            + [argument.split("=", 1)[1] for argument in arguments
+               if argument.startswith("--config=")])
+
+
 def check(case_name, condition, detail=""):
     if condition:
         print(f"PASS  {case_name}")
@@ -465,11 +474,15 @@ with tempfile.TemporaryDirectory() as scratch:
           bool(added_directories) and not Path(added_directories[0]).exists(),
           repr(added_directories))
 
+    check("the override reader finds a service tier in each spelling Codex takes",
+          [override.split("=", 1)[0] for override in codex_config_overrides(
+              ["exec", "-c", 'service_tier="priority"', "--config", 'service_tier="priority"',
+               '--config=service_tier="priority"'])]
+          == ["service_tier"] * 3)
     check("codex is launched with no service tier named, so it runs at the standard speed",
           bool(received_argv)
-          and not [value for flag, value in zip(received_argv, received_argv[1:])
-                   if flag == "-c"
-                   and value.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
+          and not [value for value in codex_config_overrides(received_argv)
+                   if value.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
           repr(received_argv))
 
     # --- A report that cannot be moved to its destination fails the cell ----

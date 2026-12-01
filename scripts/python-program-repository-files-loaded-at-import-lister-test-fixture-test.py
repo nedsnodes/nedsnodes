@@ -4,6 +4,7 @@ the repository's Python files a program reads when it is loaded, so a suite that
 test runner copies every module the runner comes to load."""
 
 import importlib.util
+import os
 import py_compile
 import tempfile
 from pathlib import Path
@@ -83,6 +84,36 @@ with tempfile.TemporaryDirectory(prefix="files-read-at-load-test-") as temporary
         check("a program that fails to load is reported, with the error to fix",
               str(error).startswith("FAILED: importing program.py in a new Python process exited 1")
               and "broken on purpose" in str(error), str(error))
+
+with tempfile.TemporaryDirectory(prefix="files-read-at-load-test-") as temporary:
+    root = Path(temporary).resolve()
+    (root / "lib").mkdir()
+    (root / "lib" / "beside-common.py").write_text("VALUE = 5\n")
+    (root / "program.py").write_text(
+        "import os\n"
+        "try:\n    open('not-present-optional-plugin.py').close()\n"
+        "except FileNotFoundError:\n    pass\n"
+        "os.chdir('lib')\n"
+        "open('beside-common.py').close()\n")
+    listed = lister.list_python_program_repository_files_loaded_at_import(root, "program.py")
+    check("a file opened by a relative path after the program changed directory is listed by "
+          "where it is, and a missing file it probed for is left out",
+          listed == ["program.py", "lib/beside-common.py"], listed)
+
+    (root / "program.py").write_text("VALUE = 6\n")
+    saved_encoding = os.environ.get("PYTHONIOENCODING")
+    os.environ["PYTHONIOENCODING"] = "utf-16"
+    try:
+        listed = lister.list_python_program_repository_files_loaded_at_import(root, "program.py")
+        check("an output encoding set in the environment does not hide the list",
+              listed == ["program.py"], listed)
+    except RuntimeError as error:
+        check("an output encoding set in the environment does not hide the list", False, str(error))
+    finally:
+        if saved_encoding is None:
+            os.environ.pop("PYTHONIOENCODING", None)
+        else:
+            os.environ["PYTHONIOENCODING"] = saved_encoding
 
 listed = lister.list_python_program_repository_files_loaded_at_import(REPO_ROOT, "scripts/run-all-test-suites.py")
 check("the test runner loads and is listed first, with the modules it loads",
