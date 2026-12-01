@@ -910,6 +910,22 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a delivery matching a later enqueue that no later dequeue follows is this dequeue's delivery",
           never_read(path) == ["unread reply"], never_read(path))
 
+    path = write_transcript(workspace, "peer-delivery-written-as-meta.jsonl", [
+        *ordinary_records(), enqueue_record("unread reply"), enqueue_record(hop_chain_peer), dequeue_record(),
+        user_record(delivered_peer, isMeta=True, origin={"kind": "peer"}), assistant_record("handled"),
+    ])
+    check("a peer's delivery Claude Code writes isMeta delivers the peer message, not an older reply",
+          never_read(path) == ["unread reply"], never_read(path))
+
+    path = write_transcript(workspace, "fallback-skips-no-removed-later-enqueue.jsonl", [
+        *ordinary_records(), enqueue_record("unread reply"), enqueue_record(hop_chain_peer), dequeue_record(),
+        enqueue_record(delivered_peer.split("\n", 1)[1]), remove_record(delivered_peer.split("\n", 1)[1]),
+        enqueue_record("later prompt"), dequeue_record(),
+        user_record(delivered_peer), user_record("later prompt"), assistant_record("handled"),
+    ])
+    check("a dequeue's fallback does not treat a later enqueue a remove took off the queue as a delivery candidate",
+          never_read(path) == ["unread reply"], never_read(path))
+
     # Excerpts of three ned-box transcripts that lost or misreported a queued message, under
     # nedlern@ned-box:/home/nedlern/nedsnodes-logs/agent-session-files-by-machine/ned-box/projects/, each record cut to
     # the fields queue recovery reads and each message body to its first line; the comment gives the record's line.

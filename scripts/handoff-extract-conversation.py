@@ -419,12 +419,20 @@ DELIVERED_PEER_MESSAGE_FIRST_LINE = "Another Claude session sent a message:"
 QUEUE_REMOVE_REASON_ABSORBED_MID_TURN = "absorbed_mid_turn"
 
 
+QUEUED_TEXT_DELIVERING_ORIGIN_KINDS = ("peer", "task-notification")
+
+
+def record_origin_delivers_queued_text(record) -> bool:
+    origin = record.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") in QUEUED_TEXT_DELIVERING_ORIGIN_KINDS
+
+
 def texts_shown_to_agent(record) -> list:
     """Return each form in which a record shows the agent queued text: a prompt, its typed slash command or shell command, or an absorbed attachment."""
     if not isinstance(record, dict) or record.get("isSidechain"):
         return []
-    # Context Claude Code adds, such as a skill's body, delivers nothing; the dialog reader drops it too.
-    if record.get("type") == "user" and record.get("isMeta"):
+    # Context Claude Code adds, such as a skill's body, delivers nothing, but Claude Code also writes a peer's delivery isMeta.
+    if record.get("type") == "user" and record.get("isMeta") and not record_origin_delivers_queued_text(record):
         return []
     if record.get("type") == "attachment":
         attachment = record.get("attachment")
@@ -521,7 +529,7 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
     Claude Code delivers some messages in another form than it queued them, such as a peer message without its hop-chain
     attribute, but never from another sender, so a stale message from another sender is not taken in their place. A record
     of context Claude Code adds, such as a command's output, delivers nothing, and a record showing a message enqueued after
-    this dequeue and dequeued after that enqueue may deliver that later message, so neither is claimed. A later enqueue no
+    this dequeue, still queued, and dequeued after that enqueue may deliver that later message, so neither is claimed. A later enqueue no
     later dequeue follows cannot have been delivered yet, so a record matching only it delivers this dequeue's message.
     """
     enqueued_later_then_dequeued = []
@@ -531,8 +539,13 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         if event is None:
             break
         if isinstance(event, dict):
-            if event["operation"] == "enqueue" and isinstance(event["content"], str):
-                enqueued_later_not_yet_dequeued.append(event["content"].strip())
+            content = event["content"].strip() if isinstance(event["content"], str) else ""
+            if event["operation"] == "enqueue" and content:
+                enqueued_later_not_yet_dequeued.append(content)
+            elif event["operation"] == "remove" and content in enqueued_later_not_yet_dequeued:
+                enqueued_later_not_yet_dequeued.remove(content)
+            elif event["operation"] == "popAll":
+                enqueued_later_not_yet_dequeued = []
             elif event["operation"] == "dequeue":
                 enqueued_later_then_dequeued += enqueued_later_not_yet_dequeued
                 enqueued_later_not_yet_dequeued = []
