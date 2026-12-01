@@ -2216,6 +2216,9 @@ with tempfile.TemporaryDirectory() as scratch:
         "reads-quoted-test.py": "pathlib.Path('\"data.txt\"').read_text()\n"})
     base = commit_files(repo, {'"data.txt"': "quoted\n", "data.txt": "plain\n"}, "inputs")
     run(root)
+    left_out = select_since(root, base)
+    check('before the edit, the same comparison leaves out the suite that read "data.txt"',
+          ran(root) == [], left_out.stdout)
     (repo / '"data.txt"').write_text("quoted, edited\n")
     selected = select_since(root, base)
     check('a suite that read "data.txt" is selected when that file is edited and data.txt is not',
