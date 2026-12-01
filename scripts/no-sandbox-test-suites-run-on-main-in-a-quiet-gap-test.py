@@ -629,18 +629,20 @@ with tempfile.TemporaryDirectory() as directory:
           code == program.EXIT_RUN_STOPPED_BY_A_FAILED_STEP and "git fetch origin failed" in printed
           and "could not be written either" in printed, (code, printed))
 
-# --- With no --temporary-directory and TMPDIR unset, as under cron, the run is on disk -------
+# --- With no --temporary-directory and TMPDIR unset, the run is where the runner's own are ---
 with tempfile.TemporaryDirectory() as directory:
     s = Scratch(Path(directory))
-    parent = s.root / "home-cache-run-all-test-suites-temporary-log-directories"
-    # Stands in for /tmp, so a program that still used it would not touch the machine's real
-    # worktree of main there.
+    # Stand-ins for the two parents the runner chooses between, so a run here would not touch
+    # the machine's real worktree of main in either.
+    home_cache = s.root / "home-cache-run-all-test-suites-temporary-log-directories"
     system_temporary = s.root / "system-temporary-directory"
     system_temporary.mkdir()
     saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
     saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
-    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = parent
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = home_cache
     tempfile.tempdir = str(system_temporary)
+    parent = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache()
+    not_chosen = system_temporary if parent == home_cache else home_cache
     arguments = s.arguments()
     del arguments[arguments.index("--temporary-directory"):arguments.index("--temporary-directory") + 2]
     os.environ["QUIET_GAP_TEST_RUNNER"] = "pass"
@@ -656,11 +658,11 @@ with tempfile.TemporaryDirectory() as directory:
             os.environ["TMPDIR"] = saved_tmpdir
     calls = [json.loads(line) for line in s.calls.read_text().splitlines() if line]
     check("with no --temporary-directory and TMPDIR unset, the worktree and the runner's "
-          "--log-dir are in the parent the runner makes its own log directories in, on disk, "
-          "not the tmpfs /tmp",
+          "--log-dir are in the parent the runner makes its own log directories in, and "
+          "nothing is in the other",
           code == 0 and len(calls) == 1
           and calls[0][calls[0].index("--log-dir") + 1] == str(parent / program.PROGRAM / "logs")
-          and not any(system_temporary.iterdir()), (code, calls))
+          and not (not_chosen.exists() and any(not_chosen.iterdir())), (code, calls))
 
 print(f"{len(failures)} failed" if failures else "all cases passed")
 sys.exit(1 if failures else 0)

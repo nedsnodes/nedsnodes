@@ -2077,28 +2077,29 @@ def run_cases_of_a_git_status_that_fails_after_a_warning(workspace: Path):
 def run_cases_without_a_temporary_directory_argument(workspace: Path):
     fixture = Fixture(workspace / "without-a-temporary-directory-argument")
     runner = program.run_all_test_suites
-    # The fixture's own temporary directory becomes the parent the runner makes its log
-    # directories in when TMPDIR is unset, so the fixture's paths name where the run should be.
-    fixture.temporary = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
-    # Stands in for /tmp, so a program that still used it would not write there.
+    # Stand-ins for the two parents the runner chooses between, so neither is the machine's own.
+    home_cache = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
     system_temporary = workspace / "system-temporary-directory"
     system_temporary.mkdir()
     saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
     saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
-    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = fixture.temporary
+    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = home_cache
     tempfile.tempdir = str(system_temporary)
     try:
+        # The fixture's paths then name where the run should be.
+        fixture.temporary = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache()
         result = fixture.run(temporary_directory_given=False)
     finally:
         runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
         tempfile.tempdir = saved_tempfile_tempdir
         if saved_tmpdir is not None:
             os.environ["TMPDIR"] = saved_tmpdir
+    not_chosen = system_temporary if fixture.temporary == home_cache else home_cache
     record = fixture.record("ned-box")
     check("with no --temporary-directory and TMPDIR unset, the run's directory is in the "
-          "parent the runner makes its own log directories in, on disk, not the tmpfs /tmp",
+          "parent the runner makes its own log directories in, and nothing is in the other",
           result.code == 0 and f"logs: {fixture.logs()} on ned-box" in (record or "")
-          and not any(system_temporary.iterdir()),
+          and not (not_chosen.exists() and any(not_chosen.iterdir())),
           f"{result!r}\nrecord: {record}")
 
 

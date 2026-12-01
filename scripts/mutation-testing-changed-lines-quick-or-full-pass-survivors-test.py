@@ -1178,10 +1178,17 @@ def run_test_suite_runner_log_directories_cases():
             run_script_options={"dropped_variables": ("TMPDIR",),
                                 "temporary_directory_variable": "TEMP"})
         runner_log_directories, parents = log_directories_left_in(Path(scratch_name) / "control")
-        kept_in = (home / ".cache" / "run-all-test-suites-temporary-log-directories").resolve()
+        home_cache = (home / ".cache" / "run-all-test-suites-temporary-log-directories").resolve()
+        # As the runner's own --log-dir default says: ~/.cache on Linux, the system temp
+        # directory, here TEMP, elsewhere.
+        on_linux = sys.platform.startswith("linux")
+        kept_in = (home_cache if on_linux
+                   else (Path(scratch_name) / "control" / "temporary-directory").resolve())
         check("with TMPDIR unset, the log directories parent is made where the runner makes its "
-              "own log directories, under ~/.cache, on disk, not the tmpfs /tmp",
-              completed.returncode == 2 and runner_log_directories == [] and parents == []
+              "own log directories, and nothing is made in the other place",
+              completed.returncode == 2 and runner_log_directories == []
+              and len(parents) == (0 if on_linux else 1)
+              and (on_linux or not home_cache.exists())
               and f"are kept in {kept_in}/{survivors.TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX}"
               in completed.stderr,
               f"left={runner_log_directories + parents} err={completed.stderr}")

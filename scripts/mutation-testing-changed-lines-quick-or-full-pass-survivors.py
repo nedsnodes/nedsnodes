@@ -80,9 +80,7 @@ worktree.
 LOG DIRECTORIES. Each run of the suite runner is given a --log-dir of its own
 inside one directory per run of this script, named with
 TEST_SUITE_RUNNER_LOG_DIRECTORIES_PARENT_PREFIX and made where the runner makes
-its own log directories: TMPDIR when it is set, and otherwise
-~/.cache/run-all-test-suites-temporary-log-directories, on disk, since
-ned-box's /tmp is a tmpfs that holds RAM. A
+its own log directories, as the runner's --log-dir help says. A
 run's log directory is removed once its outcome is known, unless the script
 reports that run's failure: a run on the unmutated head that fails, a mutant
 printed as ERRORED, or a recorded mutant that could not be judged. A pass that
