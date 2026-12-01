@@ -1378,12 +1378,16 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                     "compared": (category, comment["path"],
                                  " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
                     "codex_finding_ids": frozenset(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(text))})
+                # The block prints a finding's first wording, but a later comment is compared with every wording
+                # the finding has been restated in.
+                parsed[-1]["wordings"] = {parsed[-1]["compared"]}
+                parsed[-1]["texts"] = {parsed[-1]["finding"]}
             earlier = [found for found in findings if found["review"] != review]
             restates = [None] * len(parsed)
 
             def same_finding(one, other):
-                return one["compared"] == other["compared"] and (
-                    one["finding"] == other["finding"] or bool(one["codex_finding_ids"] & other["codex_finding_ids"]))
+                return bool(one["wordings"] & other["wordings"]) and (
+                    bool(one["texts"] & other["texts"]) or bool(one["codex_finding_ids"] & other["codex_finding_ids"]))
 
             def chosen(found):
                 return any(paired is found for paired in restates)
@@ -1398,7 +1402,7 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                     continue
                 candidates = [found for found in earlier
                               if comment["compared"][:2] == found["compared"][:2]
-                              and comment["compared"] != found["compared"]
+                              and comment["compared"] not in found["wordings"]
                               and comment["codex_finding_ids"] & found["codex_finding_ids"] and not chosen(found)]
                 if not candidates:
                     continue
@@ -1427,7 +1431,7 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
             # finding id pairs by its text, when one earlier finding and one finding of this review are left with it.
             for compared in dict.fromkeys(comment["compared"] for index, comment in enumerate(parsed)
                                           if restates[index] is None):
-                free = [found for found in earlier if found["compared"] == compared and not chosen(found)]
+                free = [found for found in earlier if compared in found["wordings"] and not chosen(found)]
                 unpaired = [(index, comment) for index, comment in enumerate(parsed)
                             if restates[index] is None and comment["compared"] == compared
                             and not any(restates[other] is not None and (same_finding(comment, parsed[other])
@@ -1464,11 +1468,14 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                 found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
                 if found is not None:
                     found["codex_finding_ids"] |= comment["codex_finding_ids"]
+                    found["wordings"] |= comment["wordings"]
+                    found["texts"] |= comment["texts"]
                     # The latest review's word holds: a finding it drops is asked of no one, though an earlier review
                     # listed it.
                     found["dropped"] = comment["dropped"]
                 elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
-                    found = {**comment, "review": review}
+                    found = {**comment, "review": review, "wordings": set(comment["wordings"]),
+                             "texts": set(comment["texts"])}
                     findings.append(found)
                     in_this_review.append(found)
         findings = [found for found in findings if not found["dropped"]]
@@ -1479,9 +1486,11 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
             for index, found in enumerate(findings, 1)]
 
     # Each reading is built on the final grades; when every reading prints the same block, which reading is
-    # right changes nothing, so the block is printed. Readings, each a pairing of comments to findings, are counted to keep the search bounded.
-    blocks, refusals, pending = set(), [], [[]]
+    # right changes nothing, so the block is printed. The readings, each a pairing of comments to findings, double
+    # with each choice, so each one built is counted, and the block is refused once the limit is built with more left.
+    blocks, refusals, pending, built = set(), [], [[]], 0
     while pending:
+        built += 1
         prefix, made = pending.pop(), []
 
         def choose(count, refusal):
@@ -1494,7 +1503,7 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
             return made[-1]
 
         blocks.add(tuple(block_lines(choose)))
-        if len(blocks) > 1 or len(blocks) + len(pending) > FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT:
+        if len(blocks) > 1 or (pending and built >= FOLLOW_UP_REQUEST_BLOCK_COMMENT_TO_FINDING_PAIRINGS_LIMIT):
             raise Refused(refusals[0])
     lines = list(blocks.pop())
     if not lines:
