@@ -593,7 +593,7 @@ def main():
         stop_result = []
         stopper = threading.Thread(
             target=lambda: stop_result.append(
-                program.test_runner_stopped_and_whether_it_had_to_be_killed(runner_process)),
+                program.test_runner_stop_outcome(runner_process)),
             daemon=True)
         stopper.start()
         stopper.join(timeout=10)
@@ -604,19 +604,23 @@ def main():
         runner_process.stdout.close()
         check("a runner whose Popen waitpid lock an interrupted wait left held is still stopped, "
               "ended by its SIGTERM and not reported as killed",
-              ended and stop_result == [False] and runner_process.returncode == -signal.SIGTERM,
+              ended and stop_result == [program.TEST_RUNNER_ENDED] and runner_process.returncode == -signal.SIGTERM,
               (ended, stop_result, runner_process.returncode))
 
         # An interrupted Popen.wait can reap the runner before recording its exit status.
         reaped_process = subprocess.Popen([sys.executable, "-c", "pass"])
         os.waitpid(reaped_process.pid, 0)
         check("a runner reaped behind Popen's back counts as ended",
-              program.test_runner_ended_within(reaped_process, 1) is True)
+              program.process_ended_within(reaped_process, 1) is True)
 
-        # The runner can end of SIGTERM after the grace runs out but before the SIGKILL.
+        # The runner can end of SIGTERM after the grace runs out but before the SIGKILL. The
+        # child's end closes its copy of the pipe's write end, so EOF there says it has ended.
+        ended_read, ended_write = os.pipe()
+
         class EndsJustBeforeTheKill(subprocess.Popen):
             def kill(self):
-                os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+                while os.read(ended_read, 1):
+                    pass
                 super().kill()
 
         saved_grace = program.TEST_RUNNER_STOP_GRACE_SECONDS
@@ -630,15 +634,107 @@ def main():
                  "    os._exit(3)\n"
                  "signal.signal(signal.SIGTERM, stop)\n"
                  "print('ready', flush=True)\n"
-                 "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True)
+                 "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True, pass_fds=(ended_write,))
+            os.close(ended_write)
             late_process.stdout.readline()
-            killed = program.test_runner_stopped_and_whether_it_had_to_be_killed(late_process)
+            outcome = program.test_runner_stop_outcome(late_process)
             late_process.stdout.close()
         finally:
             program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+            os.close(ended_read)
         check("a runner that ends of SIGTERM after the grace but before the SIGKILL is not "
               "reported as killed",
-              killed is False and late_process.returncode == 3, (killed, late_process.returncode))
+              outcome == program.TEST_RUNNER_ENDED and late_process.returncode == 3,
+              (outcome, late_process.returncode))
+
+        # A SIGKILL from outside, before the stop, ends the runner within the grace.
+        outside_killed = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                          stdout=subprocess.PIPE, text=True)
+        os.kill(outside_killed.pid, signal.SIGKILL)
+        outcome = program.test_runner_stop_outcome(outside_killed)
+        outside_killed.stdout.close()
+        check("a runner killed from outside before the grace ran out is not reported as killed "
+              "by this command",
+              outcome == program.TEST_RUNNER_ENDED
+              and outside_killed.returncode == -signal.SIGKILL
+              and program.test_runner_stop_report(outcome, outside_killed.pid, scratch) == "",
+              (outcome, outside_killed.returncode))
+
+        # A runner stuck in an uninterruptible disk wait is not reaped even after SIGKILL;
+        # a process waitpid never reaps stands in for it.
+        class StuckRunner:
+            pid = 424242
+            returncode = None
+            stdout = io.StringIO()
+            signals = []
+
+            def terminate(self):
+                self.signals.append("SIGTERM")
+
+            def kill(self):
+                self.signals.append("SIGKILL")
+
+        stuck = StuckRunner()
+        saved_waitpid = program.os.waitpid
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        program.os.waitpid = lambda pid, options: (0, 0)
+        try:
+            outcome = program.test_runner_stop_outcome(stuck)
+        finally:
+            program.os.waitpid = saved_waitpid
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+        report = program.test_runner_stop_report(outcome, stuck.pid, scratch)
+        check("a runner not seen to end after SIGKILL is reported as possibly still running, "
+              "naming its pid, how to kill it by pid, and how to find its suites' process groups",
+              outcome == program.TEST_RUNNER_NOT_CONFIRMED_ENDED
+              and f"The test runner, pid {stuck.pid}, did not end within" in report
+              and "was not seen to end" in report and "may still be running" in report
+              and f"run kill -KILL {stuck.pid};" in report and "this command's own" in report
+              and f"is under {scratch}." in report and "kill -KILL -<its pgid> once" in report
+              and "the pull request was not marked ready" in report
+              and stuck.signals == ["SIGTERM", "SIGKILL"],
+              (outcome, report, stuck.signals))
+
+        # A stop signal landing inside Popen.wait can leave its waitpid lock held, and
+        # subprocess.run then waits on that Popen again as it unwinds; a Popen.wait that fails
+        # stands in for that blocked wait.
+        def popen_wait_blocked(self, timeout=None):
+            raise AssertionError("waited through Popen")
+
+        saved_wait = subprocess.Popen.wait
+        subprocess.Popen.wait = popen_wait_blocked
+        try:
+            finished = program.command_run_reaped_without_popen_wait(
+                [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); "
+                                       "sys.exit(4)"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+            try:
+                program.command_run_reaped_without_popen_wait(
+                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=0.3)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            stop_raised = None
+            started = time.monotonic()
+            timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGTERM))
+            with program.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                timer.start()
+                try:
+                    program.command_run_reaped_without_popen_wait(
+                        ["sleep", "60"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, timeout=30)
+                except BaseException as error:
+                    stop_raised = type(error).__name__
+            stop_seconds = time.monotonic() - started
+        finally:
+            subprocess.Popen.wait = saved_wait
+        check("the program's git and gh steps run, time out and stop on SIGTERM without waiting "
+              "through Popen",
+              (finished.returncode, finished.stdout, finished.stderr) == (4, "out\n", "err\n")
+              and timed_out and stop_raised == "SystemExit" and stop_seconds < 10
+              and program.main.__defaults__[1] is program.command_run_reaped_without_popen_wait,
+              (finished, timed_out, stop_raised, stop_seconds))
 
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
