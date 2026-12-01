@@ -8,7 +8,8 @@ Usage:
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-run-in-queue-order [--merge-only <pull request>]
   Each takes --merge-queue-file, --merge-batches-directory, --merge-program-outputs-directory,
   --merge-program, --follow-up-program and --gh, which only tests change. The two directories
-  are given together or not at all, since each one's default belongs with the other's.
+  are given together or not at all, and when given are both other than their defaults, since
+  each one's default belongs with the other's.
 
 merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
@@ -236,6 +237,16 @@ def parse_arguments(argv):
                      "second, and a merge batch reads both; nothing was read or written.\n"
                      "  To use the default directories, give neither.\n"
                      "  To use other directories, give both.")
+    if arguments.merge_batches_directory is not None and (
+            (arguments.merge_batches_directory == DEFAULT_MERGE_BATCHES_DIRECTORY.resolve())
+            != (arguments.merge_program_outputs_directory
+                == common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY.resolve())):
+        parser.error("one of --merge-batches-directory and --merge-program-outputs-directory is its "
+                     "default and the other is not, so a default run would read this batch's "
+                     "in-progress file without its stop file, or the other way round; nothing was "
+                     "read or written.\n"
+                     "  To use the default directories, give neither.\n"
+                     "  To use other directories, give two that are both other than the defaults.")
     if arguments.merge_batches_directory is None:
         arguments.merge_batches_directory = DEFAULT_MERGE_BATCHES_DIRECTORY
         arguments.merge_program_outputs_directory = common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY

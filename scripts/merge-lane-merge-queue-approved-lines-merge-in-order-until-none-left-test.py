@@ -966,6 +966,41 @@ def one_directory_alone_cases(scratch):
                   and case.merge_calls() == [],
                   f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
 
+    for default_option, other_option in (("--merge-batches-directory", "--merge-program-outputs-directory"),
+                                         ("--merge-program-outputs-directory", "--merge-batches-directory")):
+        case = Case(scratch, f"one-directory-default{default_option}", [approved(10, A)], {"10": pr(A)})
+        case.batches.mkdir()
+        in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+        in_progress.write_text("pull request 9, started 2026-11-25T10:00:00Z\n")
+        saved_defaults = (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                          program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+        # The option named first is given its default; the other names a directory of its own.
+        if default_option == "--merge-batches-directory":
+            program.DEFAULT_MERGE_BATCHES_DIRECTORY = case.batches
+        else:
+            program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = case.outputs
+        launched = []
+        saved_popen = program.subprocess.Popen
+        program.subprocess.Popen = lambda *arguments, **options: launched.append(arguments)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                program.main(case.argv("merge-batch-start"))
+            exit_code = "ran"
+        except SystemExit as refused:
+            exit_code = refused.code
+        finally:
+            program.subprocess.Popen = saved_popen
+            (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+             program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY) = saved_defaults
+        check(f"merge-batch-start given {default_option} as its default and {other_option} as "
+              f"another directory exits 2, keeps the in-progress file, writes no stop file and "
+              f"starts nothing",
+              exit_code == 2 and "is its default and the other is not" in errors.getvalue()
+              and in_progress.exists() and case.stop_text() is None and launched == []
+              and case.merge_calls() == [],
+              f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
+
 
 def next_merge_decision_cases(scratch):
     case = Case(scratch, "next-merge-decision", [approved(10, A)], {"10": pr(A)})
