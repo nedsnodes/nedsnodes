@@ -108,7 +108,7 @@ Every answer but O2, O3, --moved-on-no-decision, --already-decided and
 --moved-on needs the item's
 `#case_against` line, the first line of the item, outside fenced code, whose
 first word after any list, quotation or emphasis marker is `#case_against`,
-followed by a rating: none, weak, medium, strong or very strong. When the item
+followed by a rating: none, weak, medium or strong. When the item
 has that line, CHECK writes its rating into the answer line, whatever the
 answer, as a hashtag right after the answer, as in
 `approved #approved_obvious #case_against_weak`, so that one search finds every
@@ -477,7 +477,11 @@ costs at most the wait for one more read, and never lets the item be shown
 unread. A read the step runs itself that fails prints its FAILED line, says not
 to present the item yet and how to run the step again, and exits 1.
 
-For a waiting item that asks a decision, the step first prints the rows of the
+For every waiting item, the step prints the user's rule for rating a case
+against, CASE_AGAINST_ONE_TIME_WORK_RULE, with the two more cases he named,
+CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE, and tells the agent to re-rate a
+`#case_against` line that does not follow either and run the step again.
+For a waiting item that asks a decision, the step then prints the rows of the
 no-answer table the item could settle by, each offered only at the ratings of
 the case against that its row of the table allows: each row
 whose evidence passes, with its command, and each row that fails only because an
@@ -726,7 +730,7 @@ MARKER_END = r"#?(?=[*_`]*(?:[:\s]|$))"
 # quotation marks; only that rule is shared, and each marker keeps its own emphasis rule.
 LINE_OPENING_MARKERS = rf"^\s*{load_walk_finder().MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}*[*_`]*"
 CASE_AGAINST_LINE = re.compile(rf"{LINE_OPENING_MARKERS}#case_against{MARKER_END}[*_`]*[:\s]*(.*)$")
-CASE_AGAINST_RATING = re.compile(r"(very strong|none|weak|medium|strong)\b", re.I)
+CASE_AGAINST_RATING = re.compile(r"(none|weak|medium|strong)\b", re.I)
 CASE_AGAINST_HASHTAG = " #case_against_{rating}"
 NOT_ASKED_RATINGS = ("none", "weak")
 NOT_ASKED_WEAK_CASE_AGAINST_THAT_SETTLES = ("weak with a case against that names only cost, or only that the change "
@@ -949,7 +953,7 @@ NOT_ASKED_FLAG, ALREADY_DECIDED_FLAG = "--not-asked", "--already-decided"
 NOT_ASKED_ANY_RATING = (NOT_ASKED_RATED_NONE, NOT_ASKED_RATED_WEAK)
 NOT_ASKED_ADDS_NOTHING = "adds-nothing"
 NOT_ASKED_ADDS_NOTHING_LABEL = "adds nothing"
-EVERY_RATING = ("none", "weak", "medium", "strong", "very strong")
+EVERY_RATING = ("none", "weak", "medium", "strong")
 DROPPED_PROPOSAL_VALUE = "proposed-check-dropped-search-found-no-case"
 DROPPED_PROPOSAL_GROUND = "that the problem the dropped proposal guarded against may still come, at any rating"
 WORK_STARTS_AFTER_PREREQUISITE_MET_VALUE = "work-starts-after-prerequisite-met"
@@ -1014,8 +1018,8 @@ NO_ANSWER_CASES = (
                  "instruction-file guard protects", None, NOT_ASKED_FLAG),
     # Walk-minutes already written hold the cost label, so its text stays as it is.
     NoAnswerCase("weak-cost-only", "case against weak, cost only",
-                 "an item of none of these kinds whose case against is rated weak and names only cost, such as code "
-                 "to write or time spent",
+                 "an item of none of these kinds whose case against is rated weak and names only cost, such as a "
+                 "check at every added task that costs a little each time",
                  (NOT_ASKED_RATED_WEAK,), (TOUCHES,), (no_kind_problems,),
                  "a touches line, which may be empty; no touched Markdown file is one the instruction-file guard "
                  "protects", NOT_ASKED_COST_GROUND, NOT_ASKED_FLAG),
@@ -1063,10 +1067,10 @@ NOT_ASKED_GROUNDS = {case.value: case.ground for case in NO_ANSWER_CASES if case
 NOT_ASKED_KIND_RANGE = f"{NOT_ASKED_KINDS[0]} to {NOT_ASKED_KINDS[-1]}"
 NO_ANSWER_TABLE_RULES = (
     "An item needs no answer from the user, and is not shown, when its change and its case against fit a row below.",
-    f"Kinds {NOT_ASKED_KIND_RANGE} need a case against rated none, or rated weak and naming only cost, such as code to "
-    "write or time spent, or only that the change alters text the user approved word for word on an earlier date; the "
-    "item says which kind, with its evidence. Whether the instruction-file guard protects the file, and how long the "
-    "text is, do not matter for these kinds.",
+    f"Kinds {NOT_ASKED_KIND_RANGE} need a case against rated none, or rated weak and naming only cost, such as a check "
+    "at every added task that costs a little each time, or only that the change alters text the user approved word "
+    "for word on an earlier date; the item says which kind, with its evidence. Whether the instruction-file guard "
+    "protects the file, and how long the text is, do not matter for these kinds.",
     "An item that recommends dropping a proposed check, test, guard, refusal or hook needs no answer, whatever its "
     "case against's rating, when a search of the last 30 days, of every place the problem would leave a trace, found "
     "no case of it.",
@@ -1508,16 +1512,16 @@ CASE_AGAINST_MISSING = (
     "nothing written: {item} in {document} has no `#case_against` line, and every answer records the item's "
     "case-against rating beside it in the minutes, so the ratings can later be compared with the user's answers.\n"
     "Add one line to {item}, just before its recommendation, that opens with `#case_against` and your rating of "
-    "its strongest case against, none, weak, medium, strong or very strong, as in "
-    "`#case_against weak: the fix costs an hour of fast reads.` or `#case_against none.`; the rating is yours, so "
+    "its strongest case against, none, weak, medium or strong, as in "
+    "`#case_against weak: every walk item gets one more line for the user to read.` or `#case_against none.`; the rating is yours, so "
     "the user need not see the item again for it.\n"
     "Then run `{command}` again.\n"
     "From now on, write the `#case_against` line into each item before you show it.")
 CASE_AGAINST_UNRATED = (
     "nothing written: the `#case_against` line of {item} in {document}, `{line}`, does not open with a rating, "
     "so no rating can be recorded beside the answer.\n"
-    "Change that line so that `#case_against` is followed by one of none, weak, medium, strong or very strong, "
-    "as in `#case_against weak: the fix costs an hour of fast reads.`, then run `{command}` again.")
+    "Change that line so that `#case_against` is followed by one of none, weak, medium or strong, "
+    "as in `#case_against weak: every walk item gets one more line for the user to read.`, then run `{command}` again.")
 USER_WORDS_MISSING = (
     "nothing written: check was given no --user-reply-as-typed, so the walk-minutes would record the answer "
     "without the reply it came from, and the walk-me-through skill records the user's own words beside the answer "
@@ -2865,7 +2869,7 @@ def check_words(arguments):
 
 
 def case_against_rating(lines, item, document, arguments, top):
-    """Return the rating on the item's first `#case_against` line, as in `very strong`, or None when the item
+    """Return the rating on the item's first `#case_against` line, as in `strong`, or None when the item
     has none and the answer, O2, O3 or --moved-on-no-decision, does not need one; raise Failure when an answer that needs one finds
     none, or a line that opens with no rating."""
     for line in lines:
@@ -3135,7 +3139,7 @@ def check(arguments):
     document, lines, marks, unreadable, tag_comments_kept = item_lines(walk_finder, minutes, value, numbers, total,
                                                                        parser)
     rating = case_against_rating(lines, item, document, arguments, top)
-    rated = CASE_AGAINST_HASHTAG.format(rating=rating.replace(" ", "_")) if rating else ""
+    rated = CASE_AGAINST_HASHTAG.format(rating=rating) if rating else ""
     recommendation = walk_finder.approval_walk_item_last_recommendation_text_from_item_lines(lines)
     if arguments.moved_on_no_decision and recommendation is not None:
         raise Failure(MOVED_ON_NO_DECISION_REFUSED.format(
@@ -3159,7 +3163,7 @@ def check(arguments):
         raise Failure(UNREADABLE_NEW_MARKS.format(item=item, document=document, problems="\n".join(unreadable),
                                                   command=check_command_with_cwd(top, *check_words(arguments))))
     if arguments.not_asked is not None:
-        if arguments.not_asked == NOT_ASKED_RATED_NONE and rating == NOT_ASKED_RATED_WEAK:  # pragma: no mutate, no rating sorts after "weak" ("very strong" sorts before it), so >= matches only weak
+        if arguments.not_asked == NOT_ASKED_RATED_NONE and rating == NOT_ASKED_RATED_WEAK:  # pragma: no mutate, no rating sorts after "weak", so >= matches only weak
             raise Failure(NOT_ASKED_WEAK_GROUND_NOT_NAMED.format(item=item, weak_ground_choices="\n".join(
                 NOT_ASKED_WEAK_GROUND_CHOICE.format(ground=ground,
                                                     command=check_command_with_cwd(top, "--not-asked", value))
@@ -4197,6 +4201,19 @@ def answer_is_already_decided(answered):
     return answered.startswith((ALREADY_DECIDED_PREFIX, f"{DISAPPROVED}, {ALREADY_DECIDED_PREFIX}"))
 
 
+CASE_AGAINST_ONE_TIME_WORK_RULE = (
+    "A case against that names only one-time work, time, cost, effort or other one-time changes rates none; one that "
+    "also names a cost that recurs, or a risk, is rated by that cost or risk alone.")
+CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE = (
+    "More typing for an agent, and text that has to change, are not reasons either: rate the case against by what else "
+    "it names, and none when it names nothing else.")
+CASE_AGAINST_RATING_RULES_LINES = (
+    "The user's rules for rating a case against, which decide whether {item} is shown to him:",
+    CASE_AGAINST_ONE_TIME_WORK_RULE,
+    CASE_AGAINST_MORE_TYPING_OR_TEXT_CHANGE_RULE,
+    "If {item}'s `#case_against` line in {document} does not follow these rules, re-rate that line, then run "
+    "`{read_command}` again.",
+)
 NO_ANSWER_ROWS_HEADING = ("Rows of the no-answer table {item} could settle by; if a row's meaning fits {item}, do "
                           "what its line says instead of presenting it; if none fits, present it:")
 NO_ANSWER_ROW_PASSES = "- {label}: {meaning}. Its evidence passes: run `{command}` and do what it prints."
@@ -4690,8 +4707,9 @@ def waiting_item_read(arguments, sub_step_of=None):
     if not_started:
         print(not_started)
     # Printed after the step's first line, which names the report, and before the closing lines the agent acts on.
-    no_answer_rows = no_answer_rows_for_waiting_item_lines(walk_finder, top, minutes, value, numbers, total, parser,
-                                                           named, item)
+    no_answer_rows = [line.format(item=item, document=document, read_command=command_reading_again)
+                      for line in CASE_AGAINST_RATING_RULES_LINES] + no_answer_rows_for_waiting_item_lines(
+        walk_finder, top, minutes, value, numbers, total, parser, named, item)
     not_shown = rated_none_item_not_to_be_shown(walk_finder, top, minutes, value, numbers, total, parser, named)
     if not_shown is not None:
         settle = check_command_with_cwd(top, "--not-asked", NOT_ASKED_RATED_NONE)

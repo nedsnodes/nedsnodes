@@ -205,7 +205,7 @@ Item 7 of 9 drops a sentence.
 
 #new "A changed decision."
 
-**#case_against very strong:** it undoes a ruling.
+**#case_against strong:** it undoes a ruling.
 """
 
 
@@ -1719,6 +1719,31 @@ def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_se
           "check --not-asked none" in result.stdout
           and "was not given its cold-read-fast-read, on purpose" not in result.stderr,
           described(result))
+
+
+# Written out rather than read from the program, because the user approved this sentence word for word.
+ONE_TIME_WORK_RULE = ("A case against that names only one-time work, time, cost, effort or other one-time changes "
+                      "rates none; one that also names a cost that recurs, or a risk, is rated by that cost or risk "
+                      "alone.")
+MORE_TYPING_OR_TEXT_CHANGE_RULE = ("More typing for an agent, and text that has to change, are not reasons either: "
+                                   "rate the case against by what else it names, and none when it names nothing "
+                                   "else.")
+
+
+def test_the_waiting_item_read_step_prints_the_rating_rules_for_an_item_rated_weak_and_one_rated_none():
+    for rating, body, case_against in (
+            ("weak", "The tests are still running.\n", "#case_against weak: the page grows."),
+            ("none", "The page lists one poem.\n#not_asked_touches\n", "#case_against none.")):
+        case = Case(document=marks_document(body).replace("#case_against weak: the page grows.", case_against))
+        result = case.run(WAITING_ITEM_READ_STEP_NAME)
+        check(f"the read step prints the user's one-time-work rule word for word, his more-typing and text-change "
+              f"cases after it, and how to re-rate a line that breaks either, for an item rated {rating}",
+              result.returncode == 0
+              and f"\n{ONE_TIME_WORK_RULE}\n{MORE_TYPING_OR_TEXT_CHANGE_RULE}\n" in result.stdout
+              and "If item 3 of 9's `#case_against` line in " in result.stdout
+              and "does not follow these rules, re-rate that line, then run `" in result.stdout
+              and ("item 3 of 9 is not to be shown to the user" in result.stdout) == (rating == "none"),
+              described(result))
 
 
 def test_the_waiting_item_read_step_offers_no_settling_while_an_earlier_items_settling_has_no_close():
@@ -5180,13 +5205,28 @@ def test_a_case_against_line_with_no_rating_is_refused_writing_nothing():
 def test_the_rating_is_written_beside_every_answer_and_close_still_reads_it():
     case = Case(next_to_present="item 5 of 9")
     result = case.run("check", "--disapproved")
-    check("a bold `#case_against very strong:` line is read, and its rating written as one hashtag word",
-          result.returncode == 0 and "the user answered disapproved #case_against_very_strong (" in case.minutes.read_text(),
+    check("a bold `#case_against strong:` line is read, and its rating written as a hashtag",
+          result.returncode == 0 and "the user answered disapproved #case_against_strong (" in case.minutes.read_text(),
           described(result))
+    # Minutes written before `very strong` was dropped still hold its two-word hashtag.
+    case.minutes.write_text(case.minutes.read_text().replace("#case_against_strong (", "#case_against_very_strong ("))
     closed = case.run("close")
-    check("close reads an answer line that carries a rating, and records the answer's outcome",
+    check("close reads an answer line that carries a rating, one of two words included, and records the answer's "
+          "outcome",
           closed.returncode == 0 and "\nitem 5 of 9: disapproved; every text the change adds has had a fast read. "
           "<rejected>\n" in case.minutes.read_text(), described(closed))
+
+
+def test_a_case_against_rated_very_strong_is_refused_writing_nothing():
+    case = Case(next_to_present="item 5 of 9",
+                document=WALK_DOCUMENT.replace("**#case_against strong:**", "**#case_against very strong:**"))
+    before = case.minutes.read_text()
+    result = case.run("check", "--disapproved")
+    check("a `#case_against very strong:` line is refused as opening with no rating, naming the four ratings, "
+          "writing nothing",
+          result.returncode == 1 and "`**#case_against very strong:** it undoes a ruling.`, does not open with a "
+          "rating" in result.stderr and "one of none, weak, medium or strong," in result.stderr
+          and case.minutes.read_text() == before, described(result))
 
 
 # Items written as an agent drafts one to settle without the user: each kind with the evidence lines it needs.
@@ -5564,7 +5604,7 @@ def refused_as_dropped(case, *problems):
 
 def test_an_item_dropping_a_proposed_check_settles_at_any_rating_when_its_search_found_no_case():
     for rating in ("none.", "medium: the counter could still print a wrong total some day.",
-                   "very strong: the total feeds the bill."):
+                   "strong: the total feeds the bill."):
         case = dropped_proposal_case(rating=rating)
         result = case.run("check", "--not-asked", DROPPED)
         minutes = case.minutes.read_text()
