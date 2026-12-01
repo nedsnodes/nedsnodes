@@ -9597,6 +9597,76 @@ def test_close_refuses_a_sub_step_whose_parents_message_became_open_after_check(
           described(refused))
 
 
+def test_close_refuses_a_parent_its_last_sub_step_accepts_over_an_open_message_about_the_parent():
+    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + approved_line("item 2.1 of 2")
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="next")
+    minutes_appended(case, copied_message_line(1, "item 2 of 2"), "#user_message_outcome 1 open")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close of a last sub-step that asks no decision refuses, writing nothing, while a message about the parent "
+          "it accepts is open",
+          checked.returncode == 0 and refused.returncode == 1 and "- id 1, item 2 of 2" in refused.stderr
+          and case.minutes.read_text() == minutes, described(checked) + described(refused))
+
+
+def test_close_accepts_no_parent_whose_sub_step_it_numbers_after_the_answered_one_over_an_open_message_about_it():
+    document = ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n## Item 3 of 3: three\n\nRecommendation: approve.\n"
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes_appended(case, copied_message_line(1, "item 2 of 3"), "#user_message_outcome 1 open")
+    closed = case.run("close")
+    check("close on sub-step 2.2, which asks no decision, numbers `### Added` Item 2.3 in its rehearsal too, so it "
+          "accepts no parent 2 over the open message about it, closes and names sub-step 2.3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "### Item 2.3 of 3: Added\n" in walk_document(case), described(closed) + walk_document(case))
+
+
+def test_close_accepts_no_parent_over_an_open_message_after_an_earlier_refused_close_numbered_its_added_sub_step():
+    case = Case(next_to_present="item 2.2 of 3", document=added_sub_step_then_item_3_then_item_without_category())
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes_appended(case, copied_message_line(1, "item 2 of 3"), "#user_message_outcome 1 open")
+    refused = case.run("close")
+    walk_document_spelling_touches(case, LATER_ITEM_WITHOUT_CATEGORY,
+                                   LATER_ITEM_WITHOUT_CATEGORY + FIX_NEXT_LINE + "\n\n")
+    closed = case.run("close")
+    check("close on sub-step 2.2, which asks no decision, run again after a refused close left `### Item 2.3 of 3: "
+          "Added` numbered, accepts no parent 2 over the open message about it, numbers nothing again and names "
+          "sub-step 2.3",
+          refused.returncode == 1 and "`### Item 2.3 of 3: Added`" in refused.stderr
+          and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 4"
+          and walk_document(case).count("Item 2.3 of 3: Added") == 1,
+          described(refused) + described(closed) + walk_document(case))
+
+
+def test_close_refusing_over_an_open_message_leaves_the_sub_step_after_the_answered_one_unnumbered():
+    document = COPIED_MESSAGE_WALK_WITH_SUB_STEP.replace("## Item 2 of 2", "### Added\n\nMore.\n\n## Item 2 of 2")
+    case = Case(next_to_present="item 1.1 of 2", document=document)
+    case.run("check")
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    minutes, checked_document = case.minutes.read_text(), walk_document(case)
+    refused = case.run("close")
+    check("close of an approved sub-step 1.1 refuses over the open message about item 1 before its real write, so "
+          "`### Added` stays unnumbered and the walk-minutes as they were",
+          refused.returncode == 1 and "- id 1, item 1 of 2" in refused.stderr
+          and walk_document(case) == checked_document and "### Added\n" in checked_document
+          and case.minutes.read_text() == minutes, described(refused) + walk_document(case))
+
+
+def test_close_accepts_nothing_for_a_move_on_whose_reason_quotes_the_accepted_marker():
+    case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    case.run("check", "--moved-on", "he said the <accepted> line was wrong")
+    closed = case.run("close")
+    check("close records a move on whose reason quotes `<accepted>` while a message about the item is open",
+          closed.returncode == 0 and "#next_to_present item 2 of 2" in case.minutes.read_text(), described(closed))
+
+
 def test_close_refuses_an_item_settled_without_asking_over_an_open_message_and_closes_after_the_outcome():
     case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
     minutes_appended(case, "#item_page item 1 of 2 https://claude.ai/artifact/example",
