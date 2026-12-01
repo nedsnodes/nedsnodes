@@ -90,9 +90,9 @@ stops before a changed file's mutants are all judged, as on exit 2, keeps
 every log directory of that file, and so does a file with an ERRORED mutant
 whose output names no log directory, as when cosmic-ray stopped the run at its
 own limit and recorded only "timeout". At the end,
-that one directory is removed when it is empty, or when a stop signal ended
-the script, since no one reads a stopped run's output, unless
---cosmic-ray-sessions-directory-kept-to-resume is given: a resumed run reports
+that one directory is always removed when it is empty. It is also removed when
+a stop signal ended the script, since no one reads a stopped run's output,
+unless --cosmic-ray-sessions-directory-kept-to-resume is given: a resumed run reports
 the ERRORED mutants its kept sessions saved, with the log directories their
 outputs name. Otherwise the script
 names it on standard error, in a line opening with
