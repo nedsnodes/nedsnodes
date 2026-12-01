@@ -83,7 +83,7 @@ NED_BOX_STANDING_USER_RULINGS_STORE_LINE = (
     " 2>&1")
 NED_BOX_SESSION_DIALOGS_LINE = (
     "*/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
-    "log-store-session-dialogs-refresh-hack.py --failures-only >> "
+    "log-store-session-dialogs-refresh.hack.py --failures-only >> "
     "/home/nedlern/.claude/log-store-session-dialogs-refresh.log 2>&1")
 # The worktree cleanup, added to the table after the two jobs above; no
 # machine had it installed by hand.

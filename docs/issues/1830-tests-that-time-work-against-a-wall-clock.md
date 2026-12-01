@@ -25,8 +25,8 @@ Line numbers are on main at adb96dc59. The last column names the agent-seat whos
 |---|---|---|---|---|
 | `nn-systems/handoff/tests/handoff-supervisor-session-launch-and-seat-lock-test.py` | 985, 1005 | a held lock makes the update skip at once | 0.5 s | reboot-test |
 | same file | 925 | a hung update is killed at its timeout | 15 s | reboot-test |
-| `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack-test.py` | 337 | judging a 1.6 MB Markdown file | 5 s | agent-instructions-editor |
-| `scripts/style-guide-word-checker-markdown-edit-hook-hack-test.py` | 567 | a 60 KB run of text with no whitespace before a hit | 5 s | agent-instructions-editor |
+| `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook.hack-test.py` | 337 | judging a 1.6 MB Markdown file | 5 s | agent-instructions-editor |
+| `scripts/style-guide-word-checker-markdown-edit-hook.hack-test.py` | 567 | a 60 KB run of text with no whitespace before a hit | 5 s | agent-instructions-editor |
 | `scripts/git-client-side-hooks-pre-push-test.py` | 975, 1257 | a hung test run does not hold the push (`HANGING_CASE_WALL_CLOCK_LIMIT_SECONDS`, line 91) | 15 s | reboot-test |
 | `scripts/launch-claude-mac-test.py` | 480, 1034, 1065 | a skipped launch finishes; a stopped terminal is stopped at its timeout; a command whose streams are closed is stopped at its timeout | 15 s | reboot-test |
 | `scripts/launch-claude-ubuntu-test.py` | 1068, 1100 | with another update holding the lock, the seat is still prepared without hanging; a command whose streams are closed is stopped at its timeout | 15 s | reboot-test |
@@ -37,7 +37,7 @@ The two 0.5-second limits are the likeliest to fail.
 
 The hung-update row, also rewritten, is in the next section.
 
-- `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack-test.py`, judging a 1.6 MB Markdown file: rewritten by PR [Hard-wrapped paragraph detector test compares CPU time on the full and a quarter-size text](https://github.com/nedsnodes/nedsnodes/pull/4608), merged 2026-11-26T21:25:16Z as c39734c38dd7. The test now measures the detector's CPU time, best of three, on the full text and on one a quarter its size, and requires the full text to take less than 8 times as long; a limit of 5 seconds of CPU time stays as a backstop. The PR's description shows the new check failing on a mutant that the old limit passed.
+- `scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook.hack-test.py`, judging a 1.6 MB Markdown file: rewritten by PR [Hard-wrapped paragraph detector test compares CPU time on the full and a quarter-size text](https://github.com/nedsnodes/nedsnodes/pull/4608), merged 2026-11-26T21:25:16Z as c39734c38dd7. The test now measures the detector's CPU time, best of three, on the full text and on one a quarter its size, and requires the full text to take less than 8 times as long; a limit of 5 seconds of CPU time stays as a backstop. The PR's description shows the new check failing on a mutant that the old limit passed.
 
 ## Load test of the hung-update row
 

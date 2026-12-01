@@ -41,7 +41,7 @@ Kept as a third voice, Subagent: for each subagent the session dispatched,
 what it was asked and what it reported, never its own records. These subagent
 turns have the voice "subagent" even when the session's agent wrote them, as
 it wrote each task. The subagent tracker,
-scripts/handoff-extract-conversation-subagent-tracker-hack.py, finds them and
+scripts/handoff-extract-conversation-subagent-tracker.hack.py, finds them and
 says which records it reads. The tracker is nn-hack: when it cannot be
 loaded or raises, the subagent turns are left out, and one note says so and
 why: as a line in the header of the conversation-tail, which is also what
@@ -129,7 +129,7 @@ MAXIMUM_ACKNOWLEDGEMENT_WORDS = 60
 CONVERSATION_TAIL_HEADER_END = "\n\n---\n\n"
 
 SUBAGENT_VOICE = "subagent"
-SUBAGENT_TRACKER_MODULE_FILE_NAME = "handoff-extract-conversation-subagent-tracker-hack.py"
+SUBAGENT_TRACKER_MODULE_FILE_NAME = "handoff-extract-conversation-subagent-tracker.hack.py"
 # The kind of the one turn that says the subagent turns were left out; it is not a subagent turn.
 SUBAGENT_TURNS_LEFT_OUT_KIND = "left-out"
 

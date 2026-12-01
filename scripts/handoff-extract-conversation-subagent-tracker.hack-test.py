@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for handoff-extract-conversation-subagent-tracker-hack.py, through the extractor that loads it.
+"""Tests for handoff-extract-conversation-subagent-tracker.hack.py, through the extractor that loads it.
 
-Run: python3 scripts/handoff-extract-conversation-subagent-tracker-hack-test.py
+Run: python3 scripts/handoff-extract-conversation-subagent-tracker.hack-test.py
 Prints one line per case and exits non-zero if any case fails.
 
 Every case builds its own transcript in a temporary directory, so the tests
