@@ -1320,6 +1320,12 @@ def follow_up_program_subcommand_name_cases():
 
 def main():
     scratch = Path(tempfile.mkdtemp(prefix="merge-queue-test-")).resolve()
+    # Cases whose fake GitHub reports a merged head run the real prose-only check. On this
+    # empty repository, with no origin, it fails and counts the line as code, as it would on
+    # the checkout, without git reading the checkout's objects or fetching from GitHub.
+    empty_repository = scratch / "classification-checkout-with-no-commits"
+    subprocess.run(["git", "init", "-q", str(empty_repository)], check=True)
+    program.REPOSITORY_ROOT = empty_repository
     try:
         merging_cases(scratch)
         merge_order_cases(scratch)
