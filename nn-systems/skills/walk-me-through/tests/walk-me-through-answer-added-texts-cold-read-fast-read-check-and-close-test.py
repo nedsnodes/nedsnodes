@@ -10008,6 +10008,18 @@ def test_close_refuses_an_item_settled_without_asking_over_an_open_message_and_c
           and "\nitem 1 of 2: already decided" in case.minutes.read_text(), described(closed))
 
 
+def test_close_refuses_an_item_a_ruling_on_every_part_approves_in_part_over_an_open_message():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    checked = case.run("check", "--already-decided", PARTS_RULING, "1=A", "2=D", "3=D")
+    minutes_appended(case, copied_message_line(1, "item 3 of 9"), "#user_message_outcome 1 open")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close refuses, writing nothing, an item a ruling on every part approves in part while a message about it, "
+          "copied after the check, is open",
+          checked.returncode == 0 and refused.returncode == 1 and "- id 1, item 3 of 9" in refused.stderr
+          and case.minutes.read_text() == minutes, described(checked) + described(refused))
+
+
 def test_close_refuses_a_held_approval_over_an_open_message_whatever_releases_it():
     document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nText one.\n\nRecommendation: do it.\n\n"
                 + unshown_item("the change a finding raised", FIX_NEXT_LINE))
