@@ -1557,6 +1557,9 @@ def test_the_waiting_item_read_step_refuses_and_saves_nothing_when_a_successful_
         "        return sys.__stdout__.buffer.write(text.replace('poem', 'caf\\xe9').encode('latin-1'))\n"
         "    def flush(self):\n"
         "        sys.__stdout__.buffer.flush()\n"
+        # The search sets its stdout to UTF-8; this stand-in keeps printing Latin-1 all the same.
+        "    def reconfigure(self, **_):\n"
+        "        pass\n"
         "sys.stdout = Latin()"))
     result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
     check("a successful search whose output is not UTF-8 is refused with a FAILED line, and nothing is saved",

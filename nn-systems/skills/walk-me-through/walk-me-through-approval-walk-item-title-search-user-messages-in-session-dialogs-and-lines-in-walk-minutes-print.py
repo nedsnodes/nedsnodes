@@ -368,4 +368,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # The read step decodes the user's words strictly as UTF-8, and over ssh it gets ned-box's copy's bytes
+    # unchanged; an inherited PYTHONIOENCODING such as Latin-1 makes bytes some of which are valid UTF-8 and so
+    # pass that decode altered.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
