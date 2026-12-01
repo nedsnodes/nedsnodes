@@ -27,6 +27,7 @@ Run: python3 scripts/design-to-main/tests/design-to-main-state-diagram-generator
 
 import dataclasses
 import importlib.util
+import os
 import pathlib
 import shutil
 import subprocess
@@ -62,6 +63,20 @@ def run_generator(*arguments):
                           capture_output=True, text=True)
 
 
+def run_generator_under_a_non_utf_8_locale(*arguments, cwd):
+    return subprocess.run([sys.executable, str(GENERATOR_PATH)] + list(arguments),
+                          capture_output=True, encoding="utf-8", cwd=cwd,
+                          env=_environment_under_a_non_utf_8_locale())
+
+
+def _environment_under_a_non_utf_8_locale():
+    # PYTHONIOENCODING would set the child's stdout encoding and hide the
+    # generator's own UTF-8 fix.
+    environment = dict(os.environ, LC_ALL="C", PYTHONUTF8="0")
+    environment.pop("PYTHONIOENCODING", None)
+    return environment
+
+
 def replace_transition_row(number, **changes):
     return tuple(dataclasses.replace(row, **changes) if row.row == number else row
                  for row in T.TRANSITION_TABLE)
@@ -90,6 +105,45 @@ class TheCheckHasTeeth(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.directory, ignore_errors=True)
+
+    def test_unreadable_design_is_an_incomplete_check(self):
+        for bad_path in (self.copy.parent / "missing.md", self.copy):
+            with self.subTest(path=bad_path):
+                if bad_path == self.copy:
+                    bad_path.write_bytes(b"\xff")
+                result = run_generator("--check", "--design-file", str(bad_path))
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(str(bad_path), result.stderr)
+                self.assertIn("Nothing was checked or written.", result.stderr)
+                self.assertIn("run the same command again with --design-file set to the path of the design.", result.stderr)
+                self.assertIn("Otherwise, report the error to the agent that dispatched you, or to the user if none did, and wait for the answer.", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_rewrite_under_a_non_utf_8_locale_writes_the_whole_design(self):
+        text = self.copy.read_text(encoding="utf-8")
+        self.assertNotEqual(text, text.encode("ascii", "ignore").decode("ascii"),
+                            "the design must hold a character ASCII cannot encode")
+        start, end = generator.section_3_3_view_block_spans(text)[T.DIAGRAM_VIEW_INVESTIGATION]
+        self.copy.write_text(text[:start] + "stateDiagram-v2\n" + text[end:], encoding="utf-8")
+        result = run_generator_under_a_non_utf_8_locale("--design-file", self.copy.name,
+                                                        cwd=self.copy.parent)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.copy.read_text(encoding="utf-8"), text)
+
+    def test_check_under_a_non_utf_8_locale_prints_the_whole_diff_as_utf_8(self):
+        text = self.copy.read_text(encoding="utf-8")
+        start, _ = generator.section_3_3_view_block_spans(text)[T.DIAGRAM_VIEW_INVESTIGATION]
+        stale_line = "    stale \u2014 line\n"
+        self.copy.write_text(text[:start] + stale_line + text[start:], encoding="utf-8")
+        path_holding_non_ascii = self.copy.rename(self.directory / "d\u00e9sign.md")
+        result = run_generator_under_a_non_utf_8_locale(
+            "--check", "--design-file", path_holding_non_ascii.name, cwd=self.directory)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("--- d\u00e9sign.md (as it is)\n", result.stdout)
+        self.assertIn("-" + stale_line, result.stdout)
+        self.assertIn("run it without --check", result.stderr)
 
     def test_check_fails_on_any_one_view_with_one_edge_changed_and_writes_nothing(self):
         text = self.copy.read_text()

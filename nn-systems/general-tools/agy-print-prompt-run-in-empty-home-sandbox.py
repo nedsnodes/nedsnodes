@@ -3,12 +3,17 @@
 
 Usage:
   nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py --model MODEL PROMPT
+  nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py --model MODEL - < FILE
 
-MODEL is a model name agy accepts, such as gemini-3.8-flash-medium.
+MODEL is a model name agy accepts, such as gemini-4-neon-medium. A PROMPT
+of `-` is read from stdin; use it for a prompt of 131,072 bytes or more,
+which Linux refuses as one argument.
 
-Runs `agy --model MODEL --output-format text --print PROMPT` with stdin closed,
-without --dangerously-skip-permissions, inside bwrap or sandbox-exec, the
-sandbox program, and passes agy's stdout and stderr through. Its exit code is
+Runs `agy --model MODEL` without --dangerously-skip-permissions, inside bwrap
+or sandbox-exec, the sandbox program, and gives agy the prompt on stdin as
+the cold-read agy cell does, with stream-json output. It prints agy's answer,
+the response of agy's result line, to stdout, and passes agy's stderr
+through. Its exit code is
 listed under "Exit codes" below. Whenever the sandbox program exits nonzero,
 this program adds one line of its own to stderr, after the messages of agy or
 the sandbox program. GEMINI_API_KEY is removed from agy's environment, because
@@ -53,17 +58,28 @@ is only as
 tight as the cold reads' own agy runs. On macOS the working directory is a fresh empty
 temporary directory, removed afterwards.
 
+On Linux agy starts once this program has taken one of ned-box's 12 agy run slots, which
+limit how many agy runs go on at once:
+nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+says how. This program waits while all are taken, with no time limit, and the wait counts
+toward any limit its caller sets.
+
 Exit codes, and where each comes from:
 - 2: argument parsing, on any argument error, such as a missing --model or
   PROMPT or an unknown option. Nothing was run.
-- 1, with a line on stderr: agy or the sandbox program is not on PATH.
-  Nothing was run.
+- 1, with a line on stderr: agy or the sandbox program is not on PATH, or the
+  run slot could not be taken. Nothing was run.
+- 1, with a line on stderr: agy exited 0 but its result line is missing or
+  its status is not SUCCESS. Nothing is printed to stdout.
+- 64, with lines on stderr: the prompt is longer than agy reads whole, the
+  limit nn-systems/cold-read/cold-read-agy-cell.py names. agy was not given it.
 - any other outcome: the code the sandbox program exited with. That is agy's
   own code when agy ran. When the sandbox program failed before agy started,
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
   make, and a code of sandbox-exec's own choosing on macOS.
 The same code can come from more than one place: a 1 can mean a program
-missing from PATH, a bwrap failure or a failure inside agy, a 2 can come from
+missing from PATH, an agy run slot that could not be taken, a bwrap failure or a
+failure inside agy, a 2 can come from
 agy as well as from argument parsing, and no code from bwrap or sandbox-exec
 can be told from the same code from agy. Only stderr tells them apart.
 Nothing is retried.
@@ -83,6 +99,14 @@ PROGRAM = "agy-print-prompt-run-in-empty-home-sandbox"
 AGY_PATH_INSIDE_SANDBOX = "/run/agy-bin/agy"
 GEMINI_LAUNCHER_PATH = (pathlib.Path(__file__).resolve().parents[1]
                         / "cold-read" / "cold-read-agy-cell.py")
+
+
+_agy_run_slot_spec = importlib.util.spec_from_file_location(
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    pathlib.Path(__file__).resolve().parent
+    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
+_agy_run_slot_spec.loader.exec_module(agy_run_slot)
 
 
 def empty_home_sandbox_prefix(home: pathlib.Path, agy_path: str) -> list:
@@ -113,11 +137,10 @@ def load_cold_read_skill_agy_cell_launcher_program_module():
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", required=True, help="agy model id, e.g. gemini-3.8-flash-medium")
-    parser.add_argument("prompt")
+    parser.add_argument("--model", required=True, help="agy model id, e.g. gemini-4-neon-medium")
+    parser.add_argument("prompt", help="the prompt, or - to read the prompt from stdin")
     arguments = parser.parse_args()
-    agy_arguments = ["--model", arguments.model, "--output-format", "text",
-                     "--print", arguments.prompt]
+    prompt = sys.stdin.read() if arguments.prompt == "-" else arguments.prompt
     sandbox_program = "sandbox-exec" if sys.platform == "darwin" else "bwrap"
     agy_path = shutil.which("agy")
     for needed, found in (("agy", agy_path), (sandbox_program, shutil.which(sandbox_program))):
@@ -126,6 +149,15 @@ def main() -> int:
                   file=sys.stderr)
             return 1
     launcher = load_cold_read_skill_agy_cell_launcher_program_module()
+    try:
+        prompt_arguments, stdin_text = launcher.agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+            prompt, prompt_source="PROMPT, or stdin when PROMPT is -",
+            instead="no codex launcher takes this program's place, so tell the agent or user that asked for this "
+                    "answer that the prompt is too long for agy.")
+    except launcher.AgyPromptOverUserMessageLimitRefusal as refusal:
+        print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
+        return refusal.exit_code
+    agy_arguments = ["--model", arguments.model, *prompt_arguments]
     working_directory_context = (tempfile.TemporaryDirectory(prefix="agy-working-directory-")
                                  if sys.platform == "darwin" else contextlib.nullcontext())
     with working_directory_context as working_directory:
@@ -135,8 +167,33 @@ def main() -> int:
             command = [*empty_home_sandbox_prefix(pathlib.Path.home(), agy_path),
                        AGY_PATH_INSIDE_SANDBOX, *agy_arguments]
         environment = launcher.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ)
-        exit_code = subprocess.run(command, stdin=subprocess.DEVNULL, cwd=working_directory,
-                                   env=environment).returncode
+        slot = agy_run_slot.AgyRunSlotOnNedBox(PROGRAM)
+        try:
+            slot.take()
+        except OSError as error:
+            print(f"{PROGRAM}: refused: its agy run slot, one of those that limit how many agy runs go on at once, could not be taken, so agy was not run: {error}",
+                  file=sys.stderr)
+            return 1
+        try:
+            completed = subprocess.run(command, input=stdin_text, stdout=subprocess.PIPE, text=True,
+                                       cwd=working_directory, env=environment, pass_fds=slot.pass_fds)
+        finally:
+            slot.release()
+    exit_code = completed.returncode
+    results = [result for result in map(
+        launcher.agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
+        (completed.stdout or "").splitlines()) if result is not None]
+    if exit_code == 0 and (not results or results[0][0] != 0):
+        print(f"{PROGRAM}: exiting 1: agy exited 0 but "
+              + ("printed no result line, the stream-json line that carries its answer"
+                 if not results else "its result line's status is not SUCCESS")
+              + ", so there is no answer and nothing was printed to stdout.\n"
+              f"{PROGRAM}: report this failure, with these lines and any stderr agy wrote "
+              "above them, to the agent or user that asked you for the answer.",
+              file=sys.stderr)
+        return 1
+    if results:
+        print(results[0][1], end="")
     if exit_code != 0:
         print(f"{PROGRAM}: the sandboxed agy run failed with exit code {exit_code}; "
               f"{sandbox_program}'s or agy's own message is above.", file=sys.stderr)

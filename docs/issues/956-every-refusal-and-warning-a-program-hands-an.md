@@ -510,7 +510,7 @@ daily-overview-refresh-reminder-mark: no mark was written, because {date} is aft
 Run this again without --shown-on-pacific-date, or with the date the user was shown the refresh.
 ```
 
-`nn-systems/handoff/tests/daily-overview-refresh-reminder-mark-test.py` needs a test case for each date case.
+`nn-systems/handoff/tests/daily-overview-refresh-reminder-mark-test.py` needed a test case for each date case, before the program was removed.
 
 **Read by whoever watches the handoff-supervisor's console**, not by the agent-seat's agent (`nn-systems/handoff/handoff-supervisor.py`). They are here as the background to settled question 5:
 
@@ -526,7 +526,7 @@ Each console report says what happened and why, and each is a report, not an ins
 
 ## Related issues
 
-`scripts/ghi-guide-agent-ask.py "Is there an open issue about the wording of the messages that hooks, guards and checks hand an agent when they refuse or warn: that each message must say what was refused, why, and what to do instead?"` answered that no open issue states this rule. It named two near neighbours: GHI [main-gatekeeper — the single check-in gate (design: nn-systems/main-gatekeeper/main-gatekeeper.system.design.md)](https://github.com/nedsnodes/nedsnodes/issues/3), which rules on the structure of a reply and not its wording, and GHI [A project style guide: words to avoid, a mechanical checker, and a check on unbacked promises](https://github.com/nedsnodes/nedsnodes/issues/14), the closest home for a phrasing rule.
+`scripts/ghi-guide-ask.py "Is there an open issue about the wording of the messages that hooks, guards and checks hand an agent when they refuse or warn: that each message must say what was refused, why, and what to do instead?"` answered that no open issue states this rule. It named two near neighbours: GHI [main-gatekeeper — the single check-in gate (design: nn-systems/main-gatekeeper/main-gatekeeper.system.design.md)](https://github.com/nedsnodes/nedsnodes/issues/3), which rules on the structure of a reply and not its wording, and GHI [A project style guide: words to avoid, a mechanical checker, and a check on unbacked promises](https://github.com/nedsnodes/nedsnodes/issues/14), the closest home for a phrasing rule.
 
 The defect behind settled question 4 is filed as its own GHI: GHI [The checkout-freshness hook treats a new branch cut at a pull request's pushed head as never pushed, and rebases it](https://github.com/nedsnodes/nedsnodes/issues/913), fixed by PR [The checkout-freshness hook treats a branch whose commits are already on GitHub as pushed, and leaves it alone](https://github.com/nedsnodes/nedsnodes/pull/931).
 

@@ -161,6 +161,13 @@ _branch_lock_spec = importlib.util.spec_from_file_location(
 branch_lock = importlib.util.module_from_spec(_branch_lock_spec)
 _branch_lock_spec.loader.exec_module(branch_lock)
 
+_frozen_heads_record_spec = importlib.util.spec_from_file_location(
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
+_frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
+
 # Well under the Stop hook's 60-second default, which the fetch before it also spends. A turn end
 # that cannot take the lock leaves the checkout as it is; the next turn end catches it up.
 CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 20
@@ -551,7 +558,17 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "carries {count} merge commit(s) from main ({commits}). This project brings a branch up to "
     "date by rebasing it onto main, not by merging main into it. If the branch was never pushed, "
     "rebase it onto origin/main. If it was pushed, leave its history and tell the agent-seat "
-    "merge-lane-2, with SendMessage, which merge commits it carries."
+    "merge-lane-2, with SendMessage, which merge commits it carries. If a listed merge is a "
+    "fix-round's merge of origin/main into the frozen-head of the pull request this branch was "
+    "cut from, it belongs to that pull request: leave it, rebase nothing, and do not tell "
+    "merge-lane-2 of it."
+)
+FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
+    "checkout-freshness: the fix-round frozen-heads record {record}, the list of frozen-heads a "
+    "fix-round brief wrote so that a fix-round's merge of main is not reported, could not be read "
+    "({cause}), so the merges on {checkout} were not checked for a merge from main; the rest of the "
+    "check ran. Make the file readable again; `ls -l {quoted_record}` shows its owner and mode. "
+    "This check runs again at the end of the agent's next turn."
 )
 REWRITTEN_HEAD_TEMPLATE = (
     "[rule checkout-freshness-head-rewrote-pushed-commits-warning] checkout-freshness: {branch}'s HEAD "
@@ -1211,16 +1228,28 @@ def merge_parents_conflict(checkout: Path, first_parent: str, second_parent: str
     return False
 
 
-def merges_from_main(checkout: Path):
+def merges_from_main(checkout: Path, git_dir: Path):
     """Short SHAs of merge commits on this branch whose second parent lies on
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges. Raises GitCommandFailed when git cannot read a merge's
-    second parent or cannot say whether that parent is on origin/main.
+    branch's merges, or when the branch has at least one merge in
+    origin/main..HEAD and the frozen-heads record in git_dir exists but cannot
+    be read, which is reported to the user; a branch with no merges in
+    origin/main..HEAD never reads the record. Raises GitCommandFailed when
+    git cannot read a merge's second parent, or cannot say whether that parent
+    is on origin/main.
 
     A merge of another nn-topic-branch is not the banned thing, so the second
     parent is tested for being on main rather than every merge being flagged.
+    Nor is a fix-round's merge of origin/main into its frozen-head, which the
+    fix-round check confirms git made without a conflict: a merge whose first
+    parent is a frozen-head the fix-round brief recorded in this checkout's git
+    directory is left out. A merge of that shape whose tree was edited before it
+    was committed is left out too: the fix-round's `--check` rejects it. A
+    branch cut from another pull request's fix-round merge carries that merge
+    without the parent worktree's record, so it is reported, and the warning
+    names that case.
     A branch that carries older catch-up merges is flagged once, which is
     correct: those merges are real and the agent has not been told of them.
 
@@ -1255,6 +1284,15 @@ def merges_from_main(checkout: Path):
     merges = run_git(["rev-list", "--merges", "origin/main..HEAD"], checkout, timeout=30)
     if merges.returncode != 0:
         return None
+    if not merges.stdout.split():
+        return []
+    try:
+        fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(git_dir)
+    except (OSError, UnicodeDecodeError) as error:
+        record = Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
+        report(FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE.format(
+            record=record, quoted_record=shlex.quote(str(record)), cause=error, checkout=checkout))
+        return None
     flagged = []
     for sha in merges.stdout.split():
         second = run_git_or_raise(["rev-parse", "--verify", "--quiet", f"{sha}^2"], checkout,
@@ -1267,6 +1305,8 @@ def merges_from_main(checkout: Path):
         if on_main.returncode == 1:
             continue
         first = run_git(["rev-parse", "--verify", "--quiet", f"{sha}^1"], checkout, timeout=15)
+        if first.returncode == 0 and first.stdout.strip() in fix_round_frozen_heads:
+            continue
         # A first parent that does not resolve cannot be re-merged, so the merge
         # is reported: an error is not an answer.
         if first.returncode == 0 and merge_parents_conflict(checkout, first.stdout.strip(),
@@ -1453,9 +1493,13 @@ def fetch_failure_note(stamp: dict, what_may_be_stale: str = "this list") -> str
 def catch_up_session_checkout(checkout: Path, interval_seconds: int) -> None:
     """The Stop-hook body for the session's own checkout:
 
-      1. Misbehaviour detectors run EVERY turn, before and independent of the
-         drift path — a branch that merged main into itself is 0 behind, which
-         is exactly where a drift-first design would return early. What they
+      1. Misbehaviour detectors run every turn whose wait for the branch lock
+         succeeds, before and independent of the drift path — a branch that
+         merged main into itself is 0 behind, which is exactly where a
+         drift-first design would return early. A turn whose wait runs out,
+         because the turn-end push hook holds the lock, runs neither the
+         detectors nor the rest; the next turn whose wait succeeds runs
+         them. What they
          find is told to the AGENT, with what to do about it. Routine drift is
          not reported to the user at all.
       2. Drift is counted. If none, every "already said" key is cleared.
@@ -1493,7 +1537,7 @@ def catch_up_session_checkout_branch_under_lock(checkout: Path, git_dir: Path, s
     found = {}
     last_found = stamp.get("last_misbehaviour")
     last_found = last_found if isinstance(last_found, dict) else {}
-    merged = merges_from_main(checkout)
+    merged = merges_from_main(checkout, git_dir)
     if merged:
         found["merges_from_main"] = merged
     elif merged is None and "merges_from_main" in last_found:

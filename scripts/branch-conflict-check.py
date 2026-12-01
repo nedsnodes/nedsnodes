@@ -30,7 +30,14 @@ push names HEAD:<branch>, or HEAD:refs/heads/<branch> when the remote lacks
 the branch.
 When no branch can be asked about, or
 gh, git or the remote cannot answer, the report gives no answer and says how
-to rerun for one."""
+to rerun for one.
+
+--pull-request may be given more than once, as in --pull-request 5238
+--pull-request 5309, but then without --head or --branch, which name one
+commit and one branch: each pull request is checked in turn, its report
+under a line `==> --pull-request <number> <==`, and the exit code is the
+highest any check gave. A check that stops on an unhandled error counts as
+exit 2. With one --pull-request, or none, the report has no such line."""
 
 import argparse
 import importlib.util
@@ -47,6 +54,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 
 DEFAULT_BASE = "origin/main"
 DEFAULT_FETCH_REMOTE = "origin"
@@ -962,7 +975,9 @@ def main(argv=None):
         help="the commit to check; default: the pull request's pushed head "
              "with --pull-request, otherwise HEAD")
     parser.add_argument("--base", default=DEFAULT_BASE)
-    parser.add_argument("--pull-request", type=int, default=None)
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--pull-request", type=int, metavar="NUMBER",
+        help="the pull request to check; give it once for each of several to check them in turn")
     parser.add_argument(
         "--branch", default=None,
         help="the branch whose open pull request says how a conflict is cleared; "
@@ -974,14 +989,23 @@ def main(argv=None):
     parser.add_argument("--unknown-sleep-seconds", type=float,
                         default=GITHUB_UNKNOWN_SLEEP_SECONDS)
     args = parser.parse_args(argv)
+    if len(args.pull_request) > 1 and (args.head is not None or args.branch is not None):
+        parser.error("--head and --branch each name one commit or one branch, so they take one "
+                     "--pull-request at most. To check several pull requests, run again without --head "
+                     "and --branch; to check one commit or branch, give one --pull-request.")
 
-    status, lines = check(
-        args.head, args.base, args.pull_request,
-        reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
-        fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
-    for line in lines:
-        print(line)
-    return status
+    def check_one_pull_request_and_print_report(pull_request):
+        status, lines = check(
+            args.head, args.base, pull_request,
+            reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
+            fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
+        for line in lines:
+            print(line)
+        return status
+
+    return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+        "--pull-request", args.pull_request or [None], check_one_pull_request_and_print_report,
+        exit_code_when_input_did_not_finish=EXIT_BAD_INVOCATION)
 
 
 if __name__ == "__main__":

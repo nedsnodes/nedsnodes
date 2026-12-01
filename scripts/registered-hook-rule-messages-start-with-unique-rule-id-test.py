@@ -57,8 +57,12 @@ USER_ONLY_NOTICE = "a systemMessage Claude Code shows the user and not the agent
 
 # (hook path, constant name): why the constant opens no message for a rule.
 CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
+    (".claude/guard-hooks/bash-guard-hooks-dispatcher.py", "GUARD_FAILED_AGENT_NOTICE"): HOOK_FAILED,
+    (".claude/guard-hooks/bash-guard-hooks-dispatcher.py", "GUARD_FAILED_USER_NOTICE"): HOOK_FAILED,
+    (".claude/guard-hooks/bash-guard-hooks-dispatcher.py", "GUARD_LIST_FIX_LINE"): LATER_PART,
     # fork A
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
+    (".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "CLOSE_LINES"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "LABELS_ONLY_LINE"): LATER_PART,
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
@@ -83,6 +87,8 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     (".claude/guard-hooks/git-worktree-remove-cold-read-record-and-sanity-check-record-ship-to-log-store-first-guard-hook.py", "WORKTREE_LISTING_FAILED_NOTICE"): HOOK_FAILED,
     (".claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py", "ASK_INSTRUCTIONS"): LATER_PART,
     (".claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py", "GUARDED_FILE_WITH_NO_APPROVED_VERSION_DELETE_WITHOUT_ASKING_INSTRUCTIONS"): LATER_PART,
+    (".claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py", "GUARDED_FILE_BACKUP_STORE_OPERATIONS_TOTAL_SECONDS_LIMIT_REACHED_INSTRUCTIONS"): HOOK_FAILED,
+    (".claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py", "BACK_UP_AND_CHECK_LONG_RUN_FOUND_NOTHING_TO_ASK_MESSAGE"): COMMAND_MODE,
     (".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_LINES"): HOOK_FAILED,
     (".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py", "USAGE_LINE"): LATER_PART,
     (".claude/guard-hooks/handoff-deferral-cold-read-full-run-launch-refusal-hook.py", "PARSER_UNAVAILABLE_NEXT_STEP_TEMPLATE"): HOOK_FAILED,
@@ -138,12 +144,14 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "CONDITION_LINES"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "APPROVAL_WALK_SUB_STEP_ASKING_FOR_NO_DECISION_ANSWER_USER_ADDED_WORDS_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "APPROVAL_WALK_SUB_STEP_ASKING_FOR_NO_DECISION_AGENT_INSTRUCTION_TO_PUBLISH_PAGE_MISSING_FROM_WALK_MINUTES_LINE"): LATER_PART,
-    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "ITEM_NOT_SHOWN_LINES"): LATER_PART,
-    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_WALK_MINUTES_LINE"): NOT_A_RULE,
-    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES"): HOOK_FAILED,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES"): HOOK_FAILED,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "ITEM_TEXT_UNREADABLE_LINES"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NEVER_SHOWN_REASON"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NUMBERED_ALL_NAMED_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NUMBERED_REFUSED_LINES"): LATER_PART,
@@ -199,6 +207,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_NOT_MOVED_ADVICE"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_OPERATION_IN_PROGRESS_LINE"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "DETACHED_WORK_OF_ITS_OWN_LINE"): LATER_PART,
+    ("scripts/checkout-freshness-catch-up.py", "FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE"): HOOK_FAILED,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_CAUSE_LINE"): HOOK_FAILED,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_NOTES_DELIVERY_AGENT_NEXT_STEP_LINES"): LATER_PART,
     ("scripts/checkout-freshness-catch-up.py", "GIT_FAILED_STOP_HOOK_USER_NEXT_STEP_LINES"): LATER_PART,
@@ -226,6 +235,8 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("scripts/handoff-context-threshold-hook.py", "MODEL_ID_NOT_IN_CONTEXT_WINDOW_TABLE_LINE"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "NEW_WORK_DURING_HANDOFF_DEFERRAL_INSTRUCTION"): LATER_PART,
     ("scripts/handoff-context-threshold-hook.py", "UNREADABLE_MARKER_REPLACED_LINE"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-message-copied-to-walk-minutes-without-recorded-outcome-turn-end-refusal-stop-hook.py", "WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_TO_RECORD_COPIED_USER_MESSAGE_OUTCOME_LINES"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-message-copied-to-walk-minutes-without-recorded-outcome-turn-end-refusal-stop-hook.py", "WALK_ME_THROUGH_STOP_HOOK_REFUSAL_TELLING_AGENT_WHAT_TO_DO_ABOUT_COPIED_ANSWER_LINES"): LATER_PART,
     ("scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack.py", "PARSER_MISSING_BELOW_MINIMUM_PYTHON_MESSAGE"): HOOK_FAILED,
     ("scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack.py", "PARSER_MISSING_MESSAGE"): HOOK_FAILED,
     ("scripts/ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py", "FAULT_LINES"): HOOK_FAILED,
@@ -277,6 +288,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
 
 # Hook path: why the hook prints no message for a rule.
 HOOKS_THAT_PRINT_NO_RULE_MESSAGE = {
+    ".claude/guard-hooks/bash-guard-hooks-dispatcher.py": "it passes on the messages of the guards it runs, which carry their own rule IDs, and otherwise says only that a guard failed",
     "nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py": "prints only the worktree path Claude Code reads, or its own failure",
     "nn-systems/handoff/handoff-successor-conversation-tail-last-lines-first-message-display-hook.py": "it only puts the conversation-tail's last lines, written by the handoff-supervisor, above the successor's first message on the user's screen, which the agent does not see",
     "nn-systems/handoff/handoff-asked-stop-typing-user-notice-user-prompt-submit-hook.py": "it shows the user a systemMessage, which the agent does not see, and otherwise reports only its own failure",
@@ -302,7 +314,7 @@ MESSAGE_VARIANTS_OF_ONE_RULE = {
     ("nn-systems/skills/emergency-stop/emergency-stop-file-shown-and-push-and-merge-refusal-hook.py", "emergency-stop-state-shown-to-every-agent-session"): {"IN_FORCE_RULES_NOTICE", "LIFTED_NOTICE"},
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py", "walk-me-through-reply-ends-with-waiting-item-closing-line"): {"REPLY_LACKS_CLOSING_LINE_OPENING_TEMPLATE", "UNPUBLISHED_OPENING_TEMPLATE", "UNUSABLE_OPENING_TEMPLATE"},
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "walk-me-through-short-answer-expanded-into-instructions"): {"NO_WALK_OPENING_LINE", "OPEN_WALK_OPENING_LINE", "WALK_UNKNOWN_OPENING_LINE"},
-    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option"): {"WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE", "WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE", "WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE"},
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way"): {"WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE", "WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE", "WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE"},
     ("scripts/absence-claim-locator-reminder-hook.py", "absence-claim-run-locator-before-saying-missing"): {"REMINDER_TEMPLATE", "SUBAGENT_REMINDER_TEMPLATE"},
     ("scripts/bare-number-citation-in-markdown-and-agent-reply-warning-hook.py", "bare-number-pull-request-ghi-or-task-citation-in-markdown-and-reply-warning"): {"MARKDOWN_OPENING_LINES", "PREVIOUS_REPLY_OPENING_LINES", "PREVIOUS_REPLY_SHORT_OPENING_LINES"},
     ("scripts/bare-number-citation-in-markdown-and-agent-reply-warning-hook.py", "github-link-text-not-matching-item-title-warning"): {"MARKDOWN_TITLE_OPENING_LINES", "PREVIOUS_REPLY_TITLE_OPENING_LINES"},

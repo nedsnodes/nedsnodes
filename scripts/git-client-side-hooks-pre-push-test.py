@@ -19,7 +19,8 @@ the temporary directory:
     <layout>/scripts/git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py
     <layout>/scripts/run-all-test-suites.py, a fake that fails and logs each
     start, so a case can show the hook never starts it
-    <layout>/nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py
+    <layout>/nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py,
+    and the two modules the conflict check loads for a repeated --pull-request
 So each case runs exactly what git runs on a seat's push. A case that needs
 the conflict check to misbehave puts a fake check at the check's path, and
 leaves the real one alone. No real repository's config is read or written:
@@ -62,6 +63,12 @@ REAL_REVERT_CHECK = SCRIPTS_DIRECTORY / "branch-reverts-a-file-to-an-older-main-
 REAL_TEST_SUITES_RUNNER = SCRIPTS_DIRECTORY / "run-all-test-suites.py"
 GIT_OUTPUT_MODULE_RELATIVE_PATH = Path(
     "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+# The modules the real conflict check loads; the second loads the third.
+CONFLICT_CHECK_MODULE_RELATIVE_PATHS = (
+    GIT_OUTPUT_MODULE_RELATIVE_PATH,
+    Path("nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-"
+         "input-name-header-and-highest-exit-code-common.py"),
+    Path("nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py"))
 
 TIME_BUDGET_VARIABLE = "NEDSNODES_PRE_PUSH_CONFLICT_CHECK_SECONDS"
 FAKE_CHECK_LOG_VARIABLE = "PRE_PUSH_TEST_FAKE_CHECK_LOG"
@@ -293,9 +300,10 @@ def make_layout(parent, name, conflict_check=REAL_CONFLICT_CHECK,
         (scripts / REAL_TEST_SUITES_RUNNER.name).write_text(FAKE_TEST_SUITES_RUNNER_FAILS)
     if isinstance(conflict_check, Path):
         shutil.copy2(conflict_check, scripts / REAL_CONFLICT_CHECK.name)
-        module = parent / name / GIT_OUTPUT_MODULE_RELATIVE_PATH
-        module.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(SCRIPTS_DIRECTORY.parent / GIT_OUTPUT_MODULE_RELATIVE_PATH, module)
+        for module_relative_path in CONFLICT_CHECK_MODULE_RELATIVE_PATHS:
+            module = parent / name / module_relative_path
+            module.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(SCRIPTS_DIRECTORY.parent / module_relative_path, module)
     elif isinstance(conflict_check, str):
         (scripts / REAL_CONFLICT_CHECK.name).write_text(conflict_check)
     if isinstance(revert_check, Path):
@@ -1171,7 +1179,9 @@ def run_mutation_testing_worktree_cases(scratch):
         result = scenario.push("origin", "clean")
         check(f"when the mutation-testing worktree check {label}, the push goes through and the "
               f"hook says what was not checked and to tell the user",
-              went_through(result) and expected in result.stderr
+              went_through(result)
+              and any(line.startswith("pre-push: ") and expected in line
+                      for line in result.stderr.splitlines())
               and TELL_USER_LINE in result.stderr, result.describe())
         check(f"when the mutation-testing worktree check {label}, the hook names it by a resolved "
               f"path, with no ../ in it", "/../" not in result.stderr, result.describe())

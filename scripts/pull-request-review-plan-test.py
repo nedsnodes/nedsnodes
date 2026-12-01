@@ -11,7 +11,9 @@ Run: python3 scripts/pull-request-review-plan-test.py
 Prints one line per case and exits non-zero if any case fails.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -96,7 +98,7 @@ os.execv(os.environ[{REAL_GIT_VARIABLE!r}], ["git", *sys.argv[1:]])
 BASELINE_FILE_CONTENTS = {
     "docs/review-note.md": "A prose heading\n\nOld prose.\n\n```python\nprint('old')\n```\n",
     "operative-note.md": "Old prose outside docs.\n",
-    "scripts/example-program.py": '"""Old module documentation."""\n# Old comment\nVALUE_MESSAGE = "old"\n\ndef show_value():\n    """Old function documentation."""\n    print(VALUE_MESSAGE)\n    return 1\n',
+    "scripts/example-program.py": '"""Old module documentation."""\n# Old comment\n\ndef show_value():\n    """Old function documentation."""\n    print("old")\n    return 1\n',
     "scripts/example-program-test.py": 'EXPECTED = "old"\nassert EXPECTED\n',
     "scripts/guard-example.py": 'REFUSED_GIT_SUBCOMMANDS = ["push", "reset"]\n\ndef refused(c):\n    return c in REFUSED_GIT_SUBCOMMANDS\n',
     "scripts/pattern-example.py": 'import re\nPATTERN = re.compile(r"^git push\\b")\nLIMIT = 1\n',
@@ -198,9 +200,11 @@ class ReviewPlanTemporaryRepositoryFixture:
         self.set_github_response("comments.json", comments if comments is not None else [[]])
         self.set_github_response("branch.json", {"commit": {"sha": live_base or self.base_head}})
 
-    def run_review_plan(self, *extra_arguments, json_output=True, environment=None):
+    def run_review_plan(self, *extra_arguments, json_output=True, environment=None,
+                        pull_requests=(FIXTURE_PULL_REQUEST_NUMBER,)):
         return subprocess.run(
-            [sys.executable, str(REVIEW_PLAN_SCRIPT), "--pull-request", str(FIXTURE_PULL_REQUEST_NUMBER),
+            [sys.executable, str(REVIEW_PLAN_SCRIPT),
+             *(word for number in pull_requests for word in ("--pull-request", str(number))),
              "--repository", str(self.repository), "--github-repository", FIXTURE_GITHUB_REPOSITORY,
              *(["--json"] if json_output else []), *extra_arguments],
             env=environment or self.environment, capture_output=True, text=True, timeout=FIXTURE_SUBPROCESS_TIMEOUT_SECONDS)
@@ -222,11 +226,11 @@ class ReviewPlanTemporaryRepositoryFixture:
             raise AssertionError(f"review plan exited {result.returncode}: {result.stderr}")
         return json.loads(result.stdout)
 
-    def plan_for_changed_file(self, path, content):
+    def plan_for_changed_file(self, path, content, description="Plain description."):
         self.reset_fixture_to_base()
         self.write_fixture_file(path, content)
         head = self.commit_fixture_changes("change " + path)
-        self.configure_github_answers(head)
+        self.configure_github_answers(head, description=description)
         return self.read_review_plan()
 
 
@@ -240,6 +244,71 @@ def refusal_has_expected_prefix(result):
 
 
 def run_unit_cases():
+    with tempfile.TemporaryDirectory(prefix="pull-request-review-plan-parser-missing-") as directory:
+        stand_in = Path(directory) / "markdown-parser-missing-stand-in.py"
+        load_log = Path(directory) / "markdown-parser-load-attempts.log"
+        stand_in.write_text(
+            "class MarkdownParserMissing(Exception):\n"
+            "    def __init__(self, install_output):\n"
+            "        super().__init__(install_output)\n"
+            "        self.install_output = install_output\n"
+            "def markdown_parser():\n"
+            f"    with open({str(load_log)!r}, 'a') as log:\n"
+            "        log.write('load\\n')\n"
+            "    raise MarkdownParserMissing('pip: no network')\n")
+
+        def requested_or_refusal(description):
+            try:
+                return review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(description)
+            except review_plan_module.ReviewPlanRefusal as error:
+                return str(error)
+        real_module_path = review_plan_module.MARKDOWN_PARSER_MODULE
+        review_plan_module.MARKDOWN_PARSER_MODULE = stand_in
+        try:
+            try:
+                without_request = review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "Fix a typo.")
+            except review_plan_module.ReviewPlanRefusal as error:
+                without_request = str(error)
+            try:
+                review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "#pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")
+                refusal = None
+            except review_plan_module.ReviewPlanRefusal as error:
+                refusal = str(error)
+            try:
+                review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(
+                    "#pull_**request**_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")
+                emphasis_refusal = None
+            except review_plan_module.ReviewPlanRefusal as error:
+                emphasis_refusal = str(error)
+            load_attempts_before_empty_body = load_log.read_text().count("load") if load_log.exists() else 0
+            empty_body = requested_or_refusal("")
+            empty_body_load_attempts = (load_log.read_text().count("load") if load_log.exists() else 0) - load_attempts_before_empty_body
+            split_by_markup = {
+                spelling: requested_or_refusal(request) for spelling, request in (
+                    ("a link", "#pull_[request](x)_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+                    ("an inline HTML tag", "#pull_<b>request</b>_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"))}
+        finally:
+            review_plan_module.MARKDOWN_PARSER_MODULE = real_module_path
+        check("an empty description asks for nothing and tries to load no Markdown parser",
+              empty_body == set() and empty_body_load_attempts == 0, (empty_body, empty_body_load_attempts))
+        for spelling, outcome in split_by_markup.items():
+            check(f"a request hashtag split by {spelling} refuses the plan, not skips it, when the Markdown parser cannot be loaded",
+                  isinstance(outcome, str) and "could not be loaded" in outcome, outcome)
+        check("a description without the request hashtag asks for nothing even when the Markdown parser cannot be loaded",
+              without_request == set(), without_request)
+        check("a Markdown parser that cannot be loaded refuses the plan and passes on the install output",
+              refusal is not None and "pip: no network" in refusal and "could not be loaded" in refusal, refusal)
+        check("a request hashtag split by emphasis refuses the plan, not skips it, when the Markdown parser cannot be loaded",
+              emphasis_refusal is not None and "could not be loaded" in emphasis_refusal, emphasis_refusal)
+    for spelling, escaped_request in (
+            ("emphasis inside it", "#pull_**request**_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+            ("a backslash escape", "#pull\\_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+            ("a character reference", "&#35;pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`"),
+            ("a named character reference", "&num;pull&lowbar;request_review_plan_markdown_file_code_codex_review_tier_request `docs/a.md`")):
+        requested = review_plan_module.markdown_paths_whose_code_the_description_asks_to_review(escaped_request)
+        check(f"a request hashtag written with {spelling} is read as the request", requested == {"docs/a.md"}, requested)
     fence_source = "prose\n  ````python\nvalue\n```\n~~~~\n ```` \nend\n~~~sh\nlast\n"
     check("fence detection includes openers, closers and unclosed blocks",
           review_plan_module.fenced_code_block_line_numbers_in_markdown(fence_source) == {2, 3, 4, 5, 6, 8, 9})
@@ -284,8 +353,13 @@ def run_unit_cases():
     for case_name, source in tool_message_to_agent_string_cases:
         check(f"normalized AST ignores a tool-message-to-agent string: {case_name}",
               normalized(source) == normalized(source.replace("old", "new")))
-    check("normalized AST ignores a printed module constant named as a message",
-          normalized('CHECK_MESSAGE = "old"\nprint(CHECK_MESSAGE)\n') == normalized('CHECK_MESSAGE = "new"\nprint(CHECK_MESSAGE)\n'))
+    for case_name, source in (
+            ("named as a message and printed", 'CHECK_MESSAGE = "old"\nprint(CHECK_MESSAGE)\n'),
+            ("only printed", 'NOTE = "old"\ndef main():\n    print(NOTE)\n'),
+            ("only raised", 'NOTE = "old"\ndef main():\n    raise ValueError(NOTE)\n'),
+            ("assigned inside a module-level if", 'if True:\n    NOTE_MESSAGE = "old"\nprint(NOTE_MESSAGE)\n')):
+        check(f"normalized AST keeps a module constant's value {case_name}",
+              normalized(source) != normalized(source.replace("old", "new")))
     steering_constant_source = 'MODE = "old"\ndef main(requested_mode):\n    print(MODE)\n    if requested_mode == MODE:\n        return 1\n'
     check("normalized AST keeps a printed module constant that is also compared",
           normalized(steering_constant_source) != normalized(steering_constant_source.replace("old", "new")))
@@ -369,8 +443,66 @@ def run_classification_cases(fixture):
     check("a changed test gets codex-review-and-head-tests-tier", plan["tier"] == "codex-review-and-head-tests-tier" and plan["changed_files"][0]["class"] == "test", plan)
     plan = fixture.plan_for_changed_file("scripts/example-program.py", BASELINE_FILE_CONTENTS["scripts/example-program.py"].replace("Old", "New").replace('"old"', '"new"'))
     check("Python tool-message-to-agent string, docstring and comment changes get codex-review-and-head-tests-tier", plan["tier"] == "codex-review-and-head-tests-tier" and "tool-message-to-agent strings" in plan["tier_decided_by"], plan)
-    plan = fixture.plan_for_changed_file("docs/review-note.md", BASELINE_FILE_CONTENTS["docs/review-note.md"].replace("print('old')", "print('new')"))
-    check("fenced Markdown code changes get codex-review-and-head-tests-tier", plan["tier"] == "codex-review-and-head-tests-tier" and "fenced code blocks" in plan["tier_decided_by"], plan)
+    fenced_change = BASELINE_FILE_CONTENTS["docs/review-note.md"].replace("print('old')", "print('new')")
+    plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change)
+    check("fenced Markdown code changes the description does not ask to have reviewed get no-reviewer-tier",
+          plan["tier"] == "no-reviewer-tier" and "does not ask for a review of its code" in plan["tier_decided_by"], plan)
+    plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change,
+                                         description="Fix the example.\n\n#pull_request_review_plan_markdown_file_code_codex_review_tier_request `docs/review-note.md`\n")
+    check("fenced Markdown code changes the description asks to have reviewed get codex-review-and-head-tests-tier",
+          plan["tier"] == "codex-review-and-head-tests-tier" and "fenced code blocks" in plan["tier_decided_by"], plan)
+    plan = fixture.plan_for_changed_file("docs/review-note.md", BASELINE_FILE_CONTENTS["docs/review-note.md"].replace("Old prose", "New prose"),
+                                         description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request docs/review-note.md")
+    check("a requested Markdown file whose change is only prose gets no-reviewer-tier",
+          plan["tier"] == "no-reviewer-tier" and "only prose outside fenced code blocks" in plan["tier_decided_by"], plan)
+    request = "#pull_request_review_plan_markdown_file_code_codex_review_tier_request"
+    for name, description in [
+            ("spelled with ./", f"{request} ./docs/review-note.md"),
+            ("spelled with a doubled slash", f"{request} docs//review-note.md"),
+            ("in a list item", f"- {request} `docs/review-note.md`"),
+            ("after a list item that opens a fenced block", f"- ```\n  print('x')\n  ```\n\n{request} docs/review-note.md"),
+            ("in a nested list item indented four spaces", f"- Tests:\n    - {request} docs/review-note.md"),
+            ("directly above a --- line, which makes it a setext heading", f"{request} docs/review-note.md\n---\n"),
+            ("on a line after a hard line break", f"Please review:  \n{request} docs/review-note.md")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request {name} is read in git's spelling and gets codex-review-and-head-tests-tier",
+              plan["tier"] == "codex-review-and-head-tests-tier", plan)
+    for name, description in [
+            ("quoted with >", f"> {request} docs/review-note.md"),
+            ("in a fenced example", f"Write it like this:\n\n```\n{request} docs/review-note.md\n```\n"),
+            ("in a list item's code span", f"- `{request} docs/review-note.md`"),
+            ("in a code span inside a sentence", f"Add `{request} docs/review-note.md` to ask for it."),
+            ("on a continuation line of a multi-line code span", f"Write `the line\n  {request} docs/review-note.md` to ask."),
+            ("on an indented continuation line of a multi-line code span naming ./",
+             f"Write `the line\n    {request} ./docs/review-note.md` to ask.")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request line {name} only shows the line, so the file stays at no-reviewer-tier",
+              plan["tier"] == "no-reviewer-tier" and "does not ask for a review of its code" in plan["tier_decided_by"], plan)
+    for name, description in [
+            ("in a fenced example showing <path>", f"```\n{request} <path>\n```\n"),
+            ("quoted with > and naming no file", f"> {request} the example above")]:
+        plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
+        check(f"a request line {name} is not refused", plan["tier"] == "no-reviewer-tier", plan)
+    for name, description, expected_text in [
+            ("naming a Markdown file the pull request does not change", f"{request} docs/review-note.md", "does not change"),
+            ("naming a mistyped path", f"{request} docs/reveiw-other-note.md", "does not change"),
+            ("joining two paths with a comma", f"{request} docs/other-note.md,docs/review-note.md", "names no Markdown file"),
+            ("naming a path outside the repository", f"{request} ../other-note.md", "names no Markdown file")]:
+        fixture.reset_fixture_to_base()
+        fixture.write_fixture_file("docs/other-note.md", "```\nprint('x')\n```\n")
+        fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/other-note.md"), description=description)
+        refused = fixture.run_review_plan()
+        check(f"a request {name} is refused with exit 1 and says why",
+              refused.returncode == 1 and expected_text in refused.stderr, (refused.returncode, refused.stdout, refused.stderr))
+    fixture.reset_fixture_to_base()
+    fixture.write_fixture_file("docs/review-note.md", fenced_change)
+    fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/review-note.md"),
+                                     description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request the example above")
+    refused = fixture.run_review_plan()
+    check("a #pull_request_review_plan_markdown_file_code_codex_review_tier_request line naming no Markdown file is refused with exit 1 and says how to write it",
+          refused.returncode == 1 and "names no Markdown file" in refused.stderr
+          and "#pull_request_review_plan_markdown_file_code_codex_review_tier_request <repository-relative path ending in .md>" in refused.stderr,
+          (refused.returncode, refused.stdout, refused.stderr))
     full_reviewer_cases = [
         ("Python logic changes get claude-and-codex-review-and-head-tests-tier", "scripts/example-program.py", BASELINE_FILE_CONTENTS["scripts/example-program.py"].replace("return 1", "return 2")),
         ("every hook directory file gets claude-and-codex-review-and-head-tests-tier", ".claude/guard-hooks/example-hook.py", 'print("new")\n'),
@@ -547,6 +679,50 @@ def run_fix_round_cases(fixture):
     check("rewritten history also restricts the delta's files", plan["delta_files_restricted_to_pull_request_files"], plan)
 
 
+def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
+    dispatcher_path = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+    list_path = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+    dispatcher_settings = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"command": f'python3 "$CLAUDE_PROJECT_DIR"/{dispatcher_path}'}]}]}}) + "\n"
+
+    def dispatcher_base(guard_list):
+        fixture.reset_fixture_to_base()
+        fixture.write_fixture_file(".claude/settings.json", dispatcher_settings)
+        if guard_list is not None:
+            fixture.write_fixture_file(list_path, guard_list)
+        head = fixture.commit_fixture_changes("main runs the dispatcher")
+        fixture.git_command("update-ref", "refs/remotes/origin/main", head)
+        return head
+
+    main_head = dispatcher_base(json.dumps(
+        {"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n")
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    fixture.configure_github_answers(fixture.commit_fixture_changes("branch changes a listed guard"),
+                                     live_base=main_head)
+    plan = fixture.read_review_plan()
+    entry = next(entry for entry in plan["changed_files"] if entry["path"] == "scripts/sibling-program.py")
+    check("a guard named only in the Bash guard hooks dispatcher's guard list, outside .claude/guard-hooks/, is a "
+          "claude-and-codex-review-and-head-tests-tier hook",
+          entry["class"] == "hook" and entry["tier"] == "claude-and-codex-review-and-head-tests-tier", plan)
+
+    for name, guard_list, expected in (
+            ("missing", None, "that revision has no such file"),
+            ("not JSON", "not JSON\n", "cannot be read"),
+            ("without a timeout", '{"guards": [{"path": "scripts/sibling-program.py"}]}\n', "holds the entry")):
+        main_head = dispatcher_base(guard_list)
+        fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+        fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
+        result = fixture.run_review_plan()
+        check(f"settings run the dispatcher and its guard list is {name}: a refusal names the list and the revision",
+              result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
+              and expected in result.stderr and "Traceback" not in result.stderr
+              and f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, "
+                  "which owns the Bash guards, because then no Bash guard runs." in result.stderr.splitlines()
+              and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
+                  "request's branch; then run this again." in result.stderr.splitlines(),
+              (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+
 def run_hook_registration_and_delta_boundary_cases(fixture):
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file(".claude/settings.json", '{"hooks": {}}\n')
@@ -562,6 +738,8 @@ def run_hook_registration_and_delta_boundary_cases(fixture):
                                 if entry["path"] == "scripts/registered-example-hook.py")
     check("a registration present only at the merge base keeps the program a claude-and-codex-review-and-head-tests-tier hook",
           merge_base_hook_entry["class"] == "hook" and merge_base_hook_entry["tier"] == "claude-and-codex-review-and-head-tests-tier", plan)
+
+    run_bash_guard_hooks_dispatcher_guard_list_cases(fixture)
 
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
@@ -1196,7 +1374,8 @@ def run_repository_and_output_cases(fixture):
     fixture.write_fixture_file("scripts/agent-messages.py", BASELINE_FILE_CONTENTS["scripts/agent-messages.py"].replace("Old", "New"))
     fixture.write_fixture_file("docs/review-note.md", BASELINE_FILE_CONTENTS["docs/review-note.md"].replace("print('old')", "print('new')"))
     head = fixture.commit_fixture_changes("changes that path-limited git calls must see")
-    fixture.configure_github_answers(head, live_base=main_with_a_split_suite)
+    fixture.configure_github_answers(head, live_base=main_with_a_split_suite,
+                                     description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request docs/review-note.md")
     top_level_plan = fixture.read_review_plan()
     subdirectory_result = fixture.run_review_plan("--repository", str(fixture.repository / "scripts"))
     check("a run from a subdirectory of the checkout gives the top-level run's plan, tool-message-to-agent text, tiers and split suites included",
@@ -1205,6 +1384,66 @@ def run_repository_and_output_cases(fixture):
           and top_level_plan["tool_message_to_agent_text_whole_pull_request"]
           and any(entry["path"] == "docs/review-note.md" and entry["tier"] == "codex-review-and-head-tests-tier" for entry in top_level_plan["changed_files"]),
           subdirectory_result.stdout or subdirectory_result.stderr)
+
+
+def run_several_pull_requests_cases(fixture):
+    other_number = FIXTURE_PULL_REQUEST_NUMBER + 1
+    first_header = f"==> --pull-request {FIXTURE_PULL_REQUEST_NUMBER} <==\n"
+    other_header = f"==> --pull-request {other_number} <==\n"
+    both = (FIXTURE_PULL_REQUEST_NUMBER, other_number)
+    other_control_path = fixture.control_directory / f"pull-request-{other_number}.json"
+
+    fixture.reset_fixture_to_base()
+    payload = json.loads(json.loads((fixture.control_directory / "pull-request.json").read_text(encoding="utf-8"))["stdout"])
+    fixture.set_github_response(other_control_path.name, {**payload, "number": other_number, "author": {"login": "mac-claude"}})
+    alone = [fixture.run_review_plan(pull_requests=(number,), json_output=False) for number in both]
+    together = fixture.run_review_plan(pull_requests=both, json_output=False)
+    check("several pull requests print each plan as it prints alone, under its header, in the order given",
+          together.returncode == 0 and alone[0].stdout != alone[1].stdout
+          and together.stdout == first_header + alone[0].stdout + other_header + alone[1].stdout,
+          together.stdout + together.stderr)
+    check("one pull request prints no header", "==>" not in alone[0].stdout + alone[0].stderr, alone[0].stdout)
+    in_json = fixture.run_review_plan(pull_requests=both)
+    check("several pull requests with --json print each plan's JSON under its header",
+          [json.loads(part) for part in in_json.stdout.removeprefix(first_header).split(other_header)]
+          == [json.loads(fixture.run_review_plan(pull_requests=(number,)).stdout) for number in both],
+          in_json.stdout + in_json.stderr)
+
+    skeleton_path = fixture.control_directory / "several-pull-requests-brief.md"
+    result = fixture.run_review_plan("--brief-skeleton", str(skeleton_path), pull_requests=both)
+    check("several pull requests with --brief-skeleton are refused, with no plan and no skeleton",
+          refusal_has_expected_prefix(result) and not result.stdout and not skeleton_path.exists(),
+          result.stdout + result.stderr)
+
+    fixture.set_github_response("pull-request.json", stdout="", exit_code=1, stderr="not logged in\n")
+    result = fixture.run_review_plan(pull_requests=both, json_output=False)
+    check("a refused pull request leaves the other's plan printed and the exit code 1",
+          result.returncode == 1 and result.stdout == first_header + other_header + alone[1].stdout
+          and "not logged in" in result.stderr.split(other_header)[0], result.stdout + result.stderr)
+    real_plan = review_plan_module.compute_pull_request_review_plan
+
+    def plan_with_defect_for_first(arguments):
+        if arguments.pull_request == FIXTURE_PULL_REQUEST_NUMBER:
+            raise KeyError("injected defect")
+        return real_plan(arguments)
+    review_plan_module.compute_pull_request_review_plan = plan_with_defect_for_first
+    stdout, stderr = io.StringIO(), io.StringIO()
+    environment_before = dict(os.environ)
+    try:
+        os.environ.update(fixture.environment)
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = review_plan_module.main(
+                ["--pull-request", str(both[0]), "--pull-request", str(both[1]), "--repository", str(fixture.repository),
+                 "--github-repository", FIXTURE_GITHUB_REPOSITORY])
+    finally:
+        os.environ.clear()
+        os.environ.update(environment_before)
+        review_plan_module.compute_pull_request_review_plan = real_plan
+    check("a program defect on one of several pull requests counts as exit 2 and leaves the other's plan printed",
+          exit_code == 2 and "injected defect" in stderr.getvalue()
+          and stdout.getvalue() == first_header + other_header + alone[1].stdout,
+          stdout.getvalue() + stderr.getvalue())
+    other_control_path.unlink()
 
 
 def run_refusal_and_call_shape_cases(fixture):
@@ -1229,7 +1468,7 @@ def run_refusal_and_call_shape_cases(fixture):
     check("a nonlocal head is refused with a fetch that creates no branch", refusal_has_expected_prefix(result) and f"fetch origin pull/{FIXTURE_PULL_REQUEST_NUMBER}/head`" in result.stderr, result.stderr)
     result = fixture.run_review_plan("--unknown-argument")
     check("malformed arguments are a refusal", refusal_has_expected_prefix(result), result.stderr)
-    result = fixture.run_review_plan("--pull-request", "0")
+    result = fixture.run_review_plan(pull_requests=(0,))
     check("a nonpositive pull request is refused", refusal_has_expected_prefix(result), result.stderr)
     result = fixture.run_review_plan("--repository", str(fixture.control_directory))
     check("a directory outside git is refused", refusal_has_expected_prefix(result) and "not inside a git repository" in result.stderr, result.stderr)
@@ -1287,7 +1526,8 @@ def run_git_failure_cases(fixture):
     fixture.write_fixture_file("scripts/example-program.py", BASELINE_FILE_CONTENTS["scripts/example-program.py"] + "VALUE = 2\n")
     fixture.write_fixture_file("scripts/example-program-test.py", "print('test')\n")
     head = fixture.commit_fixture_changes("change prose, a program and its test")
-    fixture.configure_github_answers(head)
+    # The request makes the plan read docs/review-note.md, which the git failures below need.
+    fixture.configure_github_answers(head, description="#pull_request_review_plan_markdown_file_code_codex_review_tier_request docs/review-note.md")
     plan = fixture.read_review_plan()
     check("the git failure cases' control plan runs the changed program's test",
           plan["test_files_to_run"] == ["scripts/example-program-test.py"], plan)
@@ -1546,6 +1786,7 @@ def main():
         run_named_cold_read_record_cases(fixture)
         run_repository_and_output_cases(fixture)
         run_refusal_and_call_shape_cases(fixture)
+        run_several_pull_requests_cases(fixture)
         run_git_failure_cases(fixture)
         run_architecture_overview_claim_check_cases(fixture)
         run_architecture_overview_checked_against_commit_cases(fixture)

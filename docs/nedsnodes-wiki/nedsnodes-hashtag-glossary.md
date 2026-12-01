@@ -39,15 +39,17 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#held_on_ruling#` — the pull request review line `#held_on_ruling <walk name> item <number>` that holds the pull request until the user rules on that approval-walk item.
 - `#item_page#` — the walk-minutes line `#item_page item N of M <link>`, or `#item_page item N of M publish failed: <reason>`, that records the published page of an approval-walk item or that its publish failed.
 - `#kept_text#` — a cold-read-fast-read finding tag: the finding is about sentences the edit did not change and did not cause.
-- `#nc_test_suite_could_not_run#` — the verdict line a test suite prints last, with exit 2, when it could not run.
-- `#nc_test_suite_fail#` — the verdict line a test suite prints last, with exit 1, when a test case failed.
-- `#nc_test_suite_pass#` — the verdict line a test suite prints last, with exit 0, when every test case passed.
+- `#nc_test_suite_could_not_run#` — the hashtag that ends the verdict line a test suite prints last, with exit 2, when it could not run.
+- `#nc_test_suite_fail#` — the hashtag that ends the verdict line a test suite prints last, with exit 1, when a test case failed.
+- `#nc_test_suite_pass#` — the hashtag that ends the verdict line a test suite prints last, with exit 0, when every test case passed.
 - `#new#` — the walk-document line that holds a text an approval-walk item's recommendation adds, which the walk check program gives a cold-read-fast-read when the user answers A.
 - `#new_if_d#` — the walk-document line that holds a text an approval-walk item's alternative adds, which the walk check program gives a cold-read-fast-read when the user answers D.
 - `#next_to_present#` — the walk-minutes line `#next_to_present item N of M` that names the approval-walk item the user has not yet answered; the last such line names it unless a later `#approval_walk_paused#` line pauses the walk, and `#next_to_present none, closed` closes the walk.
 - `#no_defect_fixed#` — the pull request description line saying the pull request fixes no defect.
+- `#not_asked_branch#` — the approval-walk item evidence line that names the branch on origin holding each file of the item's `#not_asked_touches#` line that does not exist in the checkout.
 - `#not_asked_glossary_term#` — the approval-walk item evidence line that names the glossary term a change puts in place of other words, so the item can be settled without asking the user.
 - `#not_asked_hashtag_marker#` — the approval-walk item evidence line that names each hashtag marker a change adds, so the item can be settled without asking the user.
+- `#not_asked_prerequisite#` — the approval-walk item evidence line that names a pull request, task, GHI or approval-walk item the item's work waits for, as in `#not_asked_prerequisite PR 5741`, one line for each, so an item that only defers that work can be settled without asking the user.
 - `#not_asked_rename#` — the approval-walk item evidence line that gives a rename's old and new names, so the item can be settled without asking the user.
 - `#not_asked_search#` — the approval-walk item evidence line that gives the first and last day of a search for a problem, its count of cases and the places searched.
 - `#not_asked_source#` — the approval-walk item evidence line that cites the ruling, merged code or command a change rests on.
@@ -58,17 +60,18 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#open_question#` — the line that opens an open question in a document.
 - `#pre_approved_change#` — the first line of `.walk-approved` when a change to a guarded-file needs no approval, with the exception it falls under on the second line.
 - `#prose#` — a project glossary label: the term of the entry it ends covers prose.
+- `#pull_request_review_plan_markdown_file_code_codex_review_tier_request#` — the pull request description line `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <path>` naming a Markdown file whose changed code and shell commands the review plan gives a code review tier.
 - `#pull_request_triggers_the_defect#` — a fact line ending each code finding of a pull request review: whether running the code as the pull request leaves it hits the defect where running main does not, `yes`, `no` or `not checked`.
 - `#reason#` — on a design's Deferred-decisions line, marks the reason the decision was deferred or rejected.
 - `#rejected#` — a design's Deferred-decisions line for a choice the design rejects, with its `#reason#`.
 - `#replaces#` — the pull request description line `#replaces <link>` naming the pull request this one replaces, whose findings and review rounds carry over.
 - `#review_blocking_finding_count#` — follows `**Blocking: N**`, after one space, on the line `scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py` writes near the top of a pull request review with N blocking findings, N at least 1.
 - `#review_finding_blocks_merge#` — follows the bold word `**Blocks**`, after one space, at the start of a pull request review comment whose finding blocks the merge.
-- `#review_finding_fix_in_maintenance_nit#` — follows the bold words `**fix-in-maintenance, nit**`, after one space, at the start of a pull request review comment whose finding is a nit: a small fix, such as a misspelt name, that the author makes in the fix-round although it does not block the merge.
 - `#revisit_after#` — on a design's Deferred-decisions line, names the event the deferred work waits on.
 - `#revisit_before#` — on a design's Deferred-decisions line, names the event after which the deferred decision becomes expensive to change.
 - `#root_cause#` — the pull request description line that names the root cause of a defect that the change removes.
 - `#root_cause_not_fixed#` — the pull request description line that names the root cause that stays, or says none was found, and why, with a `#follow_up#` link.
 - `#ruling_given#` — the comment `#ruling_given <walk name> item <number> <approved or disapproved>` the walk check program posts on a pull request held on that ruling once the user rules.
 - `#user_alert#` — the walk-minutes line `#user_alert <id>` that records a user-alert inserted into the approval-walk as an item.
-- `#walk_minutes_hand_written_lines_converted#` — the walk-minutes line that `nn-systems/skills/walk-me-through/walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py` writes after rewriting the hand-written decision lines, so it does not run twice on that file.
+- `#user_message_copied#` — the walk-minutes line into which a hook copies a message the user typed while the approval-walk is open; after the hashtag comes `needs_no_outcome` for a bare answer or navigation word, and an id for any other message. The line's two forms are in the docstring of `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`.
+- `#user_message_outcome#` — the walk-minutes line `#user_message_outcome <id> <changed, no change or open>` in which the agent records what became of the message copied under that id.

@@ -1447,6 +1447,33 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
           "REPLACED triage.md" in err
           and hashlib.sha256(theirs.encode()).hexdigest() in err, err)
 
+    # Another shipment lands a newer triage.md after this one's inventory and
+    # just before its link: the store keeps it under rule 4, so the triage refusal is given, never the
+    # rename-and-ship refusal for a file another shipment took.
+    newer_race_store = scratch / "newer-race-store" / "cold-read-records"
+    newer_race_record = make_record(scratch / "newer-race-records", "newer-race-2026-10-01",
+                                    {"a.md": "# shared\n", "triage.md": "# triage, ours\n"})
+    newer_race_triage = newer_race_store / newer_race_record.name / "triage.md"
+
+    def link_after_the_other_lands_newer_triage(source, target, *args, **kwargs):
+        if pathlib.Path(target) == newer_race_triage:
+            newer_race_triage.write_text(theirs, encoding="utf-8")
+            ours_seconds = (newer_race_record / "triage.md").stat().st_mtime
+            os.utime(newer_race_triage, (ours_seconds + 3600, ours_seconds + 3600))
+        return saved_link(source, target, *args, **kwargs)
+
+    os.link = link_after_the_other_lands_newer_triage
+    try:
+        code, out, err = ship_in_process(newer_race_store, newer_race_record)
+    finally:
+        os.link = saved_link
+    check("a newer triage.md another shipment lands just before this one's link "
+          "is kept and gets the triage refusal, not the rename-and-ship refusal",
+          code == 2 and out.startswith("REFUSED:")
+          and "the log-store's triage.md in" in out
+          and newer_race_triage.read_text(encoding="utf-8") == theirs,
+          f"exit {code}: {out}{err}")
+
     # --- A store triage file newer than the local copy is kept, rule 4 ------
     # A worktree's record shipped on removal carried a triage file older than
     # the store's, which had gained a line since, and the old copy replaced it.
@@ -1479,13 +1506,70 @@ subprocess.Popen([sys.executable, "-c", "import sys; print('cell', flush=True); 
           "text when the local copy holds text of its own",
           compare_command in out and copy_command in out
           and "If no line opens `<`, replace this checkout's copy" in out
-          and "keeps the log-store's `>` text that is still wanted" in out, out)
+          and "keeps the log-store's `>` text that is still wanted" in out
+          and "An exit other than 0 (the same) or 1 (they differ) means the comparison "
+              "did not run" in out, out)
     compared = subprocess.run(compare_command.split(), capture_output=True, text=True)
     check("following the refusal, the comparison shows only lines opening `>`, the "
           "log-store's appended ruling",
           compared.returncode == 1
           and [line for line in compared.stdout.splitlines() if line[:1] in "<>"]
           == ["> ruling: closed by the user's answer"], compared.stdout)
+    # From the Mac the compare command fetches over ssh. A stub `ssh` that runs
+    # its remote command here stands in for a reachable ned-box, and one that
+    # fails as an unreachable host does for the outage the command must show.
+    remote_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
+        "ned-box", newer_record / "cold-read-triage.md", newer_stored_triage)
+    # A reachable host whose `cat` fails, and a failing `mktemp`, each make a
+    # step before `diff` exit 1, which must not pass through as "they differ".
+    unreadable_compare = racing.cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(
+        "ned-box", newer_record / "cold-read-triage.md", scratch / "no-such-stored-triage.md")
+    compare_stubs = {}
+    for stub_name, stubs, command in (
+            ("reachable", {"ssh": 'shift\nexec "$@"\n'}, remote_compare),
+            ("unreachable", {"ssh": 'echo "ssh: connect to host $1 port 22: '
+                                    'No route to host" >&2\nexit 255\n'}, remote_compare),
+            ("unreadable", {"ssh": 'shift\nexec "$@"\n'}, unreadable_compare),
+            ("no-mktemp", {"ssh": 'shift\nexec "$@"\n',
+                           "mktemp": 'echo "mktemp: failed to create file" >&2\nexit 1\n'},
+             remote_compare)):
+        stub_directory = scratch / f"compare-ssh-{stub_name}"
+        stub_directory.mkdir()
+        for program, stub_body in stubs.items():
+            (stub_directory / program).write_text("#!/bin/sh\n" + stub_body, encoding="utf-8")
+            (stub_directory / program).chmod(0o755)
+        compare_temporary_directory = scratch / f"compare-tmp-{stub_name}"
+        compare_temporary_directory.mkdir()
+        compare_stubs[stub_name] = subprocess.run(
+            ["/bin/sh", "-c", command], capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{stub_directory}{os.pathsep}{os.environ['PATH']}",
+                 "TMPDIR": str(compare_temporary_directory)})
+        if stub_name != "no-mktemp":
+            check(f"from the Mac, the compare command ({stub_name}) leaves no "
+                  f"temporary copy of the log-store's triage behind",
+                  list(compare_temporary_directory.iterdir()) == [],
+                  str(list(compare_temporary_directory.iterdir())))
+    reachable, unreachable = compare_stubs["reachable"], compare_stubs["unreachable"]
+    check("from the Mac, with ned-box reachable, the compare command shows only the "
+          "log-store's appended ruling, opening `>`",
+          reachable.returncode == 1
+          and [line for line in reachable.stdout.splitlines() if line[:1] in "<>"]
+          == ["> ruling: closed by the user's answer"],
+          reachable.stdout + reachable.stderr)
+    check("from the Mac, with ned-box unreachable, the compare command prints no `<` "
+          "line and exits other than 0 or 1, so it cannot read as the checkout's copy "
+          "holding text the log-store's lacks",
+          unreachable.returncode not in (0, 1)
+          and not any(line.startswith("<") for line in unreachable.stdout.splitlines()),
+          f"exit {unreachable.returncode}: {unreachable.stdout}{unreachable.stderr}")
+    for stub_name, situation in (("unreadable", "ned-box reachable but its `cat` failing"),
+                                 ("no-mktemp", "`mktemp` failing")):
+        failed = compare_stubs[stub_name]
+        check(f"from the Mac, with {situation}, the compare command exits 2, as `diff` "
+              f"does for trouble, and not 1, which reads as \"they differ\"",
+              failed.returncode == 2
+              and not any(line[:1] in "<>" for line in failed.stdout.splitlines()),
+              f"exit {failed.returncode}: {failed.stdout}{failed.stderr}")
     subprocess.run(copy_command.split(), check=True)
     code, out, err = ship_in_process(newer_store, newer_record)
     check("after the refusal's copy command, the record ships as nothing new",

@@ -59,7 +59,8 @@ CITATION_CHECK_PROGRAMS = ("scripts/dangling-path-citation-check.py",
                            "scripts/stale-code-citation-check.py")
 GIT_TIMEOUT_SECONDS = 10
 # All git calls of one hook run share this budget, which stays below the hook's
-# timeout in .claude/settings.json: a hook killed at its timeout adds nothing.
+# timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json: a
+# hook killed at its timeout adds nothing.
 GIT_BUDGET_SECONDS = 20.0
 # The reminder names this many changed files and counts the rest.
 NAMED_FILE_LIMIT = 5
@@ -104,7 +105,8 @@ REMINDER_TEMPLATE = (
     "not exist; the second reports each line-number citation in a design "
     "document whose cited code changed after the document's design-as-of "
     "date. Each exits 0 when it finds nothing and 1 when it reports a "
-    "finding.\n"
+    "finding. Exit 2 means the check was incomplete. Read any findings "
+    "it could confirm as well as the reported error.\n"
     "If either program reports a finding, do not push a correction on its "
     "own: put the fix in the pull request's next fix-round, or, if the pull "
     "request merges with no fix-round, in a new pull request."

@@ -17,7 +17,7 @@ candidate to six readers at once, eighteen calls in all, each a new process
 in its own empty temporary folder, given the name alone: Claude Sonnet 5.5 and
 Opus 5.5 (`claude -p` behind the shared headless prefix, so no connectors, in
 dontAsk mode, with no tools and no settings files, so no CLAUDE.md), Gemini
-gemini-3.8-flash-low and gemini-4-neon-medium (through
+gemini-4-neon-low and gemini-4-neon-medium (through
 nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py), and
 gpt-6.1-terra and gpt-6.2-sol (`codex exec`, read-only, ephemeral). Each
 reader answers what the thing does, what else the name could mean, and which
@@ -58,7 +58,7 @@ reader, the newest.
 `per-model-summary` reads a missing log as empty, and fails on any other
 read error.
 
-Exit codes: 0 done; 1 the log-store append or read failed, or `verdicts`
+Exit codes: 0 done; 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py says; 1 the log-store append or read failed, or `verdicts`
 found no passing candidate, as it does when any of a candidate's readers
 failed; 2 bad
 input (candidates not shorter, a missing or extra verdict, --choose not a
@@ -68,6 +68,7 @@ passing candidate, a retry of a retry). Model calls cost quota: eighteen per
 
 import argparse
 import concurrent.futures
+import contextlib
 import importlib.util
 import json
 import os
@@ -90,6 +91,12 @@ _command_line_prefix_spec = importlib.util.spec_from_file_location(
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
 command_line_prefix = importlib.util.module_from_spec(_command_line_prefix_spec)
 _command_line_prefix_spec.loader.exec_module(command_line_prefix)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 LOG_STORE_HOSTNAME = "ned-box"
 LOG_STORE_SSH_HOST = "nedlern@ned-box"
 READER_RESULTS_LOG = "/home/nedlern/nedsnodes-logs/name-checks/new-name-name-only-model-reader-results.jsonl"
@@ -103,7 +110,7 @@ ERROR_LINE_CHARACTERS = 300
 READERS = (
     ("claude", "claude-sonnet-5-5", "medium"),
     ("claude", "claude-opus-5-5", "medium"),
-    ("agy", "gemini-3.8-flash-low", None),
+    ("agy", "gemini-4-neon-low", None),
     ("agy", "gemini-4-neon-medium", None),
     ("codex", "gpt-6.1-terra", "medium"),
     ("codex", "gpt-6.2-sol", "medium"),
@@ -149,12 +156,13 @@ def reader_command(runtime: str, model: str, effort, prompt: str, folder: pathli
                  "--setting-sources", "", "--no-session-persistence", "--output-format", "text"],
                 prompt, None)
     if runtime == "agy":
-        return [sys.executable, str(AGY_RUNNER), "--model", model, prompt], None, None
+        return [sys.executable, str(AGY_RUNNER), "--model", model, "-"], prompt, None
     answer_file = folder / "answer.txt"
+    # Every runtime takes the prompt on stdin: Linux refuses one argument of 131,072 bytes or more.
     return (["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
              "-C", str(folder), "-m", model, "-c", f"model_reasoning_effort={effort}",
-             "--disable", "memories", "-o", str(answer_file), prompt],
-            None, answer_file)
+             "--disable", "memories", "-o", str(answer_file), "-"],
+            prompt, answer_file)
 
 
 def last_line(text: str) -> str:
@@ -188,10 +196,12 @@ def run_reader(runtime: str, model: str, effort, name: str) -> dict:
         folder = pathlib.Path(folder_text)
         argv, stdin_text, answer_file = reader_command(runtime, model, effort, prompt, folder)
         try:
-            completed = subprocess.run(
-                argv, cwd=folder, input=stdin_text,
-                stdin=None if stdin_text is not None else subprocess.DEVNULL,
-                capture_output=True, text=True, timeout=READER_TIMEOUT_SECONDS)
+            with (left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(PROGRAM)
+                  if runtime == "codex" else contextlib.nullcontext()) as environment:
+                completed = subprocess.run(
+                    argv, cwd=folder, input=stdin_text, env=environment,
+                    stdin=None if stdin_text is not None else subprocess.DEVNULL,
+                    capture_output=True, text=True, timeout=READER_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             return {"account": None, "error": f"timed out after {READER_TIMEOUT_SECONDS} s", "seconds": None}
         except OSError as error:
@@ -470,4 +480,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))
