@@ -153,10 +153,10 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
-joined onto one line; a nit is a fix-later finding, so it is printed as one. The comments of a review a round record
-names, one matching the fix-round program's ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN, are left out: that
-program's --check posts the record once the round has answered every finding of those reviews, so the round
-settled them. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+joined onto one line; a nit is a fix-later finding, so it is printed as one. A comment whose id a round record
+names as settled, a record matching the fix-round program's FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN on this
+pull request or one it replaces, is left out once its category mark is read: that program's --check names there
+only the findings a fix-round fixed, moved or showed do not hold. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -1296,7 +1296,8 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
                         key=lambda comment: comment["id"])
         comments = []
         for review in reviews:
-            comments += [{"path": comment["path"], "line": comment.get("line") or comment.get("original_line"),
+            comments += [{"id": comment["id"], "path": comment["path"],
+                          "line": comment.get("line") or comment.get("original_line"),
                           "body": comment["body"], "review": review["id"]}
                          for comment in inline if comment["pull_request_review_id"] == review["id"]]
             comments += [{**comment, "review": review["id"]}
@@ -1307,16 +1308,15 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
     return reviews, [{**comment, "pull_request": number} for comment in comments]
 
 
-def review_ids_whose_every_finding_a_fix_round_answered(number, fix_round):
-    """The ids of the pull request's reviews that a round record matching fix_round's
-    ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN names: the fix-round program's --check posts one once a round's
-    answers answer every finding of those reviews and the round's commit, if any, is pushed."""
+def comment_ids_a_fix_round_settled(number, fix_round):
+    """The review comment ids that the pull request's round records matching fix_round's
+    FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN name as settled."""
     ids = set()
     try:
         for comment in gh_api_pages(f"issues/{number}/comments"):
-            record = fix_round.ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN.match(comment.get("body") or "")
-            if record:
-                ids |= {int(review_id) for review_id in record.group(2).split()}
+            record = fix_round.FIX_ROUND_SETTLED_FINDINGS_COMMENT_PATTERN.match(comment.get("body") or "")
+            if record and record.group(3) != "none":
+                ids |= {int(comment_id) for comment_id in record.group(3).split()}
     except AttributeError as error:
         raise StepFailed(f"GitHub's comments on pull request {number} were not in the expected shape: "
                          f"{type(error).__name__}: {error}") from None
@@ -1367,13 +1367,12 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
     replaced_comments = []
     for replaced in replaced_pull_request_numbers(number, description):
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
-    # A fix-round answered every finding of these reviews, so their fix-later findings are settled; a later
-    # review that still wants one posts it again, and that comment stays.
-    answered = {pull_request: review_ids_whose_every_finding_a_fix_round_answered(pull_request, posting.fix_round)
-                for pull_request in {comment["pull_request"] for comment in replaced_comments + comments}}
-    replaced_comments = [comment for comment in replaced_comments
-                         if comment["review"] not in answered[comment["pull_request"]]]
-    comments = [comment for comment in comments if comment["review"] not in answered[comment["pull_request"]]]
+    # A replacement's first round records the findings it carried from a replaced pull request on the replacement,
+    # so every record is read for every comment. A later review that still wants a settled finding posts it again,
+    # as a comment of its own id, and that comment stays.
+    settled = set()
+    for pull_request in {number, *(comment["pull_request"] for comment in replaced_comments)}:
+        settled |= comment_ids_a_fix_round_settled(pull_request, posting.fix_round)
     write_block_by_hand = (
         "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
         f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "
@@ -1396,6 +1395,8 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                         f"with a category mark, such as **fix-later**, so its category cannot be read and no "
                         f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                         f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
+                if comment.get("id") in settled:
+                    continue
                 category, text, _nit, dropped = marked
                 parsed.append({
                     "dropped": dropped,
