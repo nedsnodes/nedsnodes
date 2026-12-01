@@ -103,19 +103,35 @@ sys.exit(int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT
 '''
 
 REVIEW_PLAN = "pull-request-review-plan.py"
-# Prints MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier,
-# and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
+# Appends its argv to MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG when set, then prints
+# MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier, with "head"
+# set to the pull request head the program under test fetched last unless the plan names
+# one, and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
 # nothing and writes a refusal to stderr, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT.
 STUB_REVIEW_PLAN = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
+if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"):
+    with open(os.environ["MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG"], "a") as log:
+        log.write(json.dumps(sys.argv[1:]) + "\n")
 exit_code = int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT", "0"))
 if exit_code == 1:
     if not os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT"):
         sys.stderr.write("pull-request-review-plan: injected refusal\n")
     sys.exit(1)
-print(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN") or json.dumps(
+text = os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN") or json.dumps(
     {"tier": "claude-and-codex-review-and-head-tests-tier", "delta_tier": None,
-     "delta_only_review_applies": None}))
+     "delta_only_review_applies": None})
+try:
+    plan = json.loads(text)
+except ValueError:
+    plan = None
+if isinstance(plan, dict) and "head" not in plan:
+    repository = sys.argv[sys.argv.index("--repository") + 1]
+    plan["head"] = subprocess.run(
+        ["git", "-C", repository, "rev-parse", "FETCH_HEAD"], capture_output=True,
+        text=True, check=True).stdout.strip()
+    text = json.dumps(plan)
+print(text)
 sys.exit(exit_code)
 '''
 
@@ -192,6 +208,7 @@ def run_program(scratch, checkout, helpers, specifications, *options, failing_st
                 if not key.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))},
              "GIT_DIR": str(scratch / "no-such-git-directory"),
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_STEP_LOG": str(log),
+             "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG": str(scratch / "plan-argv.log"),
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP": failing_step or "",
              "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT": failing_exit,
              **(environment_changes or {})})
@@ -334,17 +351,26 @@ def main():
 
         no_reviewer = ("the review plan puts this round at no-reviewer-tier, which calls for "
                        "no reviewer")
-        for case, plan in (
-                ("a whole round the review plan puts at no-reviewer-tier",
+        reviewed_before_option = ("--head-commit-reviewed-before", head_reviewed_before)
+        for case, entry, options, plan in (
+                ("a whole round the review plan puts at no-reviewer-tier", first_round, (),
                  {"tier": "no-reviewer-tier", "delta_tier": None,
                   "delta_only_review_applies": None}),
                 ("a fix-round reviewed by its new commits alone, whose delta tier is "
-                 "no-reviewer-tier",
+                 "no-reviewer-tier", fix_round, reviewed_before_option,
                  {"tier": "claude-and-codex-review-and-head-tests-tier",
-                  "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True})):
+                  "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True,
+                  "earlier_reviewed_head": head_reviewed_before})):
+            (scratch / "plan-argv.log").unlink(missing_ok=True)
             completed, calls, _ = run_program(
-                scratch, checkout, helpers, [first_round],
+                scratch, checkout, helpers, [entry], *options,
                 environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(plan)})
+            plan_argv = (scratch / "plan-argv.log").read_text().splitlines()
+            check(f"{case}: the review plan is asked for pull request 7 in the review tools "
+                  f"worktree, as JSON",
+                  [json.loads(line) for line in plan_argv]
+                  == [["--pull-request", "7", "--repository", str(checkout), "--json"]],
+                  f"{plan_argv}")
             detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
             check(f"{case} runs steps 1, 2 and 4, runs neither Codex nor the Claude reviewer, "
                   f"says why, and exits 0",
@@ -361,14 +387,50 @@ def main():
                       "was merged."), detail)
 
         completed, calls, _ = run_program(
-            scratch, checkout, helpers, [first_round],
+            scratch, checkout, helpers, [fix_round], *reviewed_before_option,
             environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
                 {"tier": "no-reviewer-tier",
                  "delta_tier": "claude-and-codex-review-and-head-tests-tier",
-                 "delta_only_review_applies": True})})
+                 "delta_only_review_applies": True,
+                 "earlier_reviewed_head": head_reviewed_before})})
         check("a fix-round whose delta tier calls for reviewers runs all five steps, though the "
               "whole pull request is at no-reviewer-tier",
               completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        delta_plan_at_no_reviewer_tier = {
+            "tier": "claude-and-codex-review-and-head-tests-tier",
+            "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True,
+            "earlier_reviewed_head": head_reviewed_before}
+        for case, entry, options, plan in (
+                ("a whole run, started without --head-commit-reviewed-before, given a plan "
+                 "whose delta tier is no-reviewer-tier", first_round, (),
+                 delta_plan_at_no_reviewer_tier),
+                ("a fix-round whose plan's delta starts from another earlier reviewed head",
+                 fix_round, reviewed_before_option,
+                 {**delta_plan_at_no_reviewer_tier, "earlier_reviewed_head": merge_base})):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers, [entry], *options,
+                environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(plan)})
+            check(f"{case} takes the plan's whole tier and runs all five steps",
+                  completed.returncode == 0 and ran_in_order_then_together(calls, STEPS)
+                  and "review tier of this round claude-and-codex-review-and-head-tests-tier"
+                  in completed.stdout,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        other_head = "0" * 40
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [first_round],
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                {"tier": "no-reviewer-tier", "delta_tier": None,
+                 "delta_only_review_applies": None, "head": other_head})})
+        check("a review plan for another head than the one this run fetched exits 2 before any "
+              "step, naming both heads and saying to run again",
+              completed.returncode == 2 and calls == []
+              and completed.stdout.startswith("PR 7: no step run: ")
+              and f"its plan is for head '{other_head}', not for this run's head {head_commit}"
+              in completed.stdout
+              and "Run this program again with the same arguments." in completed.stdout,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
         completed, calls, _ = run_program(

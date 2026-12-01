@@ -37,7 +37,8 @@ hooks from there; only then is each step script looked for there, and
 a step script missing from main is refused with a message saying so. Last
 before any step, main's pull-request-review-plan.py --json computes the
 tier of this round: its delta tier when it says the round is reviewed by its
-new commits alone, its tier otherwise. At no-reviewer-tier, steps 3 and 5
+new commits alone and its earlier reviewed head is the commit this run's Codex
+review starts from, its tier otherwise. At no-reviewer-tier, steps 3 and 5
 are skipped, and the output says so, because that tier calls for no
 reviewer; step 4, the head test run, still runs.
 
@@ -90,7 +91,7 @@ not fetch, read or check out a commit, the brief
 specifications file is unreadable, lacks a field, has a claude_reviewer that
 is not true or false, or disagrees with the
 commits, the filled-in copy could not be written, or the review plan exited
-other than 0 or 3 or printed no tier, named on stdout.
+other than 0 or 3, printed no tier, or planned another head, named on stdout.
 """
 
 import argparse
@@ -290,8 +291,13 @@ def brief_specification_disagreement(checkout, specifications, number, head, mai
     return None
 
 
-def review_tier_of_this_round(checkout, number):
-    """Return the tier main's review plan gives this round of pull request `number`."""
+def review_tier_of_this_round(checkout, number, head_commit, delta_base):
+    """Return the tier main's review plan gives this round of pull request `number`.
+
+    `delta_base` is the commit this run's Codex review starts from when it reviews the
+    round's new commits alone, else None. The plan's delta tier is this round's only when
+    the plan's earlier reviewed head is that same commit; a plan for another head refuses.
+    """
     command = [sys.executable, str(checkout / "scripts" / REVIEW_PLAN_SCRIPT),
                "--pull-request", str(number), "--repository", str(checkout), "--json"]
     completed = subprocess.run(
@@ -309,11 +315,20 @@ def review_tier_of_this_round(checkout, number):
                         "can fix, tell the user this message.")
     try:
         plan = json.loads(completed.stdout)
-        tier = plan["delta_tier"] if plan["delta_only_review_applies"] else plan["tier"]
+        plan_head = plan["head"]
+        tier = (plan["delta_tier"]
+                if plan["delta_only_review_applies"] and delta_base is not None
+                and plan["earlier_reviewed_head"] == delta_base else plan["tier"])
     except (ValueError, TypeError, KeyError) as failure:
         raise RefusedBeforeAnyStep(
             f"{what_ran}, but its output is not a plan with this round's tier ({failure!r}), "
             f"so this round's review tier is not known.") from None
+    if plan_head != head_commit:
+        raise RefusedBeforeAnyStep(
+            f"{what_ran}, but its plan is for head {plan_head!r}, not for this run's head "
+            f"{head_commit}, so this round's review tier is not known.",
+            instruction="The pull request's head moved while this program ran. Run this "
+                        "program again with the same arguments.")
     if not isinstance(tier, str):
         raise RefusedBeforeAnyStep(
             f"{what_ran}, but its plan's tier field for this round holds {tier!r}, not a tier "
@@ -422,13 +437,16 @@ def main(argv=None):
                                 f"--head-commit-reviewed-before set to the nn-head-commit that "
                                 f"was reviewed before.")
             base, base_kind = head_reviewed_before, "nn-head-commit reviewed before"
+            delta_base = head_reviewed_before
             reviewed_whole_because = common.fix_round_reviewed_whole_because(
                 git, checkout, head_reviewed_before, head_commit)
             if reviewed_whole_because:
                 base = git(checkout, "merge-base", main_commit, head_commit)
                 base_kind = f"merge base, because {reviewed_whole_because}"
+                delta_base = None
         else:
             base, base_kind = git(checkout, "merge-base", main_commit, head_commit), "merge base"
+            delta_base = None
         try:
             specifications = json.loads(arguments.brief_specifications_file.read_text())
         except (OSError, ValueError) as failure:
@@ -471,7 +489,7 @@ def main(argv=None):
                     review_tools_worktree_at_main_step_script_missing_refusal_message(
                         step, checkout, main_commit))
                 raise RefusedBeforeAnyStep(what_stopped, instruction=instruction)
-        tier = review_tier_of_this_round(checkout, number)
+        tier = review_tier_of_this_round(checkout, number, head_commit, delta_base)
     except RefusedBeforeAnyStep as refusal:
         print(f"PR {number}: no step run: {refusal}", flush=True)
         if refusal.instruction:
