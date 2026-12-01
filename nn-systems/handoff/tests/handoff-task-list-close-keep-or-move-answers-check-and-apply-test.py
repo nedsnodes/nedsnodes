@@ -265,6 +265,22 @@ def run_ghi_md_text_cases():
     section = program.task_section_markdown("4", {"subject": "w", "description": "x = (1,  \n     2)  \n\nend"}, "s")
     check("a moved description keeps each line's trailing spaces, and its blank lines stay empty",
           "    x = (1,  \n         2)  \n\n    end\n" in section, repr(section))
+    section = program.task_section_markdown("5", {"subject": "v", "description": "  body  \n"}, "s", "##")
+    check("a new GHI's description is trimmed whole, as the pairing key of a retried filing needs",
+          section.endswith("session-handoff.\n\nbody\n"), repr(section))
+    for description in ("moved", "", "  \n "):
+        task = {"subject": "u", "description": description}
+        for name, base in (
+                ("two blank lines before the next heading",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n\n## Later\n\ntext\n"),
+                ("a trailing blank line after the provisional section",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n"),
+                ("a trailing blank line and no provisional section", "# A GHI\n\nBody.\n\n")):
+            added = program.ghi_md_with_tasks_added(base, [program.task_section_markdown("6", task, "s")])
+            problem = provisional_check.provisional_additions_only_problem(
+                provisional_check.markdown_parser(), base, added)
+            check(f"the check accepts a task with description {description!r} added to a GHI-MD with {name}",
+                  problem is None and "**Task #6" in added, (problem, added))
 
 
 def git(directory: Path, *arguments):
