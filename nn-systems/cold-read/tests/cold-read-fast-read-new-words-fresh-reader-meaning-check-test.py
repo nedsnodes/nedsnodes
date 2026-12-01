@@ -24,7 +24,7 @@ def load(name, file_name):
 
 new_words = load("new_words_under_test", "cold-read-fast-read-new-words-fresh-reader-meaning-check.py")
 findings_common = load("findings_common",
-                       "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
+                       "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common.py")
 
 failures = []
 

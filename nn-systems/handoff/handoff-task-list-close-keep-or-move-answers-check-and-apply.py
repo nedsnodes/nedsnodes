@@ -81,10 +81,10 @@ due_task_hook = _load_module_by_path(
     "agent_seat_due_task_raise_hook", REPOSITORY_ROOT / "scripts" / "agent-seat-due-task-raise-hook.py")
 new_task_write = _load_module_by_path(
     "agent_seat_task_list_new_pending_task_write_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write_common.py")
 task_file_rewrite = _load_module_by_path(
     "agent_seat_task_list_task_file_rewrite_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_task_file_rewrite_common.py")
 # The section's bounds come from the merge-lane's own check, so the tasks land where it looks for them.
 provisional_additions_check = _load_module_by_path(
     "merge_lane_ghi_md_edit_provisional_additions_only_check",

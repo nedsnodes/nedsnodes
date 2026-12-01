@@ -20,14 +20,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
-WALK_MINUTES_CHECKOUT_LOOKUP_FILE = (HERE / "walk-me-through-top-directory-of-git-checkout-holding-walk-minutes-file-lookup-common.py")
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common.py"
+WALK_MINUTES_CHECKOUT_LOOKUP_FILE = (HERE / "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common.py")
 ANSWER_HOOK_FILE = HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py"
 CHECK_PROGRAM_FILE = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
-                                    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
-ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
-EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency-stop-file-in-force-read-common.py"
+                                    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common.py")
+ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check_common.py"
+EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency_stop_file_in_force_read_common.py"
 
 NO_OUTCOME_REFUSAL_OPENING_LINE = (
     "[rule walk-me-through-user-message-copied-line-needs-outcome] This hook refused to end the turn on purpose: the "

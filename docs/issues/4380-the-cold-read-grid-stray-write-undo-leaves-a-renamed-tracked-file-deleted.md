@@ -8,7 +8,7 @@ issue: "[The cold-read grid's stray-write undo leaves a renamed tracked file del
 
 When a cold-read-cell is stopped, the cold-read grid prints a stray-write line for each file that changed while the cell ran. The line says what to read and gives a command that undoes the change. This was run on 2026-11-23 against main at commit `a83436200656`, calling the real `stopped_cells_write_check_lines` in `nn-systems/cold-read/cold-read-grid.py` on a scratch git repository.
 
-1. Commit a file `a.md`, then take the snapshot the grid takes before it launches its cold-read-cells, by calling `working_tree_state()` in `nn-systems/cold-read/cold-read-cell-common.py`.
+1. Commit a file `a.md`, then take the snapshot the grid takes before it launches its cold-read-cells, by calling `working_tree_state()` in `nn-systems/cold-read/cold_read_cell_common.py`.
 2. Do what a stopped cold-read-cell could do: run `git mv a.md b.md`, then write a new `a.md`. `git status --porcelain` now shows `R  a.md -> b.md` and `?? a.md`.
 3. Call `stopped_cells_write_check_lines`. It prints one stray-write line per path. The line for `a.md` offers `rm -r -- <repository>/a.md`, and the line for `b.md` offers `git -C <repository> restore --staged --worktree -- b.md`.
 4. Run both printed commands. `git status --porcelain` now shows `D  a.md`, and neither file is on disk.
@@ -21,7 +21,7 @@ The Claude reviewer of PR [cold-read-grid: a stray-write line reads a path by al
 
 An agent that follows the grid's printed undo commands, to remove what a stopped cold-read-cell did, ends with a tracked file deleted and the deletion staged. The commands are offered as the way back to the state before the cold-read-cell started.
 
-The cause is at `nn-systems/cold-read/cold-read-grid.py:1003`, `untracked = {entry.path for entry in entries if entry.code == "??"}`. For a staged rename, git's status entry holds the new name in `entry.path` and the old name in `entry.origin_path`. The classification reads only `entry.path`, so it does not see that the index has removed `a.md`, and it treats the re-created `a.md` as a file git has never tracked. `working_tree_state()` in `nn-systems/cold-read/cold-read-cell-common.py` already adds both names to its snapshot, so the grid knows the path changed but classifies it wrongly.
+The cause is at `nn-systems/cold-read/cold-read-grid.py:1003`, `untracked = {entry.path for entry in entries if entry.code == "??"}`. For a staged rename, git's status entry holds the new name in `entry.path` and the old name in `entry.origin_path`. The classification reads only `entry.path`, so it does not see that the index has removed `a.md`, and it treats the re-created `a.md` as a file git has never tracked. `working_tree_state()` in `nn-systems/cold-read/cold_read_cell_common.py` already adds both names to its snapshot, so the grid knows the path changed but classifies it wrongly.
 
 The same classification chooses what the line tells the agent to read. By the code at `cold-read-grid.py:1021`, when `a.md` already had uncommitted changes before the cold-read-cell started, the line tells the agent to read `a.md` as a file git does not track, although `a.md` is tracked at `HEAD` and its staged removal is part of the change. This case was read from the code and not run.
 

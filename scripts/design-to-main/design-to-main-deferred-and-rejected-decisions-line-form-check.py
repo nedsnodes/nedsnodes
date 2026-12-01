@@ -21,7 +21,7 @@ from pathlib import Path
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 MARKDOWN_PARSER_MODULE = (CHECKOUT / "nn-systems" / "general-tools"
-                          / "markdown-commonmark-parser-with-tables-common.py")
+                          / "markdown_commonmark_parser_with_tables_common.py")
 DESIGN_WRITING_AGENT_INSTRUCTIONS_PATH = "docs/agents/queue/design-to-main-design-writing-agent-instructions.md"
 
 DECISIONS_SECTION_HEADING_TO_HASHTAGS_A_LINE_UNDER_IT_MAY_BEGIN_WITH = {

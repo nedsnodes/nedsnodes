@@ -17,7 +17,7 @@ lister = importlib.util.module_from_spec(_specification)
 _specification.loader.exec_module(lister)
 _verdict_specification = importlib.util.spec_from_file_location(
     "nn_test_suite_verdict_line_print_and_exit_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn_test_suite_verdict_line_print_and_exit_common.py")
 verdict = importlib.util.module_from_spec(_verdict_specification)
 _verdict_specification.loader.exec_module(verdict)
 

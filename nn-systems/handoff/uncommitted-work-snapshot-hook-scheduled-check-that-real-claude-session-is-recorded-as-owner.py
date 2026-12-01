@@ -112,7 +112,7 @@ snapshots = module_loaded_by_path("uncommitted_work_snapshots",
 command_line_prefix = module_loaded_by_path(
     "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common.py")
 
 
 def git(directory, *arguments):

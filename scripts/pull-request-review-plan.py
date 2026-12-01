@@ -7,7 +7,7 @@ that a `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <
 codex-review-and-head-tests-tier; the rest of a Markdown file is prose, because
 the review scope has reviewers review code inside Markdown only on such a request.
 A tool-message-to-agent string is one that tool_message_to_agent_string_nodes_in_source,
-in nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py, finds;
+in nn-systems/general-tools/python_source_tool_message_to_agent_string_collector_common.py, finds;
 any other string, such as a regular expression, a command's argument or a path,
 carries behaviour, so a change to it is a behaviour change; so does any string in the value of
 an assignment at module level, such as MODE's in MODE = "fast" with print(MODE), even when the
@@ -28,7 +28,7 @@ number is one more than the number of distinct heads reviewed before the
 current head, so a review already posted on the current head does not start
 another round. To it is added, for each pull request this one replaces, by its
 description's #replaces lines followed through replacements of replacements as
-scripts/pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py
+scripts/pull_request_description_replaces_line_replaced_pull_request_chain_reader_common.py
 reads them, the number of distinct heads reviewed on that pull request. A
 #replaces line that reader cannot follow is refused. Only this pull request's own
 earlier reviewed heads make a fix round, so a replacement with no reviews of its
@@ -49,7 +49,7 @@ base branch to the earlier reviewed head, each measured from its merge base;
 main's unrelated files should not decide it.
 
 Rule 3: list changed tool-message-to-agent strings, with their context and old text.
-nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py
+nn-systems/general-tools/python_source_tool_message_to_agent_string_collector_common.py
 decides which strings are tool-messages-to-agent and which files are tests. Tool-message-to-agent
 strings are printed, written or raised strings; strings assigned to names
 ending in _ADVICE, _INSTRUCTION, _LINE, _MESSAGE, _NOTICE, _REASON, _REFUSAL
@@ -102,7 +102,7 @@ prompt and one the plan lists with no old text, such as a prompt moved into
 another string.
 
 Rule 4: a pull request that adds or changes an nn-architecture-overview, a
-file at the path scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py
+file at the path scripts/architecture_overview_path_template_and_checked_against_commit_reader_common.py
 gives for a directory under nn-systems/ at the head, is refused, with exit 1
 and no plan, until the newest claim-check report for the overview's text at
 the head says every claim is supported, or that no must-fix claim remains.
@@ -140,7 +140,7 @@ claim-check reports.
 Never fetches, pushes or writes refs. git merge-tree --write-tree may write
 tree objects. Writes no file except the cold-read-fast-read target files, the
 optional --brief-skeleton file, and, when markdown-it-py is missing, what
-nn-systems/general-tools/markdown-commonmark-parser-with-tables-common.py
+nn-systems/general-tools/markdown_commonmark_parser_with_tables_common.py
 writes to install it: an install lock, a record of a failed attempt, and the
 pinned packages. The program refuses, with exit 1 and no
 plan, to write --brief-skeleton over an existing file, because a rerun must not
@@ -188,7 +188,7 @@ from urllib.parse import quote
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser_common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 _dispatcher_spec = importlib.util.spec_from_file_location(
@@ -199,14 +199,14 @@ _dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
     "git_redirecting_environment_variables_removal_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal_common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 
 _tool_message_to_agent_string_collector_spec = importlib.util.spec_from_file_location(
     "python_source_tool_message_to_agent_string_collector_common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "python-source-tool-message-to-agent-string-collector-common.py")
+    / "python_source_tool_message_to_agent_string_collector_common.py")
 _tool_message_to_agent_string_collector = importlib.util.module_from_spec(_tool_message_to_agent_string_collector_spec)
 _tool_message_to_agent_string_collector_spec.loader.exec_module(_tool_message_to_agent_string_collector)
 path_is_test_file = _tool_message_to_agent_string_collector.path_is_test_file
@@ -225,12 +225,12 @@ _message_reminder_hook_spec.loader.exec_module(_message_reminder_hook)
 _many_inputs_spec = importlib.util.spec_from_file_location(
     "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common.py")
 many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
 _many_inputs_spec.loader.exec_module(many_inputs)
 _replaces_reader_spec = importlib.util.spec_from_file_location(
     "pull_request_description_replaces_line_replaced_pull_request_chain_reader_common",
-    Path(__file__).resolve().with_name("pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py"))
+    Path(__file__).resolve().with_name("pull_request_description_replaces_line_replaced_pull_request_chain_reader_common.py"))
 replaces_reader = importlib.util.module_from_spec(_replaces_reader_spec)
 _replaces_reader_spec.loader.exec_module(replaces_reader)
 fast_read_target_written = _message_reminder_hook.fast_read_target_written
@@ -240,7 +240,7 @@ FAST_READ_COMMAND = _message_reminder_hook.FAST_READ_COMMAND
 PLAN_PRINTED_WITH_MESSAGES_MISSING_FAST_READ_COMMAND_EXIT_STATUS = 3
 _cold_read_record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names_common",
-    Path(__file__).resolve().parent.parent / "nn-systems" / "cold-read" / "cold-read-record-names-common.py")
+    Path(__file__).resolve().parent.parent / "nn-systems" / "cold-read" / "cold_read_record_names_common.py")
 cold_read_record_names = importlib.util.module_from_spec(_cold_read_record_names_spec)
 _cold_read_record_names_spec.loader.exec_module(cold_read_record_names)
 _overview_claim_check_spec = importlib.util.spec_from_file_location(
@@ -251,7 +251,7 @@ overview_claim_check = importlib.util.module_from_spec(_overview_claim_check_spe
 _overview_claim_check_spec.loader.exec_module(overview_claim_check)
 _overview_path_reader_spec = importlib.util.spec_from_file_location(
     "architecture_overview_path_template_and_checked_against_commit_reader_common",
-    Path(__file__).resolve().parent / "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    Path(__file__).resolve().parent / "architecture_overview_path_template_and_checked_against_commit_reader_common.py")
 overview_path_reader = importlib.util.module_from_spec(_overview_path_reader_spec)
 _overview_path_reader_spec.loader.exec_module(overview_path_reader)
 
@@ -266,7 +266,7 @@ MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG = "#pull_request_review_plan_markdown_file_
 MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(re.escape(MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG) + r"\b(.*)$")
 MARKDOWN_BACKSLASH_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-                          / "markdown-commonmark-parser-with-tables-common.py")
+                          / "markdown_commonmark_parser_with_tables_common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
 COMPONENTS_SECTION_HEADING_PATTERN = re.compile(r"^##\s+Components\s*$")

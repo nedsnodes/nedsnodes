@@ -97,7 +97,7 @@ def main():
     saved_directory, saved_home = os.getcwd(), os.environ.get("HOME")
     try:
         names_module = (MODULE.resolve().parents[1] / "nn-systems" / "general-tools"
-                        / "github-repository-name-and-name-before-project-rename-common.py")
+                        / "github_repository_name_and_name_before_project_rename_common.py")
         check("the helper imports the shared module merge-gate.sh reads, and REPOSITORY holds its "
               "value",
               Path(common._repository_names.__file__).resolve() == names_module.resolve()
@@ -111,7 +111,7 @@ def main():
         stand_in_names_module = stand_in / names_module.relative_to(MODULE.resolve().parents[1])
         stand_in_names_module.parent.mkdir(parents=True, exist_ok=True)
         stand_in_names_module.write_text('REPOSITORY = "stand-in-owner/stand-in-repository"\n')
-        (stand_in_names_module.parent / "git-machine-readable-output-runner-and-parser-common.py").write_text("")
+        (stand_in_names_module.parent / "git_machine_readable_output_runner_and_parser_common.py").write_text("")
         stand_in_spec = importlib.util.spec_from_file_location(
             "merge_lane_helpers_common_in_stand_in_checkout", stand_in / "scripts" / MODULE.name)
         stand_in_common = importlib.util.module_from_spec(stand_in_spec)

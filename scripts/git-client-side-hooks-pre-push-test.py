@@ -19,7 +19,7 @@ the temporary directory:
     <layout>/scripts/git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py
     <layout>/scripts/run-all-test-suites.py, a fake that fails and logs each
     start, so a case can show the hook never starts it
-    <layout>/nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py,
+    <layout>/nn-systems/general-tools/git_machine_readable_output_runner_and_parser_common.py,
     and the two modules the conflict check loads for a repeated --pull-request
 So each case runs exactly what git runs on a seat's push. A case that needs
 the conflict check to misbehave puts a fake check at the check's path, and
@@ -62,13 +62,13 @@ REAL_CONFLICT_CHECK = SCRIPTS_DIRECTORY / "branch-conflict-check.py"
 REAL_REVERT_CHECK = SCRIPTS_DIRECTORY / "branch-reverts-a-file-to-an-older-main-version-check.py"
 REAL_TEST_SUITES_RUNNER = SCRIPTS_DIRECTORY / "run-all-test-suites.py"
 GIT_OUTPUT_MODULE_RELATIVE_PATH = Path(
-    "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+    "nn-systems/general-tools/git_machine_readable_output_runner_and_parser_common.py")
 # The modules the real conflict check loads; the second loads the third.
 CONFLICT_CHECK_MODULE_RELATIVE_PATHS = (
     GIT_OUTPUT_MODULE_RELATIVE_PATH,
     Path("nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-"
          "input-name-header-and-highest-exit-code-common.py"),
-    Path("nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py"))
+    Path("nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs_common.py"))
 
 TIME_BUDGET_VARIABLE = "NEDSNODES_PRE_PUSH_CONFLICT_CHECK_SECONDS"
 FAKE_CHECK_LOG_VARIABLE = "PRE_PUSH_TEST_FAKE_CHECK_LOG"

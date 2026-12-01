@@ -40,9 +40,9 @@ PROGRAM = "handoff-asked-stop-typing-user-notice-user-prompt-submit-hook"
 THRESHOLD_HOOK_PATH = (pathlib.Path(__file__).resolve().parents[2]
                        / "scripts" / "handoff-context-threshold-hook.py")
 LAUNCHED_AGENT_SESSION_ENVIRONMENT_PATH = pathlib.Path(__file__).resolve().with_name(
-    "handoff-supervisor-launched-agent-session-environment-variable-names-common.py")
+    "handoff_supervisor_launched_agent_session_environment_variable_names_common.py")
 REMOTE_CONTROL_NAME_COMMON_PATH = pathlib.Path(__file__).resolve().with_name(
-    "handoff-agent-seat-remote-control-name-stored-after-claude-ai-session-rename-common.py")
+    "handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename_common.py")
 
 SHOWN_RECORD_SUFFIX = "-user-notice-shown"
 

@@ -24,7 +24,7 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 _attendance_check_spec = importlib.util.spec_from_file_location(
     "agent_session_unattended_by_user_check_common",
     Path(__file__).resolve().parents[4] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
+    / "agent_session_unattended_by_user_check_common.py")
 attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(attendance_check)
 
@@ -34,7 +34,7 @@ INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-af
 _alerts_spec = importlib.util.spec_from_file_location(
     "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
     HERE.parents[1] / "general-tools"
-    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py")
 user_alerts = importlib.util.module_from_spec(_alerts_spec)
 _alerts_spec.loader.exec_module(user_alerts)
 WALK = "alerts-hook-test-walk-2026-10-27"

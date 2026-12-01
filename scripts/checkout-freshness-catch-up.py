@@ -135,14 +135,14 @@ from pathlib import Path, PurePosixPath
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser_common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
     "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
@@ -150,21 +150,21 @@ _next_step_lines_spec.loader.exec_module(next_step_lines)
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
     "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
 _branch_lock_spec = importlib.util.spec_from_file_location(
     "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py")
+    / "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common.py")
 branch_lock = importlib.util.module_from_spec(_branch_lock_spec)
 _branch_lock_spec.loader.exec_module(branch_lock)
 
 _frozen_heads_record_spec = importlib.util.spec_from_file_location(
     "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+    / "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common.py")
 frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
 _frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 
@@ -175,7 +175,7 @@ CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 20
 _reusable_prompt_rule_spec = importlib.util.spec_from_file_location(
     "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md_common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "reusable-prompt-file-recognized-by-name-ending-and-not-ghi-md-common.py")
+    / "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md_common.py")
 reusable_prompt_rule = importlib.util.module_from_spec(_reusable_prompt_rule_spec)
 _reusable_prompt_rule_spec.loader.exec_module(reusable_prompt_rule)
 

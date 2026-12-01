@@ -70,15 +70,15 @@ def load_program(path, module_name):
 
 
 service_call = load_program(
-    REPOSITORY_ROOT / "nn-systems" / "nn-shared-database" / "nn-shared-database-service-call-common.py",
+    REPOSITORY_ROOT / "nn-systems" / "nn-shared-database" / "nn_shared_database_service_call_common.py",
     "nn_shared_database_service_call_common")
 command_line_prefix = load_program(
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py",
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common.py",
     "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common")
 path_constants = load_program(
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants_common.py",
     "ned_box_home_directory_and_its_mac_mount_point_path_constants_common")
 
 FINDINGS_RECORD_ROW_STATES = ("new", "filed", "decided-fix", "decided-not-worth-fixing", "needs-user", "fixed")

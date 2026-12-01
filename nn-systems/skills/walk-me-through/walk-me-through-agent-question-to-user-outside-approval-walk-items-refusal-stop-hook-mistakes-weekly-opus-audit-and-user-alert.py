@@ -29,7 +29,7 @@ THE COUNTS: a missed ask is a passed line the labeller calls an ask; a wrong sto
 A user-alert is written when there is a missed ask, or when at least MINIMUM_LABELLED_REFUSED_LINES refused lines
 were labelled and more than one in WRONG_STOPS_ONE_IN of them are wrong stops. Otherwise the counts go only to the
 log-store. The alert goes to the user-alerts pending/ folder through
-nn-systems/general-tools/user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py, naming
+nn-systems/general-tools/user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py, naming
 each missed ask and wrong stop with the labeller's reason.
 
 THE RECORD of every run, the window, the counts, every sampled line with both labels, and the user-alert's id when
@@ -59,7 +59,7 @@ HERE = Path(__file__).resolve().parent
 THIS_PROGRAM = "nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook-mistakes-weekly-opus-audit-and-user-alert.py"
 HOOK_FILE = HERE / "walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py"
 USER_ALERTS_FILE = (HERE.parents[1] / "general-tools"
-                    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py")
 
 WINDOW_DAYS = 7
 SAMPLE_SIZE_PER_VERDICT = 20

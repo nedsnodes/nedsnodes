@@ -61,7 +61,7 @@ from pathlib import Path
 PROGRAM_PATH = Path(__file__).resolve()
 SEARCH_PROGRAM_FILE = PROGRAM_PATH.parents[3] / "scripts" / "log-store-past-discussions-regex-search-newest-first.py"
 EXTRACTOR_PATH = PROGRAM_PATH.parents[3] / "scripts" / "handoff-extract-conversation.py"
-WALK_FINDER_FILE = PROGRAM_PATH.with_name("walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+WALK_FINDER_FILE = PROGRAM_PATH.with_name("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common.py")
 NED_BOX_PROGRAM_PATH = f"/home/nedlern/Projects/nedsnodes/nn-systems/skills/walk-me-through/{PROGRAM_PATH.name}"
 DEFAULT_AGENT_HOMES_DIRECTORY = Path("/home/nedlern/agents")
 AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE = "WALK_ME_THROUGH_AGENT_HOMES_DIRECTORY_OVERRIDE"

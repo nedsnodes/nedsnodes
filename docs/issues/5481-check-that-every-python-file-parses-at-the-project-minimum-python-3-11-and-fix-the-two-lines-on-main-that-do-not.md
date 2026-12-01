@@ -6,7 +6,7 @@ issue: "[Check that every Python file parses at the project's minimum Python, 3.
 
 ## What happens
 
-GHI 1123's GHI-MD, `docs/issues/1123-agents-reuse-what-the-project-has-already-solved.md`, item 8, makes Python 3.11 the minimum on both machines, and `nn-systems/general-tools/python-libraries-pinned-requirements-install-if-missing-then-import-common.py` sets `MINIMUM_PYTHON_VERSION = (3, 11)`. No check makes the repository's Python files parse at that minimum, so syntax that needs Python 3.12 reaches main and stays there.
+GHI 1123's GHI-MD, `docs/issues/1123-agents-reuse-what-the-project-has-already-solved.md`, item 8, makes Python 3.11 the minimum on both machines, and `nn-systems/general-tools/python_libraries_pinned_requirements_install_if_missing_then_import_common.py` sets `MINIMUM_PYTHON_VERSION = (3, 11)`. No check makes the repository's Python files parse at that minimum, so syntax that needs Python 3.12 reaches main and stays there.
 
 On main at commit cc45f2526, `ruff check --no-cache --isolated --target-version py311 --select E9 .` (Ruff 0.17.0, the version `nn-systems/general-tools/python-libraries-pinned-requirements.txt` pins) reports six errors in one file, and nothing else in the repository:
 

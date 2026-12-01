@@ -17,7 +17,7 @@ was written before; and
 `failed-count-task.json`, with the id of the task a failed count wrote, as the next paragraph says. The count is
 nn-systems/cold-read/cold-read-fast-read-finding-outcomes-applied-and-declined-count-per-question.py's, over the
 log-store's cold-read-records, and the alert is written through
-nn-systems/general-tools/user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py. The
+nn-systems/general-tools/user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py. The
 alert's action asks for this job's removal from the table, since it has done its one count.
 
 A count that cannot be made is not the user's to hear of: it becomes a pending task on OWNING_AGENT_SEAT's task
@@ -66,13 +66,13 @@ outcomes_count = _load("cold_read_fast_read_finding_outcomes_applied_and_decline
                        HERE / "cold-read-fast-read-finding-outcomes-applied-and-declined-count-per-question.py")
 agent_seat_task_list = _load(
     "agent_seat_task_list_new_pending_task_write_common",
-    HERE.parent / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    HERE.parent / "general-tools" / "agent_seat_task_list_new_pending_task_write_common.py")
 agent_seat_task_file = _load(
     "agent_seat_task_list_task_file_rewrite_common",
-    HERE.parent / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+    HERE.parent / "general-tools" / "agent_seat_task_list_task_file_rewrite_common.py")
 user_alerts = _load(
     "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
-    HERE.parent / "general-tools" / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+    HERE.parent / "general-tools" / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py")
 
 COUNT_TITLE = "How often agents applied each cold-read-fast-read question's findings, over two weeks"
 COUNT_TEXT_OPENING = (

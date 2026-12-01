@@ -12,7 +12,7 @@ The second call answers exactly MATCHES or DIFFERS; any other answer, a call tha
 section in any other form are reported as not checked, never as MATCHES.
 
 The report section this module writes is not a finding section: its heading is not a `## Question N`
-heading, so cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py counts none of its
+heading, so cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common.py counts none of its
 entries, and the section says they take no finding outcome. A failed check never fails the read, as a failed
 Question 4 cell does not.
 """
@@ -31,7 +31,7 @@ import typing
 SYSTEM_DIRECTORY = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = SYSTEM_DIRECTORY.parent.parent
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold_read_cell_common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 # The glossary and ordinary-word readers the new-shared-names lister already uses, so the two cannot disagree

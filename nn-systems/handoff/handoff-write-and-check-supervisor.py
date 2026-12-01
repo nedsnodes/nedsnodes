@@ -107,7 +107,7 @@ supervisor = importlib.util.module_from_spec(_supervisor_spec)
 _supervisor_spec.loader.exec_module(supervisor)
 
 _session_handoff_field_names_spec = importlib.util.spec_from_file_location(
-    "session_handoff_field_names", Path(__file__).with_name("session-handoff-field-names-common.py")
+    "session_handoff_field_names", Path(__file__).with_name("session_handoff_field_names_common.py")
 )
 field_names = importlib.util.module_from_spec(_session_handoff_field_names_spec)
 _session_handoff_field_names_spec.loader.exec_module(field_names)
@@ -133,7 +133,7 @@ _task_list_answers_spec.loader.exec_module(task_list_answers)
 
 _agent_seat_task_list_spec = importlib.util.spec_from_file_location(
     "agent_seat_task_list_new_pending_task_write_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py"
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write_common.py"
 )
 agent_seat_task_list = importlib.util.module_from_spec(_agent_seat_task_list_spec)
 _agent_seat_task_list_spec.loader.exec_module(agent_seat_task_list)

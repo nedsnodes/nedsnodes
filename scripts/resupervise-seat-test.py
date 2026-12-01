@@ -39,7 +39,7 @@ failures = []
 _tmux_error_pattern_spec = importlib.util.spec_from_file_location(
     "tmux_target_or_server_does_not_exist_error_pattern_common",
     RESUPERVISE_SCRIPT.resolve().parent.parent / "nn-systems" / "general-tools"
-    / "tmux-target-or-server-does-not-exist-error-pattern-common.py")
+    / "tmux_target_or_server_does_not_exist_error_pattern_common.py")
 tmux_error_pattern = importlib.util.module_from_spec(_tmux_error_pattern_spec)
 _tmux_error_pattern_spec.loader.exec_module(tmux_error_pattern)
 # What the unknown-kill check's answers mean; the answers come from the shared tmux pattern,
@@ -347,17 +347,17 @@ def run_missing_launcher_case(workspace: Path):
     # rule for which changed files are reusable-prompts, the lock it rebases under,
     # and the record of the frozen-heads fix-rounds were briefed on.
     for general_tools_module in (
-            "git-machine-readable-output-runner-and-parser-common.py",
-            "agent-seat-task-list-new-pending-task-write-common.py",
-            "git-redirecting-environment-variables-removal-common.py",
-            "tmux-target-or-server-does-not-exist-error-pattern-common.py",
-            "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py",
-            "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
-            "mac-reference-checkout-launcher-scripts-directory-path-constant-common.py",
-            "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
-            "reusable-prompt-file-recognized-by-name-ending-and-not-ghi-md-common.py",
-            "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py",
-            "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py"):
+            "git_machine_readable_output_runner_and_parser_common.py",
+            "agent_seat_task_list_new_pending_task_write_common.py",
+            "git_redirecting_environment_variables_removal_common.py",
+            "tmux_target_or_server_does_not_exist_error_pattern_common.py",
+            "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common.py",
+            "ned_box_home_directory_and_its_mac_mount_point_path_constants_common.py",
+            "mac_reference_checkout_launcher_scripts_directory_path_constant_common.py",
+            "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common.py",
+            "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md_common.py",
+            "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common.py",
+            "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common.py"):
         (general_tools_home / general_tools_module).write_text(
             (SUPERVISOR_SCRIPT.parents[1] / "general-tools" / general_tools_module)
             .read_text(encoding="utf-8"), encoding="utf-8")

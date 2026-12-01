@@ -208,7 +208,7 @@ Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
 > - The setter, the threshold-hook read and the removal hold: ghi-guide-ask.py:575; handoff-context-threshold-hook.py:513-514 `if os.environ.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE): return 0`; handoff-supervisor.py:325.
-> - It silences more hooks than the threshold hook: agent-seat-due-task-raise-hook.py:754 `if environment.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE):`, absence-claim-locator-reminder-hook.py:460, cold-read-fast-read-due-for-linked-document-reminder-hook.py:509, ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py:268, and nn-systems/general-tools/shell-command-tree-sitter-bash-reader-common.py:474.
+> - It silences more hooks than the threshold hook: agent-seat-due-task-raise-hook.py:754 `if environment.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE):`, absence-claim-locator-reminder-hook.py:460, cold-read-fast-read-due-for-linked-document-reminder-hook.py:509, ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py:268, and nn-systems/general-tools/shell_command_tree_sitter_bash_reader_common.py:474.
 > - An agent renaming or changing the variable from this entry alone would miss them.
 State: open
 
@@ -348,7 +348,7 @@ The claim check's evidence:
 > - scripts/agent-seat-idle-sweep-verdicts-print.py:68-70 `deferred_marker_files = _load("handoff_deferred_marker_and_refused_commands_files_common", ...)`
 > - scripts/agent-seat-idle-sweep-verdicts-print.py:533 `marker = deferred_marker_files.handoff_deferred_marker_path(`
 > - A grep for `handoff-deferred` or `DEFERRED` in that file finds no suffix spelled there. It takes the suffix from the shared module, like the other readers.
-> - The rest of the bullet is supported: agent-seat-due-task-raise-hook.py:711-712 reads both markers; the guard hook :47; the writer :463; post-compaction :109-110; handoff-deferred-marker-and-refused-commands-files-common.py:35 `"-handoff-deferred-fired"`; threshold hook :744.
+> - The rest of the bullet is supported: agent-seat-due-task-raise-hook.py:711-712 reads both markers; the guard hook :47; the writer :463; post-compaction :109-110; handoff_deferred_marker_and_refused_commands_files_common.py:35 `"-handoff-deferred-fired"`; threshold hook :744.
 State: open
 
 ## E33 — possible problem: an assertion of the overview is contradicted
@@ -600,7 +600,7 @@ State: open
 
 ## E52 — possible problem: an assertion of the overview is contradicted
 
-Claim: `nn-systems/handoff/session-handoff-field-names-common.py` holds the session-handoff's field names, so renaming a field is one edit there.
+Claim: `nn-systems/handoff/session_handoff_field_names_common.py` holds the session-handoff's field names, so renaming a field is one edit there.
 Found by: the overview claim check of 2026-11-12 against commit 1b6fb19aeab73778f234b7552b2f7dfec1ef2cef; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/c6db3c481b478830a1784c634a6acd8cd1b1e318-2026-11-12T06-25-19-226589Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -892,12 +892,12 @@ State: open
 
 ## E76 — possible problem: an assertion of the overview is contradicted
 
-Claim: The name `<session>-handoff-deferred` is spelled only in `handoff-deferred-marker-and-refused-commands-files-common.py`, which each reader loads.
+Claim: The name `<session>-handoff-deferred` is spelled only in `handoff_deferred_marker_and_refused_commands_files_common.py`, which each reader loads.
 Found by: the overview claim check of 2026-11-15 against commit bc19cd32d263123a0dd057b1b97c5508db5650e6; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e70fbebefd630555cf9348a1bf6fd2bda21c0ea6-2026-11-15T19-52-50-377663Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - The code constant is only in the common module (`handoff-deferred-marker-and-refused-commands-files-common.py:34 HANDOFF_DEFERRED_MARKER_SUFFIX = "-handoff-deferred"`), but the threshold hook's docstring spells it too: scripts/handoff-context-threshold-hook.py:7 `<session>-handoff-deferred in ~/.claude/handoffs/, while Claude Code's background_tasks list`, and :13 `while <session>-handoff-deferred`.
+> - The code constant is only in the common module (`handoff_deferred_marker_and_refused_commands_files_common.py:34 HANDOFF_DEFERRED_MARKER_SUFFIX = "-handoff-deferred"`), but the threshold hook's docstring spells it too: scripts/handoff-context-threshold-hook.py:7 `<session>-handoff-deferred in ~/.claude/handoffs/, while Claude Code's background_tasks list`, and :13 `while <session>-handoff-deferred`.
 > - "Defined only in" would be accurate. A rename would leave that docstring stale, but no program would break.
 State: open
 
@@ -1123,7 +1123,7 @@ State: open
 
 ## E96 — possible problem: an assertion of the overview is contradicted
 
-Claim: "Transcripts under `~/.claude/projects/`: written by Claude Code; read by the extractor, the threshold hook, the post-compaction hook, the writer script, the handoff-supervisor, `agent-seat-transcript-worth-resuming-common.py`, `recover-crashed-seats.py`, the restart program, the agent-crash-watcher and the Remote Control reconnect watcher."
+Claim: "Transcripts under `~/.claude/projects/`: written by Claude Code; read by the extractor, the threshold hook, the post-compaction hook, the writer script, the handoff-supervisor, `agent_seat_transcript_worth_resuming_common.py`, `recover-crashed-seats.py`, the restart program, the agent-crash-watcher and the Remote Control reconnect watcher."
 Found by: the overview claim check of 2026-11-24 against commit 1f42f397daf844a568843b2a79dbfbc9e22735dd; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/40b7e8debb1bd81ee40f7db58e6252af5fc4ab96-2026-11-24T10-55-19-144212Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -1210,13 +1210,13 @@ Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
 > The stop-typing hook also reads the third: it calls the same function as the rename hook, not the first variable alone.
 > - nn-systems/handoff/handoff-asked-stop-typing-user-notice-user-prompt-submit-hook.py:78-79 `return launched.handoff_supervisor_launched_agent_session_agent_seat_name_or_empty_for_another_session(` / `os.environ, session_id)`
-> - nn-systems/handoff/handoff-supervisor-launched-agent-session-environment-variable-names-common.py:17 `if not session_id or session_id != environment.get(HANDOFF_SUPERVISOR_SESSION_ID_ENVIRONMENT_VARIABLE, ""):`
+> - nn-systems/handoff/handoff_supervisor_launched_agent_session_environment_variable_names_common.py:17 `if not session_id or session_id != environment.get(HANDOFF_SUPERVISOR_SESSION_ID_ENVIRONMENT_VARIABLE, ""):`
 > - The rest is supported: handoff-supervisor.py:2242-2244; handoff-write-and-check-supervisor.py:133-141; walk-me-through hook :222
 State: open
 
 ## E104 — possible problem: an assertion of the overview is contradicted
 
-Claim: `scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py` gives an overview's path and reads its commit "for the handoff-supervisor's overview refresh reminder".
+Claim: `scripts/architecture_overview_path_template_and_checked_against_commit_reader_common.py` gives an overview's path and reads its commit "for the handoff-supervisor's overview refresh reminder".
 Found by: the overview claim check of 2026-11-26 against commit 9191f6d9b5c34965bc7810df4c2dd54fbb10064b; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/6cd7f1f645a2991fade7d991ae844a3cb12c5765-2026-11-26T01-47-22-161551Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -1248,7 +1248,7 @@ State: open
 
 ## E107 — possible problem: an assertion of the overview is contradicted
 
-Claim: `nn-systems/handoff/session-handoff-field-names-common.py`: the session-handoff's field names, which the writer script and the handoff-supervisor load, so that renaming a field is one edit; every other reader takes them through the handoff-supervisor.
+Claim: `nn-systems/handoff/session_handoff_field_names_common.py`: the session-handoff's field names, which the writer script and the handoff-supervisor load, so that renaming a field is one edit; every other reader takes them through the handoff-supervisor.
 Found by: the overview claim check of 2026-11-20 against commit def45b1a956380a8c5e036ae1920c81476f65e0b; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e58308bc81b6568017a777f497c826a5fd6ed400-2026-11-20T20-50-48-342979Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.

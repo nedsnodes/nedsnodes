@@ -12,7 +12,7 @@ through nn-systems/cold-read/cold-read-restater-judge-cell.py, and writes their 
 and one combined result into a cold-read-record of this restater's own --
 its own, and no earlier judging's: the default directory name takes a -2, -3
 suffix when the day's name is taken in this checkout or in the log-store, the way nn-systems/cold-read/cold-read-grid.py's
-`make_record_dir` does, because nn-systems/cold-read/cold-read-cell-common.py clears a report path before
+`make_record_dir` does, because nn-systems/cold-read/cold_read_cell_common.py clears a report path before
 every run and a second judging on one name would delete the first's reports.
 
 Usage:
@@ -116,7 +116,7 @@ import time
 
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names_common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 RECORDS_DIR = record_names.RECORDS_DIR

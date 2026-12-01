@@ -118,13 +118,13 @@ MAC_PROCESS_LISTING_COMMAND = ["ps", "-axww", "-o", "pid=,ppid=,etime=,args="]
 PROCESS_LISTING_TIMEOUT_SECONDS = 30
 _remote_control_name_common_specification = importlib.util.spec_from_file_location(
     "handoff_remote_control_name_common",
-    Path(__file__).with_name("handoff-agent-seat-remote-control-name-stored-after-claude-ai-session-rename-common.py"))
+    Path(__file__).with_name("handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename_common.py"))
 remote_control_name_common = importlib.util.module_from_spec(_remote_control_name_common_specification)
 _remote_control_name_common_specification.loader.exec_module(remote_control_name_common)
 
 _claude_code_session_transcript_lookup_and_text_search_common_specification = importlib.util.spec_from_file_location(
     "claude_code_session_transcript_lookup_and_text_search_common",
-    REPOSITORY / "scripts" / "claude-code-session-transcript-lookup-and-text-search-common.py")
+    REPOSITORY / "scripts" / "claude_code_session_transcript_lookup_and_text_search_common.py")
 claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_specification)
 _claude_code_session_transcript_lookup_and_text_search_common_specification.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
 

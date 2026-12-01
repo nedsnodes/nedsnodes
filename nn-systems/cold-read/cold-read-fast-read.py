@@ -242,7 +242,7 @@ text, and then gives a ready-made command: this program with
 --record-finding-outcomes-in-cold-read-record naming the record directory and one
 --finding-outcome '<id>=<applied, or declined: reason>' for each finding.
 Which lines are findings, and how they are numbered, is
-nn-systems/cold-read/cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py's to say. A
+nn-systems/cold-read/cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common.py's to say. A
 walk draft's read has no cold-read-record, so it prints no command and its
 findings get no outcomes. After revising, the agent replaces each placeholder
 with `applied` or `declined: <reason>` and runs the command. That invocation
@@ -343,7 +343,7 @@ RECORD_SHIPPED_LINE_PREFIX = "shipped:"
 # has hyphens.
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names_common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 # Loaded for where a read's record lands and for a record name free in the store.
@@ -354,7 +354,7 @@ _record_shipper_spec.loader.exec_module(record_shipper)
 # Finds a report's findings and checks and records the agent's outcome for each.
 _finding_outcomes_spec = importlib.util.spec_from_file_location(
     "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
-    pathlib.Path(__file__).with_name("cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common.py"))
 finding_outcomes = importlib.util.module_from_spec(_finding_outcomes_spec)
 _finding_outcomes_spec.loader.exec_module(finding_outcomes)
 # Reads the fast-clarify cell's section of words with a meaning of their own and checks each word against a fresh reader's guess.
@@ -366,13 +366,13 @@ _new_words_spec.loader.exec_module(new_words)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
     "git_redirecting_environment_variables_removal_common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal_common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 _many_inputs_spec = importlib.util.spec_from_file_location(
     "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common.py")
 many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
 _many_inputs_spec.loader.exec_module(many_inputs)
 # A read whose report lists many new words runs up to nine model cells at once, the Question 4 cell and
@@ -400,7 +400,7 @@ ULTRA_QUOTA_RELAY_INSTRUCTION = (
     "to know when the cold-read-fast-read fell back to Sonnet.")
 SONNET_BACKUP_HASHTAG = "#cold_read_fast_read_sonnet_backup_ran"
 # The launcher's own refusal code (EXIT_BAD_INVOCATION in
-# nn-systems/cold-read/cold-read-cell-common.py), which this program also uses for its
+# nn-systems/cold-read/cold_read_cell_common.py), which this program also uses for its
 # own refusal and never retries.
 EXIT_BAD_INVOCATION = 64
 
@@ -556,7 +556,7 @@ FULL_RUN_NAME_SUFFIXES = (
 _git_output_spec = importlib.util.spec_from_file_location(
     "git_machine_readable_output_runner_and_parser_common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser_common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 # git's words when the -C directory does not exist; LC_ALL=C keeps them in English.
@@ -564,7 +564,7 @@ GIT_DIRECTORY_MISSING_MESSAGE = "cannot change to"
 _ned_box_home_spec = importlib.util.spec_from_file_location(
     "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants_common.py")
 ned_box_home = importlib.util.module_from_spec(_ned_box_home_spec)
 _ned_box_home_spec.loader.exec_module(ned_box_home)
 # Module attributes, so the test can point them at scratch directories: no
@@ -588,7 +588,7 @@ SONNET_BACKUP_MODEL = claude_cell.TIER_TO_CLAUDE_MODEL_CHAIN[FAST_READ_TIER][0]
 # Loaded for stop_process_tree, which stops a cell's process group, the model
 # it started included, and for exit_on_sigterm.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
+    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold_read_cell_common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 # The claude launcher sets no time limit of its own, so this is only the
@@ -954,9 +954,9 @@ def walk_draft_suggestions_file_path_for_target_in_worktree_or_none(
 # same stem in different directories read on one day come out as -2 of each
 # other (target/ shows which was which), and the -N count says nothing about
 # which draft each read was; both are accepted.
-# The code implementing it is not restated: nn-systems/cold-read/cold-read-record-names-common.py
+# The code implementing it is not restated: nn-systems/cold-read/cold_read_record_names_common.py
 # holds it, and this program and nn-systems/cold-read/cold-read-grid.py both import it, so
-# the two cannot drift apart. nn-systems/cold-read/tests/cold-read-record-names-common-test.py fails a
+# the two cannot drift apart. nn-systems/cold-read/tests/cold_read_record_names_common-test.py fails a
 # program that writes its own copy back. The report inside the record is
 # `cold-read-fast-read.md`: the directory says which read, the file says what it is.
 RECORD_CLOCK_OVERRIDE_VARIABLE = "COLD_READ_RECORD_CLOCK_OVERRIDE"
@@ -1405,7 +1405,7 @@ def with_line_after_provenance(report_text: str, line: str) -> str:
 
 class ColdReadCellReportHasNoProvenanceStamp(Exception):
     """The cell's report does not open with a provenance stamp, which
-    `stamp_provenance` in nn-systems/cold-read/cold-read-cell-common.py writes
+    `stamp_provenance` in nn-systems/cold-read/cold_read_cell_common.py writes
     on every report a cell finishes, so the launcher is broken."""
 
 

@@ -5185,7 +5185,7 @@ with tempfile.TemporaryDirectory() as tmp:
           and not (tmp / "repo ending in a space").exists(), "exit=%s\n%s\n%s" % (code, out, errors))
 
 # --restore says on stderr what a failed put-back left at the path; the put-back itself is tested in
-# nn-systems/general-tools/tests/saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common-test.py.
+# nn-systems/general-tools/tests/saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common-test.py.
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     content = b"the only copy\n"
@@ -5237,7 +5237,7 @@ for raised in ("RuntimeError('a case raised')", "KeyboardInterrupt()"):
         shutil.copy(__file__, copy / Path(__file__).name)
         shutil.copy(Path(__file__).with_name("git-redirecting-environment-removal-test-fixture.py"), copy)
         shutil.copy(Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-                    / "git-redirecting-environment-variables-removal-common.py", tmp / "nn-systems" / "general-tools")
+                    / "git_redirecting_environment_variables_removal_common.py", tmp / "nn-systems" / "general-tools")
         (copy / "find-deleted-path-across-backups.py").write_text("raise %s\n" % raised)
         completed = subprocess.run([sys.executable, str(copy / Path(__file__).name)], capture_output=True, text=True,
                                    env=dict(os.environ, TMPDIR=str(copy_temp)))

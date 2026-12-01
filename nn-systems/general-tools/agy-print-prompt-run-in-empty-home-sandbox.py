@@ -21,7 +21,7 @@ a key is billed per call and agy's own Google login, in ~/.gemini, is not.
 GH_TOKEN and GITHUB_TOKEN are removed too; GH_ENTERPRISE_TOKEN and
 GITHUB_ENTERPRISE_TOKEN are left in place. How gh behaves inside the macOS
 sandbox is said beside CREDENTIAL_DIRECTORIES in
-nn-systems/cold-read/cold-read-cell-common.py.
+nn-systems/cold-read/cold_read_cell_common.py.
 
 The program's name describes the Linux sandbox; on macOS the home is not
 emptied, as the macOS paragraph below says.
@@ -48,7 +48,7 @@ On macOS the sandbox is `sandbox-exec`, started by the command prefix that
 the program that runs agy for cold reads. The sandbox-exec profile, built by
 `sandbox_exec_profile()` in the same file, denies reading and writing only the
 credential paths, which that function assembles from the lists in
-nn-systems/cold-read/cold-read-cell-common.py: ~/.config/nedsnodes,
+nn-systems/cold-read/cold_read_cell_common.py: ~/.config/nedsnodes,
 ~/.config/gh, ~/.ssh, ~/.steam and ~/nedsmessenger, Claude's and Codex's login files, and files named
 *.token or .env. The
 rest of the home stays readable and writable, and agy stays on PATH, so a plain `agy`
@@ -60,7 +60,7 @@ temporary directory, removed afterwards.
 
 On Linux agy starts once this program has taken one of ned-box's 12 agy run slots, which
 limit how many agy runs go on at once:
-nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+nn-systems/general-tools/agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common.py
 says how. This program waits while all are taken, with no time limit, and the wait counts
 toward any limit its caller sets.
 
@@ -104,7 +104,7 @@ GEMINI_LAUNCHER_PATH = (pathlib.Path(__file__).resolve().parents[1]
 _agy_run_slot_spec = importlib.util.spec_from_file_location(
     "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
     pathlib.Path(__file__).resolve().parent
-    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+    / "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common.py")
 agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
 _agy_run_slot_spec.loader.exec_module(agy_run_slot)
 

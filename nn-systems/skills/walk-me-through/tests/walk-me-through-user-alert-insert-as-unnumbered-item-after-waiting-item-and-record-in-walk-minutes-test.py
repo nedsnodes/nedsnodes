@@ -27,13 +27,13 @@ HERE = Path(__file__).resolve().parents[1]
 PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
 _finder_spec = importlib.util.spec_from_file_location(
     "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
-    HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+    HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common.py")
 walk_finder = importlib.util.module_from_spec(_finder_spec)
 _finder_spec.loader.exec_module(walk_finder)
 _alerts_spec = importlib.util.spec_from_file_location(
     "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
     HERE.parents[1] / "general-tools"
-    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common.py")
 user_alerts = importlib.util.module_from_spec(_alerts_spec)
 _alerts_spec.loader.exec_module(user_alerts)
 DEFAULT_SEAT = user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE

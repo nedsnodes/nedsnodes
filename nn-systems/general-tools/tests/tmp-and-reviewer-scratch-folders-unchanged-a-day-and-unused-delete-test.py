@@ -373,8 +373,8 @@ def run_sweep_loads_without_the_test_run_writers_cases():
     s = Scene()
     copied_tools = s.base / "copy" / "nn-systems" / "general-tools"
     copied_tools.mkdir(parents=True)
-    for name in (PROGRAM.name, "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py",
-                 "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py"):
+    for name in (PROGRAM.name, "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first_common.py",
+                 "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants_common.py"):
         shutil.copy(GENERAL_TOOLS / name, copied_tools / name)
     folder = s.folder("pymp-a1b2c3d4")
     environment = dict(os.environ, HOME=str(s.home), PATH=f"{s.bin}:{os.environ['PATH']}")

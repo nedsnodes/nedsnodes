@@ -16,9 +16,9 @@ The user approved this on 2026-11-27, as item 12 of 52 of the approval-walk kept
 
 - The search: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/agent-instruction-messages-without-outcome-check-search-2026-11-25/`. Its `summary.md` gives the counts; `ignored-messages.json` gives the two messages agents ignored.
 - The recount that gives the 11, with its commands and what reading each program shows: `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/agent-instruction-messages-without-outcome-check-search-2026-11-25/reminder-programs-that-tell-the-agent-to-run-something-recount-2026-11-27.md`.
-- `nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py`, which finds the tool-messages-to-agent in a Python file, including the value of each hook output key in `TOOL_MESSAGE_TO_AGENT_HOOK_OUTPUT_KEYS` and the text of each module string constant that reaches it.
+- `nn-systems/general-tools/python_source_tool_message_to_agent_string_collector_common.py`, which finds the tool-messages-to-agent in a Python file, including the value of each hook output key in `TOOL_MESSAGE_TO_AGENT_HOOK_OUTPUT_KEYS` and the text of each module string constant that reaches it.
 - `scripts/registered-hook-messages-carry-no-citations-test.py`, an nn-test-suite of the same shape: it reads the hooks `.claude/settings.json` registers, lists its exceptions by file, and fails when an exception names a file that is no longer a registered hook.
-- `nn-systems/general-tools/claude-code-registered-hook-rule-id-pattern-hook-files-list-and-source-scan-common.py`, whose `registered_hook_paths` lists the hooks `.claude/settings.json` registers.
+- `nn-systems/general-tools/claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan_common.py`, whose `registered_hook_paths` lists the hooks `.claude/settings.json` registers.
 - GHI [Hooks that tell the agent something on stderr with exit 1 are read only by the user, because Claude Code never gives that stderr to the model](https://github.com/nedsnodes/nedsnodes/issues/1796): exit 2 hands stderr to the model as a blocking error, so a hook that exits 2 refuses.
 - GHI [Every refusal and warning a program hands an agent says why and what to do instead](https://github.com/nedsnodes/nedsnodes/issues/956) and GHI [One shared list of the kinds of check failure, used by reviewers, authors and test writers, and a daily check that each kind is handled the same way](https://github.com/nedsnodes/nedsnodes/issues/3968), which the suite's failure message follows.
 
@@ -29,7 +29,7 @@ The recount's rule, at commit 2c42b2d19, found these 11; the recount file gives 
 - `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`
 - `nn-systems/general-tools/bash-guards-verdict-changes-between-git-refs-on-recorded-commands-check.py`
 - `nn-systems/general-tools/claude-code-bash-git-push-of-markdown-change-citation-checks-reminder-hook.py`
-- `nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py`
+- `nn-systems/general-tools/failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common.py`
 - `nn-systems/general-tools/python-edit-changed-tool-message-to-agent-strings-check-reminder-hook.py`
 - `nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py`
 - `scripts/agent-reply-possibly-stale-system-status-claim-recheck-reminder-hook.py`
@@ -38,7 +38,7 @@ The recount's rule, at commit 2c42b2d19, found these 11; the recount file gives 
 - `scripts/obsolete-file-edit-warning-hook.py`
 - `scripts/unvalidated-negative-result-check.py`
 
-The rule was a grep, and it is not the suite's test. At bef9e17ce, on 2026-11-27, it also finds `.claude/guard-hooks/bash-guard-hooks-dispatcher.py`. Read by eye, 2 of the 11 send no reminder of their own: `nn-systems/general-tools/bash-guards-verdict-changes-between-git-refs-on-recorded-commands-check.py` only reads a hook's `additionalContext`, and `nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py` is a shared module that builds it for the hook that imports it. The dispatcher, the twelfth, merges other guards' reminders. The grep also misses reminders that do name a program to run, such as `scripts/agent-seat-due-task-raise-hook.py` and `scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py`. The recount file lists each case.
+The rule was a grep, and it is not the suite's test. At bef9e17ce, on 2026-11-27, it also finds `.claude/guard-hooks/bash-guard-hooks-dispatcher.py`. Read by eye, 2 of the 11 send no reminder of their own: `nn-systems/general-tools/bash-guards-verdict-changes-between-git-refs-on-recorded-commands-check.py` only reads a hook's `additionalContext`, and `nn-systems/general-tools/failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common.py` is a shared module that builds it for the hook that imports it. The dispatcher, the twelfth, merges other guards' reminders. The grep also misses reminders that do name a program to run, such as `scripts/agent-seat-due-task-raise-hook.py` and `scripts/cold-read-fast-read-due-for-linked-document-reminder-hook.py`. The recount file lists each case.
 
 ## What the suite must settle
 

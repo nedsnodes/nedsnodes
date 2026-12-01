@@ -26,9 +26,9 @@ def load(name, path):
 load("git_redirecting_environment_removal_test_fixture", REPOSITORY / "scripts" / "git-redirecting-environment-removal-test-fixture.py"
      ).remove_git_redirecting_environment_variables_from_this_process()
 attendance_check = load("agent_session_unattended_by_user_check_common",
-                        REPOSITORY / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
+                        REPOSITORY / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check_common.py")
 walk_finder = load("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
-                   WALK_SKILL_DIRECTORY / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+                   WALK_SKILL_DIRECTORY / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common.py")
 HOOK_SCRIPT = (WALK_SKILL_DIRECTORY
                / "walk-me-through-user-message-copied-to-walk-minutes-without-recorded-outcome-turn-end-refusal-stop-hook.py")
 SUITE_ROOT = Path(tempfile.mkdtemp(prefix="walk-user-message-outcome-stop-hook-test-")).resolve()

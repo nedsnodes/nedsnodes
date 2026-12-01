@@ -42,7 +42,7 @@ import sys
 import time
 from pathlib import Path
 
-SHELL_READER_PATH = Path(__file__).resolve().with_name("shell-command-tree-sitter-bash-reader-common.py")
+SHELL_READER_PATH = Path(__file__).resolve().with_name("shell_command_tree_sitter_bash_reader_common.py")
 # Set when the shell reader's file fails to load: main() then gives the failure line for a push.
 shell_reader_load_error = None
 try:
