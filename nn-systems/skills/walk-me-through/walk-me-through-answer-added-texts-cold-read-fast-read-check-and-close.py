@@ -110,9 +110,18 @@ mark, `#new` or `#new_if_d`, as CHECK below describes them. A, AO, Aa, O2 and
 O3 add the `#new` texts; D adds only the `#new_if_d` texts, the texts of the
 alternative that D does instead of the item's recommendation. A line's mark
 belongs to the whole item, not to a part, so answers to parts add the `#new`
-texts when any part is A or AO, and the `#new_if_d` texts when any part is D.
-An answer that adds no marked text gets no fast read, and its status line is
-"no proposed text marked".
+texts when any part is A or AO, and the `#new_if_d` texts when any part is D,
+counting the parts an earlier ruling, or a held answer released as below,
+already decided for the item, since the close that decides the item's last
+parts says every text its parts add has had a fast read. An answer that adds no
+marked text gets no fast read, and its status line is "no proposed text marked".
+A held answer to parts that the new item's answer releases runs no check of its
+own, so close looks up, with the same lookup as check, a fast read of each text
+the released parts' answers add, with the item's earlier decided parts; when
+one has none, as when every held part was approved and the new item's
+disapproval records them disapproved, which adds the `#new_if_d` texts, the
+line that decides the item says not every text has had a fast read, and close
+names each such text and the fast read to give it.
 
 Every answer but O2, O3, --moved-on-no-decision, --already-decided and
 --moved-on needs the item's
@@ -1291,6 +1300,8 @@ CHECK_MOVED_ON_SHOWN_MINUTES = ("{item}: " + CHECK_MOVED_ON_SHOWN_PREFIX + " {an
                                 "which makes no change.")
 CLOSE_TOOK_EFFECT_MINUTES = "{item}: {answered}; every text the change adds has had a fast read. {outcome}"
 CLOSE_PARTS_TOOK_EFFECT_MINUTES = "{item}: {parts}; every text the change adds has had a fast read."
+# A released held answer to parts that adds a text no fast read has read, as close then names it.
+CLOSE_PARTS_TOOK_EFFECT_WITHOUT_FAST_READ_MINUTES = "{item}: {parts}; not every text the change adds has had a fast read."
 CLOSE_DEFERRED_MINUTES = "{item}: deferred; it moves to just before the summary item. <open>"
 CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES = (
     load_walk_finder().APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE_TEMPLATE)
@@ -1348,7 +1359,8 @@ HELD_SOME_PARTS_IN_LINE = re.compile(r"; the held answer decides only (.+?), and
 CLOSE_RECORD_TEMPLATES = (CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_DEFERRED_MINUTES,
                           CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES, CLOSE_MOVED_ON_NO_DECISION_MINUTES,
                           CLOSE_DEFERRED_AGAIN_MINUTES, CLOSE_DEFERRED_JUST_BEFORE_SUMMARY_MINUTES,
-                          CLOSE_HELD_MINUTES, CLOSE_HELD_SOME_PARTS_MINUTES, CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES)
+                          CLOSE_HELD_MINUTES, CLOSE_HELD_SOME_PARTS_MINUTES, CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES,
+                          CLOSE_PARTS_TOOK_EFFECT_WITHOUT_FAST_READ_MINUTES)
 HELD_ANSWER_LINE = re.compile(r"^(items?\s[^:]*): answer held: (items?\s.+?), raised by a fast-read finding", re.I)
 CLOSE_TOOK_EFFECT_LINES = (
     "{item}'s answer is recorded in the minutes, and its change may now be made.",
@@ -1471,9 +1483,11 @@ def after_the_items_pattern(template):
 
 DECIDING_LINES = tuple(after_the_items_pattern(template) for template in (
     CLOSE_TOOK_EFFECT_MINUTES, CLOSE_PARTS_TOOK_EFFECT_MINUTES, CLOSE_ALREADY_DECIDED_MINUTES, CLOSE_MOVED_ON_MINUTES,
-    CLOSE_MOVED_ON_NO_DECISION_MINUTES))
+    CLOSE_MOVED_ON_NO_DECISION_MINUTES, CLOSE_PARTS_TOOK_EFFECT_WITHOUT_FAST_READ_MINUTES))
 # The `#ruling_given` word of each of DECIDING_LINES; None where the line's outcome tag gives it.
-DECIDING_LINE_WORDS = (None, "part_answers", None, "moved_on", "moved_on")
+DECIDING_LINE_WORDS = (None, "part_answers", None, "moved_on", "moved_on", "part_answers")
+# The DECIDING_LINES that record answers to parts.
+PARTS_DECIDING_LINES = (DECIDING_LINES[1], DECIDING_LINES[5])
 DEFERRING_LINES = tuple(after_the_items_pattern(template)
                         for template in (CLOSE_DEFERRED_MINUTES, CLOSE_DEFERRED_AGAIN_MINUTES))
 # One such line takes its items out of the walk, as two deferral lines do.
@@ -1574,6 +1588,16 @@ CLOSE_HELD_SOME_PARTS_DECIDED = ("{held}, whose answer to some of its parts was 
                                  "recorded, and the walk returns to {held} for the user's answer to its other parts.")
 CLOSE_HELD_LAST_PARTS_DECIDED = ("{held}, whose answer to its last undecided parts was held for {item}, has those "
                                  "parts recorded, which decides {held}.")
+CLOSE_HELD_TEXT_WITHOUT_FAST_READ = (
+    "{held}'s `{mark}` text {number}, {excerpt}, which the answers recorded for its parts add, has had no fast read, so "
+    "the walk-minutes do not say every text the change adds has had one. Before the change is made, write that text "
+    "alone to a file, run `python3 {program} --target <that file> " + FAST_READ_WITHOUT_QUESTION_4_OPTION + "`, and "
+    "bring what it finds to the user as a new item of this approval-walk.")
+CLOSE_HELD_TEXTS_NOT_LOOKED_UP = (
+    "{held}'s texts could not be looked up for a fast read, so the walk-minutes do not say every text the change adds "
+    "has had one: {problem} Before the change is made, give each text the answers recorded for its parts add a fast "
+    "read with `python3 {program} --target <a file holding that text alone> " + FAST_READ_WITHOUT_QUESTION_4_OPTION
+    + "`, and bring what it finds to the user as a new item of this approval-walk.")
 HELD_RULING = "the user's answer to {new_item}, for which its answer was held"
 CASE_AGAINST_MISSING = (
     "nothing written: {item} in {document} has no `#case_against` line, and every answer records the item's "
@@ -2387,11 +2411,13 @@ def comment_openings_in_tags_escaped(text):
     return HTML_OPEN_TAG.sub(lambda tag: tag[0].replace("<!--", "&lt;!--"), text)
 
 
-def item_lines(walk_finder, minutes, value, numbers, total, parser):
+def item_lines(walk_finder, minutes, value, numbers, total, parser, named_by=None):
     """Return (walk-document path, the lines of the items numbered, outside fenced code, the items' marks as
     new_marks returns them, the problem line of each mark whose text would not be read whole, the same lines
-    as the first read with no `<!--` inside an HTML open tag opening a comment)."""
-    document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
+    as the first read with no `<!--` inside an HTML open tag opening a comment). named_by is as item_line_ranges
+    takes it."""
+    document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser,
+                                                         named_by)
     lines = walk_finder.prose_lines(text, parser, tokens)
     marks = new_marks(text, tokens, ranges, lines)
     tag_comments_kept = walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser)
@@ -2687,6 +2713,44 @@ def fast_read_record_holding(text, paired, record_directories, walk_name):
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
+def fast_read_record_directories(arguments, top):
+    """Return (the cold-read-record directories a fast read is looked up in, the log-store's cold-read-records
+    directory or None, the log-store paths tried)."""
+    log_store_records, tried = (None, []) if arguments.cold_read_records and arguments.counts_log \
+        else reachable_log_store_records()
+    return (arguments.cold_read_records or (
+        [top / RECORDS_DIRECTORY_NAME] + ([log_store_records] if log_store_records else [])), log_store_records, tried)
+
+
+def texts_with_fast_read_records(texts, record_directories, walk_name):
+    """Return [(mark, the text's number among its mark's texts, text, paired, the record of the walk's fast read that
+    read it or None)] for each of proposed_texts' texts, in order: the one lookup check and a released held answer
+    share."""
+    counted = collections.Counter()
+    found = []
+    for mark, text, paired in texts:
+        counted[mark] += 1
+        found.append((mark, counted[mark], text, paired,
+                      fast_read_record_holding(text, paired, record_directories, walk_name)))
+    return found
+
+
+def held_parts_texts_without_fast_read(walk_finder, minutes, parser, held_text, words, record_directories):
+    """Return [(mark, number, text)] for each text of the held item held_text that the answers words, approved or
+    disapproved, with its parts decided earlier, add and that no fast read of the walk has read; or a Failure's
+    message, when the held item cannot be read, since the release then cannot say its texts were read."""
+    try:
+        numbers, total = walk_finder.parse_items(held_text)
+        _, _, marks, _, _ = item_lines(walk_finder, minutes, held_text, numbers, total, parser,
+                                       f"the held answer's line in {minutes}")
+        _, _, decided = waiting_item_parts(walk_finder, minutes, held_text, numbers, total, parser)
+    except (Failure, walk_finder.UnusableRange) as problem:
+        return str(problem.args[0])
+    texts = proposed_texts(marks, marks_the_answers_add(word == DISAPPROVED for word in [*words, *decided.values()]))
+    return [(mark, number, text) for mark, number, text, _, record in texts_with_fast_read_records(
+        texts, record_directories, minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]) if record is None]
+
+
 @contextlib.contextmanager
 def scratch_directory_removed_on_every_exit(after_removal):
     """Make a scratch directory and yield its path; remove it when the block ends, however the block ends. A
@@ -2835,13 +2899,21 @@ def answered_word(arguments, walk_finder):
     return APPROVED
 
 
-def marks_the_answer_adds(arguments):
+def marks_the_answers_add(disapprovals):
+    """The marks of the texts answers add, each answer given as whether it disapproves: `#new` when any does not,
+    `#new_if_d` when any does. Check and a released held answer both select their marks here."""
+    disapprovals = set(disapprovals)
+    return {mark for mark, adds in ((NEW_MARK, False in disapprovals), (NEW_IF_D_MARK, True in disapprovals)) if adds}
+
+
+def marks_the_answer_adds(arguments, decided_part_words=()):
     """The marks of the texts the answer adds: `#new_if_d` for D, `#new` for any other answer, and for
-    answers to parts, the marks of the parts' answers."""
+    answers to parts, the marks of the parts' answers and of decided_part_words, the words of the item's parts
+    decided earlier."""
     if arguments.part_answer:
-        letters = {letter for _, letter in arguments.part_answer}
-        return {mark for mark, adds in ((NEW_MARK, letters != {"D"}), (NEW_IF_D_MARK, "D" in letters)) if adds}
-    return {NEW_IF_D_MARK} if arguments.disapproved else {NEW_MARK}
+        return marks_the_answers_add([letter == "D" for _, letter in arguments.part_answer]
+                                     + [word == DISAPPROVED for word in decided_part_words])
+    return marks_the_answers_add([bool(arguments.disapproved)])
 
 
 def answer_hashtag(arguments):
@@ -3144,19 +3216,20 @@ def parts_named(numbers):
 
 def waiting_item_parts(walk_finder, minutes, value, numbers, total, parser):
     """Return (walk-document path, the waiting item's part numbers as the walk-me-through UserPromptSubmit hook finds
-    `Part N.` paragraphs, the part numbers an earlier --already-decided ruling decided for its heading): the one
-    reading of the waiting item's parts that check, close and the read step share."""
+    `Part N.` paragraphs, {each part number an earlier --already-decided ruling, or a released held answer, decided
+    for its heading: its word, approved or disapproved}, in part order): the one reading of the waiting item's parts
+    that check, close and the read step share."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     hook = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE)
     starts = hook.part_starts(tokens)
     item_parts = sorted({number for first, end in ranges for number in hook.part_numbers(starts, first, end)})
     try:
-        decided = walk_finder.approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(
+        decided = walk_finder.approval_walk_waiting_item_part_answers_decided_by_earlier_ruling(
             minutes.read_text(encoding="utf-8"), parser, document, numbers, total,
             walk_finder.item_unit_spans(text, parser))
     except walk_finder.UnusableRange as problem:
         raise Failure(f"the last `#next_to_present` line in {minutes}, `{value}`: {problem}")
-    return document, item_parts, sorted(decided & set(item_parts))
+    return document, item_parts, {number: decided[number] for number in sorted(decided) if number in item_parts}
 
 
 PART_ANSWER_PLACEHOLDER, RULED_PART_ANSWER_PLACEHOLDER = "<A|AO|D>", "<A|D>"
@@ -3191,9 +3264,10 @@ def whole_item_answer_letter(arguments):
 def answer_refused_for_parts_decided_or_left(arguments, walk_finder, top, minutes, value, numbers, total, parser,
                                              item):
     """Raise Failure, writing nothing, when the answer would decide a part an earlier ruling decided, would decide
-    the whole of an item some of whose parts a ruling decided, or would leave a part of the item undecided."""
+    the whole of an item some of whose parts a ruling decided, or would leave a part of the item undecided; else
+    return the item's parts decided earlier, as waiting_item_parts gives them."""
     if arguments.deferred or arguments.moved_on_no_decision or arguments.moved_on is not None:
-        return
+        return {}
     document, item_parts, decided = waiting_item_parts(walk_finder, minutes, value, numbers, total, parser)
     given = sorted(number for number, _ in arguments.part_answer or [])
     ruled = arguments.already_decided is not None
@@ -3225,6 +3299,7 @@ def answer_refused_for_parts_decided_or_left(arguments, walk_finder, top, minute
                                                   earlier=PARTS_LEFT_EARLIER if decided else "",
                                                   command=part_answer_example(top, rest, answers, reply),
                                                   ruled_command=ruled_parts_example(top, left)))
+    return decided
 
 
 def refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(citation, item, walk_finder):
@@ -3287,7 +3362,8 @@ def check(arguments):
     if arguments.already_decided is not None and not arguments.now_over_later_already_decided:
         refuse_a_ruling_found_only_in_walk_minutes_or_a_handoff_dialog_and_too_old(arguments.already_decided, item,
                                                                                     walk_finder)
-    answer_refused_for_parts_decided_or_left(arguments, walk_finder, top, minutes, value, numbers, total, parser, item)
+    decided_parts = answer_refused_for_parts_decided_or_left(arguments, walk_finder, top, minutes, value, numbers,
+                                                             total, parser, item)
     if answer_approves_the_item(answered_word(arguments, walk_finder)):
         still_open = copied_messages_about_items_without_settled_outcome(walk_finder, minutes, item, parser)
         if still_open:
@@ -3346,18 +3422,11 @@ def check(arguments):
                                                    document=document,
                                                    command=check_command_with_cwd(top, "--not-asked",
                                                                                   str(arguments.not_asked))))
-    texts = proposed_texts(marks, marks_the_answer_adds(arguments))
-    log_store_records, tried = (None, []) if arguments.cold_read_records and arguments.counts_log \
-        else reachable_log_store_records()
-    record_directories = arguments.cold_read_records or (
-        [top / RECORDS_DIRECTORY_NAME] + ([log_store_records] if log_store_records else []))
+    texts = proposed_texts(marks, marks_the_answer_adds(arguments, decided_parts.values()))
+    record_directories, log_store_records, tried = fast_read_record_directories(arguments, top)
     walk_name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
     statuses, already_done, had_to_be_run, problems = [], 0, 0, []
-    counted = collections.Counter()
-    for mark, text, paired in texts:
-        counted[mark] += 1
-        number = counted[mark]
-        record = fast_read_record_holding(text, paired, record_directories, walk_name)
+    for mark, number, text, paired, record in texts_with_fast_read_records(texts, record_directories, walk_name):
         if record is not None:
             already_done += 1
             statuses.append(STATUS_ALREADY_DONE.format(mark=mark, number=number, excerpt=excerpt(walk_finder, text),
@@ -5614,12 +5683,15 @@ def held_answer_lines(walk_finder, minutes_text, parser):
     return [tuple(entry) for entry in entries]
 
 
-def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item, outcome, decided_through_sub_steps):
-    """Return [(close line, the text of the item whose outcome it records)], one close line for each item whose answer the
-    minutes hold, directly or through a chain of held items, and that no close line decides yet, giving it the
-    outcome of what it was held for: outcome for answered_numbers, when outcome is given, and, for an item
-    decided_through_sub_steps maps to approved or disapproved, as items_decided_through_sub_steps gives them, that
-    item's outcome."""
+def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item, outcome, decided_through_sub_steps,
+                            record_directories):
+    """Return [(close line, the text of the item whose outcome it records, the texts it adds that have had no fast
+    read as held_parts_texts_without_fast_read returns them, empty for a line that claims no fast read)], one close
+    line for each item whose answer the minutes hold, directly or through a chain of held items, and that no close
+    line decides yet, giving it the outcome of what it was held for: outcome for answered_numbers, when outcome is
+    given, and, for an item decided_through_sub_steps maps to approved or disapproved, as
+    items_decided_through_sub_steps gives them, that item's outcome. A held answer to an item's last parts claims a
+    fast read of every text its parts add only when record_directories hold one for each."""
     text = minutes.read_text(encoding="utf-8")
     decided, _ = minutes_record(walk_finder, text, parser)
     holds = held_answer_lines(walk_finder, text, parser)
@@ -5649,20 +5721,26 @@ def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item
             # releases nothing held for the item, and when it leaves parts the walk comes back for them.
             if held_parts is not None:
                 parts_released.add(index)
-                named = ", ".join(f"part {number} {word} {OUTCOMES[word]}" for number, word in (
-                    [(number, DISAPPROVED) for number, _ in held_parts] if held_outcome == OUTCOMES[DISAPPROVED]
-                    else held_parts))
+                effective = ([(number, DISAPPROVED) for number, _ in held_parts]
+                             if held_outcome == OUTCOMES[DISAPPROVED] else held_parts)
+                named = ", ".join(f"part {number} {word} {OUTCOMES[word]}" for number, word in effective)
                 if completes:
                     decided.update(held_numbers)
-                    lines.append((CLOSE_PARTS_TOOK_EFFECT_MINUTES.format(item=held_text, parts=named), source))
+                    unread = held_parts_texts_without_fast_read(
+                        walk_finder, minutes, parser, held_text,
+                        [word for number, word in effective], record_directories)
+                    lines.append(((CLOSE_PARTS_TOOK_EFFECT_WITHOUT_FAST_READ_MINUTES if unread
+                                   else CLOSE_PARTS_TOOK_EFFECT_MINUTES).format(item=held_text, parts=named), source,
+                                  unread))
                 else:
+                    # The item's last parts are answered by a check, which fast-reads what these parts add too.
                     lines.append((CLOSE_SOME_PARTS_ALREADY_DECIDED_MINUTES.format(
-                        item=held_text, parts=named, ruling=HELD_RULING.format(new_item=ruled_by)), source))
+                        item=held_text, parts=named, ruling=HELD_RULING.format(new_item=ruled_by)), source, []))
                 continue
             decided.update(held_numbers)
             released.update(dict.fromkeys(held_numbers, (held_outcome, source)))
             lines.append((CLOSE_ALREADY_DECIDED_MINUTES.format(
-                item=held_text, ruling=HELD_RULING.format(new_item=ruled_by), outcome=held_outcome), source))
+                item=held_text, ruling=HELD_RULING.format(new_item=ruled_by), outcome=held_outcome), source, []))
     return lines
 
 
@@ -6051,11 +6129,12 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
         walk_finder, minutes, parser, answered_numbers, item, held_outcome,
         items_decided_through_sub_steps(order, words, sub_steps_of,
                                         held_answers_unresolved(walk_finder, minutes.read_text(encoding="utf-8"),
-                                                                parser)))
+                                                                parser)),
+        fast_read_record_directories(arguments, top)[0])
     if held:
-        append_to_minutes(minutes, [line for line, _ in held])
+        append_to_minutes(minutes, [line for line, _, _ in held])
     returned = None
-    for line, ruled_by in held:
+    for line, ruled_by, unread in held:
         held_text, _, rest = line.partition(": ")
         held_numbers, held_total = walk_finder.parse_items(held_text)
         if walk_finder.APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line):
@@ -6065,8 +6144,14 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                 returned = returned or (held_numbers, held_total)
             continue
         deferred_item_heading_noted(walk_finder, minutes, held_numbers, total, parser, noted=False)
-        if DECIDING_LINES[1].match(rest):
+        if any(pattern.match(rest) for pattern in PARTS_DECIDING_LINES):
             output.append(CLOSE_HELD_LAST_PARTS_DECIDED.format(item=ruled_by, held=held_text))
+            program = Path(arguments.fast_read_program).resolve()
+            output += ([CLOSE_HELD_TEXTS_NOT_LOOKED_UP.format(held=held_text, problem=unread, program=program)]
+                       if isinstance(unread, str) else
+                       [CLOSE_HELD_TEXT_WITHOUT_FAST_READ.format(held=held_text, mark=mark, number=number,
+                                                                excerpt=excerpt(walk_finder, text), program=program)
+                        for mark, number, text in unread])
             accepted += [held_text] if f" {APPROVED} {OUTCOMES[APPROVED]}" in rest else []
             rulings += [(number, RULING_GIVEN_PART_ANSWERS) for number in held_numbers]
             continue

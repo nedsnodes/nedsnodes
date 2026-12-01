@@ -1152,8 +1152,16 @@ APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE = re.compile(r"\bpart (\d+) ((?:
 
 def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_text, parser, document, numbers, total,
                                                                       all_units):
-    """Return the part numbers that the walk-minutes' APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE lines
-    record as decided for the waiting items numbers, total and all_units as waiting_item_units takes them.
+    """Return the part numbers approval_walk_waiting_item_part_answers_decided_by_earlier_ruling returns."""
+    return set(approval_walk_waiting_item_part_answers_decided_by_earlier_ruling(minutes_text, parser, document, numbers,
+                                                                                 total, all_units))
+
+
+def approval_walk_waiting_item_part_answers_decided_by_earlier_ruling(minutes_text, parser, document, numbers, total,
+                                                                      all_units):
+    """Return {each part number that the walk-minutes' APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE lines
+    record as decided for the waiting items numbers, total and all_units as waiting_item_units takes them: its word,
+    approved or disapproved, from the last such line}.
 
     A line counts only when waiting_item_units finds, for its own running count, the same heading it finds for the
     waiting items: a re-planned walk's new M for the same item still matches, and `item 2 of 9` does not match
@@ -1162,7 +1170,7 @@ def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_te
     Raise UnusableRange as waiting_item_units does for the waiting items."""
     _, waiting = waiting_item_units(document, None, numbers, total, parser, all_units)
     withdrawn = approval_walk_withdrawn_heading_running_counts(document, parser)
-    decided = set()
+    decided = {}
     for line in prose_lines(minutes_text, parser):
         match = APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line)
         if not match:
@@ -1177,7 +1185,8 @@ def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_te
         if units == waiting and not (line_total not in {unit[1] for unit in waiting}
                                      and any(set(line_numbers) <= named and line_total == withdrawn_total
                                              for named, withdrawn_total in withdrawn)):
-            decided |= {int(number) for number, _ in APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE.findall(match[2])}
+            decided.update((int(number), word)
+                           for number, word in APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE.findall(match[2]))
     return decided
 
 
