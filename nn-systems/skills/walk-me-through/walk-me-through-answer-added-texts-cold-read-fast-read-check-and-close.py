@@ -4385,7 +4385,8 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
     Print them with lines_printed_with_title_search_saved_after, which saves them only once they are printed: the
     lines are saved in the title search cache file for the item and this agent-session, and a later run for the
     same titles in the same agent-session prints only a line naming that file, since fix rounds rerun the step, so
-    lines saved but never printed are never read."""
+    lines saved but never printed are never read. A later run whose cache format or search output format version
+    differs from the saved file's searches again and prints in full."""
     if not groups and not linked_ghis:
         return [], lambda: []
     exits = load_error = None
@@ -4417,21 +4418,28 @@ def approval_walk_item_title_user_messages_in_earlier_agent_sessions_lines(walk_
         # as an option.
         words = [f"--title-of-items={','.join(group_numbers)}:{title}"
                  for group_titles, group_numbers in groups for title in group_titles]
-        # As bytes, decoded with replacement, so output this process cannot decode still reaches the agent.
+        # As bytes: stderr is decoded with replacement, so a failed search's diagnostics always reach the agent;
+        # stdout, the user's words that are shown and saved, only strictly, below, once the search has succeeded.
         result = subprocess.run([sys.executable, str(TITLE_SEARCH_PROGRAM), *words], capture_output=True,
                                 stdin=subprocess.DEVNULL)
-        stdout = result.stdout.decode("utf-8", "replace")
         stderr = result.stderr.decode("utf-8", "replace")
         # The load error is always added, since it stays after whatever the search's own FAILED line names is fixed.
         if load_error:
             raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
                 item=item, exit=result.returncode, command=command, said="\n".join(filter(None, [
-                    stderr.strip(), f"FAILED: loading the title search here raised {load_error!r}."]))))
+                    stderr.strip(), f"FAILED: loading {TITLE_SEARCH_PROGRAM} here raised {load_error!r}."]))))
         if result.returncode not in (exits.EXIT_FOUND, exits.EXIT_NOTHING_FOUND):
             raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
                 item=item, exit=result.returncode, command=command, said=title_search_failure_said(
                     stderr, f"FAILED: the title search exited {result.returncode} without a FAILED line of "
                             f"its own, so it crashed or was stopped.")))
+        try:
+            stdout = result.stdout.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise Failure(APPROVAL_WALK_ITEM_TITLE_SEARCH_FAILED.format(
+                item=item, exit=result.returncode, command=command, said="\n".join(filter(None, [
+                    stderr.strip(), f"FAILED: the title search's output is not UTF-8 ({error}), so the user's words "
+                                    f"in it could not be read as he wrote them; nothing was saved."])))) from error
         lines += stdout.rstrip("\n").split("\n") if stdout.strip() else []
         format_line = exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE.format(version=exits.APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION)
         if format_line not in stderr.split("\n"):
