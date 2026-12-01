@@ -9187,6 +9187,75 @@ def test_bump_refuses_while_the_last_answer_has_no_close_line_writing_nothing():
           closed.returncode == 0 and "\nitem 1 of 9: approved" in case.minutes.read_text()
           and "held" not in outside_paths(closed.stdout, case), described(closed) + case.minutes.read_text())
 
+BLOCKS_WORK_LINE = "#approval_walk_item_blocks_work merge-lane-2: about 90 merges on main"
+
+
+def blocking_item_bumped(case):
+    """Run the blocking-item bump in this process, as its Stop hook does, and return what it returns."""
+    program = load_program()
+    walk_finder = program.load_walk_finder()
+    top, minutes, value, parser = program.the_open_walk(walk_finder, str(case.checkout))
+    return program.approval_walk_oldest_unshown_blocking_item_bumped_next_or_none(walk_finder, top, minutes, value,
+                                                                                  parser)
+
+
+def test_a_blocking_item_bumped_and_answered_names_its_asker_and_gives_way_to_the_item_it_suspended():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("two", f"{CATEGORY_TAG}must_fix_now"),
+        unshown_item("three", f"{CATEGORY_TAG}fix_next", BLOCKS_WORK_LINE)))
+    bumped = blocking_item_bumped(case)
+    check("the blocking item is bumped, with a bump line that says it blocks work and quotes its line",
+          bumped is not None and bumped[0] == "merge-lane-2: about 90 merges on main"
+          and "Bumped because it blocks work: item 2 of 4 is shown next, before item 1 of 9, which waits again after "
+              "it. Its `#approval_walk_item_blocks_work` line: `merge-lane-2: about 90 merges on main`."
+          in case.minutes.read_text() and marker(case) == "#next_to_present item 2 of 4",
+          f"{bumped!r}\n{case.minutes.read_text()}")
+    checked = case.run("check", reply="A")
+    closed = case.run("close")
+    check("close on the answered blocking item tells the agent to send merge-lane-2 the answer line, quoted whole",
+          checked.returncode == 0 and closed.returncode == 0
+          and "The item just answered blocked work of the agent-seat merge-lane-2: about 90 merges on main. Send "
+              "merge-lane-2 the user's answer now, with the SendMessage tool to `merge-lane-2`" in closed.stdout
+          and "item 2 of 4: the user answered approved" in closed.stdout, described(closed))
+    check("close then brings back the item the blocking item suspended",
+          re.fullmatch(r"#next_to_present item 1 of \d+", marker(case)),
+          case.minutes.read_text())
+    later = case.run("check", reply="A")
+    closed = case.run("close")
+    check("close on an item with no blocking line asks no message to any agent-seat",
+          later.returncode == 0 and closed.returncode == 0 and "SendMessage" not in closed.stdout, described(closed))
+
+
+def test_a_blocking_item_naming_no_agent_seat_is_bumped_and_its_answer_sends_no_message():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("three", f"{CATEGORY_TAG}fix_next", "#approval_walk_item_blocks_work the release")))
+    bumped = blocking_item_bumped(case)
+    case.run("check", reply="A")
+    closed = case.run("close")
+    check("a blocking line that names no agent-seat bumps its item, and close asks no message",
+          bumped is not None and bumped[0] == "the release" and closed.returncode == 0
+          and "SendMessage" not in closed.stdout, f"{bumped!r}\n{described(closed)}")
+
+
+def test_no_blocking_item_is_bumped_between_check_and_close_or_once_it_is_deferred():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("three", f"{CATEGORY_TAG}fix_next", BLOCKS_WORK_LINE)))
+    case.run("check")
+    document, minutes = walk_document(case), case.minutes.read_text()
+    check("nothing is bumped while close has not recorded check's answer, and nothing is written",
+          blocking_item_bumped(case) is None and walk_document(case) == document
+          and case.minutes.read_text() == minutes)
+    case.run("close")
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("three", f"{CATEGORY_TAG}fix_next", BLOCKS_WORK_LINE)))
+    blocking_item_bumped(case)
+    case.run("check", "--deferred", reply="Z")
+    deferred = case.run("close")
+    check("a deferred blocking item is not bumped again, since it has been shown",
+          deferred.returncode == 0 and re.fullmatch(r"#next_to_present item 1 of \d+", marker(case))
+          and blocking_item_bumped(case) is None, described(deferred) + case.minutes.read_text())
+
+
 _finding_outcomes_spec = importlib.util.spec_from_file_location(
     "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
     Path(__file__).resolve().parents[3] / "cold-read"
