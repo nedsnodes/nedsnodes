@@ -378,9 +378,10 @@ with tempfile.TemporaryDirectory() as root:
         output, message, code = run_and_code(["--seat", "list-a", "--task", "1", "--store", str(store)])
     finally:
         (store / "list-a").chmod(0o755)
-    check("--seat with --task names a task list directory that cannot be listed and exits 1",
+    check("--seat with --task names a task list directory that cannot be listed and refuses",
           code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
-          and reader.unreadable_files_notice(["list-a"]) in output + message
+          and "No task 1 among the readable tasks in" in message
+          and reader.unreadable_files_notice(["list-a"]) in message
           and "Unlistable" not in output, (code, output, message))
 
 with tempfile.TemporaryDirectory() as root:

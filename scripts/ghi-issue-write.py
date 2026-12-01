@@ -521,11 +521,14 @@ class RulingConflict:
 
 
 class Refused(Exception):
-    """A refusal the caller can act on. Carries its own exit code."""
+    """A refusal the caller can act on. Carries its own exit code, and, when
+    the refused file is already filed, the number of the issue it is filed
+    under."""
 
-    def __init__(self, message, code):
+    def __init__(self, message, code, filed_under=None):
         super().__init__(message)
         self.code = code
+        self.filed_under = filed_under
 
 
 def run(arguments, timeout=GH_TIMEOUT_SECONDS, cwd=None, check=True):
@@ -1056,13 +1059,18 @@ def validate(path: Path):
     text = path.read_text(encoding="utf-8")
     if not text.strip():
         raise Refused(f"{path} is empty", 64)
+    # Read before the heading is judged, so that a filed file refused for
+    # its heading still names its issue to the caller.
+    named_for = issue_number_in_file_name(path)
+    filed_under = issue_number_in_frontmatter(text)
     title = first_heading(text)
     if not title:
         raise Refused(
             f"{path} has no heading, so there is no title to generate from "
             "it. The issue's title is the file's first heading, after any "
-            "frontmatter (user-ruled 2026-09-16).", 64)
-    if issue_number_in_file_name(path) is not None:
+            "frontmatter (user-ruled 2026-09-16).", 64,
+            filed_under=named_for if named_for is not None else filed_under)
+    if named_for is not None:
         raise Refused(
             f"{path} is already named for an issue, so that issue exists. A "
             "filed GHI-MD carries its issue's number wherever it sits, so "
@@ -1075,8 +1083,7 @@ def validate(path: Path):
             "file in one of those two places instead.\n"
             "To file this material as a new issue of its own: run create "
             "again on a copy whose name carries no number and whose "
-            "frontmatter has no `issue:` line.", 64)
-    filed_under = issue_number_in_frontmatter(text)
+            "frontmatter has no `issue:` line.", 64, filed_under=named_for)
     if filed_under is not None:
         raise Refused(
             f"{path} carries an `issue:` line naming issue {filed_under}, "
@@ -1086,7 +1093,8 @@ def validate(path: Path):
             "Anywhere else: run the edit operation on that issue's own "
             "file instead.\n"
             "To file this material as a new issue of its own: run create "
-            "again on a copy without the `issue:` line.", 64)
+            "again on a copy without the `issue:` line.", 64,
+            filed_under=filed_under)
     return text, title
 
 
@@ -2362,6 +2370,7 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
     number = issue_number_in_file_name(path)
     title = None
     filing_tried = False
+    body_found_linked = False
 
     def prefixes(number):
         if title is None:
@@ -2383,6 +2392,9 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
     try:
         filed_number = issue_whose_filing_stopped_before_step_5(path, repo,
                                                                 runner)
+        # For a file named for its issue, the lookup read the issue's body
+        # and found no pairing key, so step 5 ran and that filing finished.
+        body_found_linked = number is not None and filed_number is None
         if filed_number is not None:
             report(f"resuming issue {filed_number} on its landed file: the "
                    "issue's body still carries a pairing key, so an earlier "
@@ -2393,7 +2405,6 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
         else:
             text, title = validate(path)
             key = pairing_key(text)
-            number = None
             issues = open_issues_with_bodies(repo, runner)
             existing = find_existing_pairing(issues, key)
             number = existing["number"] if existing else None
@@ -2433,11 +2444,19 @@ def create(path: Path, repo: str, repository_root: Path, runner, report):
             report(ghi_issue_write_result_line(number, opened))
             finished = destination is not None and link_body(
                 repo, number, repository_root, runner, report, destination)
-    except Exception:
+    # SystemExit too: a Bash tool timeout or TaskStop sends SIGTERM, which
+    # main raises as SystemExit(143).
+    except (Exception, SystemExit) as failure:
+        filed_under = getattr(failure, "filed_under", None)
+        if number is None:
+            number = filed_under
         if number is not None or title is not None:
+            # A file filed by its `issue:` line alone was never looked up,
+            # so its body may still be the placeholder: only a lookup that
+            # found the body linked says the filing finished.
             report_open_ruling_questions(
                 number, "filed", prefixes(number), runner, report,
-                finished=False,
+                finished=filed_under is not None and body_found_linked,
                 filing_outcome_unknown=filing_tried and number is None)
         raise
     report_open_ruling_questions(number, "filed", prefixes(number), runner,

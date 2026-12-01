@@ -1121,9 +1121,9 @@ with tempfile.TemporaryDirectory() as scratch:
           any(line.startswith("NOT SELECTED reads-nothing-else-test.py: a passing recording of ")
               and line.endswith(f", at commit {base[:12]}, matches the checkout; it read 1 files")
               for line in out), out)
-    check("the SUMMARY counts the suites not selected",
-          bool(out) and out[-1].endswith(f"; 8 suites not selected, their recorded inputs "
-                                         f"unchanged since {base[:12]}"), out[-1:])
+    check("the SUMMARY counts the suites not selected, and says what left them out",
+          bool(out) and out[-1].endswith("; 8 suites not selected, each left out by a passing "
+                                         "recording that matches the checkout"), out[-1:])
 
     commit_files(repo, {"inputs/read-directly.txt": "second\n"}, "change a file one suite reads")
     result = selective_run(root, base)
@@ -1148,10 +1148,10 @@ with tempfile.TemporaryDirectory() as scratch:
                                   f"{base[:12]} leaves it out: a passing recording of ")
                   and f", at commit {changed[:12]}, matches the checkout" in line
                   for line in out)
-          and f"selected by inputs changed since {base[:12]} and since {changed[:12]}"
+          and f"0 selected, compared with {base[:12]} and with {changed[:12]}"
           in result.stdout
-          and out[-1].endswith(f"suites not selected, their recorded inputs unchanged since "
-                               f"{base[:12]} or since {changed[:12]}"),
+          and out[-1].endswith("suites not selected, each left out by a passing recording "
+                               "that matches the checkout"),
           (ran(root), result.stdout, result.stderr))
     commit_files(repo, {"inputs/read-directly.txt": "third\n"}, "change the file again")
     result = selective_run(root, base, changed)
@@ -1720,6 +1720,28 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == ["runs-git-show-test.py"] and result.returncode == 1,
           (ran(root), result.stdout))
 
+# git log -p prints committed content from the object store, as git show does; git log
+# --oneline prints no file's content, so a changed file does not select it.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {
+        "runs-git-log-patch-test.py": (
+            "import subprocess\n"
+            # Built from two parts, so the diff adding this file does not hold it.
+            "assert '+' + 'b' not in subprocess.run(['git', 'log', '-p'], capture_output=True,\n"
+            "                                       text=True, check=True).stdout\n"),
+        "runs-git-log-oneline-test.py": (
+            "import subprocess\n"
+            "subprocess.run(['git', 'log', '--oneline'], capture_output=True, check=True)\n")})
+    base = commit_files(repo, {"data.txt": "a\n"}, "data")
+    run(root)
+    commit_files(repo, {"data.txt": "b\n"}, "change data")
+    result = select_since(root, base)
+    check("a suite running git log -p on the checkout runs when a file differs, and one "
+          "running git log --oneline does not",
+          ran(root) == ["runs-git-log-patch-test.py"] and result.returncode == 1,
+          (ran(root), result.stdout))
+
 # --- strace only where asked, and the files only it saw kept for later runs --
 # A stand-in strace runs each suite, and writes one trace line saying STRACE_ONLY_SUITE opened
 # data.txt, as a git command or a shell script would, unseen by the audit hook. Real strace
@@ -2151,6 +2173,14 @@ def selection_reason_for(reads, differ, files_only_strace_saw=None, hashes_now=N
                                    files_only_strace_saw)[1]
 
 
+help_entry = module.__doc__.split("--only-suites-whose-recorded-inputs-changed-since COMMIT\n", 1)[1]
+help_entry = " ".join(help_entry.split("--recorded-inputs-directory", 1)[0].split())
+check("the help's entry for --only-suites-whose-recorded-inputs-changed-since says a suite is "
+      "left out when a passing recording of it matches the checkout",
+      help_entry.startswith("run only the suites SELECTION below picks: it leaves out a suite "
+                            "when a passing recording of it matches the checkout"), help_entry)
+
+
 THREE_DIFFER = {"one.txt": "M", "two.txt": "M", "three.txt": "M"}
 for paths, more in ((["one.txt", "two.txt"], " and 1 more"),
                     (["one.txt", "two.txt", "three.txt"], " and 2 more")):
@@ -2225,12 +2255,19 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == ["reads-quoted-test.py"], selected.stdout)
 
 # --- Several recordings per suite: which one decides --------------------------
-def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40):
-    return {"format": module.RECORDED_INPUTS_FORMAT_VERSION, "suite": "a-test.py",
-            "recorded_at": recorded_at, "commit": commit, "exit": exit_code,
-            "skipped_cases": 0, "skipped_cases_this_machine_cannot_run": 0, "reads": reads,
-            "looked_for": {}, "lists": {}, "git_commands_on_the_checkout": list(git_commands),
-            "files_fingerprint": "fingerprint"}
+def recording_for_selection(reads, recorded_at, exit_code=0, git_commands=(), commit="a" * 40,
+                            git_calls=None):
+    recording = {"format": module.RECORDED_INPUTS_FORMAT_VERSION, "suite": "a-test.py",
+                 "recorded_at": recorded_at, "commit": commit, "exit": exit_code,
+                 "skipped_cases": 0, "skipped_cases_this_machine_cannot_run": 0, "reads": reads,
+                 "looked_for": {}, "lists": {},
+                 "git_commands_on_the_checkout": list(git_commands),
+                 "files_fingerprint": "fingerprint"}
+    if git_calls is not None:
+        recording["git_calls_run_from_the_checkout"] = [
+            {"arguments": arguments, "reads": module.GIT_CALL_READS_THE_CHECKOUT}
+            for arguments in git_calls]
+    return recording
 
 
 HERE = {"data.txt": "here"}
@@ -2268,6 +2305,27 @@ check("a matching passing recording made while the suite ran a content-reading g
       "the checkout selects it when any file differs since the commit",
       selected and why == "it runs git status on the checkout, which reads files no recorder "
                           "here saw, and other.txt differs", why)
+for arguments, option in ((["log", "-p"], "-p"), (["log", "--stat=80"], "--stat=80"),
+                          (["-C", ".", "log", "-U5", "HEAD"], "-U5"),
+                          (["log", "--oneline", "--remerge-diff"], "--remerge-diff"),
+                          (["log", "--cherry-pick", "A...B"], "--cherry-pick")):
+    log_printing_diffs = recording_for_selection(HERE, NEWER, git_commands=["log"],
+                                                 git_calls=[arguments])
+    selected, why, _ = selected_for([log_printing_diffs], differ={"other.txt": "M"})
+    check(f"a matching passing recording made while the suite ran git {' '.join(arguments)} on "
+          f"the checkout, an option of which the runner does not know to read no file "
+          f"contents, selects it when any file differs since the commit",
+          selected and why == f"it runs git log {option} on the checkout, which reads files no "
+                              f"recorder here saw, and other.txt differs", why)
+for arguments in (["log", "--oneline"], ["-c", "core.pager=cat", "log", "--oneline"],
+                  ["log", "--", "-p"], ["log", "--first-parent", "--format=%H %s", "HEAD"],
+                  ["log", "-n", "5", "-3", "-n2", "--grep", "fix"]):
+    log_listing = recording_for_selection(HERE, NEWER, git_commands=["log"],
+                                          git_calls=[arguments])
+    selected, why, _ = selected_for([log_listing], differ={"other.txt": "M"})
+    check(f"git {' '.join(arguments)}, whose options read no file contents, leaves a "
+          f"matching passing recording free to leave the suite out when a file differs",
+          not selected, why)
 selected, why, deciding = selected_for([reads_git_content, passing_older],
                                        differ={"other.txt": "M"})
 check("an older matching passing recording that ran no such git command leaves the suite out "
@@ -5607,8 +5665,7 @@ with tempfile.TemporaryDirectory() as scratch:
           signalled[-2:] == [("kill", 205, signal.SIGKILL), ("killpg", 200, signal.SIGKILL)]
           and still_running == [], (signalled, still_running))
 
-# A checkout committed before runs read a list from it: the nightly mutation pass tests such
-# checkouts with main's module.
+# A checkout committed before runs read a list from it, tested with main's module.
 def checkout_runner_source(declarations):
     """A checkout's scripts/run-all-test-suites.py holding each list the runner reads: the
     declaration given for a name, none for a name given None, else the runner's own list."""
