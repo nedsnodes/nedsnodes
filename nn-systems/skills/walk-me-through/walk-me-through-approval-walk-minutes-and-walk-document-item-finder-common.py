@@ -1139,3 +1139,66 @@ def approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcom
         if outcome is None or unchanged:
             missing.append((match["id"], match["time"], match["item"], match["words"], unchanged))
     return missing
+
+
+# The close step writes this line for a ruling that decides some of an item's parts. It decides nothing, so the item
+# stays waiting for the parts no ruling decides.
+APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE_TEMPLATE = (
+    "{item}: {parts} already decided by {ruling}; the walk shows the user only its other parts. <open>")
+APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE = re.compile(
+    r"^(items?\s[^:]*): (.+?) already decided by .*; the walk shows the user only its other parts\. <open>\s*$", re.I)
+APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE = re.compile(r"\bpart (\d+) ((?:dis)?approved)\b")
+
+
+def approval_walk_waiting_item_part_numbers_decided_by_earlier_ruling(minutes_text, parser, document, numbers, total,
+                                                                      all_units):
+    """Return the part numbers that the walk-minutes' APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE lines
+    record as decided for the waiting items numbers, total and all_units as waiting_item_units takes them.
+
+    A line counts only when waiting_item_units finds, for its own running count, the same heading it finds for the
+    waiting items: a re-planned walk's new M for the same item still matches, and `item 2 of 9` does not match
+    `item 2 of 12`. A line whose M differs from the waiting heading's and that a withdrawn heading names with its M,
+    as `## Withdrawn: Item 2 of 9` beside a live `## Item 2 of 12`, decided the withdrawn version and does not count.
+    Raise UnusableRange as waiting_item_units does for the waiting items."""
+    _, waiting = waiting_item_units(document, None, numbers, total, parser, all_units)
+    withdrawn = approval_walk_withdrawn_heading_running_counts(document, parser)
+    decided = set()
+    for line in prose_lines(minutes_text, parser):
+        match = APPROVAL_WALK_ITEM_SOME_PARTS_ALREADY_DECIDED_MINUTES_LINE.match(line)
+        if not match:
+            continue
+        try:
+            line_numbers, line_total = parse_items(match[1])
+            if set(line_numbers) != set(numbers):
+                continue
+            _, units = waiting_item_units(document, None, line_numbers, line_total, parser, all_units)
+        except UnusableRange:
+            continue
+        if units == waiting and not (line_total not in {unit[1] for unit in waiting}
+                                     and any(set(line_numbers) <= named and line_total == withdrawn_total
+                                             for named, withdrawn_total in withdrawn)):
+            decided |= {int(number) for number, _ in APPROVAL_WALK_ITEM_PART_DECIDED_IN_MINUTES_LINE.findall(match[2])}
+    return decided
+
+
+WITHDRAWN_HEADING_RUNNING_COUNT = re.compile(rf"\bitems?\s+({NUMBER_LIST})\s+of\s+(\d+)\b", re.I)
+
+
+def approval_walk_withdrawn_heading_running_counts(document, parser):
+    """Return [(the item numbers, M)] for each top-level heading of document that WITHDRAWN_HEADING reads and that gives
+    a running count, as `## Withdrawn: Item 3 of 9` gives ({"3"}, "9"); empty when document is missing."""
+    if not document.is_file():
+        return []
+    tokens = parser.parse(document.read_text(encoding="utf-8"))
+    counts = []
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.level != 0 or not WITHDRAWN_HEADING.match(tokens[index + 1].content):
+            continue
+        count = WITHDRAWN_HEADING_RUNNING_COUNT.search(tokens[index + 1].content)
+        if not count:
+            continue
+        try:
+            counts.append((set(expand_numbers(count[1])), count[2]))
+        except UnusableRange:
+            continue
+    return counts
