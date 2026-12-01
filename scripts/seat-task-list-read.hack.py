@@ -623,7 +623,7 @@ def main(argv=None, runner=None):
     store = DEFAULT_STORE if arguments.store is None else arguments.store
 
     with tempfile.TemporaryDirectory(
-            prefix="seat-task-list-read-hack-") as scratch:
+            prefix="seat-task-list-read.hack-") as scratch:
         locations, problems, machines_read = read_task_lists(
             machines, store, Path(scratch), runner)
         if not locations and not problems and (arguments.seats or arguments.every_task_list):
