@@ -3802,7 +3802,7 @@ with tempfile.TemporaryDirectory() as scratch:
         recorded = recording(root, suite)
         check(f"{suite} records {tied or 'no command'} as tied to the list of files, "
               f"{read} as read and {looked_for} as looked for",
-              recorded.get("git_commands_tied_to_the_file_list") == tied
+              recorded.get(module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY) == tied
               and all(path in recorded.get("reads", {}) for path in read)
               and all(recorded.get("looked_for", {}).get(path) == there
                       for path, there in looked_for.items()), recorded)
@@ -3856,16 +3856,15 @@ with tempfile.TemporaryDirectory() as scratch:
 
     for recorded_file in (root / "recordings").glob(f"*/{log_suite}/*.json"):
         recorded = json.loads(recorded_file.read_text())
-        for key in ("git_commands_tied_to_the_file_list",
-                    module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY,
+        for key in (module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY,
                     THROUGH_PATHSPECS):
             recorded.pop(key)
         recorded_file.write_text(json.dumps(recorded))
     since = head(repo)
     commit_files(repo, {"notes/another.txt": "new\n"}, "add another file")
     result = select_since(root, since)
-    check("a recording saved before recordings named the tied git commands ties every git "
-          "command it ran on the checkout",
+    check("a recording of this format without the keys naming its tied git commands ties every "
+          "git command it ran on the checkout",
           result.returncode == 0 and log_suite in ran(root)
           and no_recording_matches_line_names(
               result, log_suite, "it runs git log, merge-base on the checkout, and was made on "
@@ -3905,8 +3904,7 @@ with tempfile.TemporaryDirectory() as scratch:
         recorded = recording(root, suite)
         expected = [] if suite in narrowed else ["ls-files"]
         check(f"{suite} records {expected or 'no command'} as tied to the whole list of files",
-              recorded.get("git_commands_tied_to_the_file_list") == ["ls-files"]
-              and recorded.get(module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY) == expected
+              recorded.get(module.RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY) == expected
               and bool(recorded.get(
                   THROUGH_PATHSPECS))
               == (suite in narrowed), recorded)
@@ -3984,8 +3982,8 @@ with tempfile.TemporaryDirectory() as scratch:
     since = head(repo)
     commit_files(repo, {"notes/another.txt": "new\n"}, "add a file no pathspec matches")
     result = select_since(root, since)
-    check("a recording saved before recordings named the git ls-files calls tied only through "
-          "their pathspecs ties its git ls-files calls to the whole list of files",
+    check("a recording of this format without the keys naming the git ls-files calls tied only "
+          "through their pathspecs ties its git ls-files calls to the whole list of files",
           result.returncode == 0 and "py-test.py" in ran(root)
           and no_recording_matches_line_names(
               result, "py-test.py", "it runs git ls-files on the checkout, and was made on "
@@ -4032,6 +4030,28 @@ with tempfile.TemporaryDirectory() as scratch:
                                        "another set of files"),
           (ran(root), result.stdout, result.stderr))
 
+    # A format 6 recording, saved before git ls-files calls were recorded with which files they
+    # list, fingerprinted tracked and untracked files alike, so once no file is untracked its
+    # fingerprint equals this format's, though a file it saw untracked has since been committed.
+    (repo / "docs" / "later.txt").write_text("untracked while the suites ran\n")
+    run(root)
+    files = set(git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+                .stdout.split("\0")) - {""}
+    edit_recording("exclude-test.py", lambda recorded: recorded.update(
+        {"format": 6, "files_fingerprint": module.file_list_fingerprint(files),
+         THROUGH_PATHSPECS: [
+             dict({key: value for key, value in call.items() if key != "which_files"},
+                  files_fingerprint=module.file_list_fingerprint(
+                      [path for path in files if path.endswith(".txt")
+                       and not path.startswith("notes/")]))
+             for call in recorded[THROUGH_PATHSPECS]]}))
+    commit_files(repo, {}, "commit docs/later.txt, untracked while the suites ran")
+    result = select_since(root, head(repo))
+    check("a format 6 recording made while a file was untracked does not leave out, once that "
+          "file is committed, a suite whose git ls-files lists only tracked files",
+          result.returncode == 0 and "exclude-test.py" in ran(root),
+          (ran(root), result.stdout, result.stderr))
+
 # The recorder resolves a git operand from the last -C, as git does.
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -4075,8 +4095,8 @@ with tempfile.TemporaryDirectory() as scratch:
           result.returncode == 0 and ran(root) == ["a-test.py"]
           and "SELECTED a-test.py: no recording of its inputs on this machine yet"
           in lines(result.stdout), (ran(root), result.stdout))
-    check("and the run saves a format 6 recording, leaving the format 5 file as it was",
-          recording(root, "a-test.py").get("format") == 6
+    check("and the run saves a recording of this format, leaving the format 5 file as it was",
+          recording(root, "a-test.py").get("format") == module.RECORDED_INPUTS_FORMAT_VERSION
           and json.loads(format_5_file.read_text()) == dict(recorded, format=5),
           recording(root, "a-test.py"))
     result = select_since(root, base)

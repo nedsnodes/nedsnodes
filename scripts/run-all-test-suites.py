@@ -1021,7 +1021,7 @@ SUITES_RUN_AT_ONCE_WHEN_CORE_COUNT_UNKNOWN = 4
 DEFAULT_RECORDED_INPUTS_DIRECTORY = (
     Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")
 # Bump when the recording format changes so older recordings trigger a fresh run.
-RECORDED_INPUTS_FORMAT_VERSION = 6
+RECORDED_INPUTS_FORMAT_VERSION = 7
 # A recorded or current blob hash git could not give.
 UNHASHED_BLOB = "unknown"
 # Enough for main and the pull requests tested at once; most suites hold far fewer.
@@ -1074,7 +1074,7 @@ GIT_OPTION_PREFIXES_NOT_TYING_A_CALL_TO_THE_FILE_LIST = {
 }
 GIT_LOG_COUNT_OPTION = re.compile(r"^-\d+$")
 GIT_GLOB_CHARACTERS = re.compile(r"[*?\[\\]")
-# Recording keys; a recording without them ties every git ls-files call to the whole list.
+# Recording keys; a recording without them ties every git command it ran to the whole list.
 RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY = (
     "git_commands_whose_answer_can_change_when_any_file_is_added_or_deleted")
 RECORDED_GIT_LS_FILES_CALLS_CHANGED_ONLY_BY_A_FILE_THEIR_PATHSPECS_MATCH_KEY = (
@@ -4075,7 +4075,7 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
     them and selection compares those hashes when the recording is used in another checkout."""
     hook_log, strace_dir = recording_paths_for(recording_dir, suite)
     touched, probed, listed, git_commands = {suite}, set(), set(), set()
-    git_commands_tied_to_the_file_list, consulted_by_git = set(), set()
+    consulted_by_git = set()
     tied_to_the_whole_file_list, tied_only_through_pathspecs = set(), {}
     submodules = None
     git_calls = {}
@@ -4133,8 +4133,6 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
                         tied_only_through_pathspecs[json.dumps(
                             through_pathspecs, sort_keys=True)] = through_pathspecs
                 if consulted is None:
-                    git_commands_tied_to_the_file_list.add(
-                        parsed[1] if parsed is not None else "(unparsed)")
                     if through_pathspecs is None:
                         tied_to_the_whole_file_list.add(
                             parsed[1] if parsed is not None else "(unparsed)")
@@ -4195,7 +4193,6 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
         "looked_for": looked_for,
         "lists": {directory: sorted(entries.get(directory, ())) for directory in sorted(listed)},
         "git_commands_on_the_checkout": sorted(git_commands),
-        "git_commands_tied_to_the_file_list": sorted(git_commands_tied_to_the_file_list),
         RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY: sorted(tied_to_the_whole_file_list),
         RECORDED_GIT_LS_FILES_CALLS_CHANGED_ONLY_BY_A_FILE_THEIR_PATHSPECS_MATCH_KEY: [
             tied_only_through_pathspecs[key]
@@ -4793,11 +4790,6 @@ def git_ls_files_call_as_run(call):
 def recorded_git_commands_tied_and_ls_files_calls(recording):
     """(the git commands on the checkout any added or deleted file can change, the git ls-files
     calls only a file their pathspecs match can change)."""
-    git_commands = recording["git_commands_on_the_checkout"]
-    # A recording saved before this key existed ties every git command it ran on the checkout.
-    tied = recording.get("git_commands_tied_to_the_file_list", git_commands)
-    # A recording saved before these keys, or a call's "which_files", existed ties its git
-    # ls-files calls to the whole list.
     through_pathspecs = recording.get(
         RECORDED_GIT_LS_FILES_CALLS_CHANGED_ONLY_BY_A_FILE_THEIR_PATHSPECS_MATCH_KEY)
     if isinstance(recording.get(RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY), list) \
@@ -4808,10 +4800,11 @@ def recorded_git_commands_tied_and_ls_files_calls(recording):
                     and isinstance(call.get("files_fingerprint"), str)
                     and call.get("which_files") in ("tracked", "untracked", "both")
                     for call in through_pathspecs):
-        tied = recording[RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY]
-    else:
-        through_pathspecs = []
-    return tied, through_pathspecs
+        return recording[RECORDED_GIT_COMMANDS_CHANGED_BY_ANY_FILE_KEY], through_pathspecs
+    # This runner writes both keys. A recording of this format without them, as a test's own
+    # fixture may be, ties every git command it ran to the whole list, whose fingerprint marks
+    # untracked files from this format on, so committing one changes it.
+    return recording["git_commands_on_the_checkout"], []
 
 
 def changed_input_reason_or_none(suite, recording, checkout, files_only_strace_saw):
