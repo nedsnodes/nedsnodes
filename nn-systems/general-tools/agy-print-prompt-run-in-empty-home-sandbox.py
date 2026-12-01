@@ -5,7 +5,7 @@ Usage:
   nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py --model MODEL PROMPT
   nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py --model MODEL - < FILE
 
-MODEL is a model name agy accepts, such as gemini-3.8-flash-medium. A PROMPT
+MODEL is a model name agy accepts, such as gemini-4-neon-medium. A PROMPT
 of `-` is read from stdin; use it for a prompt of 131,072 bytes or more,
 which Linux refuses as one argument.
 
@@ -137,7 +137,7 @@ def load_cold_read_skill_agy_cell_launcher_program_module():
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", required=True, help="agy model id, e.g. gemini-3.8-flash-medium")
+    parser.add_argument("--model", required=True, help="agy model id, e.g. gemini-4-neon-medium")
     parser.add_argument("prompt", help="the prompt, or - to read the prompt from stdin")
     arguments = parser.parse_args()
     prompt = sys.stdin.read() if arguments.prompt == "-" else arguments.prompt

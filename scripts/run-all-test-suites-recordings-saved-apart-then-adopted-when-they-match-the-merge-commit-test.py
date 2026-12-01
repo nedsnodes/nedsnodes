@@ -349,14 +349,17 @@ def head_test_runs_while_the_after_merge_test_run_runs():
     real_blob_hashes = runner.blob_hashes
     hash_batches = []
 
-    def blob_hashes_failing_the_second_batch(top, paths):
-        # The first batch hashes the store recordings' inputs, the second the read-only ones'.
+    def blob_hashes_counted(top, paths):
         hash_batches.append(paths)
-        if len(hash_batches) == 2:
-            return dict.fromkeys(paths, runner.UNHASHED_BLOB)
         return real_blob_hashes(top, paths)
 
-    runner.blob_hashes = blob_hashes_failing_the_second_batch
+    unreadable = a_checkout / "unread.txt"
+    shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+    plant(where, {**matching, "reads": {**matching["reads"],
+                                        "unread.txt": git(a_checkout, "hash-object",
+                                                          "unread.txt")}})
+    unreadable.chmod(0)
+    runner.blob_hashes = blob_hashes_counted
     try:
         selection = runner.suites_selected_since(
             a_checkout, [SUITE],
@@ -365,10 +368,15 @@ def head_test_runs_while_the_after_merge_test_run_runs():
             {SUITE: runner.recordings_of_suite_newest_first(where, SUITE)}, where)
     finally:
         runner.blob_hashes = real_blob_hashes
-    check("when the test runner cannot hash the read-only recordings' inputs, the suite stays "
-          "selected for the store's reason",
-          len(hash_batches) == 2 and selection == [(SUITE, True, store_reason[len(
-              f"SELECTED {SUITE}: "):])], (hash_batches, selection))
+        unreadable.chmod(0o644)
+        shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+        plant(where, matching)
+    check("when the test runner cannot read an input only the read-only recording read, the "
+          "suite stays selected for the store's reason, and both stores' inputs are hashed in "
+          "one pass",
+          len(hash_batches) == 1 and "unread.txt" in hash_batches[0]
+          and selection == [(SUITE, True, store_reason[len(f"SELECTED {SUITE}: "):])],
+          (hash_batches, selection))
 
     for name, read_only, save_to, extra in (
             ("where it saves recordings", "store", None, ()),
