@@ -176,7 +176,7 @@ def make_scratch_clone(clone):
     # Only the files the hook loads: the repository's .claude/settings.json and CLAUDE.md would
     # load the project's own hooks and instructions into the live claude run, and copying more
     # makes every copied file an input of this check's test suite.
-    # Copied from the working tree, not HEAD: the mutation runner and an agent testing an edit
+    # Copied from the working tree, not HEAD: a hand mutant run and an agent testing an edit
     # run the suite on uncommitted code.
     for relative in files_the_hook_loads():
         (clone / relative).parent.mkdir(parents=True, exist_ok=True)

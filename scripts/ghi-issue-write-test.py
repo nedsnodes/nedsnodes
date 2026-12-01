@@ -266,7 +266,7 @@ class Recorder:
             return Completed("[]")
         for prefix, answer in self.answers.items():
             if prefix in " ".join(arguments):
-                if isinstance(answer, Exception):
+                if isinstance(answer, BaseException):
                     raise answer
                 if check and answer.returncode != 0:
                     raise tool.Refused(
@@ -3124,6 +3124,72 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
           and bool(linked_lines)
           and f"The question is entry E1 of {resumed_store / resumed_question}"
           in linked_lines[-1], (linked_outcome, linked_lines[-1:]))
+    check("a refused rerun of create on a filed file whose body is already "
+          "linked says the issue is filed, not that the filing is unfinished",
+          bool(linked_lines) and linked_lines[-1].startswith("Filed GHI 570. "),
+          linked_lines[-1:])
+    stopped_lines = []
+    try:
+        tool.create(source, REPO, scratch, Recorder({
+            title_view: Completed(json.dumps({"title": EDIT_TITLE})),
+            "gh issue view 570": SystemExit(143)}), stopped_lines.append)
+        stopped = None
+    except SystemExit as raised:
+        stopped = raised
+    check("a create on a filed file stopped by SIGTERM, raised as "
+          "SystemExit(143), ends with the open question an earlier run "
+          "saved and keeps the exit code",
+          stopped is not None and stopped.code == 143
+          and bool(stopped_lines)
+          and stopped_lines[-1].startswith(
+              "GHI 570 was not fully filed: this run stopped early;")
+          and f"The question is entry E1 of {resumed_store / resumed_question}"
+          in stopped_lines[-1], (stopped, stopped_lines[-1:]))
+    design = scratch / "landed-design.feature.design.md"
+    design.write_text(tool.with_issue_frontmatter(FILE_TEXT, REPO, 571, EDIT_TITLE),
+                      encoding="utf-8")
+    design_question, _ = tool.record_ruling_question(
+        design.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
+    design_lines = []
+    try:
+        tool.create(design, REPO, scratch, Recorder({}), design_lines.append)
+        design_outcome = None
+    except tool.Refused as raised:
+        design_outcome = raised
+    check("create on a landed design whose name carries no number, refused "
+          "by validate for its issue: line, ends with the open question an "
+          "earlier edit saved, and, with no lookup of the issue's body, does "
+          "not call the filing finished",
+          design_outcome is not None and design_outcome.code == 64
+          and bool(design_lines)
+          and design_lines[-1].startswith("GHI 571 was not fully filed")
+          and f"The question is entry E1 of {resumed_store / design_question}"
+          in design_lines[-1], (design_outcome, design_lines[-1:]))
+    headless = scratch / "headless-landed-design.feature.design.md"
+    headless.write_text(tool.with_issue_frontmatter(
+        "Body text whose heading a local edit removed.\n", REPO, 572,
+        EDIT_TITLE), encoding="utf-8")
+    headless_question, _ = tool.record_ruling_question(
+        headless.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
+    headless_lines = []
+    try:
+        tool.create(headless, REPO, scratch, Recorder({}),
+                    headless_lines.append)
+        headless_outcome = None
+    except tool.Refused as raised:
+        headless_outcome = raised
+    check("create on a landed design with an issue: line but no heading, "
+          "refused by validate for its heading, ends with the open question "
+          "an earlier edit saved",
+          headless_outcome is not None and headless_outcome.code == 64
+          and "has no heading" in str(headless_outcome)
+          and bool(headless_lines)
+          and f"The question is entry E1 of {resumed_store / headless_question}"
+          in headless_lines[-1], (headless_outcome, headless_lines[-1:]))
     log_store_at(scratch / "resumed-filing-store-after")
     rerun, rerun_lines, rerun_outcome = numbered_run(
         "Handoff dialog: older words")
