@@ -5607,8 +5607,7 @@ with tempfile.TemporaryDirectory() as scratch:
           signalled[-2:] == [("kill", 205, signal.SIGKILL), ("killpg", 200, signal.SIGKILL)]
           and still_running == [], (signalled, still_running))
 
-# A checkout committed before runs read a list from it: the nightly mutation pass tests such
-# checkouts with main's module.
+# A checkout committed before runs read a list from it, tested with main's module.
 def checkout_runner_source(declarations):
     """A checkout's scripts/run-all-test-suites.py holding each list the runner reads: the
     declaration given for a name, none for a name given None, else the runner's own list."""
