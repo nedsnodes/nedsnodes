@@ -967,7 +967,7 @@ def codex_finding_grade_cases(scratch):
               ["decide", "21", "--state", "decided-not-worth-fixing", "--decision",
                f"dropped as fix-in-maintenance by merge-lane-2's review of pull request 7 at {HEAD}"]], result.detail)
     decide_calls = lambda result: [call[0] for call in result.match_calls if call[0][0] == "decide"]
-    not_decided = "The findings record is not confirmed to hold these rows as dropped by this review"
+    not_decided = "these rows as dropped by"
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                          codex_runs=((HEAD, 0, on_main_report),),
                          findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
@@ -975,7 +975,7 @@ def codex_finding_grade_cases(scratch):
           "lost, exits 2 naming the row as unconfirmed, not open, with the command that decides it, and says not to "
           "post the review again",
           result.code == 2 and result.posted is not None
-          and f"{not_decided}, though review 42 stands:\n- row 21 (Codex finding {happened_id}): decide exited 1 "
+          and f"Review 42 stands on pull request 7, but the findings record is not confirmed to hold these rows as dropped by it:\n- row 21 (Codex finding {happened_id}): decide exited 1 "
               f"and printed: FAILED: no answer" in result.stderr
           and " decide 21 --state decided-not-worth-fixing --decision " in result.stderr
           and "reads as an open finding" not in result.stderr
@@ -1005,10 +1005,11 @@ def codex_finding_grade_cases(scratch):
         check(f"a review not confirmed to stand, when {name}, decides no dropped finding's row, exits 2, and gives "
               f"the command that decides it should the review stand",
               result.code == 2 and stated in result.stderr and decide_calls(result) == []
-              and f"{not_decided}, because they are decided only once the review is confirmed to stand, and it was "
-                  f"not:\n- row 21 (Codex finding {happened_id})\n" in result.stderr
+              and f"The findings record does not hold these rows as dropped by this review, because a row is decided "
+                  f"only once the review is confirmed to stand, and this one was not:\n- row 21 (Codex finding "
+                  f"{happened_id})\n" in result.stderr
               and " decide 21 --state decided-not-worth-fixing --decision " in result.stderr
-              and "If the review is not on pull request 7, run nothing for these rows" in result.stderr,
+              and "If the review is not on pull request 7, or is there but pending, run none of these commands" in result.stderr,
               result.detail)
     result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
                          codex_runs=((HEAD, 0, on_main_report),),
@@ -1039,7 +1040,7 @@ def codex_finding_grade_cases(scratch):
           "command again, which posts only mac-claude's review",
           result.code == 2 and len(result.posts) == 1
           and "this command was interrupted" in result.stderr
-          and "Then run the same command again with the review file unchanged" in result.stderr
+          and "run this posting program again with the same arguments and the review file unchanged" in result.stderr
           and "Do not post the review again" not in result.stderr, result.detail)
     still_asked = graded(
         comments=[dropped(2, f"The write fails (Codex finding {happened_id})."),
@@ -1710,8 +1711,8 @@ def merge_lane_cases(scratch):
              "whose \"finding_category\" is 'must-fix-now'; only a fix-in-maintenance finding can be dropped"),
             ("a \"harm\" other than negligible on a dropped comment", [{**dropped(2), "harm": "repairable"}],
              "APPROVE", "comment on scripts/thing.py:2 whose \"harm\" is 'repairable'; give \"harm\" only as "
-             "\"negligible\", on a dropped comment whose finding's harm your seat-brief's question 3 rates "
-             "negligible, and delete the \"harm\" key from any other comment"),
+             "\"negligible\", on a dropped comment whose finding's harm your seat-brief's question 3, which rates "
+             "the harm if the failure happens, rates negligible, and delete the \"harm\" key from any other comment"),
             ("a \"harm\" on a comment that is not dropped",
              [{**finding(2, "fix-in-maintenance"), "harm": "negligible"}], "APPROVE",
              "comment on scripts/thing.py:2 whose \"harm\" is 'negligible' and that has no \"dropped\": true; "
@@ -1728,7 +1729,8 @@ def merge_lane_cases(scratch):
              "comment on scripts/thing.py:2 whose body already opens with the category mark "
              "**fix-in-maintenance, dropped**"),
             ("a comment with a key other than \"nit\" beside its category", [{**finding(2, "fix-next"), "note": "x"}],
-             "APPROVE", "and a \"finding_category\", with no other keys but an optional \"nit\": true")):
+             "APPROVE", "and a \"finding_category\", with no other keys but either an optional \"nit\": true, or an "
+             "optional \"dropped\": true with, when the harm is negligible, \"harm\": \"negligible\"")):
         result = run_program(scratch, review(verdict, comments=comments),
                              arguments=MERGE_LANE_ARGUMENTS)
         check(f"merge-lane-2's file with {name} exits 2, says why, calls no gh, and says to fix "

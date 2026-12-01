@@ -38,8 +38,10 @@ value, or on a comment of any other category, is refused. A comment may instead 
 "dropped": true, which marks a fix-in-maintenance finding that merge-lane-2's seat-brief drops:
 no one is asked to fix it, so the follow-up program leaves it out of what it sends. "dropped" with
 any other value, on a comment of any other category, or beside "nit" is refused. A dropped comment
-may also carry "harm": "negligible", saying question 3 of merge-lane-2's seat-brief rates the finding's
-harm negligible; "harm" with any other value, or on a comment that is not dropped, is refused. A dropped
+may also carry "harm": "negligible", saying question 3 of merge-lane-2's seat-brief, which rates the harm
+if the finding's failure happens, rates it negligible; "harm" with any other value, or on a comment that
+is not dropped, is refused. So a comment carries at most "nit" alone, or "dropped" with or without
+"harm"; "nit" never goes with either of the other two. A dropped
 comment naming a Codex finding whose hashtag lines in Codex's report answer
 `#false_report_of_success_on_failure` yes is refused, since such a failure is never dropped, and so is
 one naming a finding whose lines answer `#defect_evidence` record, since its failure has happened,
@@ -358,20 +360,35 @@ CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE = (
 MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE = (
     "ned-review-merge opened pull request {number} and the review tier runs no Claude reviewer, and the "
     "review this program then posts as mac-claude says which merge-lane gave the verdict")
-DROPPED_FINDINGS_RECORD_ROWS_NOT_DECIDED = (
-    "The findings record is not confirmed to hold these rows as dropped by this review, {why}:\n{rows}\n"
-    "Until it does, a later review that matches one of these findings reads it as an open finding.\n"
-    "If the review stands on pull request {number}, submitted and not pending, run the command for each row "
-    "below; it is safe to run for a row already decided, since it records the same decision again:\n{commands}\n"
-    "If the review is not on pull request {number}, run nothing for these rows: they stay open, as a finding no "
-    "review dropped is.")
+DROPPED_ROWS_UNTIL_DECIDED_READ_AS_OPEN = (
+    "Until the findings record holds a row as dropped, a later review that matches its finding reads the finding "
+    "as open.")
+DROPPED_ROWS_DECIDE_COMMANDS_FAIL_TWICE = (
+    "If one of these commands exits nonzero, run it once more; if it fails again, its row stays open: tell the "
+    "user which row, and what the command printed.")
+DROPPED_ROWS_NOT_DECIDED_THOUGH_REVIEW_STANDS = (
+    "Review {review_id} stands on pull request {number}, but the findings record is not confirmed to hold these "
+    "rows as dropped by it:\n{rows}\n"
+    + DROPPED_ROWS_UNTIL_DECIDED_READ_AS_OPEN + "\n"
+    "Run the command for each row below. Running one for a row already decided is safe, since it records the same "
+    "decision again:\n{commands}\n"
+    + DROPPED_ROWS_DECIDE_COMMANDS_FAIL_TWICE)
+DROPPED_ROWS_NOT_DECIDED_REVIEW_NOT_CONFIRMED = (
+    "The findings record does not hold these rows as dropped by this review, because a row is decided only once "
+    "the review is confirmed to stand, and this one was not:\n{rows}\n"
+    + DROPPED_ROWS_UNTIL_DECIDED_READ_AS_OPEN + "\n"
+    "If the message above leads you to find the review on pull request {number}, submitted and not pending, run "
+    "the command for each row below:\n{commands}\n"
+    + DROPPED_ROWS_DECIDE_COMMANDS_FAIL_TWICE + "\n"
+    "If the review is not on pull request {number}, or is there but pending, run none of these commands: the rows "
+    "stay open, as the rows of findings no review dropped do.")
 DROPPED_ROWS_REVIEW_NOT_TO_BE_POSTED_AGAIN = (
     "Do not post the review again: review {review_id} is on pull request {number}, and a second post adds a "
     "second review.")
 DROPPED_ROWS_RERUN_POSTS_ONLY_MAC_CLAUDE_REVIEW = (
-    "Then run the same command again with the review file unchanged: mac-claude's review with the same verdict is "
-    "not posted yet, and that run finds review {review_id} standing on pull request {number} and posts only "
-    "mac-claude's review. It decides no row, so run the commands above first.")
+    "mac-claude's review with the same verdict is not posted yet. Once the commands above have run, run this "
+    "posting program again with the same arguments and the review file unchanged: it finds review {review_id} "
+    "standing on pull request {number}, decides no row, and posts only mac-claude's review.")
 # The findings record row state of a row that awaits a decision; a dropped finding's row is decided only from it.
 FINDINGS_RECORD_ROW_AWAITING_DECISION_STATE = "new"
 NOT_POSTED = (
@@ -597,8 +614,9 @@ def read_review_file(path, account):
         raise ReviewFileUnusable(
             "has a \"comments\" entry that is not exactly a text \"path\", a number \"line\" and "
             "a text \"body\"" + (", and a \"finding_category\"," if categorized else ",")
-            + " with no other keys" + (" but an optional \"nit\": true, \"dropped\": true or \"harm\": "
-                                       f"\"{NEGLIGIBLE_HARM}\"" if categorized else ""))
+            + " with no other keys" + (" but either an optional \"nit\": true, or an optional \"dropped\": true "
+                                       f"with, when the harm is negligible, \"harm\": \"{NEGLIGIBLE_HARM}\""
+                                       if categorized else ""))
     if not categorized:
         return verdict, body, comments, codex_answers, sha256
     for comment in comments:
@@ -632,8 +650,8 @@ def read_review_file(path, account):
                 f"has a comment on {where} whose \"harm\" is {comment['harm']!r}"
                 + ("" if "dropped" in comment else " and that has no \"dropped\": true")
                 + f"; give \"harm\" only as \"{NEGLIGIBLE_HARM}\", on a dropped comment whose finding's harm "
-                  f"your seat-brief's question 3 rates negligible, and delete the \"harm\" key from any other "
-                  f"comment")
+                  f"your seat-brief's question 3, which rates the harm if the failure happens, rates negligible, "
+                  f"and delete the \"harm\" key from any other comment")
         if "dropped" in comment and "nit" in comment:
             raise ReviewFileUnusable(
                 f"has a comment on {where} with both \"nit\": true and \"dropped\": true; the fix-round fixes a "
@@ -910,8 +928,8 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
                         for finding, (hashtag, answer) in not_droppable.items())
             + "\nFor a finding whose #false_report_of_success_on_failure answer is yes: delete the \"dropped\" key "
               "from its comment, since a failure reported as success is never dropped.\n"
-              "For a finding whose #defect_evidence answer is record: when your seat-brief's question 3 rates its "
-              f"harm negligible, add \"harm\": \"{NEGLIGIBLE_HARM}\" to its dropped comment; otherwise delete the "
+              "For a finding whose #defect_evidence answer is record: when your seat-brief's question 3, which "
+              f"rates the harm if the failure happens, rates it negligible, add \"harm\": \"{NEGLIGIBLE_HARM}\" to its dropped comment; otherwise delete the "
               "\"dropped\" key from its comment, since a failure that has happened is dropped only for negligible "
               "harm.\n"
               "Then run the same command again.")
@@ -1218,10 +1236,11 @@ def findings_record_dropped_rows_decide(program, number, head, rows):
     return unconfirmed, False
 
 
-def findings_record_dropped_rows_not_decided_message(program, number, head, rows, why):
-    """DROPPED_FINDINGS_RECORD_ROWS_NOT_DECIDED for rows of (record id, finding id[, what went wrong])."""
-    return DROPPED_FINDINGS_RECORD_ROWS_NOT_DECIDED.format(
-        why=why, number=number,
+def findings_record_dropped_rows_not_decided_message(template, program, number, head, rows, review_id=None):
+    """The template, one of the DROPPED_ROWS_NOT_DECIDED_ messages, for rows of (record id, finding id[, what went
+    wrong])."""
+    return template.format(
+        review_id=review_id, number=number,
         rows="\n".join(f"- row {row[0]} (Codex finding {row[1]}){': ' + row[2] if len(row) > 2 else ''}"
                        for row in rows),
         commands="\n".join(f"  {findings_record_dropped_row_decide_command(program, number, head, row[0])}"
@@ -1613,8 +1632,7 @@ def main(argv=None):
             print(failure, file=sys.stderr)
             if dropped_rows:
                 print(findings_record_dropped_rows_not_decided_message(
-                    program, number, head, dropped_rows,
-                    "because they are decided only once the review is confirmed to stand, and it was not"),
+                    DROPPED_ROWS_NOT_DECIDED_REVIEW_NOT_CONFIRMED, program, number, head, dropped_rows),
                     file=sys.stderr)
             return EXIT_NOT_POSTED
         moved = f"; {moved_count} comment(s) moved into the body" if moved_count else ""
@@ -1635,7 +1653,7 @@ def main(argv=None):
     mac_claude_review_missing = mac_claude_token is not None and mac_claude_review_id is None
     if unconfirmed:
         print(findings_record_dropped_rows_not_decided_message(
-            program, number, head, unconfirmed, f"though review {review_id} stands")
+            DROPPED_ROWS_NOT_DECIDED_THOUGH_REVIEW_STANDS, program, number, head, unconfirmed, review_id)
               + ("\n" + (DROPPED_ROWS_RERUN_POSTS_ONLY_MAC_CLAUDE_REVIEW if interrupted and mac_claude_review_missing
                          else DROPPED_ROWS_REVIEW_NOT_TO_BE_POSTED_AGAIN).format(review_id=review_id, number=number)),
               file=sys.stderr)
