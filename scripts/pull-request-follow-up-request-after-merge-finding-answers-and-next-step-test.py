@@ -2728,7 +2728,7 @@ def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-prior
             if words == "issue edit":
                 bodies[arguments[2]] = arguments[arguments.index("--body") + 1]
             if words == "label list":
-                return label_list_output or json.dumps([{"name": name} for name in labels])
+                return label_list_output if label_list_output is not None else json.dumps([{"name": name} for name in labels])
             if words == "issue create":
                 return create_output if create_output is not None else ("https://github.com/nedsnodes/nedsnodes/issues/90\n")
             return ""
@@ -2809,6 +2809,12 @@ def test_tick_and_file():
           and calls.index(next(call for call in calls if call[:2] == ["label", "create"]))
           < calls.index(next(call for call in calls if call[:2] == ["issue", "create"]))
           and "Made the label follow-up, which was missing." in err, f"{calls}\n{err}")
+
+    # gh label list prints nothing, not [], when no label matches its --search.
+    code, out, err, calls = tick_and_file(lane, findings, label_list_output="")
+    check(f"{TICK_AND_FILE} makes the follow-up label when gh label list prints nothing, then files the issue",
+          code == 0 and any(call[:2] == ["label", "create"] for call in calls)
+          and any(call[:2] == ["issue", "create"] for call in calls), f"{calls}\n{err}")
 
     code, out, err, calls = tick_and_file(lane, findings, labels=("high-priority",), failing=("label create",))
     check(f"{TICK_AND_FILE} reports a failed label create with exit 2, after printing the block, and files no issue",
