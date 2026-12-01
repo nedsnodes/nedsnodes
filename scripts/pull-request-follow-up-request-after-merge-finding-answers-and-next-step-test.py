@@ -2422,10 +2422,12 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
             f"{number}. fix-later: `scripts/thing.py:{line}`: {text}\n" for number, (line, text) in enumerate(entries, 1))
 
     def run(*reviews):
-        """Each review is a list of (line, comment body after the category mark); all but the last request changes."""
+        """Each review is a list of (line, comment body after the **fix-later** mark, or the whole body when it opens
+        with another mark); all but the last request changes."""
         review_list = [merge_lane_review(number, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\nRound.")
                        for number in range(1, len(reviews))] + [merge_lane_review(len(reviews))]
-        comments = [merge_lane_comment(100 + index, number, f"**fix-later** {text}", line=line)
+        comments = [merge_lane_comment(100 + index, number, text if text.startswith("**") else f"**fix-later** {text}",
+                                       line=line)
                     for index, (number, line, text) in enumerate(
                         (number, line, text) for number, posted in enumerate(reviews, 1) for line, text in posted)]
         return print_block(review_list, comments)
@@ -2484,9 +2486,25 @@ def test_print_block_exact_restatements_and_new_id_lookalikes():
           [(3631, "Codex finding eeeeeeeeeeee repeats Codex finding dddddddddddd: search the form that keeps "
                   "the emphasis, reworded.")]], reworded),
     ]
+    dropped_in_round_1 = ("**fix-in-maintenance, dropped** From Codex finding aaaaaaaaaaaa (P2), dropped under "
+                          "grading question 6. The handler prints a read warning. No one is asked to fix it.")
+    dropped_in_round_2 = ("**dropped** From Codex finding bbbbbbbbbbbb (P2), dropped under grading question 6, the same "
+                          "failure as round 1's Codex finding aaaaaaaaaaaa: The handler prints a read warning. No one is "
+                          "asked to fix it.")
+    cases += [
+        ("prints no block for a dropped finding a later review drops again, reworded under the earlier finding's "
+         "Codex finding id, as pull request 6138's two reviews did",
+         [[(2404, dropped_in_round_1)], [(2423, dropped_in_round_2)]], ""),
+        ("refuses a dropped comment reworded under the Codex finding id of an earlier finding not dropped, which "
+         "may drop that finding or another",
+         [[(2404, "The handler prints a read warning (Codex finding aaaaaaaaaaaa).")], [(2423, dropped_in_round_2)]],
+         reworded),
+    ]
     for name, reviews, expected in cases:
         code, out, err = run(*reviews)
-        if expected.startswith("#follow_up_request"):
+        if expected == "":
+            check(f"{PRINT_BLOCK} {name}", code == 0 and err == "" and out == "", out + err)
+        elif expected.startswith("#follow_up_request"):
             check(f"{PRINT_BLOCK} {name}", code == 0 and err == "" and out == expected, out + err)
         else:
             check(f"{PRINT_BLOCK} {name}", code == 1 and out == "" and expected in err

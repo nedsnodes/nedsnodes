@@ -1354,12 +1354,14 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
         # A Codex finding id is a hash of the finding's priority and heading only, so a later comment under an
         # earlier finding's id but worded differently may be that finding reworded or another defect with the
         # same heading: refuse rather than guess. A comment with an earlier finding's own text and id is that
-        # finding on any line, however its siblings under the id are worded.
+        # finding on any line, however its siblings under the id are worded. When both are dropped, either
+        # reading asks nothing of anyone, so there is nothing to refuse.
         for comment in parsed:
             if any(same_finding(comment, found) for found in earlier):
                 continue
             for found in earlier:
                 if (comment["finding"][0] != posting.BLOCKING_CATEGORY
+                        and not (comment["dropped"] and found["dropped"])
                         and comment["compared"][:2] == found["compared"][:2] and comment["compared"] != found["compared"]
                         and comment["codex_finding_ids"] & found["codex_finding_ids"]):
                     category, path, _text = comment["compared"]
