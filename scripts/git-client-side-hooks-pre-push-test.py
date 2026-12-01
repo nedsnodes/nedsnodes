@@ -66,8 +66,8 @@ GIT_OUTPUT_MODULE_RELATIVE_PATH = Path(
 # The modules the real conflict check loads; the second loads the third.
 CONFLICT_CHECK_MODULE_RELATIVE_PATHS = (
     GIT_OUTPUT_MODULE_RELATIVE_PATH,
-    Path("nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-"
-         "input-name-header-and-highest-exit-code-common.py"),
+    Path("nn-systems/general-tools/repeatable_command_line_option_each_input_run_with_its_output_under_"
+         "input_name_header_and_highest_exit_code_common.py"),
     Path("nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs_common.py"))
 
 TIME_BUDGET_VARIABLE = "NEDSNODES_PRE_PUSH_CONFLICT_CHECK_SECONDS"

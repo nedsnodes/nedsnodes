@@ -580,7 +580,7 @@ class StopHookTest(unittest.TestCase):
         tree = self.root / "tree-with-no-pre-push-program"
         general_tools = tree / "nn-systems" / "general-tools"
         general_tools.mkdir(parents=True)
-        for module in HOOK.parent.glob("*-common.py"):
+        for module in HOOK.parent.glob("*_common.py"):
             (general_tools / module.name).symlink_to(module)
         (tree / "nn-systems" / "skills").symlink_to(REPO_ROOT / "nn-systems" / "skills")
         (tree / "scripts").mkdir()
