@@ -266,7 +266,7 @@ def refresh(vault, state, report):
     if main == base:
         return
     pages = changed_pages(vault)
-    write_back = {}
+    write_back, finished_sends, questions = {}, [], []
     for path, text in pages.items():
         base_text = file_at(vault, base, path)
         main_text = file_at(vault, main, path)
@@ -278,7 +278,7 @@ def refresh(vault, state, report):
             continue
         if sent:
             if sha(strip_box(text)) == sent["content_sha"]:
-                state["sent"].pop(path)
+                finished_sends.append(path)
                 continue
             sent_text = file_at(vault, sent["branch"], path) or ""
             write_back[path] = box([
@@ -288,7 +288,7 @@ def refresh(vault, state, report):
                 "Type #take-cleaned to take main's version (your text is kept in the backup folder),",
                 "or #keep-mine to keep your text as an unsent draft.",
             ]) + strip_box(text)
-            report["questions"].append(path)
+            questions.append(path)
             continue
         if base_text == main_text:
             write_back[path] = text
@@ -300,7 +300,7 @@ def refresh(vault, state, report):
                 "Between the `<<<<<<<` and `>>>>>>>` lines below, the first part is yours and the second is main's.",
                 "Edit them into what you want and delete the three marker lines; this box then goes by itself.",
             ]) + merged
-            report["questions"].append(path)
+            questions.append(path)
         else:
             write_back[path] = (box_of(text) or "") + merged
     test_edit = os.environ.get("OBSIDIAN_SYNC_TEST_EDIT_DURING_REFRESH")
@@ -325,6 +325,9 @@ def refresh(vault, state, report):
         target = Path(vault) / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+    for path in finished_sends:
+        state["sent"].pop(path, None)
+    report["questions"] += questions
     state["base"] = main
     report["refreshed_to"] = main
 
