@@ -3292,13 +3292,11 @@ def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_c
     (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + "\n#case_against weak: nothing argues against it.\n")
     case.run("a")
     environment = ATTENDANCE_CHECK.environment_without_agent_session_attendance_variables(os.environ)
-    # These flags keep the check program away from the real log-store and GitHub.
+    # These flags keep the check program away from the real log-store.
     scratch = case.checkout.parent / f"check-program-paths-{CopyCase.counter}"
     (scratch / "cold-read-records").mkdir(parents=True)
-    (scratch / "gh").write_text("#!/bin/sh\necho '[]'\n")
-    (scratch / "gh").chmod(0o755)
     isolating_flags = ["--cwd", str(case.checkout), "--cold-read-records", str(scratch / "cold-read-records"),
-                       "--counts-log", str(scratch / "counts.tsv"), "--gh-program", str(scratch / "gh")]
+                       "--counts-log", str(scratch / "counts.tsv")]
     for step in (["check", "--user-reply-as-typed", "a"], ["close"]):
         result = subprocess.run([sys.executable, str(CHECK_PROGRAM_FILE), *step, *isolating_flags], capture_output=True,
                                 text=True, cwd=case.checkout, env=environment)
