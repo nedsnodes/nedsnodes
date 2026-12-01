@@ -143,14 +143,14 @@ check("a finding the findings record holds nothing like is NEW with no judgment,
       code == 0 and answers == {"aaaa00000001": {"answer": "NEW", "record_id": None}}
       and claude_calls() == [] and count("findings_record_row") == 0, (code, answers, err))
 
-graded = {**first, "grade": "fix-next"}
+graded = {**first, "grade": "fix-later"}
 code, added, err = add([graded])
 record_id = (added or {}).get("aaaa00000001", {}).get("record_id")
 row = db.execute("SELECT path, line, line_text, line_commit, main_has_it, this_pull_request_makes_it_happen, "
                  "shown_by, grade, state, statement FROM findings_record_row").fetchall()
 check("add makes a graded finding a row in state new, with its line's text at the head commit and its four "
       "labelled lines without their code marks", code == 0 and isinstance(record_id, int) and row == [(
-          "scripts/thing.py", 4, "    os.unlink(name)", HEAD, "yes", "no", "judged from the code only", "fix-next",
+          "scripts/thing.py", 4, "    os.unlink(name)", HEAD, "yes", "no", "judged from the code only", "fix-later",
           "new", graded["heading"])], (code, added, err, row))
 hashtag_answers = program.fact_line_answers(
     "A finding.\n  - `#defect_already_on_main` `yes`\n  #pull_request_triggers_the_defect no\n"
@@ -261,7 +261,7 @@ check("a service that cannot be reached fails the match with the service call's 
       "no review of the pull request until the user answers if a second try fails",
       code == 1 and "cannot be reached" in err and "post no review of pull request 4034 until he answers" in err,
       (code, err))
-code, added, err = add([{**fresh, "grade": "fix-next"}], service_url="http://127.0.0.1:9")
+code, added, err = add([{**fresh, "grade": "fix-later"}], service_url="http://127.0.0.1:9")
 check("a service that cannot be reached fails the add", code == 1
       and "FAILED: the findings record add, " in err and "stopped at finding dddd00000004" in err and "cannot be reached" in err,
       (code, err))
@@ -270,7 +270,7 @@ code, out, err = run(["--service-url", "http://127.0.0.1:9", "decide", str(recor
 check("decide fails when the service cannot be reached", code == 1 and "cannot be reached" in err, (code, err))
 
 same_line = {**finding("eeee00000005", "Another defect on that line", "Unrelated words entirely."),
-             "grade": "fix-next"}
+             "grade": "fix-later"}
 rows_before = count("findings_record_row")
 code, added, err = add([same_line], log=scratch)
 check("a possible-miss log that cannot be written fails the add before the row is added", code == 1 and count("findings_record_row") == rows_before
