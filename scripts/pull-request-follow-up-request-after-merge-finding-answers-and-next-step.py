@@ -1204,10 +1204,8 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                     f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                     f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
             category, text, _nit, dropped = marked
-            # A dropped finding is asked of no one.
-            if dropped:
-                continue
             parsed.append({
+                "dropped": dropped,
                 "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
                 "compared": (category, comment["path"],
                              " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
@@ -1284,10 +1282,14 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
             found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
             if found is not None:
                 found["codex_finding_ids"] |= comment["codex_finding_ids"]
+                # The latest review's word holds: a finding it drops is asked of no one, though an earlier review
+                # listed it.
+                found["dropped"] = comment["dropped"]
             elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
                 found = {**comment, "review": review}
                 findings.append(found)
                 in_this_review.append(found)
+    findings = [found for found in findings if not found["dropped"]]
     if not findings:
         return
     lines = [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [

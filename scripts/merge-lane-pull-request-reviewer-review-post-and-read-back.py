@@ -249,6 +249,9 @@ NIT_CATEGORY = "fix-in-maintenance"
 # The only category a dropped finding may have; the follow-up program skips a comment with this mark.
 DROPPED_CATEGORY = "fix-in-maintenance"
 DROPPED_MARK = "**fix-in-maintenance, dropped** "
+# The findings record row state a dropped finding's row is decided as, one of the findings record program's
+# FINDINGS_RECORD_ROW_STATES.
+DROPPED_FINDINGS_RECORD_ROW_STATE = "decided-not-worth-fixing"
 # A Codex finding whose fact lines give one of these answers is not dropped: it has happened, or a failure
 # reports success. Answers are read as codex_finding_fact_line_answers() normalizes them, by their start,
 # since a record answer goes on to cite the record.
@@ -346,6 +349,22 @@ CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE = (
 MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE = (
     "ned-review-merge opened pull request {number} and the review tier runs no Claude reviewer, and the "
     "review this program then posts as mac-claude says which merge-lane gave the verdict")
+DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED = (
+    "The findings record already holds these rows as dropped by this review, though the review was not posted: "
+    "{rows}.\n"
+    "If you post this review file again, nothing more is needed: the rerun decides the same rows again.\n"
+    "If you will not post it, tell merge-lane-2 with SendMessage the rows above, so that it reopens them, because "
+    "a later review would otherwise read a drop from a review that never appeared.")
+DROPS_RECORDED_THOUGH_REVIEW_MAY_NOT_BE_POSTED = (
+    "The findings record already holds these rows as dropped by this review, which may or may not be posted: "
+    "{rows}.\n"
+    "If the review is on the pull request, or you post this review file again, nothing more is needed: a rerun "
+    "decides the same rows again.\n"
+    "If the review is not on the pull request and you will not post it, tell merge-lane-2 with SendMessage the "
+    "rows above, so that it reopens them, because a later review would otherwise read a drop from a review that "
+    "never appeared.")
+# A failed post may still have made the review on GitHub.
+REVIEW_POSTED, REVIEW_MAY_BE_POSTED = "posted", "may be posted"
 NOT_POSTED = (
     "review not posted: {reason}.\n"
     "Do not post the review any other way.\n"
@@ -591,17 +610,18 @@ def read_review_file(path, account):
         if "dropped" in comment and comment["dropped"] is not True:
             raise ReviewFileUnusable(
                 f"has a comment on {where} whose \"dropped\" is {comment['dropped']!r}; give \"dropped\" only "
-                f"as the JSON value true, on a finding your seat-brief drops, and omit the \"dropped\" key from "
+                f"as the JSON value true, on a finding your seat-brief drops, and delete the \"dropped\" key from "
                 f"any other comment")
         if "dropped" in comment and comment["finding_category"] != DROPPED_CATEGORY:
             raise ReviewFileUnusable(
                 f"has a comment on {where} with \"dropped\": true whose \"finding_category\" is "
                 f"{comment['finding_category']!r}; only a {DROPPED_CATEGORY} finding can be dropped, so make its "
-                f"category {DROPPED_CATEGORY} or omit the \"dropped\" key")
+                f"category {DROPPED_CATEGORY} or delete the \"dropped\" key")
         if "dropped" in comment and "nit" in comment:
             raise ReviewFileUnusable(
-                f"has a comment on {where} with both \"nit\": true and \"dropped\": true; a nit is carried by "
-                f"the fix-round and a dropped finding by no one, so keep the one that holds and remove the other")
+                f"has a comment on {where} with both \"nit\": true and \"dropped\": true; the fix-round fixes a "
+                f"nit, and no one is asked to fix a dropped finding, so delete whichever of the two keys does not "
+                f"hold")
         mark = fix_round.BLOCKING_MARKER_PATTERN.match(comment["body"].lstrip())
         if mark:
             raise ReviewFileUnusable(
@@ -868,11 +888,11 @@ def body_with_codex_answers(body, comments, answers, findings, plan, number, hea
     if not_droppable:
         raise CodexRunRecordUnusable(
             f"review not posted: the review file {review_file} has \"dropped\": true on a comment naming Codex "
-            f"finding(s) that cannot be dropped, since Codex's report answers a hashtag line of each so:\n"
+            f"finding(s) that cannot be dropped, since Codex's report gives, for each, the answer below:\n"
             + "\n".join(f"- {finding}: {hashtag} {answer}: {findings[finding][1]}"
                         for finding, (hashtag, answer) in not_droppable.items())
             + "\nA finding whose failure has happened, or that reports a failure as success, is not dropped. "
-              "Remove \"dropped\" from each such comment, then run the same command again.")
+              "Delete the \"dropped\" key from each such comment, then run the same command again.")
     ungraded = [finding for finding in findings if finding not in grades]
     earlier = earlier_grades_read() if (ungraded or settled_or_open) and earlier_grades_read else {}
     graded_before = {finding: earlier[finding] for finding in ungraded if finding in earlier
@@ -1006,14 +1026,18 @@ def findings_record_summary(matched, added):
             + "".join(f"; {note}" for note in notes))
 
 
+def codex_findings_named_by_dropped_comments(comments, findings):
+    """The ids of the Codex findings in findings that a dropped comment names, each once."""
+    return list(dict.fromkeys(finding for comment in comments if comment.get("dropped")
+                              for finding in CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(comment["body"])
+                              if finding in findings))
+
+
 def codex_findings_named_by_dropped_comments_that_cannot_be_dropped(comments, findings):
     """{finding id: (hashtag, refusing answer)} for each Codex finding a dropped comment names whose entries answer a
     line of DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS with its refusing answer."""
-    named = [finding for comment in comments if comment.get("dropped")
-             for finding in CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.findall(comment["body"])
-             if finding in findings]
     refused = {}
-    for finding in named:
+    for finding in codex_findings_named_by_dropped_comments(comments, findings):
         for hashtag, refusing in DROPPED_FINDING_REFUSING_FACT_LINE_ANSWERS:
             if finding not in refused and any(answer.startswith(refusing) for answer in
                                               codex_finding_fact_line_answers(findings[finding][3], hashtag)):
@@ -1093,12 +1117,17 @@ def findings_record_match(program, number, head, findings):
         and {"record_id", "state", "grade", "decision"} <= set(answer["record"]))
 
 
-def findings_record_add(program, number, head, findings, matched, answers, earlier_grades_read):
+def findings_record_add(program, number, head, findings, matched, answers, earlier_grades_read, comments=(),
+                        decided_rows=None):
     """Add each matched NEW Codex finding to the findings record, with the file's accepted grade; return the
     program's add answer by finding id. A NEW finding the file does not grade is one an earlier review on this
     commit graded, since body_with_codex_answers() has refused any other: it is skipped when the match names its
     row, and otherwise added with that review's grade and reason, since the earlier posting may have added no row,
-    as when its report answered `#defect_already_on_main` no."""
+    as when its report answered `#defect_already_on_main` no. The row of a finding a dropped comment names is then
+    decided as dropped, whether this run added it or the match named it, so that a later review matching it reads
+    the drop, not an open finding: a rerun after a failed decide finds the row by match and adds nothing. Each row
+    decided is appended to decided_rows as (record id, finding id) as soon as its decide succeeds, so that a run that
+    then posts nothing can say which drops the findings record already holds."""
     grades = {entry["finding"]: entry for entry in answers.get(CODEX_FINDING_GRADES_KEY, [])}
     unrecorded = [finding for finding, answer in matched.items()
                   if answer["answer"] == "NEW" and finding not in grades and answer["record_id"] is None]
@@ -1112,11 +1141,28 @@ def findings_record_add(program, number, head, findings, matched, answers, earli
                 "grade": grades[finding]["grade"],
                 **({"reason": grades[finding]["reason"]} if "reason" in grades[finding] else {})}
                for finding, answer in matched.items() if answer["answer"] == "NEW" and finding in grades]
-    if not request:
-        return {}
-    return findings_record_program_answers(
+    added = findings_record_program_answers(
         program, "add", number, head, request,
-        lambda answer: isinstance(answer["record_id"], int) and isinstance(answer["possible_miss_of"], list))
+        lambda answer: isinstance(answer["record_id"], int) and isinstance(answer["possible_miss_of"], list)
+    ) if request else {}
+    rows = {finding: answer["record_id"] for finding, answer in matched.items()
+            if answer["answer"] == "NEW" and answer["record_id"] is not None}
+    rows.update({finding: answer["record_id"] for finding, answer in added.items()})
+    for finding in codex_findings_named_by_dropped_comments(comments, rows):
+        record_id = rows[finding]
+        completed = subprocess.run(
+            [sys.executable, str(program), "decide", str(record_id), "--state", DROPPED_FINDINGS_RECORD_ROW_STATE,
+             "--decision", f"dropped as fix-in-maintenance by merge-lane-2's review of pull request {number} at "
+                           f"{head}"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if completed.returncode != 0:
+            raise CodexRunRecordUnusable(
+                f"the findings record program {program} decide exited {completed.returncode} on row {record_id}, "
+                f"of dropped Codex finding {finding}, so the row reads as an open finding; it printed:\n"
+                f"{completed.stderr.strip()}")
+        if decided_rows is not None:
+            decided_rows.append((record_id, finding))
+    return added
 
 
 def review_comment_opening_mark_for_finding_category(category, nit=False, dropped=False):
@@ -1135,19 +1181,25 @@ def finding_category_and_text_read_from_review_comment_opening_mark(body):
     """(finding_category, text, nit, dropped) of a posted merge-lane-2 comment, read by the mark it opens with,
     nit True only for the nit mark, which reads as NIT_CATEGORY, and dropped True only for the dropped mark,
     which reads as DROPPED_CATEGORY; or None when it opens with none. A blocking mark is read as the fix-round
-    program reads it."""
+    program reads it. A mark counts when its bold label is followed by any whitespace or ends the body, so a mark
+    written by hand with its text on the next line is read too."""
     stripped = body.lstrip()
     blocking = fix_round.BLOCKING_MARKER_PATTERN.match(stripped)
     if blocking:
         return BLOCKING_CATEGORY, stripped[blocking.end():].strip(), False, False
-    if stripped.startswith(fix_round.NIT_MARK):
-        return NIT_CATEGORY, stripped[len(fix_round.NIT_MARK):].strip(), True, False
-    if stripped.startswith(DROPPED_MARK):
-        return DROPPED_CATEGORY, stripped[len(DROPPED_MARK):].strip(), False, True
+
+    def text_after(mark):
+        label = mark.rstrip()
+        rest = stripped[len(label):]
+        return rest.strip() if stripped.startswith(label) and (not rest or rest[0].isspace()) else None
+    if text_after(fix_round.NIT_MARK) is not None:
+        return NIT_CATEGORY, text_after(fix_round.NIT_MARK), True, False
+    if text_after(DROPPED_MARK) is not None:
+        return DROPPED_CATEGORY, text_after(DROPPED_MARK), False, True
     for category in FINDING_CATEGORIES:
         mark = review_comment_opening_mark_for_finding_category(category)
-        if category != BLOCKING_CATEGORY and stripped.startswith(mark):
-            return category, stripped[len(mark):].strip(), False, False
+        if category != BLOCKING_CATEGORY and text_after(mark) is not None:
+            return category, text_after(mark), False, False
     return None
 
 
@@ -1365,6 +1417,20 @@ def exit_on_sigterm(signal_number, frame):
 
 
 def main(argv=None):
+    decided_rows, review_state = [], []
+    code = review_post(argv, decided_rows, review_state)
+    if code == EXIT_NOT_POSTED and decided_rows and REVIEW_POSTED not in review_state:
+        message = (DROPS_RECORDED_THOUGH_REVIEW_MAY_NOT_BE_POSTED if REVIEW_MAY_BE_POSTED in review_state
+                   else DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED)
+        print(message.format(
+            rows=", ".join(f"row {record_id} (Codex finding {finding})" for record_id, finding in decided_rows)),
+            file=sys.stderr)
+    return code
+
+
+def review_post(argv, decided_rows, review_state):
+    """Post the review; return EXIT_POSTED or EXIT_NOT_POSTED. review_state gets REVIEW_POSTED once a review stands
+    on GitHub, or REVIEW_MAY_BE_POSTED when its post failed."""
     # SIGTERM must raise, as an interrupt does, so the post and the read-back can report
     # what they leave on GitHub.
     signal.signal(signal.SIGTERM, exit_on_sigterm)
@@ -1399,7 +1465,8 @@ def main(argv=None):
                 outputs_directory, findings_record_same_answers(matched),
                 findings_record_rows_needing_no_grade(matched, findings), earlier_grades, verdict)
             # Added only once the grades are accepted, since a row keeps the grade it was added with.
-            added = findings_record_add(program, number, head, findings, matched, codex_answers, earlier_grades)
+            added = findings_record_add(program, number, head, findings, matched, codex_answers, earlier_grades,
+                                        comments, decided_rows)
         except CodexRunRecordUnusable as error:
             refusal = str(error)
             print(refusal if refusal.startswith("review not posted:") else NOT_POSTED.format(reason=refusal),
@@ -1491,6 +1558,7 @@ def main(argv=None):
     if review_id is None:
         review_id, failure = review_post_and_read_back(
             token, account, number, head, event, body, comments, post_failed, read_back_failed)
+        review_state.append(REVIEW_MAY_BE_POSTED if review_id is None else REVIEW_POSTED)
         if failure:
             print(failure, file=sys.stderr)
             return EXIT_NOT_POSTED
@@ -1503,6 +1571,7 @@ def main(argv=None):
         print(f"{posted_review_line(review_id, number, account, event, verdict, head)}"
               f"{lacking}{moved}{findings_record_summary(matched, added)}", flush=True)
     else:
+        review_state.append(REVIEW_POSTED)
         print(f"review {review_id}, which an earlier run posted on pull request {number} by {account} from this "
               f"review file, stands and is not posted again", flush=True)
     if mac_claude_token is None:

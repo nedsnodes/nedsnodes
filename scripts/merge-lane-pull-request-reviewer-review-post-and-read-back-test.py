@@ -181,7 +181,8 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
                    **(findings_record_match or {})}
         match_program.write_text(
             f"import json, sys\nwith open({str(case / 'match-calls.jsonl')!r}, 'a') as log:\n"
-            f"    log.write(json.dumps([sys.argv[1:], json.loads(sys.stdin.read())]) + '\\n')\n"
+            f"    given = sys.stdin.read()\n"
+            f"    log.write(json.dumps([sys.argv[1:], json.loads(given) if given else None]) + '\\n')\n"
             f"code, out, err = {replies!r}[sys.argv[1]]\n"
             f"sys.stdout.write(out)\nsys.stderr.write(err)\nsys.exit(code)\n")
         arguments = (*arguments, "--merge-lane-worktrees-and-outputs-directory", str(case / "helpers"),
@@ -919,6 +920,82 @@ def codex_finding_grade_cases(scratch):
           "posts with the dropped mark",
           result.code == 0 and result.posted["comments"][0]["body"].startswith("**fix-in-maintenance, dropped** "),
           result.detail)
+    on_main_dropped = graded(
+        comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")],
+        merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}])
+    on_main_report = judged_report + "  #defect_already_on_main yes\n"
+    new_then_added = {"match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": None}}), ""),
+                      "add": (0, json.dumps({happened_id: {"record_id": 21, "possible_miss_of": []}}), "")}
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")})
+    check("a dropped comment naming a Codex finding on main that the findings record adds as a new row has the row "
+          "decided as dropped, so a later review matching it does not read it as open",
+          result.code == 0 and result.posted is not None
+          and [call[0] for call in result.match_calls if call[0][0] == "decide"] == [
+              ["decide", "21", "--state", "decided-not-worth-fixing", "--decision",
+               f"dropped as fix-in-maintenance by merge-lane-2's review of pull request 7 at {HEAD}"]], result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
+    check("a failing decide on a dropped finding's row stops the post and passes on what it printed",
+          result.code == 2 and result.posted is None and "decide exited 1 on row 21" in result.stderr
+          and "FAILED: no answer" in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")})
+    check("a review not posted after its dropped finding's row was decided, as when the merge account's token "
+          "cannot be read, says which rows the findings record already holds as dropped and what to do",
+          result.code == 2 and result.posted is None
+          and [call[0][0] for call in result.match_calls] == ["match", "add", "decide"]
+          and "review not posted:" in result.stderr
+          and f"already holds these rows as dropped by this review, though the review was not posted: row 21 "
+              f"(Codex finding {happened_id})" in result.stderr
+          and "tell merge-lane-2 with SendMessage the rows above" in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
+    check("a review not posted because a decide failed names no row as already dropped",
+          result.code == 2 and "already holds these rows" not in result.stderr, result.detail)
+    for name, replies, stated in (
+            ("GitHub's copy differs from what was asked for", {"FAKE_GH_READ_BACK_STATE": "PENDING"},
+             "review 42 was posted on pull request 7, but GitHub's copy differs"),
+            ("reading it back fails", {"FAKE_GH_FAILS": "read-back"}, "review 42 was posted, but reading it back"),
+            ("mac-claude's review with the same verdict fails",
+             {"FAKE_GH_AUTHOR": "ned-review-merge", "FAKE_GH_EARLIER_REVIEWS": "[[]]",
+              "review_plan": CODEX_ONLY_PLAN, "FAKE_GH_FAILS": "second-post"},
+             "review 42 by ned-review-merge stands on pull request 7")):
+        result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                             codex_runs=((HEAD, 0, on_main_report),),
+                             findings_record_match={**new_then_added, "decide": (0, "", "")}, **replies)
+        check(f"a review posted after its dropped finding's row was decided, when {name}, exits 2 and asks for no "
+              f"reopening of the row, since the review is on the pull request",
+              result.code == 2 and result.posted is not None and stated in result.stderr
+              and "already holds these rows" not in result.stderr and "merge-lane-2" not in result.stderr,
+              result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")}, FAKE_GH_FAILS="post")
+    check("a review whose post failed after its dropped finding's row was decided says the review may or may not be "
+          "posted, and asks for the row's reopening only if it is not on the pull request",
+          result.code == 2 and "review may or may not be posted" in result.stderr
+          and f"already holds these rows as dropped by this review, which may or may not be posted: row 21 "
+              f"(Codex finding {happened_id})" in result.stderr
+          and "though the review was not posted" not in result.stderr
+          and "If the review is not on the pull request and you will not post it" in result.stderr, result.detail)
+    earlier_graded = (f"REQUEST_CHANGES\n\n**Codex findings graded:**\n"
+                      f"- {happened_id} (P2): fix-in-maintenance: {happened}")
+    result = run_program(scratch, graded(comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")]),
+                         arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, on_main_report),),
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(9, earlier_graded)]]),
+                         findings_record_match={
+                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21}}), ""),
+                             "decide": (0, "", "")})
+    check("a rerun after a failed decide, whose match names the row an earlier attempt added for a dropped finding "
+          "only an earlier review graded, decides that row before the review posts, adding nothing",
+          result.code == 0 and result.posted is not None
+          and [call[0][0] for call in result.match_calls] == ["match", "decide"]
+          and [call[0][1] for call in result.match_calls if call[0][0] == "decide"] == ["21"], result.detail)
     merge_base, earlier_head = "a" * 40, "b" * 40
 
     def plan(tier="claude-and-codex-review-and-head-tests-tier", head=HEAD, delta_only=None, delta_tier=None,
@@ -1511,12 +1588,12 @@ def merge_lane_cases(scratch):
              "**fix-in-maintenance, nit**"),
             ("a \"dropped\" of false", [dropped(2, value=False)], "APPROVE",
              "comment on scripts/thing.py:2 whose \"dropped\" is False; give \"dropped\" only as the JSON value "
-             "true, on a finding your seat-brief drops, and omit the \"dropped\" key from any other comment"),
+             "true, on a finding your seat-brief drops, and delete the \"dropped\" key from any other comment"),
             ("a \"dropped\" of the text true", [dropped(2, value="true")], "APPROVE",
              "whose \"dropped\" is 'true'; give \"dropped\" only as the JSON value true"),
             ("a dropped finding whose category is fix-next", [dropped(2, category="fix-next")], "APPROVE",
              "comment on scripts/thing.py:2 with \"dropped\": true whose \"finding_category\" is 'fix-next'; "
-             "only a fix-in-maintenance finding can be dropped, so make its category fix-in-maintenance or omit "
+             "only a fix-in-maintenance finding can be dropped, so make its category fix-in-maintenance or delete "
              "the \"dropped\" key"),
             ("a dropped finding whose category is file-for-later, which sorts before fix-in-maintenance",
              [dropped(2, category="file-for-later")], "APPROVE",
@@ -1525,10 +1602,14 @@ def merge_lane_cases(scratch):
              "REQUEST_CHANGES",
              "whose \"finding_category\" is 'must-fix-now'; only a fix-in-maintenance finding can be dropped"),
             ("a comment both a nit and dropped", [{**nit(2), "dropped": True}], "APPROVE",
-             "comment on scripts/thing.py:2 with both \"nit\": true and \"dropped\": true; a nit is carried by "
-             "the fix-round and a dropped finding by no one"),
+             "comment on scripts/thing.py:2 with both \"nit\": true and \"dropped\": true; the fix-round fixes a "
+             "nit, and no one is asked to fix a dropped finding, so delete whichever of the two keys does not hold"),
             ("a finding opening with a hand-written dropped mark",
              [finding(2, "fix-in-maintenance", "**fix-in-maintenance, dropped** b")], "APPROVE",
+             "comment on scripts/thing.py:2 whose body already opens with the category mark "
+             "**fix-in-maintenance, dropped**"),
+            ("a finding opening with a hand-written dropped mark, its text on the next line",
+             [finding(2, "fix-in-maintenance", "**fix-in-maintenance, dropped**\nb")], "APPROVE",
              "comment on scripts/thing.py:2 whose body already opens with the category mark "
              "**fix-in-maintenance, dropped**"),
             ("a comment with a key other than \"nit\" beside its category", [{**finding(2, "fix-next"), "note": "x"}],
@@ -1717,6 +1798,17 @@ def merge_lane_cases(scratch):
           code == 0 and "A failure that never happens" not in out
           and "1. fix-in-maintenance: `scripts/thing.py:4`: Finding on line 4." in out
           and "2. fix-next: `scripts/thing.py:5`: Finding on line 5." in out, f"{code}\n{out}\n{err}")
+    listed = run_program(scratch, review("APPROVE", comments=[finding(3, "fix-in-maintenance", "Wrong check.")]),
+                         arguments=MERGE_LANE_ARGUMENTS)
+    dropped_later = run_program(scratch, review("APPROVE", comments=[dropped(3, "Wrong check.")]),
+                                arguments=MERGE_LANE_ARGUMENTS)
+    if listed.posted and dropped_later.posted:
+        code, out, err = follow_up_block_from_posted_reviews([listed.posted, dropped_later.posted])
+    else:
+        code, out, err = None, "", f"not posted\n{listed.detail}\n{dropped_later.detail}"
+    check("round trip: a later review that drops an earlier review's fix-in-maintenance finding, same line and "
+          "text, leaves it out of the block",
+          code == 0 and "Wrong check" not in out, f"{code}\n{out}\n{err}")
     found = fix_round_blocking_findings(fix_round, [with_nit.posted])
     reviews = [{"id": 1, "user": {"login": "ned-review-merge"}, "body": with_nit.posted["body"]},
                {"id": 2, "user": {"login": "mac-claude"}, "body": "COMMENT"}]
