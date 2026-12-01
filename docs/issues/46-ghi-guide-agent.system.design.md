@@ -1,5 +1,5 @@
 ---
-issue: "[Build ghi-guide — the GHI knowledge agent](https://github.com/nedsnodes/nedsnodes/issues/46)"
+issue: "[Build ghi-guide-agent — the GHI knowledge agent](https://github.com/nedsnodes/nedsnodes/issues/46)"
 kind: design
 design-as-of: 2026-08-11
 ---
