@@ -29,7 +29,7 @@ Each detection sends the agent to rewrite the walk-document. Every other reader 
 Do this after pull request 3180 merges, on a branch cut from main.
 
 1. Change the walk finder's comment cut so that it cuts only comments that a reader of the rendered document does not see: no text inside a code span, and nothing from a `<!--` inside a tag. Keep what the cut does now in every other case: it keeps each line's index, it cuts a comment inside an HTML block that opens with another tag, as in `<div><!-- Recommendation: x --></div>`, and it cuts an unclosed `<!--` that opens an HTML block to the end of that block.
-2. The walk finder has no test file of its own. Add one, `nn-systems/skills/walk-me-through/tests/walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common-test.py`, with a test for each case above and for a real comment after an unclosed `<`, as in `x<y` followed by `<!-- note -->`, which the cut must still cut.
+2. The walk finder has no test file of its own. Add one in `nn-systems/skills/walk-me-through/tests/`, named `walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common-test.py`, with a test for each case above and for a real comment after an unclosed `<`, as in `x<y` followed by `<!-- note -->`, which the cut must still cut.
 3. Remove the two detections that pull request 3180 adds to the check program, with their messages and their tests, because nothing is left for them to find. Their tests in `nn-systems/skills/walk-me-through/tests/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close-test.py` fail once the cut is fixed, so the fix cannot merge without this step.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
