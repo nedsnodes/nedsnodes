@@ -410,12 +410,12 @@ def main():
            case.run("Read .claude/skills/handoff/SKILL.md."), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=2_000_000)
+    draft = case.document("docs/walk/naming-rules.draft.md", modified=2_000_000)
     expect("a walk-document without a suggestions file is reported",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules.draft.md."), [draft])
     case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=3_000_000)
     expect("a walk-document with a newer suggestions file is silent, and the suggestions file is skipped",
-           case.run("See docs/walk/naming-rules-draft.md and docs/walk/naming-rules-cold-read-fast-read.md."),
+           case.run("See docs/walk/naming-rules.draft.md and docs/walk/naming-rules-cold-read-fast-read.md."),
            None)
 
     case = Case()
@@ -443,11 +443,11 @@ def main():
            case.run("", {"transcript_path": str(case.root / "absent.jsonl")}), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", text="walk\n", modified=3_000_000)
-    case.record("naming-rules-draft-2026-10-08", 2_000_000,
+    draft = case.document("docs/walk/naming-rules.draft.md", text="walk\n", modified=3_000_000)
+    case.record("naming-rules.draft-2026-10-08", 2_000_000,
                 Path(*draft.resolve().parts[1:]), "walk\n")
     expect("a walk-document read from another checkout, into a cold-read-record, is silent",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), None)
+           case.run("The walk-document is docs/walk/naming-rules.draft.md."), None)
 
     case = Case()
     document = case.document("docs/plan-of-record.md", text="same\n", modified=3_000_000)
@@ -500,12 +500,12 @@ def main():
            [document])
 
     case = Case()
-    draft = case.document("docs/walk/claude-notes-draft.md", text="walk\n", modified=3_000_000)
-    record = case.record("claude-notes-draft-2026-10-08", 2_000_000,
+    draft = case.document("docs/walk/claude-notes.draft.md", text="walk\n", modified=3_000_000)
+    record = case.record("claude-notes.draft-2026-10-08", 2_000_000,
                          Path(*draft.resolve().parts[1:]), "walk\n",
-                         report_name="claude-notes-draft-with-sentence-ids.md")
+                         report_name="claude-notes.draft-with-sentence-ids.md")
     expect("a failed cross-checkout walk read that left only its marked input copy does not count",
-           case.run("The walk-document is docs/walk/claude-notes-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/claude-notes.draft.md."), [draft])
 
     case = Case()
     document = case.document("docs/plan-of-record.md", modified=1_000_000)
@@ -592,20 +592,20 @@ def main():
           f"exit {completed.returncode}, stderr {completed.stderr!r}")
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=5_000_000)
+    draft = case.document("docs/walk/naming-rules.draft.md", modified=5_000_000)
     suggestions = case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=4_000_000)
     expect("a walk-document changed after another agent-session's read is raised",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules.draft.md."), [draft])
     name_agent_session(suggestions, "s1", draft)
     expect("a walk-document this agent-session fast-read, then changed, is not raised again",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), None)
+           case.run("The walk-document is docs/walk/naming-rules.draft.md."), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=4_000_000)
+    draft = case.document("docs/walk/naming-rules.draft.md", modified=4_000_000)
     suggestions = case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=5_000_000)
     malformed = suggestions.parent / (suggestions.name + ".agent-session.json")
     malformed.write_text("not json\n")
-    completed = case.run("The walk-document is docs/walk/naming-rules-draft.md.")
+    completed = case.run("The walk-document is docs/walk/naming-rules.draft.md.")
     check("a malformed agent-session file beside suggestions newer than the walk-document is a fault naming the file",
           completed.returncode == 1 and completed.stdout == ""
           and str(malformed.resolve()) in completed.stderr,
@@ -674,12 +674,12 @@ def main():
     case = Case()
     (case.checkout / ".gitignore").write_text("docs/walk/\n")
     commit_to_main(case.checkout, ".gitignore")
-    draft = case.document("docs/walk/naming-rules-draft.md")
+    draft = case.document("docs/walk/naming-rules.draft.md")
     check("the walk-document is ignored by git",
           git(case.checkout, "status", "--porcelain", "--ignored", "docs/walk/").startswith("!! "),
           git(case.checkout, "status", "--porcelain", "--ignored"))
     expect("a git-ignored walk-document, not on main, is reported",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules.draft.md."), [draft])
 
     case = Case()
     other = case.root / "other-agent-checkout"

@@ -61,7 +61,7 @@ top of the payload cwd's checkout, the hook says so on
 stderr and at the top of its additionalContext on every Stop that reaches
 the check, and goes on without that top.
 A document that passes it is not due when a fast read of its
-current text is on record. A walk-document named docs/walk/<name>-draft.md
+current text is on record. A walk-document named docs/walk/<name>.draft.md
 in any git worktree, fast-read from that checkout or another, writes
 docs/walk/<name>-cold-read-fast-read.md beside it, so a suggestions file newer than
 the walk-document counts as that read; only a draft in no git worktree gets a
@@ -190,7 +190,7 @@ LOG_STORE_COLD_READ_RECORDS_ENVIRONMENT_VARIABLE = "NEDSNODES_LOG_STORE_COLD_REA
 MAC_MOUNT_OF_NED_BOX_HOME = ned_box_home_path_constants.MAC_MOUNT_OF_NED_BOX_HOME + "/"
 NED_BOX_HOME = ned_box_home_path_constants.NED_BOX_HOME + "/"
 WALK_DIRECTORY_PARTS = ("docs", "walk")
-WALK_DRAFT_SUFFIX = "-draft.md"
+WALK_DRAFT_SUFFIX = ".draft.md"
 WALK_SUGGESTIONS_SUFFIX = "-cold-read-fast-read.md"
 GIT_TIMEOUT_SECONDS = 5
 MAIN_REFERENCE = "refs/remotes/origin/main"
