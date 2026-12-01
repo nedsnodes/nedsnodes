@@ -941,6 +941,35 @@ def codex_finding_grade_cases(scratch):
     check("a failing decide on a dropped finding's row stops the post and passes on what it printed",
           result.code == 2 and result.posted is None and "decide exited 1 on row 21" in result.stderr
           and "FAILED: no answer" in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (0, "", "")})
+    check("a review not posted after its dropped finding's row was decided, as when the merge account's token "
+          "cannot be read, says which rows the findings record already holds as dropped and what to do",
+          result.code == 2 and result.posted is None
+          and [call[0][0] for call in result.match_calls] == ["match", "add", "decide"]
+          and "review not posted:" in result.stderr
+          and f"already holds these rows as dropped by this review, though the review was not posted: row 21 "
+              f"(Codex finding {happened_id})" in result.stderr
+          and "tell merge-lane-2 with SendMessage the rows above" in result.stderr, result.detail)
+    result = run_program(scratch, on_main_dropped, arguments=MERGE_LANE_ARGUMENTS, merge_token=None,
+                         codex_runs=((HEAD, 0, on_main_report),),
+                         findings_record_match={**new_then_added, "decide": (1, "", "FAILED: no answer")})
+    check("a review not posted because a decide failed names no row as already dropped",
+          result.code == 2 and "already holds these rows" not in result.stderr, result.detail)
+    earlier_graded = (f"REQUEST_CHANGES\n\n**Codex findings graded:**\n"
+                      f"- {happened_id} (P2): fix-in-maintenance: {happened}")
+    result = run_program(scratch, graded(comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")]),
+                         arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, on_main_report),),
+                         FAKE_GH_EARLIER_REVIEWS=json.dumps([[earlier_review(9, earlier_graded)]]),
+                         findings_record_match={
+                             "match": (0, json.dumps({happened_id: {"answer": "NEW", "record_id": 21}}), ""),
+                             "decide": (0, "", "")})
+    check("a rerun after a failed decide, whose match names the row an earlier attempt added for a dropped finding "
+          "only an earlier review graded, decides that row before the review posts, adding nothing",
+          result.code == 0 and result.posted is not None
+          and [call[0][0] for call in result.match_calls] == ["match", "decide"]
+          and [call[0][1] for call in result.match_calls if call[0][0] == "decide"] == ["21"], result.detail)
     merge_base, earlier_head = "a" * 40, "b" * 40
 
     def plan(tier="claude-and-codex-review-and-head-tests-tier", head=HEAD, delta_only=None, delta_tier=None,
