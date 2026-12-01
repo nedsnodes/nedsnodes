@@ -30,7 +30,7 @@ What the commissioning agent is told to do with the merged file — the prompt o
 ## What it builds on
 
 - The grid script, `nn-systems/cold-read/cold-read-grid.py`, already knows when all eight cells are done and where the reports are; the merge is a final step there.
-- The report contract fixes the shape the merge can rely on: numbered findings, quoted passages and a closing "clean sections:" line, which `.claude/skills/cold-read/prompts/defect-hunt-prompt.md` asks each cold-read-cell for, and one provenance stamp per report, which `nn-systems/cold-read/cold-read-cell-common.py` adds.
+- The report contract fixes the shape the merge can rely on: numbered findings, quoted passages and a closing "clean sections:" line, which `.claude/skills/cold-read/prompts/defect-hunt-prompt.md` asks each cold-read-cell for, and one provenance stamp per report, which `nn-systems/cold-read/cold_read_cell__common.py` adds.
 - Three record sets from 2026-08-24 with their hand-made comparisons, and twelve older sets with the user's dispositions, are test material: a merge script can be checked against what a comparer produced by hand. The reports of the 2026-08-24 sets are among `nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/2026-08-24-*`. Where the hand-made comparisons are kept is not recorded: on 2026-11-28 a search of ned-box's checkouts, log-store, handoffs and git history did not show them, and the Mac was not searched.
 
 ## Next action

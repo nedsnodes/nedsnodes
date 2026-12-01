@@ -4,7 +4,7 @@
 One invocation = one cold-read-cell — the third leg beside the Claude
 cold-read-cell launcher (nn-systems/cold-read/cold-read-claude-cell.py) and the Codex
 cold-read-cell launcher (nn-systems/cold-read/cold-read-codex-cell.py). Everything the three
-do apart from invoking their model lives in nn-systems/cold-read/cold-read-cell-common.py
+do apart from invoking their model lives in nn-systems/cold-read/cold_read_cell__common.py
 and is imported by all of them, so the legs cannot drift. Read that file for
 the report contract, the write-detection rule, and why the reviewer writes a
 file rather than answering in chat.
@@ -23,7 +23,7 @@ because the binary is not on PATH (the common module names that on stderr
 and lets the chain advance, so a 1 always means "no review was produced");
 64 this program refused the invocation and never launched agy, naming its
 own fix -- including when this machine has no sandbox to run agy in. 64 rather than the conventional 2 for the reason written beside
-EXIT_BAD_INVOCATION in nn-systems/cold-read/cold-read-cell-common.py, which every
+EXIT_BAD_INVOCATION in nn-systems/cold-read/cold_read_cell__common.py, which every
 cold-read-cell shares. One such refusal is of a prompt longer than
 AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES, which agy would cut without a word;
 its first stderr line carries AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER.
@@ -96,7 +96,7 @@ the threshold with no file written fails, as on the other legs.
 AGY RUNS INSIDE THE OPERATING SYSTEM'S SANDBOX, because nothing inside agy
 keeps a reviewer from reading a credential file (user-ruled 2026-09-28; the
 lists of credential files are CREDENTIAL_FILES_ON_NED_BOX and its neighbours in
-nn-systems/cold-read/cold-read-cell-common.py). Measured 2026-09-28 with
+nn-systems/cold-read/cold_read_cell__common.py). Measured 2026-09-28 with
 canary files: unguarded, agy read all three canaries, on the Mac and on
 ned-box; its own `--sandbox` switch still let it read all three; inside the
 sandbox below it read none, still read README.md, and wrote its report, on
@@ -126,14 +126,14 @@ move agy's calls onto per-call billing. It also removes GH_TOKEN and
 GITHUB_TOKEN, which an agent-seat's supervisor sets to the agent-seat's own
 GitHub token; it leaves GH_ENTERPRISE_TOKEN and GITHUB_ENTERPRISE_TOKEN, which
 gh also reads, in place. How gh behaves inside the Mac sandbox is said once,
-beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold_read_cell__common.py.
 When agy finds no login, it prints
 a line starting with AGY_MISSING_GOOGLE_LOGIN_STDERR_LINE_PREFIX, waits a
 minute for a login that cannot come headless, and exits 1; the cell's cause
 line is then logged-out, saying how to log agy in.
 
 AT MOST 12 AGY RUNS GO ON AT ONCE ON NED-BOX, across every program that starts
-agy: nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py
+agy: nn-systems/general-tools/agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common.py
 says how. Each model run takes a slot first, and waits while all are taken. The
 wait does not count toward --per-model-run-timeout-seconds; it does count
 toward the stamp's duration_s and toward any limit the caller sets.
@@ -141,7 +141,7 @@ toward the stamp's duration_s and toward any limit the caller sets.
 WHY THIS LEG'S STAMP CARRIES NO `tokens=` FIELD. The Antigravity CLI prints
 no "tokens used" line the way the Codex CLI does, so the field is omitted
 rather than filled with a zero; if it starts printing one, the shared parser in
-nn-systems/cold-read/cold-read-cell-common.py picks it up with no change here.
+nn-systems/cold-read/cold_read_cell__common.py picks it up with no change here.
 """
 
 import importlib.util
@@ -154,15 +154,15 @@ import subprocess
 import sys
 
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py")
+    "cold_read_cell__common", pathlib.Path(__file__).with_name("cold_read_cell__common.py")
 )
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 
 _agy_run_slot_spec = importlib.util.spec_from_file_location(
-    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release_common",
+    "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common",
     pathlib.Path(__file__).resolve().parents[1] / "general-tools"
-    / "agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py")
+    / "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common.py")
 agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
 _agy_run_slot_spec.loader.exec_module(agy_run_slot)
 

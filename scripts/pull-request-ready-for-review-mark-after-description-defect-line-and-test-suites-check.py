@@ -33,7 +33,7 @@ foreground command at its time limit. In order, it:
    itself names so is refused too, the last line of its log is, whole, its failed
    verdict line, such as `END <UTC time> passed=12 failed=1 #nc_test_suite_fail`,
    which a suite prints with
-   nn-systems/general-tools/nn-test-suite-verdict-line-print-and-exit-common.py once it has run
+   nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py once it has run
    every case, that line's failed count is the number of its failing cases in junit.xml, and no
    other case of the suite shares a failing case's name, or has a name that a failing case's name
    starts with, followed by ": ". The log merges the suite's standard error into its
@@ -88,9 +88,9 @@ _failed_suites_record_spec = importlib.util.spec_from_file_location(
 failed_suites_record = importlib.util.module_from_spec(_failed_suites_record_spec)
 _failed_suites_record_spec.loader.exec_module(failed_suites_record)
 _stop_signals_spec = importlib.util.spec_from_file_location(
-    "stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs_common",
+    "stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common",
     SCRIPTS_DIRECTORY.parent / "nn-systems" / "general-tools"
-    / "stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
+    / "stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py")
 stop_signals = importlib.util.module_from_spec(_stop_signals_spec)
 _stop_signals_spec.loader.exec_module(stop_signals)
 
@@ -351,7 +351,7 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
                     "The log holds the suite's standard error too, so a standard error line after "
                     "the verdict line also ends it. A suite prints the line by ending with "
                     "test_suite_verdict_line_print_and_exit of "
-                    "nn-systems/general-tools/nn-test-suite-verdict-line-print-and-exit-common.py; "
+                    "nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py; "
                     "if this suite does not, its recorded failure cannot count as main's until a "
                     "pull request of its own makes it")
     return mains, None

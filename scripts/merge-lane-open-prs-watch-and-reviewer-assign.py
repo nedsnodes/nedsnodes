@@ -177,9 +177,9 @@ fix_round = importlib.util.module_from_spec(_fix_round_spec)
 _fix_round_spec.loader.exec_module(fix_round)
 
 _task_list_write_spec = importlib.util.spec_from_file_location(
-    "agent_seat_task_list_new_pending_task_write_common",
+    "agent_seat_task_list_new_pending_task_write__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "agent-seat-task-list-new-pending-task-write-common.py")
+    / "agent_seat_task_list_new_pending_task_write__common.py")
 agent_seat_task_list = importlib.util.module_from_spec(_task_list_write_spec)
 _task_list_write_spec.loader.exec_module(agent_seat_task_list)
 

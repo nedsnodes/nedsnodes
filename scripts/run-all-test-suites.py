@@ -163,8 +163,9 @@ into scripts/, with its test, and fixes the ways it was measured to go
 wrong. The design-to-main machine's test-suite-executing state needs the
 same thing, so this outlives the merge lane.
 
-WHAT IT RUNS. Every file git lists matching `*-test.py` or `*-test.sh`
-(`git ls-files -- '*-test.py' '*-test.sh'`, whose `*` crosses directory
+WHAT IT RUNS. Every file git lists matching `*-test.py`, `*__test.py`,
+`*-test.sh` or `*__test.sh` (`git ls-files -- '*-test.py' '*__test.py'
+'*-test.sh' '*__test.sh'`, whose `*` crosses directory
 boundaries), so a suite in a directory nobody has told this program about is
 still run.
 Measured 2026-09-21: that list and the four globs found the same 65 files,
@@ -186,7 +187,7 @@ logged out, kept its cases from running, and its last line of output, which
 the NOT RUN line repeats, names that cause. A suite exits 1, not 75, when any
 of its cases failed, so a failure is never hidden behind the cause. The suites print
 at least four different success wordings, so no text can be trusted to mean pass or fail. Each suite runs as
-`<interpreter> -u <path>`, or `sh <path>` for a `*-test.sh` suite, from the
+`<interpreter> -u <path>`, or `sh <path>` for a `*-test.sh` or `*__test.sh` suite, from the
 checkout's top directory, stdin closed,
 stdout and stderr together into its own log file. A suite that starts
 `python3` itself gets whatever PATH finds, not --python.
@@ -356,7 +357,7 @@ itself: a suite or fixture that runs `git init` first takes the variables
 listed above out of its own process, through
 scripts/git-redirecting-environment-removal-test-fixture.py, which reads
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES from the module this file reads it
-from, nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py, and
+from, nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py, and
 scripts/test-suites-run-directly-ignore-git-redirecting-environment-test.py
 checks that each one does. That is nedschorus#639's "Next action" item 2.
 
@@ -674,9 +675,15 @@ PROGRAM = "scripts/run-all-test-suites.py"
 PROGRAM_FILE_NAME_STEM = "run-all-test-suites"
 
 TEST_SUITE_PATHSPEC = "*-test.py"
+# A file name sets its kind off with a double underscore, such as a__common__test.py;
+# until every suite is renamed, both endings name a suite.
+DOUBLE_UNDERSCORE_TEST_SUITE_PATHSPEC = "*__test.py"
 # Python audit hooks cannot see shell reads; without strace, a shell recording
 # would miss inputs. Leave shell suites unrecorded so selection always runs them.
 SHELL_TEST_SUITE_PATHSPEC = "*-test.sh"
+DOUBLE_UNDERSCORE_SHELL_TEST_SUITE_PATHSPEC = "*__test.sh"
+TEST_SUITE_PATHSPECS = (TEST_SUITE_PATHSPEC, DOUBLE_UNDERSCORE_TEST_SUITE_PATHSPEC,
+                        SHELL_TEST_SUITE_PATHSPEC, DOUBLE_UNDERSCORE_SHELL_TEST_SUITE_PATHSPEC)
 SKIPPED_CASE_LINE = re.compile(r"^SKIP\s")
 UNCAUGHT_PYTHON_TRACEBACK_LINE = "Traceback (most recent call last):"
 SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER = "[this machine cannot run it]"
@@ -686,41 +693,41 @@ SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN = re.compile(
 # Git redirection variables can send scratch-repository writes into a live repository.
 # The list is the shared module's; programs that load this runner read it here too.
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
 
 # The daily sweep reads these names too, from the same small module.
 _test_run_log_places_spec = importlib.util.spec_from_file_location(
-    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants_common",
+    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py")
+    / "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common.py")
 test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_spec)
 _test_run_log_places_spec.loader.exec_module(test_run_log_places)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
 # Whether a user attends the agent-session changes what some messages under test say, so a suite
 # is launched without them and each test sets them itself.
 _attendance_check_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
+    / "agent_session_unattended_by_user_check__common.py")
 _attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(_attendance_check)
 AGENT_SESSION_ATTENDANCE_ENVIRONMENT_VARIABLES = _attendance_check.AGENT_SESSION_ATTENDANCE_ENVIRONMENT_VARIABLES
 
 _path_names_spec = importlib.util.spec_from_file_location(
-    "project_rename_path_names_before_and_after_common",
-    Path(__file__).resolve().with_name("project-rename-path-names-before-and-after-common.py"))
+    "project_rename_path_names_before_and_after__common",
+    Path(__file__).resolve().with_name("project_rename_path_names_before_and_after__common.py"))
 _path_names = importlib.util.module_from_spec(_path_names_spec)
 _path_names_spec.loader.exec_module(_path_names)
 convert_file_path_after_project_rename_to_path_before = (
@@ -757,7 +764,7 @@ TEST_SANDBOX_HOME_PATHS_SHOWN_READ_ONLY = {
                        "looks for here",
     ".gitconfig": "git's settings for this account, which suites that run git read",
     ".claude/projects": "Claude Code's session transcripts, against the five largest of which "
-                        "scripts/claude-code-session-transcript-records-read-backward-common-test.py "
+                        "scripts/claude_code_session_transcript_records_read_backward__common__test.py "
                         "checks the transcript reader; a transcript can hold a secret the user pasted",
     "nedsnodes-logs/seats/ned-box-helper/absence-claim-trigger-phrases-2026-10-05/out/"
     "precision/labels.csv": "the labelled replies scripts/absence-claim-locator-reminder-"
@@ -1822,7 +1829,7 @@ def suite_sandbox_lists_read_from_checkout_under_test(top):
 
 
 def suites_listed_by_git(top):
-    listed = git(top, "ls-files", "-z", "--", TEST_SUITE_PATHSPEC, SHELL_TEST_SUITE_PATHSPEC)
+    listed = git(top, "ls-files", "-z", "--", *TEST_SUITE_PATHSPECS)
     if listed.returncode != 0:
         error = git_failure_stderr_first_line_or_printed_no_error_text(listed)
         raise CouldNotRun(
@@ -1831,7 +1838,7 @@ def suites_listed_by_git(top):
     suites = [path for path in listed.stdout.split("\0") if path]
     if not suites:
         raise CouldNotRun(
-            f"{PROGRAM}: not run — git lists no {TEST_SUITE_PATHSPEC} file in {top}.\n"
+            f"{PROGRAM}: not run — git lists no {' or '.join(TEST_SUITE_PATHSPECS)} file in {top}.\n"
             f"Pass --checkout a checkout that has its suites committed or added.")
     return suites
 
@@ -1846,8 +1853,8 @@ def suites_named_among_those_listed(top, listed, named):
             f"{PROGRAM}: not run — --only-suites-named names {', '.join(unknown)}, which git "
             f"does not list as a suite in {top}.\n"
             f"Name each suite by its path from the checkout's top directory, as "
-            f"`git -C {shlex.quote(str(top))} ls-files -- '{TEST_SUITE_PATHSPEC}' "
-            f"'{SHELL_TEST_SUITE_PATHSPEC}'` lists it, then run this again.")
+            f"`git -C {shlex.quote(str(top))} ls-files -- "
+            f"{' '.join(repr(pathspec) for pathspec in TEST_SUITE_PATHSPECS)}` lists it, then run this again.")
     return [suite for suite in listed if suite in named]
 
 
@@ -2834,7 +2841,7 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
 
 TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
                                        / "general-tools"
-                                       / "nn-test-suite-verdict-line-print-and-exit-common.py")
+                                       / "nn_test_suite_verdict_line_print_and_exit__common.py")
 
 
 @functools.cache
@@ -2842,7 +2849,7 @@ def test_suite_verdict_line_module():
     """The shared module that prints a suite's verdict line."""
     # Loaded only when asked for: test suites copy this runner into scratch trees without it.
     specification = importlib.util.spec_from_file_location(
-        "nn_test_suite_verdict_line_print_and_exit_common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
+        "nn_test_suite_verdict_line_print_and_exit__common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -3120,7 +3127,7 @@ def install_python_input_recorder(log_dir):
 
 
 def is_shell_test_suite(suite):
-    return suite.endswith(SHELL_TEST_SUITE_PATHSPEC[1:])
+    return suite.endswith((SHELL_TEST_SUITE_PATHSPEC[1:], DOUBLE_UNDERSCORE_SHELL_TEST_SUITE_PATHSPEC[1:]))
 
 
 class SignalSandboxCouldNotStart(Exception):
@@ -5106,7 +5113,7 @@ def adopt_passing_recordings_that_match_the_checkout(top, into_given, from_given
     if commit is None:
         raise CouldNotRun(f"{top} is at {why_none}, so no recording can be compared with "
                           f"the checkout's commit")
-    listed = git(top, "ls-files", "-z", "--", TEST_SUITE_PATHSPEC, SHELL_TEST_SUITE_PATHSPEC)
+    listed = git(top, "ls-files", "-z", "--", *TEST_SUITE_PATHSPECS)
     if listed.returncode != 0:
         raise CouldNotRun(f"git ls-files failed in {top}: "
                           f"{git_failure_stderr_first_line_or_printed_no_error_text(listed)}")
@@ -5502,7 +5509,7 @@ def restore_signal_handlers(replaced):
 
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
-        prog=PROGRAM, description="Run every *-test.py and *-test.sh suite git lists in a checkout.")
+        prog=PROGRAM, description="Run every *-test.py, *__test.py, *-test.sh and *__test.sh suite git lists in a checkout.")
     parser.add_argument("--checkout", default=str(Path(__file__).resolve().parent.parent))
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("-j", dest="jobs", type=int)

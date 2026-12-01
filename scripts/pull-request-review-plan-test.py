@@ -889,7 +889,7 @@ def run_agent_text_cases(fixture):
     check("changed advice constants are listed", any(entry["label"] == "CHECK_ADVICE =" and entry["old_text"] == "Old advice ``` marker" and entry["new_text"] == "New advice ``` marker" for entry in entries), entries)
     check("module docstrings printed through __doc__ are listed", any(entry["label"] == "module docstring (printed by --help)" and "Old help" in entry["old_text"] and "New help" in entry["new_text"] for entry in entries), entries)
     check("unchanged strings inside a changed hunk are omitted", not any(entry["new_text"] == "unchanged" for entry in entries), entries)
-    check("test strings are not tool-message-to-agent text", not any(entry["path"].endswith("-test.py") for entry in entries), entries)
+    check("test strings are not tool-message-to-agent text", not any(entry["path"].endswith(("-test.py", "__test.py")) for entry in entries), entries)
     check("fix round delta also lists tool-message-to-agent strings", plan["tool_message_to_agent_text_delta"] == entries, plan)
     skeleton_path = fixture.control_directory / "agent-text-brief.md"
     result = fixture.run_review_plan("--brief-skeleton", str(skeleton_path))

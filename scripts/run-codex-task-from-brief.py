@@ -19,7 +19,7 @@ The program an agent uses to hand Codex a task. It always:
     `report:` line it prints on success names <report>;
   - stops Codex when the deadline passes, and on Linux kills every process
     that Codex leaves running when it ends, by itself or at the deadline,
-    except as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py
+    except as nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py
     says;
   - runs Codex under a permission profile that denies credential files,
     extending `:read-only`, or `:workspace` with `--sandbox workspace-write`,
@@ -67,7 +67,7 @@ log. Every other option applies as in a first run, -C included: Codex works
 in the -C folder, not the one the session started in. --writable-root is
 refused with --resume because `codex exec resume` does not accept --add-dir.
 
-On success it prints `report: <path>` and exits 0, or exits 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py says. It exits 1, saying what
+On success it prints `report: <path>` and exits 0, or exits 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py says. It exits 1, saying what
 failed, when a --prefetch-github command fails, or when Codex cannot be
 started, exits nonzero, writes no report, or when the run passes its
 deadline. It exits 2 on bad arguments. It needs no terminal, so
@@ -88,15 +88,15 @@ import sys
 import time
 
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common",
+    "cold_read_cell__common",
     pathlib.Path(__file__).resolve().parent.parent
-    / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+    / "nn-systems" / "cold-read" / "cold_read_cell__common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 _left_running_kill_spec = importlib.util.spec_from_file_location(
-    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
     pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
 left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
 _left_running_kill_spec.loader.exec_module(left_running_kill)
 

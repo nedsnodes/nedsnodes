@@ -32,9 +32,9 @@ _removal_spec.loader.exec_module(_removal_module)
 _removal_module.remove_git_redirecting_environment_variables_from_this_process()
 
 _verdict_line_spec = importlib.util.spec_from_file_location(
-    "nn_test_suite_verdict_line_print_and_exit_common",
+    "nn_test_suite_verdict_line_print_and_exit__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "nn-test-suite-verdict-line-print-and-exit-common.py")
+    / "nn_test_suite_verdict_line_print_and_exit__common.py")
 verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
 _verdict_line_spec.loader.exec_module(verdict_line)
 
@@ -309,7 +309,7 @@ def python_suite_ending_with_the_shared_verdict_line(after_verdict_line=""):
     test_suite_verdict_line_print_and_exit, which prints its verdict line; after_verdict_line is
     Python run at exit, after the verdict line."""
     common = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-              / "nn-test-suite-verdict-line-print-and-exit-common.py")
+              / "nn_test_suite_verdict_line_print_and_exit__common.py")
     return real_suite_run_by_the_runners_own_code(
         [sys.executable, "-u", "-c",
          "import atexit, importlib.util, sys\n"

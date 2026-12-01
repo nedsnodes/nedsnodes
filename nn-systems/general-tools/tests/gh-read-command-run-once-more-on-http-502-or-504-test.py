@@ -17,8 +17,8 @@ from pathlib import Path
 
 PROGRAM = Path(__file__).resolve().parents[1] / "gh-read-command-run-once-more-on-http-502-or-504.py"
 _verdict_line_spec = importlib.util.spec_from_file_location(
-    "nn_test_suite_verdict_line_print_and_exit_common",
-    PROGRAM.with_name("nn-test-suite-verdict-line-print-and-exit-common.py"))
+    "nn_test_suite_verdict_line_print_and_exit__common",
+    PROGRAM.with_name("nn_test_suite_verdict_line_print_and_exit__common.py"))
 verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
 _verdict_line_spec.loader.exec_module(verdict_line)
 FAKE_GH = """#!/bin/bash

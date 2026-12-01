@@ -647,9 +647,9 @@ with tempfile.TemporaryDirectory() as frozen_workspace:
 # top of the ordinary ones; any other Markdown file does not.
 OVERVIEW_NAME = "docs/nedsnodes-wiki/nedsnodes-demo-architecture-overview.md"
 OVERVIEW_PATH_MODULE = LINT_SCRIPT.with_name(
-    "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT = (
-    "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
+    "nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py")
 
 
 def overview_settings_restored(root):
@@ -874,7 +874,7 @@ def run_lint_with_fake_gh(gh_source):
         (root / "nn-systems" / "demo" / "unnamed-program.py").write_text("", encoding="utf-8")
         guard_hooks = LINT_SCRIPT.resolve().parents[1] / ".claude" / "guard-hooks"
         (root / ".claude" / "guard-hooks").mkdir()
-        for name in ("bash-guard-hooks-dispatcher.py", "guard-hook-crash-fail-open-with-notice-common.py"):
+        for name in ("bash-guard-hooks-dispatcher.py", "guard_hook_crash_fail_open_with_notice__common.py"):
             (root / ".claude" / "guard-hooks" / name).write_text(
                 (guard_hooks / name).read_text(encoding="utf-8"), encoding="utf-8")
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True)

@@ -59,9 +59,9 @@ _cold_read_scratch_fixture_spec = importlib.util.spec_from_file_location(
 cold_read_scratch_fixture = importlib.util.module_from_spec(_cold_read_scratch_fixture_spec)
 _cold_read_scratch_fixture_spec.loader.exec_module(cold_read_scratch_fixture)
 _scratch_directory_common_spec = importlib.util.spec_from_file_location(
-    "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first_common",
+    "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first__common",
     Path(__file__).resolve().parents[3] / "general-tools"
-    / "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py")
+    / "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first__common.py")
 _scratch_directory_common = importlib.util.module_from_spec(_scratch_directory_common_spec)
 _scratch_directory_common_spec.loader.exec_module(_scratch_directory_common)
 SUITE_ROOT = _scratch_directory_common.make_test_scratch_directory_after_removing_killed_runs_leftovers(
@@ -9188,9 +9188,9 @@ def test_bump_refuses_while_the_last_answer_has_no_close_line_writing_nothing():
           and "held" not in outside_paths(closed.stdout, case), described(closed) + case.minutes.read_text())
 
 _finding_outcomes_spec = importlib.util.spec_from_file_location(
-    "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
+    "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common",
     Path(__file__).resolve().parents[3] / "cold-read"
-    / "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
+    / "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py")
 finding_outcomes = importlib.util.module_from_spec(_finding_outcomes_spec)
 _finding_outcomes_spec.loader.exec_module(finding_outcomes)
 FINDINGS_MODE = "with-findings"
@@ -9740,7 +9740,7 @@ def test_close_that_would_end_the_walk_refuses_a_changed_outcome_whose_item_text
     case.run("close")
     finder = importlib.util.spec_from_file_location(
         "walk_finder_for_copied_message_digest",
-        PROGRAM.parent / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+        PROGRAM.parent / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
     walk_finder = importlib.util.module_from_spec(finder)
     finder.loader.exec_module(walk_finder)
     digest = walk_finder.approval_walk_items_text_as_shown_to_user_digest(

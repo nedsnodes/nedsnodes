@@ -4,7 +4,7 @@ issue: "[The cold-read reviewer runner leaves agy running when a second SIGTERM 
 
 # The cold-read reviewer runner leaves agy running when a second SIGTERM lands during its stop, or a SIGINT lands inside Popen
 
-The cold-read cells start their reviewer program, such as agy, with `run_reviewer_program_in_own_process_group_until_timeout` in `nn-systems/cold-read/cold-read-cell-common.py`. The reviewer runs in a session of its own, so it is outside the process group that the cold-read grid runner, `nn-systems/cold-read/cold-read-grid.py`, stops when it stops a cell. Only the runner's `except BaseException` handler stops it, by calling `stop_process_tree`. Two signals can stop that handler from killing the reviewer. Each leaves agy running after its cell has exited. Line numbers below are on main at [09e50fda6](https://github.com/nedsnodes/nedsnodes/blob/09e50fda6b6d27cc63179ae120383d25e9a6458b/nn-systems/cold-read/cold-read-cell-common.py).
+The cold-read cells start their reviewer program, such as agy, with `run_reviewer_program_in_own_process_group_until_timeout` in `nn-systems/cold-read/cold_read_cell__common.py`. The reviewer runs in a session of its own, so it is outside the process group that the cold-read grid runner, `nn-systems/cold-read/cold-read-grid.py`, stops when it stops a cell. Only the runner's `except BaseException` handler stops it, by calling `stop_process_tree`. Two signals can stop that handler from killing the reviewer. Each leaves agy running after its cell has exited. Line numbers below are on main at [09e50fda6](https://github.com/nedsnodes/nedsnodes/blob/09e50fda6b6d27cc63179ae120383d25e9a6458b/nn-systems/cold-read/cold-read-cell-common.py).
 
 ## Reproduction
 

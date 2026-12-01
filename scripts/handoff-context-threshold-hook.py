@@ -48,31 +48,31 @@ from typing import NamedTuple, Optional
 
 # Every Stop hook obeys this rule first: see the module's docstring.
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
 _transcript_records_specification = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_records_read_backward_common",
-    Path(__file__).resolve().with_name("claude-code-session-transcript-records-read-backward-common.py"))
+    "claude_code_session_transcript_records_read_backward__common",
+    Path(__file__).resolve().with_name("claude_code_session_transcript_records_read_backward__common.py"))
 transcript_records = importlib.util.module_from_spec(_transcript_records_specification)
 _transcript_records_specification.loader.exec_module(transcript_records)
 
 _interim_recognizer_specification = importlib.util.spec_from_file_location(
-    "claude_code_subagent_task_notification_interim_recognizer_common",
+    "claude_code_subagent_task_notification_interim_recognizer__common",
     Path(__file__).resolve().with_name(
-        "claude-code-subagent-task-notification-interim-recognizer-common.py"))
+        "claude_code_subagent_task_notification_interim_recognizer__common.py"))
 interim_recognizer = importlib.util.module_from_spec(_interim_recognizer_specification)
 _interim_recognizer_specification.loader.exec_module(interim_recognizer)
 
 _deferred_marker_file_specification = importlib.util.spec_from_file_location(
-    "handoff_deferred_marker_and_refused_commands_files_common",
+    "handoff_deferred_marker_and_refused_commands_files__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "handoff"
-    / "handoff-deferred-marker-and-refused-commands-files-common.py")
-handoff_deferred_marker_and_refused_commands_files_common = importlib.util.module_from_spec(_deferred_marker_file_specification)
-_deferred_marker_file_specification.loader.exec_module(handoff_deferred_marker_and_refused_commands_files_common)
+    / "handoff_deferred_marker_and_refused_commands_files__common.py")
+handoff_deferred_marker_and_refused_commands_files__common = importlib.util.module_from_spec(_deferred_marker_file_specification)
+_deferred_marker_file_specification.loader.exec_module(handoff_deferred_marker_and_refused_commands_files__common)
 
 HANDOFF_DIRECTORY = Path.home() / ".claude" / "handoffs"
 
@@ -93,7 +93,7 @@ def handoff_get_ready_notice_sent_marker_path(session_id: str) -> Path:
 
 
 def deferred_marker_path(session_id: str) -> Path:
-    return handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_path(
+    return handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_path(
         HANDOFF_DIRECTORY, session_id)
 
 # Caller-owned reincarnation must not replace the caller's answer with a handoff.
@@ -1041,7 +1041,7 @@ def defer(session_id, used, share, flight, arguments, unreadable_marker_problem=
           now=None) -> int:
     """Save the work in flight as the work to wait for, and tell the agent the handoff is deferred."""
     count_is_known = flight is not None
-    marker_record = handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+    marker_record = handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
         used_percentage=used,
         deferral_began_at=now or datetime.now(timezone.utc),
         # A subagent off the list while it waits on its own shell task returns to the list when the
@@ -1063,13 +1063,13 @@ def defer(session_id, used, share, flight, arguments, unreadable_marker_problem=
             share=share, ceiling=arguments.ceiling_used_percentage)
     ]
     try:
-        handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_write(HANDOFF_DIRECTORY, session_id, marker_record)
+        handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_write(HANDOFF_DIRECTORY, session_id, marker_record)
         if unreadable_marker_problem:
             lines.append(UNREADABLE_MARKER_REPLACED_LINE.format(problem=unreadable_marker_problem))
     except OSError as problem:
         lines.append(MARKER_NOT_WRITTEN_LINE.format(
             problem=problem,
-            marker=handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_path(HANDOFF_DIRECTORY, session_id)))
+            marker=handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_path(HANDOFF_DIRECTORY, session_id)))
     print("\n".join(lines), file=sys.stderr)
     return 2  # exit 2 surfaces stderr to the agent as a system message
 
@@ -1160,9 +1160,9 @@ def main(argv=None) -> int:
             count_is_known = False
 
         try:
-            marker = handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_read(HANDOFF_DIRECTORY, session_id)
+            marker = handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_read(HANDOFF_DIRECTORY, session_id)
             unreadable_marker_problem = None
-        except handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarkerUnreadable as problem:
+        except handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarkerUnreadable as problem:
             marker = None
             unreadable_marker_problem = str(problem)
 
@@ -1190,7 +1190,7 @@ def main(argv=None) -> int:
     # deleted, because the handoff writer still needs the deferral's start time.
     deferred_marker = deferred_marker_path(session_id)
     try:
-        handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_move_aside_at_fire(
+        handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_move_aside_at_fire(
             HANDOFF_DIRECTORY, session_id)
     except OSError as error:
         print(HANDOFF_DEFERRED_MARKER_NOT_DELETED.format(

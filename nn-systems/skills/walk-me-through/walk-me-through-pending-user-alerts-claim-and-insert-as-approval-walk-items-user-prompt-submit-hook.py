@@ -9,7 +9,7 @@ ONLY A PROMPT THE USER TYPED claims, so only an agent-session he can see claims.
 agent-session claims nothing: Claude Code sets CLAUDE_CODE_SESSION_ATTENDED to "0" for its hooks, even when it
 inherited "1" from the agent-seat that started it, and a caller's headless child may also carry
 NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER; either silences the hook, as
-nn-systems/general-tools/agent-session-unattended-by-user-check-common.py decides. A missing CLAUDE_CODE_SESSION_ATTENDED does not. The transcript cannot
+nn-systems/general-tools/agent_session_unattended_by_user_check__common.py decides. A missing CLAUDE_CODE_SESSION_ATTENDED does not. The transcript cannot
 tell: on a session's first prompt Claude Code may not have written the prompt's record when this hook runs.
 In an attended agent-session Claude Code also starts this hook for a background-task notice and for another
 agent-session's message. The transcript's newest record carrying `turnOrigin` decides, `human` for his own, when
@@ -54,19 +54,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
 ALERTS_MODULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
-                      / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                      / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE = (CHECKOUT / "nn-systems" / "handoff"
-                                           / "handoff-supervisor-launched-agent-session-environment-variable-names-common.py")
-TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
+                                           / "handoff_supervisor_launched_agent_session_environment_variable_names__common.py")
+TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude_code_session_transcript_records_read_backward__common.py"
 SPEAKER_TEST_FILE = CHECKOUT / "scripts" / "search-user-messages-in-transcripts.py"
 # At most half this hook's timeout in .claude/settings.json, so a stalled insert is reported, not killed with
 # the hook after the alerts are claimed; a test checks.
 INSERT_TIMEOUT_SECONDS = 5
 USER_TURN_ORIGIN = "human"
-ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
+ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py"
 # How Claude Code opens a background-task notice, another agent-session's message and a subagent's hand-back.
 NOT_TYPED_PROMPT_OPENINGS = ("<task-notification>", "<cross-session-message", "<agent-message",
                              "Another Claude session sent a message", "A peer session sent a message")
@@ -159,7 +159,7 @@ def typed_by_user(payload):
         return False
     transcript = payload.get("transcript_path")
     if transcript and Path(transcript).expanduser().is_file():
-        reader = load_module("claude_code_session_transcript_records_read_backward_common", TRANSCRIPT_READER_FILE)
+        reader = load_module("claude_code_session_transcript_records_read_backward__common", TRANSCRIPT_READER_FILE)
         for record in reader.records_newest_first(Path(transcript).expanduser()):
             if "turnOrigin" in record:
                 if record_text(record) == prompt:
@@ -170,7 +170,7 @@ def typed_by_user(payload):
 
 def open_walk_name(cwd):
     """The open approval-walk's name, or None when none is open in cwd's checkout."""
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                               WALK_FINDER_FILE)
     top = walk_finder.checkout_top(Path(cwd))
     if top is None or not (top / walk_finder.WALK_DIRECTORY).is_dir():
@@ -219,12 +219,12 @@ def insert_lines(walk, cwd, alert_ids, seat_when_alert_names_none):
 
 
 def headless(environment):
-    return load_module("agent_session_unattended_by_user_check_common",
+    return load_module("agent_session_unattended_by_user_check__common",
                        ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment)
 
 
 def agent_seat_of_agent_session(environment, session_id):
-    launched = load_module("handoff_supervisor_launched_agent_session_environment_variable_names_common",
+    launched = load_module("handoff_supervisor_launched_agent_session_environment_variable_names__common",
                            LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE)
     return launched.handoff_supervisor_launched_agent_session_agent_seat_name_or_empty_for_another_session(environment, session_id) or None
 
@@ -241,7 +241,7 @@ def output_for(payload, environment, user_alerts=None):
     if not typed:
         return None
     user_alerts = user_alerts or load_module(
-        "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common", ALERTS_MODULE_FILE)
+        "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common", ALERTS_MODULE_FILE)
     directory = user_alerts.user_alerts_directory()
     try:
         user_alerts.user_alerts_claimed_delete_if_recorded_in_approval_walk_minutes_else_release_to_pending_after_30_minutes()
