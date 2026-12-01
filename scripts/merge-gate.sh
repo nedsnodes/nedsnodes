@@ -375,7 +375,7 @@ if [ -n "$verdict_review" ]; then
        fi
        marks_refused="$MERGE_ACCOUNT's latest review with a verdict, https://github.com/$REPO/pull/$PR#pullrequestreview-$verdict_review_id ($verdict_review_state), lacks the marks scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes: $marks_missing."
        marks_unread="It was posted some other way, such as by hand with gh pr review, so $unread."
-       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, one of must-fix-now, fix-next, fix-in-maintenance or file-for-later: must-fix-now only for a finding that blocks the merge, since the posting program posts a review with a must-fix-now comment as a request for changes and refuses an approval that has one."
+       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or \"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses an approval that has one."
        marks_rerun="run the gate again: scripts/merge-gate.sh $PR $head"
        # The posting program records a review on the --head-commit it is given, so reposting an older
        # commit's verdict on the head would let the stale-approval check below pass unreviewed commits.

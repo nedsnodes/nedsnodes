@@ -558,14 +558,16 @@ def recording_in_store(store, directory, suite, blob):
     root = subprocess.run(["git", "-C", str(directory / "origin-seed"), "rev-list",
                            "--max-parents=0", "HEAD"], capture_output=True, text=True,
                           env=GIT_ENVIRONMENT, check=True).stdout.split()[0]
-    path = runner.recording_file_for(store / root[:16], suite)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    recording = {
         "format": runner.RECORDED_INPUTS_FORMAT_VERSION, "suite": suite, "exit": 0,
         "seconds": 1.0, "skipped_cases": 0, "skipped_cases_this_machine_cannot_run": 0,
         "reads": {suite: blob}, "looked_for": {}, "lists": {},
         "git_commands_on_the_checkout": [], "git_calls_run_from_the_checkout": [],
-        "files_fingerprint": "unused without git calls"}))
+        "files_fingerprint": "unused without git calls"}
+    path = (runner.suite_recordings_directory(store / root[:16], suite)
+            / (runner.recording_inputs_key(recording) + ".json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(recording))
     return path
 
 
@@ -1319,17 +1321,12 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     def printed_start_command():
         return shlex.split(next(line for line in output.splitlines() if "run: python3 " in line)
                            .split("run: ", 1)[1])
-    words = printed_start_command()
-    parsed = queue.parse_arguments(words[2:])
-    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
-          "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
-          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
-          and queue_program.is_file() and "stopped notice says" not in output,
-          output)
-    check("with an outputs directory other than the default, the printed command names it and asks "
-          "for the merge batches directory, so the queue program takes it",
-          parsed.merge_program_outputs_directory == outputs.resolve()
-          and words[words.index("--merge-batches-directory") + 1].startswith("<"), str(words))
+    check("with an outputs directory other than the default, no runnable command is printed: it "
+          "says to run the queue program's merge-batch-start with the two directories that started "
+          "the merge batch, naming the outputs directory, and names no stopped notice",
+          "run: python3 " not in output and f"python3 {shlex.quote(str(queue_program))} "
+          f"merge-batch-start with the two directories that started the merge batch" in output
+          and shlex.quote(str(outputs)) in output and "stopped notice says" not in output, output)
     saved_default = program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
     program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = (
         scratch / "stop-file-present-default-outputs" / "outputs")
@@ -1341,6 +1338,11 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
         program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
     words = printed_start_command()
     parsed = queue.parse_arguments(words[2:])
+    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
+          "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
+          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
+          and queue_program.is_file() and "stopped notice says" not in output,
+          output)
     check("with the default outputs directory, the printed command names neither directory, and the "
           "queue program takes it with both defaults",
           words[1:] == [str(queue_program), "merge-batch-start"]
@@ -3038,7 +3040,7 @@ def main():
         outputs = scratch / name / "outputs"
         store = outputs / "hr" / "store"
         saved = outputs / "hr" / "pr10" / "recorded-inputs"
-        adopted = sorted(path.name for path in store.glob("*/*.json"))
+        adopted = sorted(path.parent.name for path in store.glob("*/*/*.json"))
         adopted_line = (f"adopted 1 recordings into {store} from {saved}, where this pull "
                         f"request's head test runs saved their recordings; a recording is "
                         f"adopted only when its run passed and it matches the merge commit")
@@ -3047,15 +3049,15 @@ def main():
               "hr/store, one that read another copy of its suite is not, and "
               "hr/pr10/recorded-inputs is removed",
               exit_code == 0
-              and adopted == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              and adopted == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, adopted_line, "testing main at the merge commit")
               and not saved.exists(), f"exit {exit_code}\n{output}\n{adopted}")
         default = default_recorded_inputs_directory(scratch / name)
-        in_default = sorted(path.name for path in default.glob("*/*.json"))
+        in_default = sorted(path.parent.name for path in default.glob("*/*/*.json"))
         check("before the after-merge test run starts, and after hr/pr10/recorded-inputs is "
               "adopted, the recordings in hr/store that match the merge commit are adopted into "
               "the runner's default recorded-inputs directory, which the run selects by",
-              in_default == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              in_default == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, adopted_line,
                                    f"adopted 1 recordings into {default} from {store}, the "
                                    f"store merge-lane head test runs select by; a recording is adopted only when",
@@ -3078,10 +3080,10 @@ def main():
             origin_files={RECORDED_SUITE: "print('ok')\n"},
             before_the_program_runs=after_merge_test_run_recording)
         store = scratch / name / "outputs" / "hr" / "store"
-        adopted = sorted(path.name for path in store.glob("*/*.json"))
+        adopted = sorted(path.parent.name for path in store.glob("*/*/*.json"))
         check("after the after-merge test run, a recording in the runner's default "
               "recorded-inputs directory that matches the merge commit is adopted into hr/store",
-              exit_code == 0 and adopted == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              exit_code == 0 and adopted == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, "testing main at the merge commit",
                                    f"adopted 1 recordings into {store} from "
                                    f"{default_recorded_inputs_directory(scratch / name)}, "
@@ -3101,21 +3103,23 @@ def main():
             origin_files={RECORDED_SUITE: "print('ok')\n", STALE_SUITE: "print('ok')\n"},
             before_the_program_runs=stale_default_and_matching_store)
         default = default_recorded_inputs_directory(scratch / name)
-        found = {path.name: json.loads(path.read_text())["reads"]
-                 for path in default.glob("*/*.json")}
-        check("before the after-merge test run, a stale recording in the runner's default "
-              "recorded-inputs directory is replaced by the one in hr/store that matches the "
-              "merge commit, and a recording in hr/store that does not match is not adopted",
+        found = sorted((path.parent.name, json.loads(path.read_text())["reads"][RECORDED_SUITE])
+                       for path in default.glob("*/*/*.json"))
+        check("before the after-merge test run, the recording in hr/store that matches the "
+              "merge commit is adopted into the runner's default recorded-inputs directory "
+              "beside its outdated one, and a recording in hr/store that does not match is not "
+              "adopted",
               exit_code == 0
-              and found == {RECORDED_SUITE.replace("/", "__") + ".json": {
-                  RECORDED_SUITE: blob_of(scratch / name, RECORDED_SUITE)}}
+              and found == sorted([(RECORDED_SUITE.replace("/", "__"), "0" * 40),
+                                   (RECORDED_SUITE.replace("/", "__"),
+                                    blob_of(scratch / name, RECORDED_SUITE))])
               and printed_in_order(output, f"adopted 1 recordings into {default} from ",
                                    "testing main at the merge commit"),
               f"exit {exit_code}\n{output}\n{found}")
 
         def default_cannot_be_written(directory):
             stale_default_and_matching_store(directory)
-            for held in default_recorded_inputs_directory(directory).glob("*"):
+            for held in default_recorded_inputs_directory(directory).glob("**/"):
                 held.chmod(0o555)
 
         name = "recordings-not-adopted-into-the-default-store"
@@ -3125,7 +3129,7 @@ def main():
                 origin_files={RECORDED_SUITE: "print('ok')\n", STALE_SUITE: "print('ok')\n"},
                 before_the_program_runs=default_cannot_be_written)
         finally:
-            for held in default_recorded_inputs_directory(scratch / name).glob("*"):
+            for held in default_recorded_inputs_directory(scratch / name).glob("**/"):
                 held.chmod(0o755)
         default = default_recorded_inputs_directory(scratch / name)
         store = scratch / name / "outputs" / "hr" / "store"

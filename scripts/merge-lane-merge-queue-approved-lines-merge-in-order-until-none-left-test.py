@@ -108,7 +108,7 @@ sys.exit(outcome["exit"])
 FAKE_FOLLOW_UP = r'''import os, sys
 if os.environ.get("FAKE_FOLLOW_UP_FAILS"):
     print("Traceback: no reviews"); sys.exit(1)
-print(f"#follow_up_request pull request {sys.argv[1]}\n1. fix-next: something")
+print(f"#follow_up_request pull request {sys.argv[1]}\n1. fix-later: something\nrun with: {' '.join(sys.argv[2:])}")
 '''
 
 failures = []
@@ -229,9 +229,11 @@ def merging_cases(scratch):
     check("the merge program is given the pull request and its queued nn-head-commit, and no time",
           calls == [["10", A], ["12", C]], calls)
     notices = case.notices()
-    check("each merge writes a MERGED notice naming the author, with the follow-up request",
+    check("each merge writes a MERGED notice naming the author, with what the follow-up program's tick-and-file "
+          "subcommand, given the author agent-seat, printed",
           notices.get(f"merged-10-{'10'.rjust(40, 'e')[:12]}.txt", "").startswith(
-              f"MERGED 10 {'10'.rjust(40, 'e')} author-seat\n#follow_up_request pull request 10"),
+              f"MERGED 10 {'10'.rjust(40, 'e')} author-seat\n#follow_up_request pull request 10\n1. fix-later: something\n"
+              f"run with: {program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND} --author-agent-seat author-seat\n"),
           notices)
     check("a merge that went on leaves no in-progress file",
           not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists())
@@ -281,8 +283,10 @@ def merging_cases(scratch):
                 {"10": pr(A), "11": pr(B)})
     case.run("merge-batch-run-in-queue-order", extra_environment={"FAKE_FOLLOW_UP_FAILS": "1"})
     notice = next(iter(case.notices().values()), "")
-    check("a follow-up program that fails is reported in the MERGED notice, and the batch goes on",
+    check("a follow-up program that fails is reported in the MERGED notice, with the command to run by hand, and the "
+          "batch goes on",
           "The follow-up program exited 1; run it by hand" in notice
+          and f" 10 {program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND} --author-agent-seat author-seat\n" in notice
           and "MERGED 11" in case.queue_text(), notice)
 
     case = Case(scratch, "merge-only", [approved(10, A), approved(11, B)],
@@ -962,6 +966,41 @@ def one_directory_alone_cases(scratch):
                   and case.merge_calls() == [],
                   f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
 
+    for default_option, other_option in (("--merge-batches-directory", "--merge-program-outputs-directory"),
+                                         ("--merge-program-outputs-directory", "--merge-batches-directory")):
+        case = Case(scratch, f"one-directory-default{default_option}", [approved(10, A)], {"10": pr(A)})
+        case.batches.mkdir()
+        in_progress = case.batches / program.MERGE_IN_PROGRESS_FILE_NAME
+        in_progress.write_text("pull request 9, started 2026-11-25T10:00:00Z\n")
+        saved_defaults = (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+                          program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+        # The option named first is given its default; the other names a directory of its own.
+        if default_option == "--merge-batches-directory":
+            program.DEFAULT_MERGE_BATCHES_DIRECTORY = case.batches
+        else:
+            program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = case.outputs
+        launched = []
+        saved_popen = program.subprocess.Popen
+        program.subprocess.Popen = lambda *arguments, **options: launched.append(arguments)
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                program.main(case.argv("merge-batch-start"))
+            exit_code = "ran"
+        except SystemExit as refused:
+            exit_code = refused.code
+        finally:
+            program.subprocess.Popen = saved_popen
+            (program.DEFAULT_MERGE_BATCHES_DIRECTORY,
+             program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY) = saved_defaults
+        check(f"merge-batch-start given {default_option} as its default and {other_option} as "
+              f"another directory exits 2, keeps the in-progress file, writes no stop file and "
+              f"starts nothing",
+              exit_code == 2 and "is its default and the other is not" in errors.getvalue()
+              and in_progress.exists() and case.stop_text() is None and launched == []
+              and case.merge_calls() == [],
+              f"exit {exit_code}\n{errors.getvalue()}\n{case.stop_text()} {launched}")
+
 
 def next_merge_decision_cases(scratch):
     case = Case(scratch, "next-merge-decision", [approved(10, A)], {"10": pr(A)})
@@ -1301,8 +1340,27 @@ def starting_cases(scratch):
           exit_code == 1 and output.startswith("FAILED: "), output)
 
 
+def follow_up_program_subcommand_name_cases():
+    # Every other case fakes the follow-up program, so only the real program's argparse can catch a renamed subcommand.
+    # A name that is only a substring of the help text, such as one cut short, still passes a text search, so argparse
+    # must accept the exact name: an unknown subcommand exits 2 with "invalid choice", and --help after it contacts no GitHub.
+    completed = subprocess.run(
+        [sys.executable, str(program.FOLLOW_UP_PROGRAM), "1",
+         program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND,
+         "--help"],
+        capture_output=True, text=True)
+    check("the real follow-up program's argparse accepts the exact subcommand the merge batch runs",
+          completed.returncode == 0, completed.stdout[-500:] + completed.stderr)
+
+
 def main():
     scratch = Path(tempfile.mkdtemp(prefix="merge-queue-test-")).resolve()
+    # Cases whose fake GitHub reports a merged head run the real prose-only check. On this
+    # empty repository, with no origin, it fails and counts the line as code, as it would on
+    # the checkout, without git reading the checkout's objects or fetching from GitHub.
+    empty_repository = scratch / "classification-checkout-with-no-commits"
+    subprocess.run(["git", "init", "-q", str(empty_repository)], check=True)
+    program.REPOSITORY_ROOT = empty_repository
     try:
         merging_cases(scratch)
         merge_order_cases(scratch)
@@ -1310,6 +1368,7 @@ def main():
         one_directory_alone_cases(scratch)
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
+        follow_up_program_subcommand_name_cases()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failures:

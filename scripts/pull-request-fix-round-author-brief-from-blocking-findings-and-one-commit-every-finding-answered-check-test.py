@@ -24,7 +24,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 _git_environment_fixture_spec = importlib.util.spec_from_file_location(
@@ -43,9 +42,60 @@ ROUND_RECORD_POST = f"api repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments -f b
 PR_VIEW = f"pr view {NUMBER} --json url,headRefOid,headRefName,body,author"
 BRANCH = "topic-branch-of-the-pull-request"
 URL = f"https://github.com/o/r/pull/{NUMBER}"
-ADVISOR_SENTENCE = ("This is the pull request's third fix-round, its last before merge-lane-2 brings it to "
-                    "the user: before you change anything, call the advisor with the blocking findings and "
-                    "the fix you plan.")
+
+
+def load_program():
+    specification = importlib.util.spec_from_file_location("fix_round_program", PROGRAM)
+    program = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(program)
+    return program
+
+
+ADVISOR_FIX_ROUND_INSTRUCTION = load_program().ADVISOR_FIX_ROUND_INSTRUCTION
+
+
+def printed_commands(out, worktree):
+    """Each command the brief prints, as an argv list. The brief starts every command with cd <worktree> &&, and a
+    command runs to the end of its line, so the prose after it on that line is read as further arguments, up to
+    a quote that is never closed."""
+    commands = []
+    for line in out.splitlines():
+        for text in line.split(f"cd {shlex.quote(str(worktree))} && ")[1:]:
+            lexer = shlex.shlex(text, posix=True, punctuation_chars="&")
+            lexer.whitespace_split = True
+            words = []
+            try:
+                words.extend(lexer)
+            except ValueError:
+                pass
+            command = []
+            for word in [*words, "&&"]:
+                if word == "&&":
+                    commands.append(command)
+                    command = []
+                else:
+                    command.append(word)
+    return [command for command in commands if command]
+
+
+def runs_no_test_suites_of_its_own(out, worktree):
+    """The worktree and answers paths are printed unquoted in prose, so only the program word of each printed
+    command is read: a path holding spaces would otherwise split into words that name the suite runner."""
+    def program_word(command):
+        return command[1] if Path(command[0]).name.startswith("python") and len(command) > 1 else command[0]
+    return ("Run the affected nn-test-suites" not in out
+            and not any(Path(program_word(command)).parts[-2:] == ("scripts", "run-all-test-suites.py")
+                        for command in printed_commands(out, worktree)))
+
+
+def words_absent_from_whole_brief(out, program):
+    """A search of the printed text for the checked words, with the checkout's unquoted path taken out; the path
+    cases show it failing on a correct brief, since the brief's other printed paths can hold those words."""
+    brief = out.replace(str(program.resolve().parents[1]), "<checkout>")
+    return ("the advisor" not in brief and "run-all-test-suites.py" not in brief
+            and "Run the affected nn-test-suites" not in brief)
+
+
 CARRYING_OUT_USER_RULING_PARAGRAPH = (
     "When a finding asks you to change a file the instruction-file guard protects, and the fix only makes the "
     "file do what a ruling of the user's already says, the change is a user-approved-change: before each edit, "
@@ -104,7 +154,8 @@ exec REAL_GIT "$@"
 # with FAKE_RUNNER_OPENER when set, as a runner from before the file-path opener does; the exit code stays the real
 # runner's, 1 when a suite failed. FAKE_RUNNER_LOCK_FILE names a file the fake flocks as the real runner flocks its
 # machine lock: held by another process, it exits 3 at once, or waits up to --wait-for-lock-seconds.
-# FAKE_RUNNER_SIGNALS_ITS_PARENT sends the program under test that signal number, then waits to be stopped.
+# FAKE_RUNNER_WAITS_TO_BE_STOPPED prints its own value and the fake's process id, then a line every 0.1 s, as a
+# running runner prints, for far longer than a case runs, and keeps going once nothing reads its output.
 FAKE_SUITE_RUNNER = r'''import fcntl, json, os, sys, time
 from pathlib import Path
 checkout = Path(__file__).resolve().parents[1]
@@ -126,9 +177,14 @@ if os.environ.get("FAKE_RUNNER_LOCK_FILE"):
                 print("run-all-test-suites: not run \u2014 another run holds the lock", file=sys.stderr)
                 sys.exit(3)
             time.sleep(0.05)
-if os.environ.get("FAKE_RUNNER_SIGNALS_ITS_PARENT"):
-    os.kill(os.getppid(), int(os.environ["FAKE_RUNNER_SIGNALS_ITS_PARENT"]))
-    time.sleep(20)
+if os.environ.get("FAKE_RUNNER_WAITS_TO_BE_STOPPED"):
+    print(os.environ["FAKE_RUNNER_WAITS_TO_BE_STOPPED"], os.getpid(), flush=True)
+    for _ in range(36000):
+        time.sleep(0.1)
+        try:
+            print("fake suite runner still running", flush=True)
+        except BrokenPipeError:
+            pass
     sys.exit(0)
 if os.environ.get("FAKE_RUNNER_EXIT"):
     print("scripts/run-all-test-suites.py: could not run")
@@ -315,7 +371,7 @@ def origin_branch_line_of_pull_request_view_route(routes):
     return f"{facts['headRefOid']}\trefs/heads/{facts['headRefName']}\n"
 
 
-def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None):
+def program_command_and_environment(root, routes, arguments, path_has_gh, environment_extra, program):
     bin_directory = root / "bin"
     bin_directory.mkdir(exist_ok=True)
     (bin_directory / "gh").write_text(FAKE_GH)
@@ -336,8 +392,13 @@ def run(root, repository, routes, *arguments, path_has_gh=True, environment_extr
     environment["PATH"] = (f"{bin_directory}{os.pathsep}{environment['PATH']}" if path_has_gh
                            else str(git_only_directory))
     environment.update(environment_extra or {})
-    completed = subprocess.run([sys.executable, str(PROGRAM), str(NUMBER), *arguments],
-                               cwd=repository, capture_output=True, text=True, env=environment,
+    return [sys.executable, str(program), str(NUMBER), *arguments], environment
+
+
+def run(root, repository, routes, *arguments, path_has_gh=True, environment_extra=None, program=PROGRAM):
+    command, environment = program_command_and_environment(root, routes, arguments, path_has_gh,
+                                                           environment_extra, program)
+    completed = subprocess.run(command, cwd=repository, capture_output=True, text=True, env=environment,
                                timeout=120)
     return completed.returncode, completed.stdout, completed.stderr
 
@@ -411,7 +472,7 @@ def brief_cases(root, repository, base, frozen_head):
           frozen_head in load_program().frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(
               topic_git_directory), str(topic_git_directory))
     check("brief: the first changes-requested review's brief does not ask for the advisor",
-          ADVISOR_SENTENCE not in out and "advisor" not in out, out)
+          ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
     check("brief: carries both blocking findings word for word, in order, and not the note",
           out.index("hook.py swallows") < out.index("no case for the timeout")
           and "A non-blocking note" not in out and "1. hook.py:12" in out and "2. test.py (" in out, out)
@@ -432,7 +493,7 @@ def brief_cases(root, repository, base, frozen_head):
     check("brief: names the conflict check and then the check command, and no test run of its own, since "
           "the check runs the suites",
           out.index(f"branch-conflict-check.py --pull-request {NUMBER}") < out.index(f"{NUMBER} --check")
-          and "run-all-test-suites" not in out and "Run the affected nn-test-suites" not in out
+          and runs_no_test_suites_of_its_own(out, repository)
           and "Before the push, the check runs the nn-test-suites" in out, out)
     check("brief: says what to do when the check refuses and when a step fails after the push",
           "git commit --amend is allowed before the push" in out
@@ -608,7 +669,7 @@ def brief_cases(root, repository, base, frozen_head):
           code == 0 and f"Frozen-head: {frozen_head}" in out and "Blocking findings (2)" in out
           and "an earlier round's finding" not in out, err + out)
     check("brief: the second changes-requested review's brief does not ask for the advisor",
-          code == 0 and "advisor" not in out, err + out)
+          code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
 
     def earlier_rounds(count):
         return [review(commit_id=f"earlier-head-{review_id}", review_id=review_id)
@@ -617,16 +678,16 @@ def brief_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(2) + [review(commit_id=frozen_head, review_id=11)]))
     check("brief: the third changes-requested review's brief asks for the advisor, word for word, before the findings",
-          code == 0 and out.count(ADVISOR_SENTENCE) == 1
-          and f"The round's reviews: {URL}#pullrequestreview-11\n\n{ADVISOR_SENTENCE}\n\n" in out
-          and out.index(f"The round's reviews: {URL}#pullrequestreview-11\n\n{ADVISOR_SENTENCE}\n\n")
+          code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1
+          and f"The round's reviews: {URL}#pullrequestreview-11\n\n{ADVISOR_FIX_ROUND_INSTRUCTION}\n\n" in out
+          and out.index(f"The round's reviews: {URL}#pullrequestreview-11\n\n{ADVISOR_FIX_ROUND_INSTRUCTION}\n\n")
           < out.index("Blocking findings (2)") < out.index("For the subagent, the rules of the round"), err + out)
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(2) + [review(commit_id=frozen_head, review_id=11),
                                           review(state="COMMENTED", commit_id=frozen_head, review_id=12,
                                                  body="Noted.")]) | comments_route(12, []))
     check("brief: a comment-only review after the third changes-requested review keeps the advisor sentence",
-          code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+          code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     for uncounted_state in ["COMMENTED", "DISMISSED"]:
         uncounted = review(state=uncounted_state, commit_id=base, review_id=8, body="Held for the user.")
         code, out, err = run(root, repository, routes_for(
@@ -634,23 +695,23 @@ def brief_cases(root, repository, base, frozen_head):
                           review(commit_id=frozen_head, review_id=11)]))
         check(f"brief: a {uncounted_state} review of an earlier commit does not make the second "
               "changes-requested review's brief ask for the advisor",
-              code == 0 and "advisor" not in out, err + out)
+              code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
         code, out, err = run(root, repository, routes_for(
             frozen_head, [review(commit_id=base, review_id=9), uncounted,
                           review(commit_id="earlier-head-10", review_id=10),
                           review(commit_id=frozen_head, review_id=11)]))
         check(f"brief: a {uncounted_state} review of an earlier commit leaves the advisor sentence "
               "on the third changes-requested review's brief",
-              code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+              code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(3) + [review(commit_id=frozen_head, review_id=11)]))
     check("brief: the fourth changes-requested review's brief does not ask for the advisor",
-          code == 0 and "advisor" not in out, err + out)
+          code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
     code, out, err = run(root, repository, routes_for(
         frozen_head, earlier_rounds(2) + [review(commit_id=frozen_head, review_id=11)]),
         "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: the third round's check passes and prints no advisor sentence",
-          code == 0 and "Nothing pushed" in out and "advisor" not in out, err + out)
+          code == 0 and "Nothing pushed" in out and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
 
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head),
@@ -1366,8 +1427,8 @@ def check_cases(root, repository, base, frozen_head):
     amended = git(repository, "rev-parse", "HEAD")
     code, out, err = run(root, repository, routes_for(amended, reviews), "--check", "--answers", answers)
     check("check: a changed file no finding names is listed for the reviewer",
-          code == 0 and "  other.txt" in out and "Files the fix commit changes that no blocking finding "
-          "or nit names: other.txt" in out, out + err)
+          code == 0 and "  other.txt" in out and "Files the fix commit changes that no finding names: other.txt" in out,
+          out + err)
 
     second = commit_file(repository, "hook.py", "three\n", "second")
     code, out, err = run(root, repository, routes_for(frozen_head, reviews),
@@ -1483,6 +1544,16 @@ def check_cases(root, repository, base, frozen_head):
           code == 2 and "the new shared names the round's commit adds could not be listed: git rev-parse exited 128"
           in err and "Not pushed yet" not in out, out + err)
     git(repository, "update-ref", "refs/remotes/origin/main", "main-line")
+    good_round = git(repository, "rev-parse", "HEAD")
+    (repository / "broken.py").write_text("def incomplete(")
+    git(repository, "add", "broken.py")
+    git(repository, "commit", "-q", "--amend", "--no-edit")
+    code, out, err = run(root, repository, routes_for(unignored_head, unignored_reviews), "--check")
+    check("check: a round's commit holding a file that could not be searched for new shared names fails with exit 2, "
+          "naming it",
+          code == 2 and "the new shared names the round's commit adds could not be listed: Could not search broken.py:"
+          in err and "Traceback" not in err and "Not pushed yet" not in out, out + err)
+    git(repository, "reset", "-q", "--hard", good_round)
     code, out, err = run(root, repository, routes_for(unignored_head, unignored_reviews), "--check",
                          CONFIRMED)
     check("check: the same fix without the answers file passes", code == 0 and "Not pushed yet" in out,
@@ -1752,7 +1823,7 @@ def split_review_cases(root, repository, base, frozen_head):
           f"The round's reviews: {URL}#pullrequestreview-5722016646 and {URL}#pullrequestreview-5722014373 "
           f"and {URL}#pullrequestreview-5722016079\n" in out, out)
     check("2131: two changes-requested reviews of one head are one round, so the second head's brief "
-          "does not ask for the advisor", code == 0 and "advisor" not in out, out)
+          "does not ask for the advisor", code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
     code, out, err = run(root, repository, routes, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("2131: the check takes answers to both parts' Blocks", code == 0 and "2 findings answered" in out,
           err + out)
@@ -1764,7 +1835,7 @@ def split_review_cases(root, repository, base, frozen_head):
         [review(review_id=5721600000, commit_id="earlier-head-5721600000"), *reviews])}})
     code, out, err = run(root, repository, third_head)
     check("2131: a review split in two on the third head reviewed asks for the advisor once",
-          code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+          code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
 
 
 def rounds_on_one_head_cases(root, repository, base, frozen_head):
@@ -1819,11 +1890,11 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
           and "hook.py swallows" not in out
           and f"The round's reviews: {URL}#pullrequestreview-22\n" in out, err + out)
     check("a round answered without a commit counts as a round, so the next one on the same head "
-          "is the third and asks for the advisor", code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+          "is the third and asks for the advisor", code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     unanswered = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record("f" * 40, [20, 21])])}})
     code, out, err = run(root, repository, unanswered)
     check("a record of a round on another head leaves both changes-requested reviews of this head in one round",
-          code == 0 and "Blocking findings (3)" in out and "advisor" not in out, err + out)
+          code == 0 and "Blocking findings (3)" in out and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
 
     one_round = routes_for(frozen_head, [reviewer, first], review_id=21) | comments_route(20, [])
     code, out, err = run(root, repository, one_round, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
@@ -1993,30 +2064,34 @@ PULL_REQUEST_2620_MERGE_LANE_2_COMMENTS = [
 
 def moved_into_body_cases(root, repository, base, frozen_head):
     """merge-lane-2's review whose only Block the review poster moved into the body, being outside the diff,
-    beside the commissioned reviewer's inline Block, which merge-lane-2 graded fix-next."""
+    beside the commissioned reviewer's inline Block, which merge-lane-2 graded fix-later."""
     reviewer = review(state="COMMENTED", review_id=20, commit_id=frozen_head, login="mac-claude", body="REQUEST_CHANGES")
     grading_body = ("REQUEST_CHANGES\n\n**Blocking: 1**\n\nmerge-lane-2's graded review.\n\n"
                     "Comments on lines outside this pull request's diff:\n"
                     "- `setup.py:3`: **Blocks** setup.py drops the exit code.\n  Second line of the finding.\n"
-                    "- `setup.py:9`: **fix-next** a note.")
+                    "- `setup.py:9`: **fix-later** a note.")
     grading = review(review_id=21, commit_id=frozen_head, body=grading_body)
     routes = {**routes_for(frozen_head, [reviewer, grading],
-                           comments=[comment("run.py", "**fix-next** the reviewer's finding.", line=40, comment_id=33)],
+                           comments=[comment("run.py", "**fix-later** the reviewer's finding.", line=40, comment_id=33)],
                            review_id=21),
               **comments_route(20, [comment("run.py", "**Blocks.** the reviewer's finding.", line=40, comment_id=31)])}
     code, out, err = run(root, repository, routes)
     grading_url = grading["html_url"]
+    blocking_section = out.split("Blocking findings (1)")[1].split("Fix-later findings")[0]
     check("a Block merge-lane-2's review moved into its body is briefed with its whole text and the review's "
-          "link, and the reviewer's Block it graded fix-next is not",
+          "link, and the reviewer's Block it graded fix-later is briefed as a fix-later finding, beside the "
+          "fix-later finding moved into the body",
           code == 0 and "Blocking findings (1)" in out
           and f"1. setup.py:3 ({grading_url})\n**Blocks** setup.py drops the exit code.\nSecond line of the finding." in out
-          and "setup.py:9" not in out.split("Blocking findings (1)")[1].split("For the author")[0]
-          and "the reviewer's finding" not in out.split("Blocking findings (1)")[1].split("For the author")[0],
+          and "setup.py:9" not in blocking_section and "the reviewer's finding" not in blocking_section
+          and "Fix-later findings to answer in this round too (2)" in out
+          and f"2. run.py:40 ({URL}#discussion_r33)\n**fix-later** the reviewer's finding." in out
+          and f"3. setup.py:9 ({grading_url})\n**fix-later** a note." in out,
           err + out)
 
-    moved_fix_next = dict(routes, **{REVIEWS: {"stdout": lines([reviewer, dict(grading, body=grading_body.replace(
-        "**Blocks** setup.py", "**fix-next** setup.py"))])}})
-    code, out, err = run(root, repository, moved_fix_next)
+    moved_fix_later = dict(routes, **{REVIEWS: {"stdout": lines([reviewer, dict(grading, body=grading_body.replace(
+        "**Blocks** setup.py", "**fix-later** setup.py"))])}})
+    code, out, err = run(root, repository, moved_fix_later)
     check("a moved comment that does not block leaves the brief to the stated count",
           code == 0 and "Blocking findings (1)" in out, err + out)
 
@@ -2069,7 +2144,7 @@ def stated_count_position_cases(root, repository, base, frozen_head):
           and "is read back as several comments when a continuation" in out
           and "Surviving mutant" not in out, err + out)
 
-    reviewer_blocks = [comment("hook.py", "**Blocks** A finding merge-lane-2 graded fix-next.", comment_id=41)]
+    reviewer_blocks = [comment("hook.py", "**Blocks** A finding merge-lane-2 graded fix-later.", comment_id=41)]
     # A login sorting after merge-lane-2's tells an ordering comparison of logins from an equality one.
     for login in ("mac-claude", "zz-reviewer"):
         counted_reviewer = dict(reviewer, body="REQUEST_CHANGES\n\n**Blocking: 3**\n\nThree blockers.",
@@ -2079,7 +2154,7 @@ def stated_count_position_cases(root, repository, base, frozen_head):
         code, out, err = run(root, repository, lane_only)
         check(f"a count where the review poster writes it, in {login}'s commissioned review, is not checked, "
               "and its Blocks do not block, since only merge-lane-2's review grades the round",
-              code == 0 and "Blocking findings (1)" in out and "graded fix-next" not in out, err + out)
+              code == 0 and "Blocking findings (1)" in out and "graded fix-later" not in out, err + out)
 
     for body in ["REQUEST_CHANGES\n\nThe reviewer's test posts `**Blocking: 2**`; one finding blocks.",
                  "REQUEST_CHANGES\n\n**Blocking: 2**, both inline.",
@@ -2667,13 +2742,6 @@ def move_pre_push_hook_output_cases(root, _repository, _base, _frozen_head):
           and "printed the lines below on stderr during the push" in err, out + err)
 
 
-def load_program():
-    specification = importlib.util.spec_from_file_location("fix_round_program", PROGRAM)
-    program = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(program)
-    return program
-
-
 def run_in_process_with_failing_subprocess(directory, command_prefix, failure, call):
     """Runs call() in directory with every subprocess.run whose command starts with command_prefix raising failure;
     returns what call() raised, or None."""
@@ -2731,24 +2799,55 @@ def runner_calls(root):
     return calls
 
 
+FAKE_RUNNER_WAITING_LINE_START = "fake suite runner waiting to be stopped, process"
+
+
+def process_is_running(process_id):
+    try:
+        os.kill(process_id, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def stop_signal_cases(root, repository, _base, frozen_head):
     (repository / "hook.py").write_text("hook\n")
     fix = commit_file(repository, "hook.py", "hook, fixed\n", "round")
     temporary_directory = root / "program-temporary-directory"
     temporary_directory.mkdir()
     for stop_signal in (signal.SIGTERM, signal.SIGHUP):
-        started = time.monotonic()
-        code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]), "--check",
-                             "--answers", answers_file(root, GOOD_ANSWERS),
-                             environment_extra={"FAKE_RUNNER_SIGNALS_ITS_PARENT": str(int(stop_signal)),
-                                                "TMPDIR": str(temporary_directory)})
-        seconds = time.monotonic() - started
+        command, environment = program_command_and_environment(
+            root, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+            ["--check", "--answers", answers_file(root, GOOD_ANSWERS)], True,
+            {"FAKE_RUNNER_WAITS_TO_BE_STOPPED": FAKE_RUNNER_WAITING_LINE_START,
+             "TMPDIR": str(temporary_directory)}, PROGRAM)
+        program = subprocess.Popen(command, cwd=repository, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=environment)
+        # The program passes a runner line on only from inside the loop that stops the runner on a stop signal,
+        # so a signal sent after the line arrives finds the runner started. A signal landing just before the
+        # program blocks reading the runner's output takes effect when the runner's next line arrives.
+        out = ""
+        for line in program.stdout:
+            out += line
+            if line.startswith(FAKE_RUNNER_WAITING_LINE_START):
+                break
+        runner = (int(out.split(FAKE_RUNNER_WAITING_LINE_START, 1)[1].split()[0])
+                  if FAKE_RUNNER_WAITING_LINE_START in out else None)
+        program.send_signal(stop_signal)
+        code = program.wait(timeout=120)
+        runner_left_running = runner is not None and process_is_running(runner)
+        if runner_left_running:
+            # It holds the program's stderr open, so communicate() would wait out its sleep.
+            os.kill(runner, signal.SIGKILL)
+        rest, err = program.communicate()
+        out += rest
         worktrees = git(repository, "worktree", "list").splitlines()
         check(f"stop signal: {stop_signal.name} during the suites stops the suite runner, removes the scratch "
               f"worktree and its directory, and exits {128 + stop_signal}",
-              code == 128 + stop_signal and fix[:12] in out and len(worktrees) == 1
-              and list(temporary_directory.iterdir()) == [] and seconds < 15,
-              f"exit {code} after {seconds:.1f}s, {worktrees}, {list(temporary_directory.iterdir())}\n{out}{err}")
+              runner is not None and not runner_left_running and code == 128 + stop_signal and fix[:12] in out
+              and len(worktrees) == 1 and list(temporary_directory.iterdir()) == [],
+              f"exit {code}, runner {runner} left running: {runner_left_running}, {worktrees}, "
+              f"{list(temporary_directory.iterdir())}\n{out}{err}")
 
 
 def suite_cases(root, repository, base, _frozen_head):
@@ -3152,58 +3251,82 @@ def pushed_head_read_from_origin_cases(root, repository, _base, frozen_head):
           "from remote repository." in err, err + out)
 
 
-def nit_cases(root, repository, base, frozen_head):
-    """merge-lane-2's nits, posted opening with the nit mark beside its blocking findings, ride in the fix-round."""
-    nit = comment("nit.txt", " **fix-in-maintenance, nit** nit.txt misspells the name.", line=20, comment_id=6)
-    lane_comments = [*BLOCKING_COMMENTS, nit, dict(nit, id=7, html_url=f"{URL}#discussion_r7")]
-    reviews = [review(commit_id=frozen_head),
+def fix_later_cases(root, repository, base, frozen_head):
+    """merge-lane-2's fix-later findings, nits included, posted beside its blocking findings, ride in the fix-round;
+    its dropped findings do not."""
+    nit = comment("nit.txt", " **fix-later, nit** nit.txt misspells the name.", line=20, comment_id=6)
+    later = comment("later.txt", "**fix-later** later.txt reads the file twice.", line=5, comment_id=9)
+    retired = comment("retired.txt", "**file-for-later** retired.txt could cache it.", line=7, comment_id=10)
+    dropped = comment("dropped.txt", "**dropped** dropped.txt fails on a disk that never fills.", comment_id=11)
+    retired_dropped = comment("dropped.txt", "**fix-in-maintenance, dropped** a drop in a review of retired grade names.",
+                              comment_id=12)
+    lane_comments = [*BLOCKING_COMMENTS, nit, dict(nit, id=7, html_url=f"{URL}#discussion_r7"), later, retired, dropped,
+                     retired_dropped]
+    moved_body = ("REQUEST_CHANGES\n\n**Blocking: 2**\n\nBoth inline.\n\n"
+                  "Comments on lines outside this pull request's diff:\n- `moved.txt:3`: **fix-later** moved.txt is "
+                  "outside the diff.")
+    reviews = [review(commit_id=frozen_head, body=moved_body),
                review(state="COMMENTED", commit_id=frozen_head, login="mac-claude", review_id=12, body="COMMENT")]
     routes = dict(routes_for(frozen_head, reviews, comments=lane_comments),
-                  **comments_route(12, [comment("other.txt", "**fix-in-maintenance, nit** Not merge-lane-2's.",
+                  **comments_route(12, [comment("other.txt", "**fix-later, nit** Not merge-lane-2's.",
                                                 comment_id=8)]))
     code, out, err = run(root, repository, routes)
-    check("nits: the brief lists merge-lane-2's nit once, numbered on from the blocking findings, and the "
-          "stated count of 2 still passes beside it",
-          code == 0 and "Blocking findings (2)" in out and "Nits to fix in this round too (1)" in out
-          and f"3. nit.txt:20 ({URL}#discussion_r6)\n**fix-in-maintenance, nit** nit.txt misspells the name." in out
+    check("fix-later: the brief lists merge-lane-2's fix-later findings once each, the nit, a retired grade name's "
+          "mark and one moved into the review body included, numbered on from the blocking findings, and the stated "
+          "count of 2 still passes beside them",
+          code == 0 and "Blocking findings (2)" in out
+          and "Fix-later findings to answer in this round too (4)" in out
+          and f"3. nit.txt:20 ({URL}#discussion_r6)\n**fix-later, nit** nit.txt misspells the name." in out
+          and f"4. later.txt:5 ({URL}#discussion_r9)\n**fix-later** later.txt reads the file twice." in out
+          and f"5. retired.txt:7 ({URL}#discussion_r10)\n**file-for-later** retired.txt could cache it." in out
+          and f"6. moved.txt:3 ({URL}#pullrequestreview-11)\n**fix-later** moved.txt is outside the diff." in out
           and out.count("misspells the name") == 1
-          and out.index("2. test.py (") < out.index("Nits to fix in this round too"), err + out)
-    check("nits: the brief leaves out a nit-marked comment of another account's review",
+          and out.index("2. test.py (") < out.index("Fix-later findings to answer"), err + out)
+    check("fix-later: the brief leaves out merge-lane-2's dropped findings, the retired grade name's dropped mark "
+          "included", "dropped.txt" not in out, out)
+    check("fix-later: the brief leaves out a fix-later comment of another account's review",
           "Not merge-lane-2's" not in out, out)
     login_after = dict(routes, **{REVIEWS: {"stdout": lines([reviews[0], dict(reviews[1], user={"login": "zz-reviewer"})])}})
     code, after_out, err = run(root, repository, login_after)
-    check("nits: the brief leaves out a nit-marked comment of an account whose login sorts after merge-lane-2's",
-          code == 0 and "Nits to fix in this round too (1)" in after_out and "Not merge-lane-2's" not in after_out,
-          err + after_out)
-    check("nits: step 3 makes the listed nits part of the round",
-          "are not part of this round, apart from the nits listed above" in out, out)
-    check("nits: step 2 says a nit needs no test",
+    check("fix-later: the brief leaves out a fix-later comment of an account whose login sorts after merge-lane-2's",
+          code == 0 and "Fix-later findings to answer in this round too (4)" in after_out
+          and "Not merge-lane-2's" not in after_out, err + after_out)
+    check("fix-later: step 3 leaves only other reviews' findings and dropped ones out of the round",
+          "Findings of other reviews, and dropped findings, are not part of this round: merge-lane-2 sends the "
+          "fix-later ones after the merge." in out, out)
+    check("fix-later: step 2 says a nit needs no test",
           "with a test that fails without the fix; a nit needs no test." in out, out)
 
     code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]))
-    check("nits: a round with no nit prints no nit heading", code == 0 and "Nits to fix" not in out, err + out)
+    check("fix-later: a round with no fix-later finding prints no fix-later heading",
+          code == 0 and "Fix-later findings to answer" not in out, err + out)
 
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head, body="One nit.")], comments=[nit]))
-    check("nits: a changes-requested review whose only marked comment is a nit gives no brief, as with no "
+    check("fix-later: a changes-requested review whose only marked comment is a nit gives no brief, as with no "
           "blocking finding",
           code == 1 and "none of its 1 inline comments starts with the bold word **Blocks**" in err
-          and "Nits to fix" not in out, err + out)
+          and "Fix-later findings to answer" not in out, err + out)
 
     code, out, err = run(root, repository, routes, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
-    check("nits: --check refuses answers with no entry for the nit",
-          code == 1 and "no entry for finding 3" in err and "the review has 2 blocking findings and 1 nit." in err,
-          err + out)
+    check("fix-later: --check refuses answers with no entry for a fix-later finding",
+          code == 1 and "no entry for finding 3, 4, 5, 6" in err
+          and "the review has 2 blocking findings and 4 fix-later findings." in err, err + out)
+
+    one_later = routes_for(frozen_head, [review(commit_id=frozen_head)], comments=[*BLOCKING_COMMENTS, nit])
+    code, out, err = run(root, repository, one_later, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    check("fix-later: --check names one fix-later finding in the singular",
+          code == 1 and "the review has 2 blocking findings and 1 fix-later finding." in err, err + out)
 
     fix = commit_file(repository, "nit.txt", "the name\n", "fix the nit")
-    code, out, err = run(root, repository, dict(routes, **{PR_VIEW: {"stdout": json.dumps(
+    code, out, err = run(root, repository, dict(one_later, **{PR_VIEW: {"stdout": json.dumps(
         {"url": URL, "headRefOid": fix, "headRefName": BRANCH})}}),
         "--check", "--answers", answers_file(root, GOOD_ANSWERS + "3. Spelt the name right.\n"))
-    check("nits: --check passes with an answer to the nit, lists no file the nit names, and marks the nit's "
+    check("fix-later: --check passes with an answer to the fix-later finding, lists no file it names, and marks its "
           "line in the message for merge-lane-2",
-          code == 0 and "3 findings answered" in out and "no blocking finding or nit names" not in out
+          code == 0 and "3 findings answered" in out and "no finding names" not in out
           and "2. test.py: Added the timeout case.\n" in out
-          and "3. nit.txt:20 (nit): Spelt the name right." in out, err + out)
+          and "3. nit.txt:20 (fix-later): Spelt the name right." in out, err + out)
 
 
 REPLACED_NUMBER = 5
@@ -3244,7 +3367,7 @@ REPLACED_TWO_ROUNDS = [replaced_review(51, REPLACED_FIRST_HEAD), replaced_review
 REPLACED_COMMENTS = [
     dict(comment("old.py", "**Blocks.** old.py loses the record.", line=30, comment_id=60),
          html_url=f"{REPLACED_URL}#discussion_r60"),
-    dict(comment("old.txt", "**fix-in-maintenance, nit** old.txt misspells it.", line=4, comment_id=61),
+    dict(comment("old.txt", "**fix-later, nit** old.txt misspells it.", line=4, comment_id=61),
          html_url=f"{REPLACED_URL}#discussion_r61"),
 ]
 
@@ -3255,12 +3378,12 @@ def replaces_cases(root, repository, base, frozen_head):
         frozen_head, REPLACED_SECOND_HEAD, REPLACED_TWO_ROUNDS, REPLACED_COMMENTS))
     carried = f", carried over from the replaced pull request's review {REPLACED_URL}#pullrequestreview-52"
     check("replaces: the replaced pull request's two rounds make this first round the third, which asks "
-          "for the advisor", code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+          "for the advisor", code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     check("replaces: the never-answered round's blocking finding follows this pull request's own, marked "
-          "with the replaced pull request's review, and its nit follows as finding 4",
+          "with the replaced pull request's review, and its fix-later finding follows as finding 4",
           "Blocking findings (3)" in out
           and f"3. old.py:30{carried} ({REPLACED_URL}#discussion_r60)\n**Blocks.** old.py loses the record." in out
-          and "Nits to fix in this round too (1)" in out
+          and "Fix-later findings to answer in this round too (1)" in out
           and f"4. old.txt:4{carried} ({REPLACED_URL}#discussion_r61)" in out
           and out.index("2. test.py (") < out.index("3. old.py:30"), err + out)
 
@@ -3271,25 +3394,25 @@ def replaces_cases(root, repository, base, frozen_head):
         replaced_author={"login": "ned-review-merge"}))
     check("replaces: a replaced pull request merge-lane-2 opened, whose two rounds are COMMENT reviews that open "
           "with REQUEST_CHANGES, makes this first round the third, which asks for the advisor",
-          code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+          code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     code, out, err = run(root, repository, replaced_routes(
         frozen_head, REPLACED_SECOND_HEAD, comment_rounds, REPLACED_COMMENTS,
         replaced_author={"login": "another-seat-account"}))
     check("replaces: COMMENT reviews opening with REQUEST_CHANGES on a replaced pull request another account "
           "opened are no rounds, so this first round does not ask for the advisor",
-          code == 0 and ADVISOR_SENTENCE not in out and "Blocking findings (2)" in out, err + out)
+          code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out and "Blocking findings (2)" in out, err + out)
 
     code, out, err = run(root, repository, replaced_routes(
         frozen_head, REPLACED_SECOND_HEAD, REPLACED_TWO_ROUNDS, REPLACED_COMMENTS),
         "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("replaces: --check wants an answer to each carried finding too",
           code == 1 and "no entry for finding 3, 4" in err
-          and "the review has 3 blocking findings and 1 nit." in err, err + out)
+          and "the review has 3 blocking findings and 1 fix-later finding." in err, err + out)
 
     code, out, err = run(root, repository, replaced_routes(
         frozen_head, "3" * 40, REPLACED_TWO_ROUNDS, REPLACED_COMMENTS))
     check("replaces: a replaced pull request whose head moved past its last round carries its rounds but "
-          "no finding", code == 0 and out.count(ADVISOR_SENTENCE) == 1 and "Blocking findings (2)" in out
+          "no finding", code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1 and "Blocking findings (2)" in out
           and "old.py" not in out, err + out)
 
     code, out, err = run(root, repository, replaced_routes(
@@ -3305,7 +3428,7 @@ def replaces_cases(root, repository, base, frozen_head):
     check("replaces: once this pull request's first round was answered by a fix commit, its next round "
           "carries no finding but counts the replaced rounds",
           code == 0 and "Blocking findings (2)" in out and "old.py" not in out and "old.txt" not in out
-          and ADVISOR_SENTENCE not in out, err + out)
+          and ADVISOR_FIX_ROUND_INSTRUCTION not in out, err + out)
 
     recorded_round = replaced_routes(frozen_head, REPLACED_SECOND_HEAD, REPLACED_TWO_ROUNDS, REPLACED_COMMENTS)
     recorded_round[REVIEWS] = {"stdout": lines([review(review_id=10, commit_id=frozen_head),
@@ -3317,23 +3440,23 @@ def replaces_cases(root, repository, base, frozen_head):
           code == 0 and "Blocking findings (2)" in out and "old.py" not in out, err + out)
 
     restated_finding = comment("old.py", "**Blocks.** old.py loses the record.", line=30, comment_id=4)
-    restated_nit = comment("old.txt", "**fix-in-maintenance, nit** old.txt misspells it.", line=4, comment_id=5)
+    restated_nit = comment("old.txt", "**fix-later, nit** old.txt misspells it.", line=4, comment_id=5)
     restated = replaced_routes(frozen_head, REPLACED_SECOND_HEAD, REPLACED_TWO_ROUNDS, REPLACED_COMMENTS)
     restated[REVIEWS] = {"stdout": lines([review(commit_id=frozen_head,
                                                  body="REQUEST_CHANGES\n\n**Blocking: 3**\n\nAll inline.")])}
     restated[f"api --paginate repos/{{owner}}/{{repo}}/pulls/{NUMBER}/reviews/11/comments --jq .[]"] = {
         "stdout": lines([*BLOCKING_COMMENTS, restated_finding, restated_nit])}
     code, out, err = run(root, repository, restated)
-    check("replaces: a carried finding and nit restated on this pull request are listed once, as this pull "
-          "request's own",
-          code == 0 and "Blocking findings (3)" in out and "Nits to fix in this round too (1)" in out
+    check("replaces: a carried blocking finding and fix-later finding restated on this pull request are listed once, "
+          "as this pull request's own",
+          code == 0 and "Blocking findings (3)" in out and "Fix-later findings to answer in this round too (1)" in out
           and out.count("old.py loses the record.") == 1 and out.count("old.txt misspells it.") == 1
           and f"3. old.py:30 ({URL}#discussion_r4)" in out and f"4. old.txt:4 ({URL}#discussion_r5)" in out
           and "carried over" not in out, err + out)
 
     code, out, err = run(root, repository, replaced_routes(frozen_head, REPLACED_SECOND_HEAD, []))
     check("replaces: a replaced pull request merge-lane-2 never reviewed adds no round and no finding",
-          code == 0 and ADVISOR_SENTENCE not in out and "Blocking findings (2)" in out, err + out)
+          code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out and "Blocking findings (2)" in out, err + out)
 
     routes = replaced_routes(frozen_head, REPLACED_SECOND_HEAD, [],
                              description=f"#replaces {REPLACED_URL}\n#replaces https://github.com/o/r/pull/4\n")
@@ -3490,8 +3613,8 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
           and "send that message to merge-lane-1 with SendMessage" in out
           and "tell merge-lane-1 with SendMessage what git printed" in out
           and "merge-lane-2 with SendMessage" not in out and "to merge-lane-2" not in out, err + out)
-    check("merge-lane name line: the brief still says merge-lane-2 sends the non-blocking findings after the merge",
-          "merge-lane-2 sends them after the merge" in out, out)
+    check("merge-lane name line: the brief still says merge-lane-2 sends the fix-later findings after the merge",
+          "merge-lane-2 sends the fix-later ones after the merge" in out, out)
 
     answers = answers_file(root, GOOD_ANSWERS)
     code, out, err = run(root, repository, routes, "--check", "--answers", answers)
@@ -3523,7 +3646,59 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
           and "merge-lane-2" not in refusal, refusal)
 
 
+CHECKED_WORDS = "run-all-test-suites.py the advisor"
+
+
+def suite_runner_line(command_prefix):
+    return f"Run the nn-test-suites: {command_prefix}python3 scripts/run-all-test-suites.py --changed\n"
+
+
+def checkout_path_with_apostrophe_case(root, repository, _base, frozen_head):
+    # A copy, not a symlink: the program prints its own resolved path.
+    checkout = root / f"it's {CHECKED_WORDS} checkout"
+    for directory in ["scripts", "nn-systems", ".claude/guard-hooks"]:
+        shutil.copytree(PROGRAM.resolve().parents[1] / directory, checkout / directory,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    copied_program = (checkout / "scripts" / PROGRAM.name).resolve()
+    code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+                         program=copied_program)
+    check("checkout path: the brief run from a checkout whose path holds an apostrophe prints its check command "
+          "with that path, read back as one argument",
+          code == 0 and ["python3", str(copied_program), str(NUMBER), "--check"] in printed_commands(out, repository),
+          err + out)
+    check("checkout path: that brief runs no test suites of its own and does not ask for the advisor",
+          runs_no_test_suites_of_its_own(out, repository) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
+    check("checkout path: a search of the printed text for words fails on that correct brief",
+          not words_absent_from_whole_brief(out, copied_program), out)
+    in_worktree = f"cd {shlex.quote(str(repository))} && "
+    for runner_command_prefix in [in_worktree, f"{in_worktree}git fetch origin && "]:
+        check(f"checkout path: a brief line that runs the suite runner after {runner_command_prefix!r} is found",
+              not runs_no_test_suites_of_its_own(out + suite_runner_line(runner_command_prefix), repository))
+    check("checkout path: a brief line that runs the suite runner by its absolute path is found",
+          not runs_no_test_suites_of_its_own(
+              out + f"{in_worktree}python3 {shlex.quote(str(checkout / 'scripts' / 'run-all-test-suites.py'))}\n",
+              repository))
+
+
+def scratch_path_holding_checked_words_case(root, _repository, _base, _frozen_head):
+    temporary_directory = root / f"{CHECKED_WORDS} TMPDIR"
+    temporary_directory.mkdir()
+    repository, _base, frozen_head = scratch_repository(temporary_directory)
+    code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+                         environment_extra={"TMPDIR": str(temporary_directory)})
+    check("scratch path: the brief of a topic-worktree under a TMPDIR whose path holds the searched words prints "
+          "that path in its cd commands and its answers file's path",
+          code == 0 and f"cd {shlex.quote(str(repository))} && " in out
+          and str(repository / ANSWERS_NAME) in out, err + out)
+    check("scratch path: that brief runs no test suites of its own and does not ask for the advisor",
+          runs_no_test_suites_of_its_own(out, repository) and ADVISOR_FIX_ROUND_INSTRUCTION not in out, out)
+    check("scratch path: a search of the printed text for words fails on that correct brief",
+          not words_absent_from_whole_brief(out, PROGRAM), out)
+
+
 gh_timeout_case()
+case("checkout path with apostrophe", checkout_path_with_apostrophe_case)
+case("scratch path holding checked words", scratch_path_holding_checked_words_case)
 case("merge-lane name line", merge_lane_name_line_cases)
 case("suites", suite_cases)
 case("stop signal", stop_signal_cases)
@@ -3531,7 +3706,7 @@ case("architecture overview", architecture_overview_cases)
 case("architecture overview check cannot read", architecture_overview_check_cannot_read_case)
 case("fix commit range two-commit round", fix_commit_range_two_commit_round_cases)
 case("parent and child ordering takes a fresh parent", parent_and_child_ordering_takes_a_fresh_parent_case)
-case("nits", nit_cases)
+case("fix-later", fix_later_cases)
 case("move", move_cases)
 case("move hand commit", move_hand_commit_cases)
 case("move failure after push", move_failure_after_push_cases)

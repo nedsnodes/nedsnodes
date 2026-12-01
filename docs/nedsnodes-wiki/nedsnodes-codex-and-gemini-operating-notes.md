@@ -24,7 +24,7 @@ This page tells an agent-seat how to run Codex and Gemini, and what to expect fr
 
 **What it is.** Gemini runs through the Antigravity CLI, `agy`, the agent behind the Antigravity IDE; there is no `gemini` command. On ned-box `agy` is `~/.local/bin/agy` and its configuration is under `~/.gemini/antigravity-cli/` (version 1.4.0 on 2026-10-17). `agy update` updates it and `agy --version` reports it.
 
-**Model ids carry the effort.** `agy models` lists them: `gemini-3.8-flash-high`, `gemini-3.8-flash-medium`, `gemini-3.8-flash-low`, `gemini-4-argon-high`, `gemini-4-argon-medium` and `gemini-4-argon-low` (ned-box, 2026-10-17). The cold-read-fast-read runs on `gemini-4-neon-low`, and on `claude-sonnet-5-5` at low effort when Gemini fails.
+**Model ids carry the effort.** `agy models` lists them, such as `gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` and `gemini-4-neon-xhigh`, the same four efforts of `gemini-4-hydrogen`, three of `gemini-4-carbon`, three Orchestrator models, and Claude Opus 5.5 and Sonnet 5.5 at low, medium and high (ned-box, 2026-12-01). The cold-read-fast-read runs on `gemini-4-neon-low`, and on `claude-sonnet-5-5` at low effort when Gemini fails.
 
 **What a new runner must handle.** The launcher handles all of these; they matter only to someone changing it.
 

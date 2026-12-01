@@ -50,6 +50,8 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 EXTRACTOR_PATH = Path(__file__).resolve().parents[4] / "scripts" / "handoff-extract-conversation.py"
 PROGRAM = (Path(__file__).resolve().parents[1]
            / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+TITLE_SEARCH_PROGRAM_PATH = (PROGRAM.parent / "walk-me-through-approval-walk-item-title-search-user-messages-in-"
+                             "session-dialogs-and-lines-in-walk-minutes-print.py")
 _cold_read_scratch_fixture_spec = importlib.util.spec_from_file_location(
     "cold_read_scratch_repository_test_fixture",
     Path(__file__).resolve().parents[3] / "cold-read" / "tests"
@@ -1032,7 +1034,7 @@ def title_search_lines_printed(result):
     return lines[1:end + 1]
 
 
-TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([2, [[["the opening sentence"], ["3"]]]])
+TITLE_SEARCH_SAVED_TITLES_LINE = json.dumps([4, 1, [[["the opening sentence"], ["3"]]], []])
 
 
 def test_the_waiting_item_read_step_prints_the_user_messages_of_an_agent_session_that_named_the_item_title():
@@ -1089,6 +1091,18 @@ def test_the_waiting_item_read_step_searches_again_when_the_saved_titles_differ_
     check("a file an older search saved, with the same titles but no cache format, searches, prints and saves again",
           title_search_lines_printed(result) == full
           and cache.read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE, described(result))
+    for saved, what in [([2, [[["the opening sentence"], ["3"]]]], "saved before the search's output format "
+                                                                   "version was in the first line"),
+                        ([4, 0, [[["the opening sentence"], ["3"]]], []], "saved by a search of another output "
+                                                                          "format version"),
+                        ([3, 1, [[["the opening sentence"], ["3"]]]], "saved in cache format 3, before the linked "
+                                                                      "GHIs were in the first line")]:
+        cache.write_text(cache.read_text().replace(cache.read_text().split("\n")[0], json.dumps(saved), 1))
+        result = case.run(WAITING_ITEM_READ_STEP_NAME)
+        # A saved file wrongly matched prints no search, so its lines are looked for only once the search printed.
+        check(f"a file with the same titles {what} searches, prints and saves again",
+              "Walk-minutes lines naming the title:" in result.stdout and title_search_lines_printed(result) == full
+              and cache.read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE, described(result))
     cache.unlink()
     result = case.run(WAITING_ITEM_READ_STEP_NAME)
     check("a missing file searches, prints and saves again",
@@ -1128,6 +1142,132 @@ def test_the_waiting_item_read_step_prints_the_title_search_in_full_and_why_when
               "prints it in full again: CLAUDE_CODE_SESSION_ID is not set, so the agent-session that ran the step is "
               "not known."),
           described(result))
+
+
+GHI_282_WHAT_IS_DECIDED = ["## What is decided", "", "Keep one poem per job.", "", "### Its one exception", "",
+                           "A job with no poem keeps none."]
+GHI_285_WHAT_IS_DECIDED = ["## What is decided: the refresh", "", "The refresh runs nightly."]
+LINKING_ITEM_BODY = (
+    "It follows [GHI 282, the poem rule](https://github.com/nedsnodes/nedsnodes/issues/282), "
+    "[GHI 283](https://github.com/nedsnodes/nedsnodes/issues/283#issuecomment-1), "
+    "[GHI 284](https://github.com/nedsnodes/nedsnodes/issues/284), "
+    "[its notes](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/285-the-refresh.md), "
+    "[PR 4607](https://github.com/nedsnodes/nedsnodes/pull/4607) and, written before the project rename, "
+    "[GHI 282 again](https://github.com/nedschorus/nedschorus/issues/282).\n")
+
+
+def case_with_an_item_linking_ghi_mds():
+    """A Case whose item 3 links GHIs 282 and 285, whose GHI-MDs have a "What is decided" section, 283, whose GHI-MD
+    has none, and 284, which has no GHI-MD; return it and the GHI-MDs of 282, 283 and 285."""
+    case = Case(document=marks_document(LINKING_ITEM_BODY))
+    issues = case.checkout / "docs" / "issues"
+    issues.mkdir(parents=True)
+    ghi_282 = issues / "282-the-poem-rule.md"
+    ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED, "", "## Open questions", "",
+                                  "None."]) + "\n")
+    ghi_283 = issues / "283-a-plan.md"
+    ghi_283.write_text("# A plan\n\n## What is open\n\nEverything.\n")
+    system = case.checkout / "nn-systems" / "refresh"
+    system.mkdir(parents=True)
+    ghi_285 = system / "285-the-refresh.md"
+    ghi_285.write_text("\n".join(["# The refresh", "", *GHI_285_WHAT_IS_DECIDED]) + "\n")
+    return case, ghi_282, ghi_283, ghi_285
+
+
+def ghi_md_lines_printed(result):
+    """The lines the read step printed from its "What is decided" header line to its next-step lines."""
+    lines = result.stdout.split("\n")
+    start = next((index for index, line in enumerate(lines) if line.startswith('"What is decided" in the GHI-MDs')),
+                 None)
+    if start is None:
+        return []
+    end = next(index for index in range(start + 1, len(lines)) if lines[index] and not lines[index].startswith("  "))
+    return lines[start:end]
+
+
+def test_the_waiting_item_read_step_prints_the_what_is_decided_section_of_each_ghi_md_the_item_links():
+    case, ghi_282, ghi_283, ghi_285 = case_with_an_item_linking_ghi_mds()
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    printed = ghi_md_lines_printed(result)
+    checkout = case.checkout
+    check("the read step prints, after the title search, the \"What is decided\" section of each GHI-MD the item "
+          "links, each GHI once and in the order first linked, a GHI-MD without that section and a GHI without a "
+          "GHI-MD each in one line, and no pull request",
+          result.returncode == 0
+          and printed == ['"What is decided" in the GHI-MDs of the 4 GitHub issue(s) item 3 of 9 links:',
+                          f"  GHI 282, {ghi_282}:3",
+                          *[f"    {line}".rstrip() for line in GHI_282_WHAT_IS_DECIDED],
+                          f'  GHI 283: no "What is decided" section in its GHI-MD file(s): {ghi_283}.',
+                          f"  GHI 284: no GHI-MD found, as no file named 284-*.md is in {checkout / 'docs' / 'issues'} "
+                          f"or directly in a system's directory under {checkout / 'nn-systems'}.",
+                          f"  GHI 285, {ghi_285}:3",
+                          *[f"    {line}".rstrip() for line in GHI_285_WHAT_IS_DECIDED]]
+          and result.stdout.index("Walk-minutes lines naming the title:") < result.stdout.index(printed[0])
+          if printed else False, described(result))
+    cache = title_search_cache_file(case)
+    check("the sections are saved with the title search, the linked GHIs' numbers in the saved key",
+          cache.is_file() and cache.read_text().split("\n")[0]
+          == json.dumps([4, 1, [[["the opening sentence"], ["3"]]], [282, 283, 284, 285]])
+          and "\n".join(printed) in cache.read_text(), cache.read_text() if cache.is_file() else f"no {cache}")
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("a second run in the same agent-session prints neither the search nor the sections, only a line naming the "
+          "saved file",
+          again.returncode == 0 and ghi_md_lines_printed(again) == []
+          and again.stdout.split("\n")[1] == (
+              f"The user's words where item 3 of 9's title was named before, and the \"What is decided\" sections of "
+              f"the GHI-MDs it links, were printed in full by an earlier run of this step in this agent-session, and "
+              f"are saved in {cache}; read that file when they are no longer in your context."),
+          described(again))
+    unsaved = case.run(WAITING_ITEM_READ_STEP_NAME, agent_session_id=None)
+    check("without an agent-session id, the line saying why nothing was saved names the sections too",
+          ghi_md_lines_printed(unsaved) == printed
+          and "The search for the user's words and the GHI-MD sections above was not saved in " in unsaved.stdout,
+          described(unsaved))
+
+
+def test_the_waiting_item_read_step_prints_no_ghi_md_lines_for_an_item_that_links_no_ghi():
+    case = Case(document=marks_document("It links [PR 4607](https://github.com/nedsnodes/nedsnodes/pull/4607).\n"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("an item linking no GHI prints no GHI-MD lines and saves an empty list of GHI numbers",
+          result.returncode == 0 and ghi_md_lines_printed(result) == []
+          and title_search_cache_file(case).read_text().split("\n")[0] == TITLE_SEARCH_SAVED_TITLES_LINE,
+          described(result))
+
+
+def test_the_waiting_item_read_step_names_a_linked_ghi_md_it_cannot_read_and_goes_on():
+    case, ghi_282, _, _ = case_with_an_item_linking_ghi_mds()
+    ghi_282.unlink()
+    # A directory with a GHI-MD's name is found as one, and reading it raises IsADirectoryError.
+    ghi_282.mkdir()
+    ghi_283 = case.checkout / "docs" / "issues" / "283-a-plan.md"
+    ghi_283.write_bytes(b"# A plan\n\n## What is decided\n\n\xff\xfe not UTF-8\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    printed = ghi_md_lines_printed(result)
+    check("a GHI-MD that cannot be read, or is not UTF-8, is named with the error and the step goes on to the "
+          "next GHI and exits 0",
+          result.returncode == 0 and len(printed) > 3
+          and printed[1].startswith(f"  GHI 282, {ghi_282}: could not be read, so read its \"What is decided\" "
+                                    f"section by hand: [Errno 21] Is a directory")
+          and printed[2].startswith(f"  GHI 283, {ghi_283}: could not be read, so read its \"What is decided\" "
+                                    f"section by hand: 'utf-8' codec can't decode")
+          and printed[3].startswith("  GHI 284: no GHI-MD found"), described(result))
+    cache = title_search_cache_file(case)
+    check("a run that could not read a linked GHI-MD saves nothing, says to read its section yourself, and when that "
+          "read fails too to show the user the printed error and rerun once he fixes its cause",
+          not cache.exists()
+          and "The search for the user's words and the GHI-MD sections above was not saved in " in result.stdout
+          and "a linked GHI-MD above could not be read, and a saved copy would make the next run skip its section.\n"
+              "For each GHI-MD above that could not be read: if you can read it, read its \"What is decided\" section "
+              "yourself, then go on with the item.\n"
+              "If your read fails too, show the user the error printed on that GHI-MD's line above and ask him to "
+              "fix its cause, then rerun this step." in result.stdout,
+          described(result))
+    ghi_282.rmdir()
+    ghi_282.write_text("\n".join(["# The poem rule", "", *GHI_282_WHAT_IS_DECIDED]) + "\n")
+    again = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the next run in the same agent-session reads the GHI-MD again and prints its section in full",
+          again.returncode == 0 and "printed in full by an earlier run" not in again.stdout
+          and ghi_md_lines_printed(again)[1:2] == [f"  GHI 282, {ghi_282}:3"], described(again))
 
 
 def test_the_waiting_item_read_step_refuses_when_the_search_for_the_user_earlier_words_fails():
@@ -1464,9 +1604,111 @@ def test_the_waiting_item_read_step_refuses_when_the_search_program_cannot_be_lo
     result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONPATH=str(planted)), expected_exit=1)
     check("a search program that cannot be loaded is refused as a failed search, with what loading it raised",
           "the search for what the user said in earlier agent-sessions that named its title failed" in result.stderr
-          and "\nFAILED: loading the title search here raised ImportError('planted base64')." in result.stderr
-          and "Traceback (most recent call last)" not in result.stderr.split("loading the title search here raised")[1]
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr
+          and "Traceback (most recent call last)" not in result.stderr.split(" here raised ImportError")[1]
           and case.calls.read_text() == "", described(result))
+
+
+def title_search_planted_with(case, in_the_search, in_the_step="pass"):
+    """Return an environment whose planted base64 module runs in_the_search inside the title search's process and
+    in_the_step inside the step's, each Python run after the real base64 is imported; only the search imports
+    base64, so nothing else is touched."""
+    planted = case.root / "planted-modules"
+    planted.mkdir()
+    (planted / "base64.py").write_text(
+        "import sys\n"
+        f"sys.path = [entry for entry in sys.path if entry != {str(planted)!r}]\n"
+        "del sys.modules['base64']\n"
+        "import base64 as real\n"
+        "sys.modules['base64'] = real\n"
+        "globals().update(vars(real))\n"
+        "if 'title-search' in sys.argv[0]:\n"
+        + "".join(f"    {line}\n" for line in in_the_search.split("\n"))
+        + "else:\n"
+        + "".join(f"    {line}\n" for line in in_the_step.split("\n")))
+    return dict(os.environ, PYTHONPATH=str(planted))
+
+
+def test_the_waiting_item_read_step_prints_but_does_not_save_a_search_that_does_not_say_its_output_format():
+    case, dialog = case_with_a_session_dialog_naming_the_item_title()
+    # An older copy of the search, such as ned-box's run over ssh from the Mac, prints no output format line.
+    environment = title_search_planted_with(case, (
+        "class Older:\n"
+        "    def write(self, text):\n"
+        "        return sys.__stderr__.write(text.replace('title search output format 1', 'an older search'))\n"
+        "    def flush(self):\n"
+        "        sys.__stderr__.flush()\n"
+        "sys.stderr = Older()"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=environment)
+    printed = title_search_lines_printed(result)
+    lines = result.stdout.split("\n")
+    check("a search that does not say this program's output format is printed in full and not saved, saying why",
+          result.returncode == 0
+          and f"  user   {dialog}:{dialog_line_of(dialog, KEPT_POEM_RULING)}  {KEPT_POEM_RULING}" in printed
+          and lines[len(printed) + 1].startswith(
+              f"The search for the user's words above was not saved in {title_search_cache_file(case)}, so the next "
+              f"run of this step prints it in full again: the search that ran, such as ned-box's copy run over ssh "
+              f"from the Mac, did not say \"title search output format 1\"")
+          and not title_search_cache_file(case).exists(), described(result))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the same search from a copy that says its output format is saved",
+          result.returncode == 0 and title_search_cache_file(case).is_file(), described(result))
+
+
+def test_the_waiting_item_read_step_keeps_the_load_error_beside_the_search_own_failed_line():
+    case = Case(document=marks_document("The tests are still running.\n"))
+    environment = title_search_planted_with(
+        case, "print('FAILED: the planted search failed.', file=sys.stderr)\nsys.exit(2)",
+        "raise ImportError('planted base64')")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
+    check("when the search fails with its own FAILED line and loading it here raises too, both FAILED lines are said",
+          result.returncode == 1 and "FAILED: the planted search failed." in result.stderr
+          and f"\nFAILED: loading {TITLE_SEARCH_PROGRAM_PATH} here raised ImportError('planted base64')." in result.stderr,
+          described(result))
+
+
+def test_the_waiting_item_read_step_refuses_with_the_search_failed_line_when_its_stderr_is_not_utf_8():
+    case = Case(document=marks_document("The tests are still running.\n"))
+    environment = title_search_planted_with(
+        case, "sys.stderr.buffer.write(b'FAILED: no dialog at /home/caf\\xe9.\\n')\nsys.stderr.flush()\nsys.exit(2)")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
+    check("a failed search whose stderr is not UTF-8 is refused with its FAILED line, not a decoding traceback",
+          result.returncode == 1 and "FAILED: no dialog at /home/caf\ufffd." in result.stderr
+          and "UnicodeDecodeError" not in result.stderr, described(result))
+
+
+def test_the_waiting_item_read_step_refuses_and_saves_nothing_when_a_successful_search_prints_words_not_utf_8():
+    case, _ = case_with_a_session_dialog_naming_the_item_title()
+    environment = title_search_planted_with(case, (
+        "class Latin:\n"
+        "    def write(self, text):\n"
+        "        return sys.__stdout__.buffer.write(text.replace('poem', 'caf\\xe9').encode('latin-1'))\n"
+        "    def flush(self):\n"
+        "        sys.__stdout__.buffer.flush()\n"
+        # The search sets its stdout to UTF-8; this stand-in keeps printing Latin-1 all the same.
+        "    def reconfigure(self, **_):\n"
+        "        pass\n"
+        "sys.stdout = Latin()"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, expected_exit=1, environment=environment)
+    check("a successful search whose output is not UTF-8 is refused with a FAILED line, and nothing is saved",
+          result.returncode == 1 and "FAILED: the title search's output is not UTF-8" in result.stderr
+          and "\ufffd" not in result.stdout + result.stderr and "Traceback" not in result.stderr
+          and not title_search_cache_file(case).exists(), described(result))
+
+
+def test_the_waiting_item_read_step_saves_the_user_words_unaltered_when_it_inherits_a_latin_1_stdout_encoding():
+    # Latin-1 encodes "Keep \xc2\xa3.md." as the UTF-8 bytes of "Keep \xa3.md.", which a strict decode accepts.
+    words = "Keep \xc2\xa3.md."
+    case = Case(document=marks_document("The tests are still running.\n"))
+    session_dialog_with_its_transcript_write(case.log_store, "s1", [
+        "Shall I split the page?", words, "## Item 3 of 9: the opening sentence"])
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, environment=dict(os.environ, PYTHONIOENCODING="latin-1"))
+    cache = title_search_cache_file(case)
+    saved = cache.read_text(encoding="utf-8") if cache.is_file() else f"no {cache}"
+    check("with a Latin-1 stdout encoding inherited, the search prints UTF-8, so the user's words are saved as typed",
+          f"  {words}" in saved and "Keep \xa3.md." not in saved, saved)
+    check("with a Latin-1 stdout encoding inherited, the read step prints UTF-8, so the user's words are shown as typed",
+          f"  {words}" in result.stdout and "Keep \xa3.md." not in result.stdout, described(result))
 
 
 def test_the_waiting_item_read_step_does_not_refuse_a_status_claim_in_an_item_settled_without_being_shown():
@@ -1618,6 +1860,218 @@ def test_an_answer_to_the_first_of_two_unnumbered_sub_steps_with_parts_decides_o
           closed.returncode == 0 and "\nitem 2.1 of 2: part 1 approved <accepted>, part 2 approved <accepted>" in minutes
           and "\nitem 2 of 2:" not in minutes and marker(case) == "#next_to_present item 2.2 of 2",
           described(closed) + minutes)
+
+
+SUB_STEPS_ADDED_AFTER_ITEM_WAS_SHOWN_DOCUMENT = """# A walk
+
+## Item 1 of 2: one
+
+#case_against none.
+
+Recommendation: approve.
+
+## Item 2 of 2: two
+
+### Item 2.1 of 2: What you asked
+
+You asked why A is slow.
+
+### Item 2.2 of 2: Why A is slow today
+
+Each answer runs several programs in turn.
+
+### Your idea: work ahead as if you will answer A
+
+The walk could do the work an A needs before the answer.
+
+### Where the fix belongs
+
+#case_against weak: a reread could reopen an item already passed.
+
+Recommendation: approve filing the requirement.
+
+#### Withdrawn version 1 of item 2.2
+
+### An older sub-step under the withdrawn version
+
+Old.
+"""
+
+
+def test_close_numbers_and_names_an_unnumbered_sub_step_added_after_the_answered_sub_step_under_the_same_item():
+    # Two unnumbered `###` sub-steps were added under item 2 after the read step had numbered its sub-steps 2.1
+    # and 2.2.
+    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_ADDED_AFTER_ITEM_WAS_SHOWN_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    document = walk_document(case)
+    check("close on sub-step 2.2 numbers the two unnumbered `###` sub-steps after it 2.3 and 2.4, leaves the "
+          "Withdrawn section's heading as it is, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0
+          and marker(case) == "#next_to_present item 2.3 of 2"
+          and "\n### Item 2.3 of 2: Your idea: work ahead as if you will answer A\n" in document
+          and "\n### Item 2.4 of 2: Where the fix belongs\n" in document
+          and "\n### An older sub-step under the withdrawn version\n" in document,
+          described(checked) + described(closed) + document + case.minutes.read_text())
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    check("close on sub-step 2.3 names sub-step 2.4 and numbers nothing again",
+          checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == document
+          and marker(case) == "#next_to_present item 2.4 of 2",
+          described(checked) + described(closed) + case.minutes.read_text())
+
+
+def test_close_refuses_to_number_a_sub_step_after_the_answered_one_with_a_count_another_heading_holds():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\nHow.\n\n"
+                "### added\n\nMore.\n\n### Item 2.3 of 2: third\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 2", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes = case.minutes.read_text()
+    closed = case.run("close")
+    check("close refuses to number `### added` Item 2.3, which `### Item 2.3 of 2: third` holds, naming both "
+          "headings and the close command to rerun, and writes nothing",
+          closed.returncode == 1 and "line 19 of the walk-document is the `###` sub-step heading \"### added\""
+          in closed.stderr and "the heading at line 23, \"### Item 2.3 of 2: third\", already holds Item 2.3"
+          in closed.stderr and "write `Item 2.3 of 2: ` right after the `### ` of the heading at line 19"
+          in closed.stderr and "from the heading at line 23 on, add one to the sub-step number" in closed.stderr
+          and f"then run `{shlex.join(['python3', str(PROGRAM), 'close', '--cwd', str(case.checkout.resolve())])}"
+          in closed.stderr
+          and walk_document(case) == document and case.minutes.read_text() == minutes, described(closed))
+    walk_document_spelling_touches(case, "### Item 2.3 of 2: third", "### Item 2.4 of 2: third")
+    walk_document_spelling_touches(case, "### added", "### Item 2.3 of 2: added")
+    again = case.run("close")
+    check("close run again once the headings are renumbered as the refusal says names sub-step 2.3",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 2", described(again))
+
+
+ITEMS_1_AND_2_WITH_TWO_SUB_STEPS = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\n"
+                                    "Recommendation: approve.\n\n"
+                                    "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n"
+                                    "### Item 2.2 of 3: second\n\nHow.\n\n")
+
+
+def sub_step_2_2_moved_on_minutes(*answered_before):
+    """Walk-minutes with item 1 approved, sub-step 2.1 moved on, each of answered_before approved, then 2.2 waiting."""
+    return ("# Minutes\n\n" + approved_line("item 1 of 3")
+            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+            + "".join(approved_line(item) for item in answered_before) + "#next_to_present item 2.2 of 3\n")
+
+
+def sub_step_2_2_closed(document, minutes=None):
+    """Case on document, waiting on sub-step 2.2 moved on, with check run: (case, the minutes before close, close)."""
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text(minutes or sub_step_2_2_moved_on_minutes())
+    case.run("check", "--moved-on-no-decision", reply="N")
+    before = case.minutes.read_text()
+    return case, before, case.run("close")
+
+
+def test_close_numbers_no_heading_past_the_answered_item_when_the_next_item_starts_on_a_bold_paragraph():
+    document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "**Item 3 of 3: three**\n\n### Its details\n\nMore.\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n")
+    case, _, closed = sub_step_2_2_closed(document)
+    check("close on sub-step 2.2 stops at item 3's bold paragraph, leaving item 3's `### Its details` unnumbered, and "
+          "names item 3 next",
+          closed.returncode == 0 and walk_document(case) == document
+          and marker(case) == "#next_to_present item 3 of 3",
+          described(closed) + walk_document(case))
+
+
+def test_close_numbers_no_superseded_sub_step_heading_after_the_answered_sub_step():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n"
+                "### Item 2.2 of 3: second, first version\n\nOld.\n\n"
+                "### Item 2.2 of 3, revised: second\n\nHow.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2.1 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + "#next_to_present item 2.1 of 3\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    check("close on sub-step 2.1 leaves the superseded `### Item 2.2 of 3: second, first version` as it is and names "
+          "sub-step 2.2 next",
+          closed.returncode == 0 and walk_document(case) == document
+          and marker(case) == "#next_to_present item 2.2 of 3",
+          described(closed) + walk_document(case))
+
+
+LATER_ITEM_WITHOUT_CATEGORY = "## a later unnumbered item with no category line\n\n"
+
+
+def added_sub_step_then_item_3_then_item_without_category():
+    return (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n"
+            "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+            + LATER_ITEM_WITHOUT_CATEGORY + "#case_against none.\n\nRecommendation: approve.\n")
+
+
+def check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses(line_ending):
+    case = Case(next_to_present="item 2.2 of 3", document=added_sub_step_then_item_3_then_item_without_category())
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_bytes(document.read_bytes().replace(b"\n", line_ending.encode()))
+    case.minutes.write_text(sub_step_2_2_moved_on_minutes())
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes = case.minutes.read_text()
+    closed = case.run("close")
+    label = "CRLF" if line_ending == "\r\n" else "LF"
+    check(f"close on sub-step 2.2 of a {label} walk-document, refused because a later unnumbered item has no category "
+          "line, leaves `### Item 2.3 of 3: Added` numbered, says so in place of \"nothing written\", and leaves the "
+          "walk-minutes as they were",
+          closed.returncode == 1 and "nothing written" not in closed.stderr
+          and "close numbered these sub-step headings" in closed.stderr
+          and "`### Item 2.3 of 3: Added`" in closed.stderr
+          and "### Item 2.3 of 3: Added\n" in walk_document(case) and case.minutes.read_text() == minutes,
+          described(closed) + walk_document(case))
+    walk_document_spelling_touches(case, LATER_ITEM_WITHOUT_CATEGORY,
+                                   LATER_ITEM_WITHOUT_CATEGORY + FIX_NEXT_LINE + "\n\n")
+    again = case.run("close")
+    check(f"close run again on the {label} walk-document once the category is written, which makes the later item item 4 "
+          "of 4, numbers nothing again and names sub-step 2.3",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 4"
+          and walk_document(case).count("Item 2.3 of 3: Added") == 1, described(again) + walk_document(case))
+
+
+def test_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses():
+    check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses("\n")
+
+
+def test_close_keeps_and_names_the_numbered_sub_step_of_a_crlf_walk_document_when_a_later_check_refuses():
+    check_close_keeps_and_names_the_numbered_sub_step_when_a_later_check_refuses("\r\n")
+
+
+def test_close_refuses_to_give_an_added_sub_step_a_count_the_walk_minutes_record_an_answer_to():
+    document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case, before, closed = sub_step_2_2_closed(document, sub_step_2_2_moved_on_minutes("item 2.3 of 3"))
+    check("close on sub-step 2.2 refuses to number `### Added` Item 2.3, an answer to which the walk-minutes record, "
+          "gives the one remedy, the next free count, and writes nothing",
+          closed.returncode == 1 and "already records an answer to Item 2.3" in closed.stderr
+          and "line 19 of the walk-document is the `###` sub-step heading \"### Added\"" in closed.stderr
+          and "Give the heading at line 19 the next sub-step count no heading holds" in closed.stderr
+          and "new version" not in closed.stderr
+          and walk_document(case) == document and case.minutes.read_text() == before, described(closed))
+    walk_document_spelling_touches(case, "### Added", "### Item 2.4 of 3: Added")
+    again = case.run("close")
+    check("close run again once `### Added` takes the next free count, Item 2.4, as the refusal says, closes sub-step "
+          "2.2 and names sub-step 2.4",
+          again.returncode == 0 and marker(case) == "#next_to_present item 2.4 of 3", described(again))
+
+
+def test_close_numbers_a_live_sub_step_after_a_hand_written_withdrawn_sub_step_heading():
+    document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Withdrawn: Item 2.3 of 3: an older third\n\nOld.\n\n"
+                "### Live next\n\nMore.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case, _, closed = sub_step_2_2_closed(document)
+    check("close on sub-step 2.2 passes over the hand-written Withdrawn sub-step's section, numbers `### Live next` "
+          "Item 2.3, leaves the Withdrawn heading as it is, and names sub-step 2.3 next",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and walk_document(case) == document.replace("### Live next", "### Item 2.3 of 3: Live next"),
+          described(closed) + walk_document(case))
 
 
 def test_an_unnumbered_sub_step_beside_numbered_ones_is_refused_with_nothing_written():
@@ -9383,6 +9837,76 @@ def test_close_refuses_a_sub_step_whose_parents_message_became_open_after_check(
     check("close refuses the sub-step over its parent's open message, writing nothing",
           refused.returncode == 1 and "- id 1, item 1 of 2" in refused.stderr and case.minutes.read_text() == minutes,
           described(refused))
+
+
+def test_close_refuses_a_parent_its_last_sub_step_accepts_over_an_open_message_about_the_parent():
+    case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + approved_line("item 2.1 of 2")
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="next")
+    minutes_appended(case, copied_message_line(1, "item 2 of 2"), "#user_message_outcome 1 open")
+    minutes = case.minutes.read_text()
+    refused = case.run("close")
+    check("close of a last sub-step that asks no decision refuses, writing nothing, while a message about the parent "
+          "it accepts is open",
+          checked.returncode == 0 and refused.returncode == 1 and "- id 1, item 2 of 2" in refused.stderr
+          and case.minutes.read_text() == minutes, described(checked) + described(refused))
+
+
+def test_close_accepts_no_parent_whose_sub_step_it_numbers_after_the_answered_one_over_an_open_message_about_it():
+    document = ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n## Item 3 of 3: three\n\nRecommendation: approve.\n"
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes_appended(case, copied_message_line(1, "item 2 of 3"), "#user_message_outcome 1 open")
+    closed = case.run("close")
+    check("close on sub-step 2.2, which asks no decision, numbers `### Added` Item 2.3 in its rehearsal too, so it "
+          "accepts no parent 2 over the open message about it, closes and names sub-step 2.3",
+          closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "### Item 2.3 of 3: Added\n" in walk_document(case), described(closed) + walk_document(case))
+
+
+def test_close_accepts_no_parent_over_an_open_message_after_an_earlier_refused_close_numbered_its_added_sub_step():
+    case = Case(next_to_present="item 2.2 of 3", document=added_sub_step_then_item_3_then_item_without_category())
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    case.run("check", "--moved-on-no-decision", reply="N")
+    minutes_appended(case, copied_message_line(1, "item 2 of 3"), "#user_message_outcome 1 open")
+    refused = case.run("close")
+    walk_document_spelling_touches(case, LATER_ITEM_WITHOUT_CATEGORY,
+                                   LATER_ITEM_WITHOUT_CATEGORY + FIX_NEXT_LINE + "\n\n")
+    closed = case.run("close")
+    check("close on sub-step 2.2, which asks no decision, run again after a refused close left `### Item 2.3 of 3: "
+          "Added` numbered, accepts no parent 2 over the open message about it, numbers nothing again and names "
+          "sub-step 2.3",
+          refused.returncode == 1 and "`### Item 2.3 of 3: Added`" in refused.stderr
+          and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 4"
+          and walk_document(case).count("Item 2.3 of 3: Added") == 1,
+          described(refused) + described(closed) + walk_document(case))
+
+
+def test_close_refusing_over_an_open_message_leaves_the_sub_step_after_the_answered_one_unnumbered():
+    document = COPIED_MESSAGE_WALK_WITH_SUB_STEP.replace("## Item 2 of 2", "### Added\n\nMore.\n\n## Item 2 of 2")
+    case = Case(next_to_present="item 1.1 of 2", document=document)
+    case.run("check")
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    minutes, checked_document = case.minutes.read_text(), walk_document(case)
+    refused = case.run("close")
+    check("close of an approved sub-step 1.1 refuses over the open message about item 1 before its real write, so "
+          "`### Added` stays unnumbered and the walk-minutes as they were",
+          refused.returncode == 1 and "- id 1, item 1 of 2" in refused.stderr
+          and walk_document(case) == checked_document and "### Added\n" in checked_document
+          and case.minutes.read_text() == minutes, described(refused) + walk_document(case))
+
+
+def test_close_accepts_nothing_for_a_move_on_whose_reason_quotes_the_accepted_marker():
+    case = Case(next_to_present="item 1 of 2", document=COPIED_MESSAGE_WALK)
+    minutes_appended(case, copied_message_line(1, "item 1 of 2"), "#user_message_outcome 1 open")
+    case.run("check", "--moved-on", "he said the <accepted> line was wrong")
+    closed = case.run("close")
+    check("close records a move on whose reason quotes `<accepted>` while a message about the item is open",
+          closed.returncode == 0 and "#next_to_present item 2 of 2" in case.minutes.read_text(), described(closed))
 
 
 def test_close_refuses_an_item_settled_without_asking_over_an_open_message_and_closes_after_the_outcome():

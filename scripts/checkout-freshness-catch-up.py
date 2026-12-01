@@ -560,13 +560,14 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "rebase it onto origin/main. If it was pushed, leave its history and tell the agent-seat "
     "merge-lane-2, with SendMessage, which merge commits it carries. If a listed merge is a "
     "fix-round's merge of origin/main into the frozen-head of the pull request this branch was "
-    "cut from, it belongs to that pull request: leave it, and rebase nothing."
+    "cut from, it belongs to that pull request: leave it, rebase nothing, and do not tell "
+    "merge-lane-2 of it."
 )
 FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
-    "[rule checkout-freshness-frozen-heads-record-unreadable-error] checkout-freshness: the "
-    "fix-round frozen-heads record {record} could not be read ({cause}), "
-    "so the merges on {checkout} were not checked for a merge from main; the rest of the check ran. "
-    "Make the file readable again; `ls -l {record}` shows its owner and mode. "
+    "checkout-freshness: the fix-round frozen-heads record {record}, the list of frozen-heads a "
+    "fix-round brief wrote so that a fix-round's merge of main is not reported, could not be read "
+    "({cause}), so the merges on {checkout} were not checked for a merge from main; the rest of the "
+    "check ran. Make the file readable again; `ls -l {quoted_record}` shows its owner and mode. "
     "This check runs again at the end of the agent's next turn."
 )
 REWRITTEN_HEAD_TEMPLATE = (
@@ -1232,8 +1233,10 @@ def merges_from_main(checkout: Path, git_dir: Path):
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges, or when the frozen-heads record in git_dir exists but
-    cannot be read, which is reported to the user. Raises GitCommandFailed when
+    branch's merges, or when the branch has at least one merge in
+    origin/main..HEAD and the frozen-heads record in git_dir exists but cannot
+    be read, which is reported to the user; a branch with no merges in
+    origin/main..HEAD never reads the record. Raises GitCommandFailed when
     git cannot read a merge's second parent, or cannot say whether that parent
     is on origin/main.
 
@@ -1281,12 +1284,14 @@ def merges_from_main(checkout: Path, git_dir: Path):
     merges = run_git(["rev-list", "--merges", "origin/main..HEAD"], checkout, timeout=30)
     if merges.returncode != 0:
         return None
+    if not merges.stdout.split():
+        return []
     try:
         fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(git_dir)
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
+        record = Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
         report(FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE.format(
-            record=Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME,
-            cause=error, checkout=checkout))
+            record=record, quoted_record=shlex.quote(str(record)), cause=error, checkout=checkout))
         return None
     flagged = []
     for sha in merges.stdout.split():
