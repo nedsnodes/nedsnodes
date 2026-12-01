@@ -1977,6 +1977,10 @@ FRESH_AGENT_REWRITE_NO_USER_WORDS = ("- none: no line of the walk-minutes holds 
 FRESH_AGENT_REWRITE_FILES_HEADER = "The files and pages the item links:"
 FRESH_AGENT_REWRITE_NO_FILES = "- none."
 FRESH_AGENT_REWRITE_ON_NED_BOX = "{link} (on ned-box: {path})"
+NED_BOX_SSH_TARGET = "nedlern@ned-box"
+# A path cited in prose ends at white space, a closing bracket or quote, or a comma or semicolon; a full stop
+# ending the sentence is dropped after the match.
+CITED_PATH_END = r"[^\s)\]>,;`'\"]+"
 FRESH_AGENT_REWRITE_BRIEF_CLOSING_LINES = (
     "Do not open {document} or {reads}: they hold the item's earlier texts.",
     "Write the item's text, from its first paragraph to its last line, to {rewrite_file}, replacing "
@@ -3737,9 +3741,10 @@ def approval_walk_item_proposed_text_revisions_counted(reads, whole_number, new_
     return seen["revisions"]
 
 
-def approval_walk_item_linked_files(text, ned_box_home, mac_mount):
-    """Return a line for each link target in text, in order and once each; a link into the Mac's mount of ned-box's
-    home also gives the path on ned-box."""
+def approval_walk_item_linked_files(text, ned_box_home, mac_mount, left_out=()):
+    """Return a line for each link target in text, then for each path on ned-box text cites outside a link, as
+    `nedlern@ned-box:<path>` or `file://<Mac mount>/<rest>`, in order and once each; a link into the Mac's mount of
+    ned-box's home also gives the path on ned-box. A cited path inside one of left_out is not listed."""
     lines = []
     for match in MARKDOWN_LINK_TARGET.finditer(text):
         link = match[1] or match[2]
@@ -3748,6 +3753,14 @@ def approval_walk_item_linked_files(text, ned_box_home, mac_mount):
                 if path and path.startswith(mac_mount + "/") else link)
         if f"- {line}" not in lines:
             lines.append(f"- {line}")
+    cited = re.compile(rf"{re.escape(NED_BOX_SSH_TARGET)}:({re.escape(ned_box_home)}/{CITED_PATH_END})"
+                       rf"|file://({re.escape(mac_mount)}/{CITED_PATH_END})")
+    for match in cited.finditer(MARKDOWN_LINK_TARGET.sub(" ", text)):
+        path = (match[1] or ned_box_home + urllib.parse.unquote(match[2])[len(mac_mount):]).rstrip(".")
+        if any(path == str(place) or path.startswith(f"{place}/") for place in left_out):
+            continue
+        if f"- {path}" not in lines:
+            lines.append(f"- {path}")
     return lines
 
 
@@ -3797,7 +3810,8 @@ def approval_walk_item_fresh_agent_rewrite_brief_lines(walk_finder, parser, minu
     named = f'"{title}"' if whole[3] == unit[3] else f'"{title}", a sub-step of the item "{whole_title}"'
     constants = load_module("ned_box_home_directory_and_its_mac_mount_point_path_constants_common", PATH_CONSTANTS_FILE)
     links = approval_walk_item_linked_files("\n".join(text for _, text in texts),
-                                            constants.NED_BOX_HOME, constants.MAC_MOUNT_OF_NED_BOX_HOME)
+                                            constants.NED_BOX_HOME, constants.MAC_MOUNT_OF_NED_BOX_HOME,
+                                            (document, reads))
     words = approval_walk_item_user_words_in_minutes(walk_finder, parser, minutes.read_text(encoding="utf-8"),
                                                      whole_number, {title, whole_title})
     values = dict(title=named, skill=WALK_ME_THROUGH_SKILL_FILE, minutes=minutes, whole_number=whole_number,
