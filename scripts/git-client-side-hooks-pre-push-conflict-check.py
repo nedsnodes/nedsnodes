@@ -45,7 +45,7 @@ DEFAULT_TIME_BUDGET_SECONDS = 60.0
 TIME_BUDGET_ENVIRONMENT_VARIABLE = "NEDSNODES_PRE_PUSH_CONFLICT_CHECK_SECONDS"
 TERMINATE_GRACE_SECONDS = 3.0
 
-MESSAGE_PREFIX = "pre-push: "
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 SHORT_COMMIT_LENGTH = 12
 # Git runs a hook from the top of the worktree being pushed, so scripts/ is the worktree's.
 PRE_PUSH_CHECK_FROM_WORKTREE_RUN_BY_HAND_COMMAND = "python3 scripts/%s %s"
@@ -59,9 +59,10 @@ TELL_USER_LINE = ("Tell the user this whole message, including any error printed
                   "above it: the next push on this machine may go unchecked the same way.")
 REVERT_AFTER_HAND_CONFLICT_CHECK_LINE = ("Once the hand conflict check of %s prints VERDICT: "
                                          "CLEAN, check it for files set back too: %s")
-PUSH_GOES_ON_LINE = ("pre-push: this push goes through without a clean verdict for %%s: "
-                     "scripts/%s or scripts/%s gave no verdict there, as the lines above say."
-                     % (CONFLICT_CHECK_FILE_NAME, REVERT_CHECK_FILE_NAME))
+PUSH_GOES_ON_LINE = PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + (
+    "this push goes through without a clean verdict for %%s: "
+    "scripts/%s or scripts/%s gave no verdict there, as the lines above say."
+    % (CONFLICT_CHECK_FILE_NAME, REVERT_CHECK_FILE_NAME))
 RERUN_VERDICT_LINE = ("If the hand conflict check also prints no VERDICT line, tell the user "
                       "this whole message and what that check printed.")
 
@@ -224,7 +225,7 @@ def say_branch_not_checked(stream, branch, because):
     ahead, since a later branch can still refuse it; once every branch is checked, main()
     says so in at most one line for a push that goes ahead, and in one "this push is
     refused" line for each branch that refuses it."""
-    say(stream, MESSAGE_PREFIX + "branch %s was not checked for conflicts with %s, because %s."
+    say(stream, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "branch %s was not checked for conflicts with %s, because %s."
         % (branch, BASE_NAME_FOR_MESSAGES, because))
 
 
@@ -243,7 +244,7 @@ def unchecked_lines(branches):
 
 def say_no_branch_checked(stream, cause, branches):
     """The conflict check did not run on any branch, so neither did the revert check."""
-    say(stream, MESSAGE_PREFIX + "%s, so none of this push's branches was checked for "
+    say(stream, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "%s, so none of this push's branches was checked for "
         "conflicts with %s: %s." % (cause, BASE_NAME_FOR_MESSAGES, branch_list(branches)))
     for line in unchecked_lines(branches):
         say(stream, line)
@@ -257,7 +258,7 @@ def say_no_branch_checked(stream, cause, branches):
 
 
 def say_error_before_branches_read(stream, error_text):
-    say(stream, MESSAGE_PREFIX + "the pre-push conflict check failed with %s before "
+    say(stream, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "the pre-push conflict check failed with %s before "
         "reading which branches this push sends, so none of them was checked for "
         "conflicts with %s." % (error_text, BASE_NAME_FOR_MESSAGES))
     say(stream, "For each branch this push sends to %s, other than main, run from your "
@@ -346,14 +347,14 @@ def main(argv, pushed_refs_text, stderr, environment):
             say(stderr, TELL_USER_LINE)
         return EXIT_ALLOW_PUSH
     for branch, result in conflicts:
-        say(stderr, MESSAGE_PREFIX + "branch %s conflicts with %s; this push is refused."
+        say(stderr, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "branch %s conflicts with %s; this push is refused."
             % (branch, BASE_NAME_FOR_MESSAGES))
         for line in result.lines:
             say(stderr, line)
     if conflicts:
         say(stderr, "Do what scripts/branch-conflict-check.py reports above.")
     for branch, result in reverts:
-        say(stderr, MESSAGE_PREFIX + "branch %s sets a file back to a version that %s has "
+        say(stderr, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "branch %s sets a file back to a version that %s has "
             "replaced; this push is refused." % (branch, BASE_NAME_FOR_MESSAGES))
         for line in result.lines:
             say(stderr, line)
@@ -387,7 +388,7 @@ def check_reverts(branches, deadline, budget, stderr):
                                    "ran out, and was stopped" % budget,
                       "no answer": "it could not decide: %s" % result.reason,
                       }.get(result.kind, result.reason)
-        say(stderr, MESSAGE_PREFIX + "branch %s was not checked for files set back to a "
+        say(stderr, PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX + "branch %s was not checked for files set back to a "
             "version that %s has replaced, because %s."
             % (branch, BASE_NAME_FOR_MESSAGES, reason))
         unchecked.append((branch, local_object_id))

@@ -49,7 +49,7 @@ Tiers 1 and 2, and the fast next item as a whole, belong to [GHI 2464, Make appr
 - [GHI 1515, One Claude Code hook starts slow work early and a later hook adds the result, and a wiki page on hook techniques for controlling and instructing agents](https://github.com/nedsnodes/nedsnodes/issues/1515): the same technique of starting early and using the result later, for hooks.
 - [GHI 1809, Approve obvious approval-walk items automatically, by criteria drawn from the user's tracked obvious approvals, after the advisor checks each one](https://github.com/nedsnodes/nedsnodes/issues/1809): another way to shorten the wait, by not asking about obvious items.
 
-ghi-guide-agent, asked on 2026-11-29 with `--include-closed` whether any GHI covers this subject, found none, open or closed.
+ghi-guide, asked on 2026-11-29 with `--include-closed` whether any GHI covers this subject, found none, open or closed.
 
 ## Open questions
 

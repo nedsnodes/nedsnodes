@@ -19,7 +19,7 @@ The box is the default machine for agent work: more memory, CPU and bandwidth, a
 
 All working copies on a machine are the same repository viewed at different branches, sharing one object store through git worktrees. **Git allows a branch to be checked out in only one worktree at a time**, which is the mechanism that keeps parallel agents from editing one branch's files: git refuses before they get the chance.
 
-1. **The reference-checkout** — the machine's primary working copy, parked on `main`. This is what `git pull` updates, and what a session reads for the live `.claude/` machinery (hooks, settings). A stale reference-checkout means stale hooks, which is how the instruction-file guard's worktree bug outlived its fix by a day.
+1. **The reference-checkout** — the machine's primary working copy, parked on `main`. The git hooks of every checkout of the clone run from the reference-checkout's `scripts/git-client-side-hooks/`; Claude Code's hooks, as `.claude/settings.json` registers them, run from the checkout the agent-session was started in, such as an agent-home.
 2. **Agent-homes** — one permanent directory per named long-lived agent, each made on a detached HEAD. The launchers make each one a checkout with `git worktree add --detach` at `origin/main` when the directory is not already a checkout.
 3. **Task worktrees** — disposable, one per piece of work that edits files, each on its own branch. `scripts/agent-seat-worktree-create-with-owner-file.py` makes one with an owner file, which names the agent-seat or agent-session that owns it: an agent runs it, as for a topic-worktree, and Claude Code's `WorktreeCreate` hook runs it for a subagent started with isolation "worktree". For one made with plain `git worktree add`, the git hook `scripts/git-client-side-hooks/post-checkout` runs `scripts/git-client-side-hooks-post-checkout-new-worktree-owner-file-write.py`, whose docstring says when it writes the owner file. `scripts/clean-worktrees.py --remove`, which each machine runs daily at 06:30 as `nn-systems/general-tools/scheduled-jobs-on-each-machine.json` lists, removes a task worktree once its work is done, as that program's docstring says. Their value leaves as pushed commits; the directory afterwards is litter.
 
@@ -43,7 +43,7 @@ ned-box swaps to a 32G swap file, `/swapfile`, in the top-level subvolume of its
 
 ## Mac — user `el`
 
-Verified 2026-09-14. The checkout path is also pinned by the repository's own tests (`scripts/handoff-extract-conversation-test.py`).
+Verified 2026-09-14.
 
 | What | Full path |
 |---|---|
@@ -55,7 +55,7 @@ Verified 2026-09-14. The checkout path is also pinned by the repository's own te
 | Auto-memory | `/Users/el/.claude/projects/-Users-el-Projects-nedsnodes/memory/` |
 | Legacy reference system | `/Users/el/Projects/nedlern` |
 
-Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `-handoff-deferred` files in the same directory are markers, not handoffs. `scripts/agent-seat-worktree-create-with-owner-file.py` names a task worktree's directory after the branch it is made on, which for a subagent's worktree is `worktree-agent-a` followed by 16 hex digits.
+Two naming notes that hold on both machines. A handoff file is `<agent>-handoff.md` for the current one and `<agent>-handoff-<NNNN>.md` for numbered earlier ones, with `<agent>-dialog-<NNNN>.md` beside them; the `<session-uuid>-handoff-asked` and `<session-uuid>-handoff-deferred` files in the same directory are markers, not handoffs. `scripts/agent-seat-worktree-create-with-owner-file.py` names a task worktree's directory after the branch it is made on, which for a subagent's worktree is `worktree-agent-a` followed by 16 hex digits.
 
 ## Commands, and the machine each runs on
 
@@ -76,14 +76,14 @@ Both launchers are attach-or-create: running a name that is already up attaches 
 
 **Does not cross:** worktrees and their directories, agent-homes, handoff files, supervisor locks, tmux sessions, Claude credentials (each machine authenticates separately), and anything uncommitted. A pull on one machine tells the other nothing.
 
-**A consequence worth remembering:** pulling the reference-checkout does not update agent-homes or task worktrees, because each has its own HEAD: a task worktree sits on its own branch, and an agent-home on a detached HEAD. After a merge to `main`, the reference-checkout needs its own pull. `main` is merged into a pull-request branch only by a hand-merge, to clear a conflict; an agent sees the change because the handoff-supervisor fast-forwards a clean agent-home at launch and `scripts/checkout-freshness-catch-up.py` fast-forwards it at each turn boundary, `scripts/checkout-freshness-catch-up.py` rebases a never-pushed branch onto `main` at each turn boundary, and new work starts on an nn-topic-branch cut from current `main`.
+**A consequence worth remembering:** pulling the reference-checkout does not update agent-homes or task worktrees, because each has its own HEAD: a task worktree sits on its own branch, and an agent-home on a detached HEAD. The reference-checkout is fast-forwarded to `origin/main` by the programs `docs/nedsnodes-wiki/nedsnodes-handoff-architecture-overview.md` names for it; one of them, `scripts/checkout-freshness-catch-up.py`, does it at the turn boundaries of an agent-session running in any checkout of the same clone, and when a launcher launches an agent-seat on that machine. When the reference-checkout is off `main`, or holds a local commit or an uncommitted change to a tracked file, `scripts/checkout-freshness-catch-up.py` leaves it as it is and says why, to the user at a turn boundary and in the launcher's output at a launch. `main` is merged into a pull-request branch only by a hand-merge, to clear a conflict; an agent sees the change because the handoff-supervisor fast-forwards a clean agent-home at launch and `scripts/checkout-freshness-catch-up.py` fast-forwards it at each turn boundary, `scripts/checkout-freshness-catch-up.py` rebases a never-pushed branch onto `main` at each turn boundary, and new work starts on an nn-topic-branch cut from current `main`.
 
 ## What the system needs in order to run
 
 Three things must hold. When one of them fails, an agent tells the user what failed and the remedy the failing program gave. Until the failure is fixed, the agent goes on with the work that does not need the failed part, and leaves the rest waiting; it does not find a way around the failure.
 
 - **ned-box is up and reachable from the Mac as `ssh nedlern@ned-box`.** Most agent-seats run on ned-box, merge-lane-2 merges every pull request there, and the log-store, `/home/nedlern/nedsnodes-logs/`, lives there. A Mac agent that cannot reach ned-box can still edit and commit on the Mac, but it cannot have work reviewed or merged, and it cannot write to the log-store or read from it.
-- **`claude` on ned-box is logged in.** Every agent-seat on ned-box, and every program that starts a Claude agent there, such as a cold-read or ghi-guide-agent, runs as that login. When it is logged out, nothing on ned-box can start a Claude agent, and only the user can log it back in.
+- **`claude` on ned-box is logged in.** Every agent-seat on ned-box, and every program that starts a Claude agent there, such as a cold-read or ghi-guide, runs as that login. When it is logged out, nothing on ned-box can start a Claude agent, and only the user can log it back in.
 - **The Mac has ned-box's home directory mounted at `/Volumes/nedhome`.** The mount is how the user opens a file on ned-box from the Mac, through a `file:///Volumes/nedhome/...` link an agent gives him. The Mac's copy of `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py` also writes its backups into the log-store through it. Without the mount, those links do not open and the Mac's backups are not written; the hook says so when it runs. To link a ned-box file for the user, replace `/home/nedlern/` with `file:///Volumes/nedhome/` in a markdown link; if he reports the file cannot be found, have him click `smb://ned-box.local/nedhome`, the share's root, to remount it.
 
 What each machine does is in § The two machines, above.

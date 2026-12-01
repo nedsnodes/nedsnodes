@@ -218,8 +218,7 @@ def run_offline_cases(workspace: Path):
         check("an unreadable stamp does not kill a supervisor that is running",
               alive, explanation)
 
-        # A stamp with no timezone is read as UTC, the only writer's zone; a
-        # naive stamp used to raise TypeError on the subtraction instead.
+        # A stamp with no timezone is read as UTC, the only writer's zone.
         bare_stamp = (datetime.now(timezone.utc) - timedelta(seconds=3)).replace(tzinfo=None)
         supervisor.write_supervisor_state(heartbeat_state_path,
                                           {"last_poll_at": bare_stamp.isoformat()})

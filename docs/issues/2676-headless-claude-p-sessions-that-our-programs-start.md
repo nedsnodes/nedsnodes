@@ -11,7 +11,7 @@ On ned-box, Claude Code 2.1.318, 2026-11-05. Each run started from an empty dire
 | flags, copied from | permissionMode | tools | `mcp__` tools |
 |---|---|---|---|
 | `--allowedTools Read,Grep,Glob,Write,WebFetch --disallowedTools Bash,Monitor --settings '{"disableAllHooks":true}'` (the cold-read Claude cell) | bypassPermissions | 104 | 72 |
-| `--setting-sources user --permission-mode bypassPermissions` (ghi-guide-agent-ask) | bypassPermissions | 104 | 72 |
+| `--setting-sources user --permission-mode bypassPermissions` (ghi-guide-ask) | bypassPermissions | 104 | 72 |
 | `--permission-mode dontAsk --allowedTools Read Grep Glob Bash WebFetch WebSearch` (the merge-lane Claude reviewer) | dontAsk | 106 | 72 |
 | `--tools "" --settings '{"disableAllHooks":true}' --no-session-persistence` (the walk-me-through Stop hook) | bypassPermissions | 72 | 72 |
 | the reviewer's flags plus `--strict-mcp-config` | dontAsk | 31 | 0 |
@@ -33,7 +33,7 @@ A headless session with these tools can send mail from the user's account, share
 |---|---|---|
 | `nn-systems/cold-read/cold-read-claude-cell.py`, `invocation_builder` (line 93); also run, as a subprocess or by import, by `nn-systems/cold-read/cold-read-grid.py`, `nn-systems/cold-read/cold-read-restater-judge-cell.py` and `scripts/tool-message-to-agent-ask-two-fresh-agents-next-step-and-check-named-script-flags.py` | user default, bypassPermissions | none |
 | `scripts/sanity-check-adversarial-prompts.py`, `run_claude` (line 623), `--setting-sources user` | user default, bypassPermissions | none |
-| `scripts/ghi-guide-agent-ask.py`, `run_claude` (line 566) | `--permission-mode bypassPermissions` | none |
+| `scripts/ghi-guide-ask.py`, `run_claude` (line 566) | `--permission-mode bypassPermissions` | none |
 | `scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py`, `run_reviewer` (line 218), and the `claude -p --resume` command it prints for an agent to run by hand (line 264) | `--permission-mode dontAsk` | none |
 | `nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py`, `model_judgement` (line 531), a Stop hook in `.claude/settings.json` that starts `claude -p` to judge question-like text in an agent message | user default, bypassPermissions | none |
 | `nn-systems/skills/overview-write/overview-write-architecture-overview-claim-check-by-fresh-agent.py`, `run_fresh_agent` (line 447) | user default, bypassPermissions | none |
@@ -47,3 +47,7 @@ Search: `git grep -n -E '"claude", "-p"|claude_program, "-p"|--output-format' or
 2. Pass an explicit `--permission-mode` to each, so the user's `defaultMode` does not decide it: `dontAsk` with the tools the program needs in `--allowedTools`, which is the default choice, or `bypassPermissions` only where a program fails under `dontAsk` because a tool call it needs is refused, with that reason in a comment.
 3. Add one repository-wide test that finds every `claude -p` launch in tracked code other than tests, as the search above does, and fails on any launch without `--strict-mcp-config` and an explicit `--permission-mode`, and on any `bypassPermissions` outside an allow-list kept in the test. A launch added later is then caught without anyone remembering.
 4. Make GHI 2266's shared launcher do the same before it lands; the test in step 3 fails on it until it does.
+
+## Outcome
+
+Fixed, and merged on 2026-11-05 (UTC) by PR [Start every headless claude -p launch with --strict-mcp-config and an explicit permission mode](https://github.com/nedsnodes/nedsnodes/pull/2678), merge commit 1d43d128. Steps 1 and 2: every `claude -p` launch now builds its command line with one shared function, today `claude_code_headless_run_command_line_prefix_build` in `nn-systems/general-tools/claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py`, which passes `--strict-mcp-config` and a permission mode the caller must name; every program in the table above now runs in `dontAsk`, and none in `bypassPermissions`. Step 3: `nn-systems/general-tools/tests/claude-code-headless-run-every-launch-uses-common-command-line-prefix-test.py` fails when a program writes out a `claude -p` command line of its own or passes `bypassPermissions`. Step 4: a shared launcher that GHI 2266 may land is caught by that same test until it builds its command line with the shared function.

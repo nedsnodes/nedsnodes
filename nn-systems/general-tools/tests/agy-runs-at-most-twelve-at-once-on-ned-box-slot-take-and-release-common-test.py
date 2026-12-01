@@ -90,6 +90,7 @@ if mode == "leave-a-child":
     pathlib.Path(os.environ["STUB_CHILD"]).write_text(f"{child.pid} {len(kept)}")
 if mode in ("report", "leave-a-child"):
     pathlib.Path(os.environ["STUB_REPORT"]).write_text("STUB AGY REPORT, long enough to count as one.\n" * 40)
+print('{"event": "result", "result": {"status": "SUCCESS", "response": "stub answer"}}')
 '''
 
 

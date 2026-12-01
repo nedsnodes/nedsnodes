@@ -2,7 +2,8 @@
 """Test the Gemini launcher with fake agy and sandbox commands, without model calls.
 
 Checks CLI forwarding, sandbox mount order and profiles, model discovery,
-closed stdin, logging, every failure handler and process-group deadlines.
+the task on stdin and no argument, even past Linux's 131,072-byte limit on
+one argument, the refusal of a task one byte longer than agy reads whole, logging, every failure handler and process-group deadlines.
 Sandbox argument tests do not claim that a host supports sandbox execution.
 Run directly with Python; unittest exits nonzero on a failed assertion.
 """
@@ -37,6 +38,9 @@ mode = os.environ.get("FAKE_AGY_MODE", "report")
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps([os.getcwd(), args, sys.stdin.read()]) + "\n")
 print("agy stderr", file=sys.stderr, flush=True)
+if args == ["--version"]:
+    print("MEASURED_ON_AGY_VERSION", flush=True)
+    sys.exit(0)
 if "GEMINI_API_KEY" in os.environ:
     print("agy was given GEMINI_API_KEY", flush=True)
     sys.exit(3)
@@ -90,6 +94,8 @@ class GeminiTaskTests(unittest.TestCase):
                               ("sandbox-exec", FAKE_SANDBOX)):
             script = self.bin / name
             script.write_text(content.replace("#!PYTHON", "#!" + sys.executable)
+                              .replace("MEASURED_ON_AGY_VERSION",
+                                       runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
                               .replace("@LISTED@", LISTED_MODEL).replace("@OTHER@", OTHER_LISTED_MODEL))
             script.chmod(0o755)
         self.brief = self.base / "brief.md"
@@ -124,11 +130,14 @@ class GeminiTaskTests(unittest.TestCase):
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         self.assertEqual(calls[0], [str(self.checkout), ["models"], ""])
         cwd, args, stdin = calls[1]
-        self.assertEqual((cwd, stdin), (str(self.checkout), ""))
-        self.assertTrue(args[-1].startswith(self.brief.read_text()))
-        self.assertIn(str(self.report), args[-1])
+        self.assertEqual(cwd, str(self.checkout))
+        task = json.loads(stdin)["message"]["content"]
+        self.assertTrue(task.startswith(self.brief.read_text()))
+        self.assertIn(str(self.report), task)
+        self.assertNotIn(self.brief.read_text(), " ".join(args))
         for flag, value in (("--model", "gemini-3.8-flash-medium"), ("--effort", "medium"),
-                            ("--print-timeout", "600s"), ("--output-format", "text")):
+                            ("--print-timeout", "600s"), ("--input-format", "stream-json"),
+                            ("--output-format", "stream-json"), ("--print", "")):
             self.assertEqual(args[args.index(flag) + 1], value)
         self.assertIn("--dangerously-skip-permissions", args)
         self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == "--add-dir"],
@@ -137,6 +146,50 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertEqual(self.log.read_text().count("agy stderr"), 2)
         prefixes = [json.loads(line) for line in self.sandbox_calls.read_text().splitlines()]
         self.assertEqual(prefixes[0][:prefixes[0].index("agy")], prefixes[1][:prefixes[1].index("agy")])
+
+    def test_brief_over_one_argument_limit_reaches_agy_on_stdin(self):
+        # Linux refuses any one argument over 131,072 bytes (MAX_ARG_STRLEN) with E2BIG.
+        self.brief.write_text("filler line of an oversize brief\n" * 4500 + "OVERSIZE TAIL MARKER\n")
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cwd, args, stdin = json.loads(self.calls.read_text().splitlines()[1])
+        task = json.loads(stdin)["message"]["content"]
+        self.assertGreater(len(task.encode("utf-8")), 131072)
+        self.assertIn("OVERSIZE TAIL MARKER", task)
+        self.assertLess(max(len(argument.encode("utf-8")) for argument in args), 4096)
+
+    def brief_making_the_task_this_many_bytes(self, size):
+        suffix = f"\n\nWrite the task's report to this exact file: {self.report}\n"
+        brief = "filler line of a brief at agy's limit\n" * (size // 38)
+        brief = brief[:size - len(suffix.encode("utf-8")) - len("TAIL\n")] + "TAIL\n"
+        self.brief.write_text(brief, encoding="utf-8")
+        return brief + suffix
+
+    def test_task_at_agys_limit_reaches_agy_whole(self):
+        limit = runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+        task = self.brief_making_the_task_this_many_bytes(limit)
+        self.assertEqual(len(task.encode("utf-8")), limit)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cwd, args, stdin = json.loads(self.calls.read_text().splitlines()[-1])
+        self.assertEqual(json.loads(stdin)["message"]["content"], task)
+
+    def test_task_one_byte_over_agys_limit_is_refused_before_agy_runs(self):
+        limit = runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+        self.brief_making_the_task_this_many_bytes(limit + 1)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertIn(runner.agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER,
+                      result.stderr.splitlines()[0])
+        self.assertIn(f"is {limit + 1:,} bytes of UTF-8, over {limit:,}", result.stderr)
+        self.assertIn(f"the installed agy is version {runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}.", result.stderr)
+        self.assertIn("Otherwise: run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o", result.stderr)
+        self.assertIn("If you may edit that input and can cut it by 1 bytes or more", result.stderr)
+        self.assertTrue(all(line.startswith("run-gemini-task-from-brief: ")
+                            for line in result.stderr.splitlines()), result.stderr)
+        calls = [json.loads(line)[1] for line in self.calls.read_text().splitlines()]
+        self.assertEqual(calls, [["--version"]])
+        self.assertFalse(self.log.exists())
 
     def test_defaults(self):
         self.args = self.args[:-2]

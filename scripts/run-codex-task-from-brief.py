@@ -10,15 +10,17 @@ Usage:
 
 The program an agent uses to hand Codex a task. It always:
   - reads the prompt from the brief file, never from the command line;
-  - closes Codex's stdin, because `codex exec` reads stdin even when the
-    prompt is an argument and, started from a script or a background shell,
-    otherwise waits for input forever;
+  - gives Codex the prompt on stdin, closed after it, never as an argument,
+    because Linux refuses any one argument of 131,072 bytes or more;
   - writes Codex's whole output to a run log, by default `<report>.run.log`;
   - leaves at <report> Codex's final message, unless Codex itself wrote a
     file there during the run, as a brief may tell it to: that file is kept,
     and the final message goes to `<report>.last-message`; either way the
     `report:` line it prints on success names <report>;
-  - stops Codex, and every process Codex started, when the deadline passes;
+  - stops Codex when the deadline passes, and on Linux kills every process
+    that Codex leaves running when it ends, by itself or at the deadline,
+    except as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py
+    says;
   - runs Codex under a permission profile that denies credential files,
     extending `:read-only`, or `:workspace` with `--sandbox workspace-write`,
     and with Codex's memory store off.
@@ -55,7 +57,9 @@ Options that widen what Codex may do, each off by default:
                           ends with a list of them.
 
 --deadline-minutes bounds the whole run: the --prefetch-github commands and
-Codex together.
+Codex together. A deadline longer than the selector's millisecond timeout can
+hold, about 24 days, is not handled: writing the brief to Codex's stdin then
+raises OverflowError.
 
 --resume <session-id> sends the brief as a follow-up to that Codex session.
 The id is on the `session id:` line near the top of the earlier run's run
@@ -63,7 +67,7 @@ log. Every other option applies as in a first run, -C included: Codex works
 in the -C folder, not the one the session started in. --writable-root is
 refused with --resume because `codex exec resume` does not accept --add-dir.
 
-On success it prints `report: <path>` and exits 0. It exits 1, saying what
+On success it prints `report: <path>` and exits 0, or exits 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py says. It exits 1, saying what
 failed, when a --prefetch-github command fails, or when Codex cannot be
 started, exits nonzero, writes no report, or when the run passes its
 deadline. It exits 2 on bad arguments. It needs no terminal, so
@@ -89,6 +93,12 @@ _common_spec = importlib.util.spec_from_file_location(
     / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 PROGRAM = "run-codex-task-from-brief"
 PERMISSION_PROFILE_NAME = "codex-task-no-credentials"
@@ -284,8 +294,9 @@ def codex_command(checkout: pathlib.Path, last_message: pathlib.Path, sandbox: s
         command += ["-m", model]
     if effort:
         command += ["-c", f"model_reasoning_effort={effort}"]
-    # `--` keeps a brief that begins with "-", such as front matter, from being read as an option.
-    return command + ["--"] + ([resume] if resume is not None else []) + [prompt]
+    # The prompt goes on stdin; `-` asks for it there, for exec and for resume alike.
+    # `--` keeps a session id that begins with "-" from being read as an option.
+    return command + ["--"] + ([resume] if resume is not None else []) + ["-"]
 
 
 def signal_process_group(process: subprocess.Popen, signal_number: int) -> bool:
@@ -403,26 +414,29 @@ def main(argv=None) -> int:
         outside_git_checkout=args.outside_git_checkout, web_search=args.web_search,
         resume=args.resume)
     print(f"{PROGRAM}: running Codex in {checkout}; log {run_log}", file=sys.stderr)
-    try:
-        with open(run_log, "w", encoding="utf-8") as log:
-            # Its own process group, so the deadline stops every process Codex started.
-            process = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log,
-                stderr=subprocess.STDOUT, start_new_session=True)
-    except OSError as error:
-        return fail(f"could not start Codex: {error}")
-    try:
-        exit_code = process.wait(timeout=seconds_left)
-    except subprocess.TimeoutExpired:
-        stop_process_group(process)
-        place_final_message(report, last_message)
-        shared = ("The deadline covers every --prefetch-github command and Codex "
-                  "together. " if args.prefetch_github else "")
-        return fail(
-            f"Codex was still running when the run's {args.deadline_minutes:g}-minute "
-            f"deadline passed, and was stopped; its output so far is in {run_log}.\n"
-            f"{shared}If the run needs longer, run it again with a larger "
-            f"--deadline-minutes.")
+    with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(PROGRAM) as environment:
+        try:
+            with open(run_log, "w", encoding="utf-8") as log:
+                # Its own process group, so the deadline stops Codex and what is in its group.
+                process = subprocess.Popen(
+                    command, stdin=subprocess.PIPE, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True, text=True,
+                    env=environment)
+        except OSError as error:
+            return fail(f"could not start Codex: {error}")
+        try:
+            process.communicate(prompt, timeout=seconds_left)
+            exit_code = process.returncode
+        except subprocess.TimeoutExpired:
+            stop_process_group(process)
+            place_final_message(report, last_message)
+            shared = ("The deadline covers every --prefetch-github command and Codex "
+                      "together. " if args.prefetch_github else "")
+            return fail(
+                f"Codex was still running when the run's {args.deadline_minutes:g}-minute "
+                f"deadline passed, and was stopped; its output so far is in {run_log}.\n"
+                f"{shared}If the run needs longer, run it again with a larger "
+                f"--deadline-minutes.")
     place_final_message(report, last_message)
     if exit_code != 0:
         return fail(f"Codex exited {exit_code}; its output is in {run_log}.")
@@ -441,4 +455,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

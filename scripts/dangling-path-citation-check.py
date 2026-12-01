@@ -48,6 +48,7 @@ CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE = (
     "scripts/project-rename-repository-contents-rewrite-hack-test.py",
     # GHI-MDs that cite the removed nn-mutation-testing programs as the issue stood; a GHI-MD
     # changes only through edit-GHI, never in the pull request that removes a path.
+    "docs/issues/1058-daily-maintenance-in-one-daily-step-starting-with.md",
     "docs/issues/1123-agents-reuse-what-the-project-has-already-solved.md",
     "docs/issues/1518-fixed-markers-list-every-literal-string-programs-and-prompts-match-with-its-readers-and-proposed-hashtag.md",
     "docs/issues/1660-the-pull-request-head-test-run-takes-its.md",

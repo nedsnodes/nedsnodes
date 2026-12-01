@@ -510,8 +510,8 @@ def claim_delivery_record(events: list, operation_index: int, claimed: set, queu
 
 
 def queued_text_sender_kind(text: str) -> str:
-    """Return who sent a queued text, or the record delivering one: a peer, a background task, or the user."""
-    if text.startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n") or text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
+    """Return who sent a queued text: a peer, a background task, or the user."""
+    if text_opens_with_tag(text, PEER_MESSAGE_TAG_OPENINGS):
         return "peer"
     if text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS):
         return "task-notification"
@@ -542,7 +542,7 @@ def oldest_position_from_sender_of_first_delivery_record(events: list, operation
         if event[0].startswith(CONTEXT_RECORD_TEXT_OPENINGS) or first_pending_position_shown(enqueued_later, event) is not None:
             continue
         claimed.add(index)
-        sender = queued_text_sender_kind(event[0])
+        sender = "peer" if event[0].startswith(f"{DELIVERED_PEER_MESSAGE_FIRST_LINE}\n") else queued_text_sender_kind(event[0])
         return next((position for position, queued in enumerate(pending) if queued_text_sender_kind(queued) == sender), None)
     return 0 if any(event is None for event in events[operation_index + 1:]) else None
 
@@ -600,17 +600,15 @@ def unread_queued_user_messages_with_enqueue_lines(raw_lines: list) -> list:
             if not text_opens_with_tag(text, QUEUED_TEXT_OF_ANOTHER_SENDER_TAG_OPENINGS)]
 
 
-SELF_CLOSING_TAG_END_ALONE = re.compile(r"/>\s*\Z")
-
-
 def text_opens_with_tag(text: str, tag_openings: tuple) -> bool:
     """Require the tag name to end, so that a user's `<agent-message-id> ...` is not taken for an `<agent-message`,
-    and a self-closing tag to stand alone, so that a reply such as `<task-notification/> is the empty form` is kept."""
+    and a `/>` directly after the tag name to end the text, so that a reply such as `<task-notification/> is the empty form`
+    is kept."""
     for opening in tag_openings:
         if text.startswith(opening):
             name_end = len(opening)
             after_name = text[name_end:name_end + 1]
-            if after_name == ">" or after_name.isspace() or SELF_CLOSING_TAG_END_ALONE.match(text, name_end):
+            if after_name == ">" or after_name.isspace() or text == f"{opening}/>":
                 return True
     return False
 

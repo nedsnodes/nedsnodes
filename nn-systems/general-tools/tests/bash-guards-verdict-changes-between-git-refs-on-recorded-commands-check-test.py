@@ -704,10 +704,14 @@ try:
           and main_rows is not None and main_rows[0][0] != "TIMEOUT",
           f"status {status}; rows {main_rows}\n{out}\n{err}")
 
+    def dispatcher_guard_list_file(worktree):
+        return (worktree
+                / replay.bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
+
     def dispatcher_guard_list_without(worktree, guard_file_text):
         """Drop from the worktree's Bash guard hooks dispatcher guard list, when it has one, each guard whose path
         holds the text, as dropping the guard's hook from settings.json does for a hook settings runs itself."""
-        guard_list = worktree / replay.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST
+        guard_list = dispatcher_guard_list_file(worktree)
         if guard_list.exists():
             listed = json.loads(guard_list.read_text())
             listed["guards"] = [entry for entry in listed["guards"] if guard_file_text not in entry["path"]]
@@ -721,6 +725,18 @@ try:
                               if "hand-typed-codex-exec-command-refusal-hook.py" not in hook.get("command", "")]
         path.write_text(json.dumps(settings, indent=2))
         dispatcher_guard_list_without(worktree, "hand-typed-codex-exec-command-refusal-hook.py")
+
+    def drop_one_guard_timeout(worktree):
+        guard_list = dispatcher_guard_list_file(worktree)
+        listed = json.loads(guard_list.read_text())
+        del listed["guards"][0]["timeout_seconds"]
+        guard_list.write_text(json.dumps(listed, indent=2))
+    status, out, err = run_replay(commit_with_change(drop_one_guard_timeout, scratch), scratch)
+    check("a head whose dispatcher guard list has an entry with no timeout_seconds: exit 2, with the dispatcher's "
+          "own refusal of the list",
+          status == 2 and "which refuses the guard list there" in err and "holds the entry" in err
+          and "NO VERDICT CHANGED" not in out, f"status {status}\n{out}\n{err}")
+
     fewer_hooks = commit_with_change(drop_codex_hook, scratch)
     status, out, err = run_replay(fewer_hooks, scratch)
     check("a head whose settings.json lacks a Bash hook the replay reads: exit 2, naming the hook",
@@ -734,7 +750,7 @@ try:
         git("mv", TMUX_KILL_GUARD, former_tmux_kill_guard, cwd=worktree)
         path = worktree / ".claude" / "settings.json"
         path.write_text(path.read_text().replace(TMUX_KILL_GUARD, former_tmux_kill_guard))
-        guard_list = worktree / replay.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST
+        guard_list = dispatcher_guard_list_file(worktree)
         if guard_list.exists():
             guard_list.write_text(guard_list.read_text().replace(TMUX_KILL_GUARD, former_tmux_kill_guard))
     before_rename = commit_with_change(move_tmux_kill_guard_to_its_former_path, scratch)
