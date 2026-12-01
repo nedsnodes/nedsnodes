@@ -43,8 +43,12 @@ deleted, so his Mac takes main's cleaned pages; once closed without merging, eac
 becomes DECLINED with the pull request's link, and the edit branch is deleted. Answers missing at that
 point are rebuilt from the edit commit's pages, never written empty.
 
-A BRANCH THAT FAILS three runs in a row gets QUESTION answers naming the last failure for every page,
-and its edit branch is deleted, so the user sees it on his Mac and the runs stop paying for it.
+A BRANCH WHOSE HANDLING FAILS three runs in a row, before it has a pull request, gets QUESTION
+answers naming the last failure for every page, and its edit branch is deleted, so the user sees it on
+his Mac and the runs stop paying for it; later runs only retry that giving up, with no model call. A
+failure while looking up or finishing a branch's pull request is retried every run and never gives up.
+A CLEANED page whose cleaned text equals main while his merged text does not would undo his change:
+it becomes QUESTION. A page his edit leaves equal to main is "already on main", with no model call.
 
 WHAT IT DOES NOT DO OR HANDLE. It never pushes to main, never force-pushes a branch other than its
 own answers and topic branches, and never deletes a branch other than an `obsidian-edits/` one it has
@@ -307,8 +311,12 @@ def handle_new(repository, stamp, claude_program, report, warnings):
                 continue
             if AGENT_INSTRUCTIONS.search(path):
                 state, text, note = "CLEANED", merged, "agent-instructions: your text as written, not reworded by a model."
+            elif merged == (main_text or ""):
+                state, text, note = "CLEANED", merged, ""
             else:
                 state, text, note, usable = judge(claude_program, path, base_text, merged, style_guide, glossary)
+                if usable and state == "CLEANED" and text == (main_text or ""):
+                    state, text, note, usable = "QUESTION", None, "the cleanup would have undone your change", False
                 if not usable:
                     warnings.append(f"{EDIT_PREFIX}{stamp} {path}: {note}")
             answers[path] = {"state": state, "message": note}
@@ -334,16 +342,17 @@ def handle_new(repository, stamp, claude_program, report, warnings):
                                             "it must be a free plain .md name.").strip()
                 if status == "R":
                     answers[path]["state"] = "DECLINED"
-    changes_main = repository.git("diff", "--cached", "--quiet", check=False).returncode == 1
-    if not changes_main:
-        for entry in answers.values():
-            if entry["state"] == "CLEANED":
-                entry["message"] = "already on main; nothing to land."
+    staged = repository.git("diff", "--cached", "--name-only", "--no-renames").stdout.split()
+    for path, entry in answers.items():
+        renamed_to = str(Path(path).parent / renames[path].strip()) if renames.get(path, "").strip() else None
+        if entry["state"] == "CLEANED" and path not in staged and renamed_to not in staged:
+            entry["message"] = "already on main; nothing to land."
+    if not staged:
         answers_write(repository, stamp, answers)
         delete_edit_branch(repository, stamp)
         report.append(f"{EDIT_PREFIX}{stamp}: nothing to land; outcomes sent to the Mac")
         return
-    cleaned = sorted(p for p, a in answers.items() if a["state"] == "CLEANED")
+    cleaned = sorted(p for p, a in answers.items() if a["state"] == "CLEANED" and "already on main" not in a["message"])
     for page in cleaned:
         answers[page]["message"] = (answers[page]["message"] + " Pull request being opened.").strip()
     answers_write(repository, stamp, answers)
@@ -415,22 +424,33 @@ def run_once(clone, repository_url, claude_program, gh_program, max_new):
                                        TOPIC_TEMPLATE.format(stamp=stamp), "--state", "all", "--json", "number,state,url")
             if found:
                 handle_existing(repository, stamp, found[0], report)
-            elif new < max_new:
-                new += 1
-                handle_new(repository, stamp, claude_program, report, warnings)
-            else:
+                failures.pop(stamp, None)
                 continue
-            failures.pop(stamp, None)
         except Failed as failure:
-            count = failures.get(stamp, 0) + 1
-            failures[stamp] = count
-            errors.append(f"{EDIT_PREFIX}{stamp} (failed run {count}): {failure}")
-            if count >= FAILED_RUNS_BEFORE_GIVING_UP:
-                try:
-                    give_up(repository, stamp, failure, report)
-                    failures.pop(stamp, None)
-                except Failed as second:
-                    errors.append(f"{EDIT_PREFIX}{stamp}: could not give up cleanly: {second}")
+            # A failure before or after the pull request exists is retried for ever: only handle_new gives up.
+            errors.append(f"{EDIT_PREFIX}{stamp}: {failure}")
+            continue
+        if failures.get(stamp, {}).get("count", 0) >= FAILED_RUNS_BEFORE_GIVING_UP:
+            try:
+                give_up(repository, stamp, failures[stamp]["error"], report)
+                failures.pop(stamp, None)
+            except Failed as failure:
+                errors.append(f"{EDIT_PREFIX}{stamp}: could not give up: {failure}")
+        elif new < max_new:
+            new += 1
+            try:
+                handle_new(repository, stamp, claude_program, report, warnings)
+                failures.pop(stamp, None)
+            except Failed as failure:
+                count = failures.get(stamp, {}).get("count", 0) + 1
+                failures[stamp] = {"count": count, "error": str(failure)}
+                errors.append(f"{EDIT_PREFIX}{stamp} (failed run {count}): {failure}")
+                if count >= FAILED_RUNS_BEFORE_GIVING_UP:
+                    try:
+                        give_up(repository, stamp, failure, report)
+                        failures.pop(stamp, None)
+                    except Failed as second:
+                        errors.append(f"{EDIT_PREFIX}{stamp}: could not give up: {second}")
         failures_write(repository, failures)
     return report, warnings, errors
 

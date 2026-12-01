@@ -283,15 +283,42 @@ def test_pr_create_failure_after_push_recovers_on_the_next_run():
           again.returncode == 0 and len(w.gh_state()["prs"]) == 1, (again.stderr, w.gh_state()))
 
 
-def test_cleaned_page_equal_to_main_lands_nothing_and_finishes():
+def test_model_that_undoes_his_change_is_a_question_not_a_silent_loss():
     w = World()
     w.edit("docs/a.md", "line 1\nmine #publish\nline 3\n")
     w.sync()
     result = w.cleanup(FAKE_CLAUDE_MODE="same")
     answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
-    check("a CLEANED page equal to main opens no pull request, exits 0 and deletes the edit branch",
-          result.returncode == 0 and w.gh_state()["prs"] == [] and w.branches("obsidian-edits/") == []
-          and "already on main" in answers["docs/a.md"]["message"], (result.stderr, answers))
+    check("a cleaned page that undoes his change becomes QUESTION, opens no pull request and exits 1",
+          result.returncode == 1 and w.gh_state()["prs"] == [] and answers["docs/a.md"]["state"] == "QUESTION"
+          and "undone your change" in answers["docs/a.md"]["message"], (result.stderr, answers))
+    w.sync()
+    check("the Mac keeps his text with the question", "mine" in w.page("docs/a.md"), w.page("docs/a.md"))
+
+
+def test_edit_already_on_main_lands_nothing_without_a_model_call():
+    w = World()
+    w.edit("docs/a.md", "line 1\nsame #publish\nline 3\n")
+    w.sync()
+    w.write_upstream({"docs/a.md": "line 1\nsame \nline 3\n"}, "main already has it")
+    result = w.cleanup(FAKE_CLAUDE_MODE="fail")
+    answers = json.loads(w.show(w.branches("obsidian-edits-answers/")[0], "answers.json"))
+    check("an edit main already has lands nothing, calls no model and exits 0",
+          result.returncode == 0 and "already on main" in answers["docs/a.md"]["message"]
+          and w.branches("obsidian-edits/") == [], (result.stderr, answers))
+
+
+def test_declined_after_the_mac_moved_on_still_keeps_main_newer_lines():
+    w = World()
+    w.edit("docs/a.md", "line 1 mine #publish\nline 2\nline 3\n")
+    w.sync()
+    w.write_upstream({"docs/a.md": "line 1\nline 2\nline 3 main\n"}, "main edits another line")
+    w.sync()
+    w.cleanup(FAKE_CLAUDE_MODE="decline")
+    w.sync()
+    page = w.page("docs/a.md")
+    check("a declined page whose Mac copy moved on before the answer still shows main's newer line",
+          "line 1 mine" in page and "line 3 main" in page, page)
 
 
 def test_agent_instructions_page_is_not_reworded_by_the_model():

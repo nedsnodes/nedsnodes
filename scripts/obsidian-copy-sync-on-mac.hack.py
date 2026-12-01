@@ -301,8 +301,10 @@ def refresh(vault, state, report):
             outcome = {"state": "UNKNOWN", "message": "the cleanup finished with this page without saying what it decided"}
         if outcome and outcome.get("state") != "CLEANED":
             mine = strip_box(text)
-            merged, conflicted = (mine, False) if base_text == main_text else \
-                merge_three_ways(base_text or "", mine, main_text or "")
+            # His text was written on the base of his send, not on the copy's base, which may have moved since.
+            written_on = file_at(vault, sent["base"], path) if sent else base_text
+            merged, conflicted = (mine, False) if written_on == main_text else \
+                merge_three_ways(written_on or "", mine, main_text or "")
             reason = " ".join(str(outcome.get("message") or "no reason given").replace(BOX_START, "").replace(BOX_END, "").split())[:500]
             lines = [f"The cleanup on ned-box did not land this edit ({outcome.get('state')}): {reason}", "",
                      "Your text is still here as an unsent draft, combined with main's newer changes:",
