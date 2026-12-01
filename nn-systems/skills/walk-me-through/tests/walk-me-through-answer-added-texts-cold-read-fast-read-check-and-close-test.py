@@ -6253,6 +6253,24 @@ def some_parts_ruled_line(item, parts):
             "<open>\n")
 
 
+def held_parts_released_line(item, parts, new_item):
+    """The line close writes when the user's answer to new_item releases a held ruling on some of item's parts."""
+    return (f"{item}: {parts} already decided by the user's answer to {new_item}, for which its answer was held; the "
+            "walk shows the user only its other parts. <open>\n")
+
+
+def held_ruling_on_part_raised_new_item(case, part, title):
+    """Record a ruling on part of item 3 of 9, hold it for a new unshown item titled title that a finding raised, and
+    return the hold's close and the new item's label."""
+    case.run("check", "--already-decided", PARTS_RULING, f"{part}=A")
+    document = walk_document(case)
+    after = document.index("\n## ", document.index("## Item 3 of 9")) + 1
+    document = document[:after] + unshown_item(title, FIX_NEXT_LINE) + document[after:]
+    (case.checkout / "docs" / "walk" / f"{WALK_NAME}.md").write_text(document)
+    held = case.run("close", "--hold-answer-until-new-item-answered")
+    return held, marker(case)[len("#next_to_present "):]
+
+
 def test_a_ruling_that_decides_some_parts_records_them_and_the_item_waits_for_the_rest():
     case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
     checked = case.run("check", "--already-decided", PARTS_RULING, "1=a")
@@ -6316,7 +6334,7 @@ def test_a_held_ruling_on_some_parts_releases_only_those_parts_and_the_walk_retu
     check("approving the new item releases only part 1 of item 3, records no outcome for the whole item, and the "
           "walk returns to item 3 for parts 2 and 3",
           held.returncode == 0 and checked.returncode == 0 and closed.returncode == 0
-          and minutes.endswith(some_parts_ruled_line("item 3 of 9", "part 1 approved <accepted>")
+          and minutes.endswith(held_parts_released_line("item 3 of 9", "part 1 approved <accepted>", new_item)
                                + "#next_to_present item 3 of 9\n")
           and "item 3 of 9: already decided by" not in minutes
           and f"item 3 of 9, whose ruling on some of its parts was held for {new_item}, has those parts recorded"
@@ -6326,7 +6344,8 @@ def test_a_held_ruling_on_some_parts_releases_only_those_parts_and_the_walk_retu
     closed = case.run("close")
     check("the user's answers to the other parts then decide item 3, and the held ruling is not released again",
           again.returncode == 0 and closed.returncode == 0
-          and case.minutes.read_text().count(some_parts_ruled_line("item 3 of 9", "part 1 approved <accepted>")) == 1
+          and case.minutes.read_text().count(held_parts_released_line("item 3 of 9", "part 1 approved <accepted>",
+                                                                       new_item)) == 1
           and "item 3 of 9: part 2 approved <accepted>, part 3 disapproved <rejected>;" in case.minutes.read_text(),
           described(again) + described(closed) + case.minutes.read_text())
 
@@ -6338,7 +6357,8 @@ def test_a_ruling_on_a_withdrawn_version_s_part_does_not_decide_the_re_planned_i
              "user only its other parts. <open>\n")
 
     def decided(document_text):
-        directory = Path(tempfile.mkdtemp())
+        directory = SUITE_ROOT / "withdrawn-version-ruling"
+        directory.mkdir(parents=True, exist_ok=True)
         document = directory / "walk.md"
         document.write_text(document_text)
         units = walk_finder.item_unit_spans(document_text, parser)
@@ -6352,6 +6372,56 @@ def test_a_ruling_on_a_withdrawn_version_s_part_does_not_decide_the_re_planned_i
           "count-only change of M for the same heading still carries it",
           decided(replanned) == set() and decided(recounted) == {1},
           f"{decided(replanned)!r} {decided(recounted)!r}")
+
+
+def test_a_held_ruling_on_some_parts_takes_the_new_item_s_disapproval():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    held, new_item = held_ruling_on_part_raised_new_item(case, 1, "the change a finding raised")
+    checked = case.run("check", "--disapproved")
+    closed = case.run("close")
+    minutes = case.minutes.read_text()
+    check("disapproving the new item records the held part with the disapproval, never the ruling's approval, and "
+          "item 3 still waits for its other parts",
+          held.returncode == 0 and checked.returncode == 0 and closed.returncode == 0
+          and held_parts_released_line("item 3 of 9", "part 1 disapproved <rejected>", new_item) in minutes
+          and "part 1 approved <accepted>" not in minutes and "item 3 of 9: already decided by" not in minutes
+          and minutes.endswith("#next_to_present item 3 of 9\n"),
+          described(held) + described(closed) + minutes)
+
+
+def test_a_held_ruling_on_some_parts_whose_heading_is_withdrawn_before_the_release_is_released_whole():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    held, new_item = held_ruling_on_part_raised_new_item(case, 1, "the change a finding raised")
+    path = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    path.write_text(path.read_text().replace("## Item 3 of 9", "## Withdrawn: Item 3 of 9"))
+    checked = case.run("check")
+    before = case.minutes.read_text()
+    closed = case.run("close")
+    minutes = case.minutes.read_text()
+    check("the parts a held ruling decides are known from its held-answer line, so a release after its heading is "
+          "withdrawn needs no walk-document lookup, and close writes the release",
+          held.returncode == 0 and checked.returncode == 0
+          and closed.returncode == 0
+          and held_parts_released_line("item 3 of 9", "part 1 approved <accepted>", new_item) in minutes
+          and minutes.startswith(before),
+          described(held) + described(closed) + minutes)
+
+
+def test_two_successive_held_rulings_on_one_item_are_each_released():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    held, first = held_ruling_on_part_raised_new_item(case, 1, "the first change a finding raised")
+    case.run("check")
+    released = case.run("close")
+    held_again, second = held_ruling_on_part_raised_new_item(case, 2, "the second change a finding raised")
+    case.run("check")
+    closed = case.run("close")
+    minutes = case.minutes.read_text()
+    check("a second held ruling on another part of the same item is released by its own new item's answer",
+          all(run.returncode == 0 for run in (held, released, held_again, closed)) and first != second
+          and held_parts_released_line("item 3 of 9", "part 1 approved <accepted>", first) in minutes
+          and held_parts_released_line("item 3 of 9", "part 2 approved <accepted>", second) in minutes
+          and minutes.endswith("#next_to_present item 3 of 9\n"),
+          described(held_again) + described(closed) + minutes)
 
 
 def test_close_rehearsal_prints_nothing_for_a_ruling_on_some_parts():
