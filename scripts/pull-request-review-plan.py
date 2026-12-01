@@ -170,6 +170,7 @@ Usage:
 import argparse
 import ast
 import difflib
+import html
 import importlib.util
 import json
 import os
@@ -263,6 +264,7 @@ MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
 # A request starts a line of inline text; one in a block quote, a code span or a code block only shows the line.
 MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG = "#pull_request_review_plan_markdown_file_code_codex_review_tier_request"
 MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(re.escape(MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG) + r"\b(.*)$")
+MARKDOWN_BACKSLASH_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
 MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
                           / "markdown-commonmark-parser-with-tables-common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
@@ -677,13 +679,22 @@ def markdown_parser_or_refusal():
             "then run this again.") from error
 
 
-def description_text_lines_outside_block_quotes(description):
+def description_may_hold_markdown_code_review_request(description):
+    """Whether the hashtag's letters and digits appear in the description in order, with anything between them,
+    once escapes and character references are undone. Markup can only add characters between the letters, so
+    this is never false for a spelling the parser reads as the hashtag."""
+    remaining = iter(html.unescape(MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or "")).lower())
+    return all(character in remaining
+               for character in MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG.lower() if character.isalnum())
+
+
+def description_text_lines_outside_block_quotes(description, parser):
     """Each line of the description's inline text outside block quotes, in any block, as the parser reads it:
     list markers and indentation removed, and each code span kept whole as `its text`, so a line holding or
     continuing a code span shows it from its opening backquote."""
     lines = []
     block_quote_depth = 0
-    for token in markdown_parser_or_refusal().parse(description or ""):
+    for token in parser.parse(description or ""):
         if token.type == "blockquote_open":
             block_quote_depth += 1
         elif token.type == "blockquote_close":
@@ -704,11 +715,11 @@ def description_text_lines_outside_block_quotes(description):
 
 def markdown_paths_whose_code_the_description_asks_to_review(description):
     """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
-    # Without the hashtag nothing is asked, so a python3 lacking markdown-it-py need not refuse the plan.
-    if MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG not in (description or ""):
+    if not description_may_hold_markdown_code_review_request(description):
         return set()
+    parser = markdown_parser_or_refusal()
     paths = set()
-    for line in description_text_lines_outside_block_quotes(description):
+    for line in description_text_lines_outside_block_quotes(description, parser):
         match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
         if match is None:
             continue

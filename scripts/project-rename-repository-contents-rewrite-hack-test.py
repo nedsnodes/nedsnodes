@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for scripts/project-rename-repository-contents-rewrite-hack.py, each on a scratch git checkout."""
 
+import contextlib
 import importlib.util
+import io
 import os
 import stat
 import subprocess
@@ -19,7 +21,14 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 PROGRAM = Path(__file__).resolve().parent / "project-rename-repository-contents-rewrite-hack.py"
 failures = []
 # A case's own check names the run's exit only through run(); this carries a wrong exit into that check too.
+# Only check() clears it, so a later run that exits as expected cannot hide an earlier one that did not.
 run_exited_wrongly_since_last_check = False
+
+
+def print_verdict(name, condition, detail):
+    print(("PASS  " if condition else "FAIL  ") + name + ("" if condition else f": {detail}"))
+    if not condition:
+        failures.append(name)
 
 
 def check(name, condition, detail=""):
@@ -27,9 +36,7 @@ def check(name, condition, detail=""):
     if run_exited_wrongly_since_last_check:
         condition, detail = False, f"a run before this check exited other than expected; {detail}"
         run_exited_wrongly_since_last_check = False
-    print(("PASS  " if condition else "FAIL  ") + name + ("" if condition else f": {detail}"))
-    if not condition:
-        failures.append(name)
+    print_verdict(name, condition, detail)
 
 
 def git(checkout, *arguments):
@@ -56,9 +63,9 @@ def run_program(*arguments, expect=0, program=PROGRAM):
     case that checks files stayed unchanged cannot pass on a run that exited before writing anything."""
     global run_exited_wrongly_since_last_check
     result = subprocess.run([sys.executable, str(program), *arguments], capture_output=True, text=True)
-    check(f"{' '.join(arguments)} exits {expect}", result.returncode == expect,
-          (result.returncode, result.stdout, result.stderr))
-    run_exited_wrongly_since_last_check = result.returncode != expect
+    print_verdict(f"{' '.join(arguments)} exits {expect}", result.returncode == expect,
+                  (result.returncode, result.stdout, result.stderr))
+    run_exited_wrongly_since_last_check = run_exited_wrongly_since_last_check or result.returncode != expect
     return result
 
 
@@ -536,16 +543,28 @@ check("--checkout and one of --stage or --residue-report are required",
       and no_action.returncode == 2 and "--stage" in no_action.stderr,
       (no_checkout.returncode, no_checkout.stderr, no_action.returncode, no_action.stderr))
 
-# --- run() itself: a wrong exit fails the suite and the case's next check ------------------------------
-stub = Path(tempfile.mkdtemp(prefix="project-rename-rewrite-test-stub-")) / "stub.py"
-stub.write_text("import sys\nprint('Rewrite one git checkout\\'s tracked files')\nsys.exit(3)\n", encoding="utf-8")
+# --- run() itself: a wrong exit fails the suite and the case's next check, even after a later run exits 0 -
+stubs = Path(tempfile.mkdtemp(prefix="project-rename-rewrite-test-stub-"))
+(stubs / "exits-3.py").write_text("import sys\nprint('Rewrite one git checkout\\'s tracked files')\nsys.exit(3)\n",
+                                  encoding="utf-8")
+(stubs / "exits-0.py").write_text("", encoding="utf-8")
 failures_before = len(failures)
-stubbed = run_program("--help", program=stub)
-check("a case whose output matches still fails after its run exited 3", "tracked files" in stubbed.stdout)
-recorded = failures[failures_before:]
+# The test runner reads every printed verdict line as a case's result, so the stub runs' expected FAIL lines
+# are kept out of the suite's output.
+stub_output = io.StringIO()
+with contextlib.redirect_stdout(stub_output):
+    stubbed = run_program("--help", program=stubs / "exits-3.py")
+    check("a case whose output matches still fails after its run exited 3", "tracked files" in stubbed.stdout)
+    run_program("--help", program=stubs / "exits-3.py")
+    run_program("--help", program=stubs / "exits-0.py")
+    check("a case still fails when a run exited 3 and a later run exited 0", True)
 del failures[failures_before:]
-check("a run that exits 3 where 0 is expected records a failure for the run and for the case's next check",
-      recorded == ["--help exits 0", "a case whose output matches still fails after its run exited 3"], recorded)
+verdicts = [line.split(": ", 1)[0] for line in stub_output.getvalue().splitlines()]
+check("a run that exits 3 where 0 is expected fails that run and the case's next check, and a later run that "
+      "exits 0 neither fails nor clears it",
+      verdicts == ["FAIL  --help exits 0", "FAIL  a case whose output matches still fails after its run exited 3",
+                   "FAIL  --help exits 0", "PASS  --help exits 0",
+                   "FAIL  a case still fails when a run exited 3 and a later run exited 0"], verdicts)
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)
