@@ -5940,4 +5940,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # The agent reads this output as UTF-8; an inherited PYTHONIOENCODING such as Latin-1 would show the user's
+    # words, which the read step prints, altered.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
