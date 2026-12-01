@@ -25,7 +25,9 @@ foreground command at its time limit. In order, it:
    failing test case is main's: main's failed suites record, which
    scripts/merge-lane-failed-after-merge-test-suites-on-main-record.py reads, holds it, and the
    nn-head-commit holds the earliest main commit known to fail it, as the merge
-   program judges a merge into a branch other than main. Such a run counts as passing only when
+   program judges a merge into a branch other than main. Off Linux the runner names failing
+   suites but no failing test case, so there a failing run is refused, and the refusal names the
+   command to run on ned-box instead. Such a run counts as passing only when
    failing suites were its one problem, no suite had a process killed at its memory ceiling,
    each failing suite exited with status 1 and left no process holding its output
    open, every failing test case was named by a case line, and not as the suite's path, or that
@@ -73,6 +75,8 @@ import threading
 from pathlib import Path
 
 SCRIPTS_DIRECTORY = Path(__file__).resolve().parent
+PROGRAM_PATH_IN_REPOSITORY = f"scripts/{Path(__file__).name}"
+NED_BOX_CLONE = "/home/nedlern/Projects/nedsnodes"
 _defect_line_reader_spec = importlib.util.spec_from_file_location(
     "pull_request_description_defect_line_root_cause_status_and_follow_up_link_reader",
     SCRIPTS_DIRECTORY / "pull-request-description-defect-line-root-cause-status-and-follow-up-link-reader.py")
@@ -318,8 +322,8 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
                         if not verdict["output_complete"])
     if still_open:
         return [], (f"the runner could not tell that {', '.join(still_open)} had stopped writing "
-                    "its log, as when a process the suite started still holds its output open or "
-                    "the run is not on Linux, so the log may not hold its last line")
+                    "its log, as when a process the suite started still holds its output open, "
+                    "so the log may not hold its last line")
     # The record and junit.xml name a case, not where in the suite it is. A FAIL line whose case
     # shares a passing case's name keeps its detail, as in "<name>: <detail>", so beside a case
     # "timeout", a case named "timeout: fast" cannot be told from it and is refused too.
@@ -427,7 +431,7 @@ def head_mismatch_next_steps(pull_request, head, runner, git_failed):
             "the agent that dispatched you, which files conflict.")
 
 
-def check_and_mark_ready(number, runner, lines_runner, output):
+def check_and_mark_ready(number, runner, lines_runner, output, platform):
     pull_request = read_pull_request(number, runner)
     name = f"#{number} ({pull_request.get('url')})"
     if pull_request["state"] != "OPEN":
@@ -532,6 +536,33 @@ def check_and_mark_ready(number, runner, lines_runner, output):
                   "days after this one" if log_dir else "the run's output named no log directory")
     stays_a_draft = (f"so {name} stays a draft pull request: its pushed commits must pass the "
                      "test suites before it is marked ready for review, which starts their review.")
+    run_again_after_push = (
+        "it runs the test suites on the pushed fix, keeps the pull request a draft while any "
+        "fails, and marks it ready for review when they pass.\n"
+        "If git or a pre-push hook refuses the push: do what its message says, push again, then "
+        "run this again; if it names nothing to do, tell the user, or the agent that dispatched "
+        "you, what it printed.")
+    counts_as_mains = ("A failing test case counts as main's, and lets the pull request be marked "
+                       "ready, only when main's failed suites record holds it at a main commit the "
+                       "nn-head-commit holds")
+    if status == TEST_RUNNER_EXIT_SOME_SUITE_FAILED and not platform.startswith("linux"):
+        ned_box_checkout = f"{NED_BOX_CLONE}/.claude/worktrees/ready-check-{number}-{head[:12]}"
+        raise StepFailed(
+            f"the test suites exited with status {status}, {stays_a_draft} The failing suites "
+            f"are named above, and {logs_named}. {counts_as_mains}, and this run is on "
+            f"{platform}, where scripts/run-all-test-suites.py names each failing suite but no "
+            "failing test case. So main's failures can be told from this pull request's own "
+            "only in a run on ned-box.\n"
+            "If each failing suite looks like one that fails on main too, as a suite that tests "
+            "nothing this pull request changes: run this command on ned-box instead, in a "
+            "checkout of the same nn-head-commit. Log in with ssh nedlern@ned-box, and run "
+            f"there, in turn: git -C {NED_BOX_CLONE} fetch origin "
+            f"{shlex.quote(pull_request['headRefName'])}; git -C {NED_BOX_CLONE} worktree add "
+            f"--detach {ned_box_checkout} {head}; cd {ned_box_checkout}; python3 "
+            f"{PROGRAM_PATH_IN_REPOSITORY} {number}. Once it has ended, run git -C "
+            f"{NED_BOX_CLONE} worktree remove {ned_box_checkout}.\n"
+            "If any failing suite tests what this pull request changes: fix the cause of its "
+            "failure and commit the fix; then push, and run this again: " + run_again_after_push)
     mains, why_not_every_failure_is_mains = [], None
     if status == TEST_RUNNER_EXIT_SOME_SUITE_FAILED and log_dir is None:
         why_not_every_failure_is_mains = ("the run's output named no log directory, so its "
@@ -549,16 +580,10 @@ def check_and_mark_ready(number, runner, lines_runner, output):
     if why_not_every_failure_is_mains:
         raise StepFailed(
             f"the test suites exited with status {status}, {stays_a_draft} The failing suites "
-            f"are named above, and {logs_named}. A failing test case counts as "
-            "main's, and lets the pull request be marked ready, only when main's failed suites "
-            "record holds it at a main commit the nn-head-commit holds, and here "
+            f"are named above, and {logs_named}. {counts_as_mains}, and here "
             f"{why_not_every_failure_is_mains}.\n"
-            "Fix the cause of each failure that is not main's and commit the fix; then push, and run this "
-            "again: it runs the test suites on the pushed fix, keeps the pull request a draft "
-            "while any fails, and marks it ready for review when they pass.\n"
-            "If git or a pre-push hook refuses the push: do what its message says, push again, then "
-            "run this again; if it names nothing to do, tell the user, or the agent that dispatched you, "
-            "what it printed.")
+            "Fix the cause of each failure that is not main's and commit the fix; then push, and "
+            "run this again: " + run_again_after_push)
     if status not in (0, TEST_RUNNER_EXIT_SOME_SUITE_FAILED):
         raise StepFailed(
             f"scripts/run-all-test-suites.py exited with status {status}, before judging every "
@@ -596,7 +621,8 @@ def check_and_mark_ready(number, runner, lines_runner, output):
 
 
 def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
-         lines_runner=run_passing_on_each_output_line):
+         lines_runner=run_passing_on_each_output_line, platform=None):
+    platform = sys.platform if platform is None else platform
     parser = argparse.ArgumentParser(
         description="Mark one draft pull request ready for review, after checking that this "
                     "checkout's HEAD is its pushed nn-head-commit, that its description has a "
@@ -605,7 +631,8 @@ def main(argv=None, runner=subprocess.run, output=sys.stdout, errors=sys.stderr,
     arguments = parser.parse_args(argv)
     try:
         with stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
-            check_and_mark_ready(arguments.pull_request_number, runner, lines_runner, output)
+            check_and_mark_ready(arguments.pull_request_number, runner, lines_runner, output,
+                                 platform)
     except StepFailed as refusal:
         errors.write(MESSAGE_PREFIX + str(refusal) + "\n")
         return EXIT_MARK_READY_REFUSED_OR_FAILED
