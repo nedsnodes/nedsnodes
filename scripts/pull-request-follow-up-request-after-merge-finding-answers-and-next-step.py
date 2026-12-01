@@ -109,8 +109,9 @@ issue, such as one whose request was saved before this program filed issues, has
 recorded all the same, with nothing said about the issue. Each write of the issue's body is built from a read made
 just before it, changing only the command's own box lines, and is read back after it; a box ticked in either that
 read or the write that the read-back shows unticked, as when another command wrote the whole body at the same time,
-fails the command, naming the box and the gh issue edit command that ticks it again. When a tick leaves every box of
-the issue ticked, the issue is closed.
+fails the command, naming the box and the gh issue edit command that ticks it again. Not caught: a box another
+command ticks, writes and reads back wholly between this command's read and its write, which this write then unticks
+while both commands report success. When a tick leaves every box of the issue ticked, the issue is closed.
 
 record-finding-as-waiting-for-user-ruling: record the finding as waiting for the user's decision, with what it would
 change, an answer finish accepts; refuse a finding that does not exist or already has an answer, and empty text.
@@ -1542,11 +1543,13 @@ def fix_later_findings_issue_close(issue, done):
 
 
 def fix_later_findings_issue_body_edit_from_fresh_read(issue, edit, close_when_every_box_ticked=True):
-    """Read the issue's body just before writing it, so that a box another command ticked meanwhile stays ticked,
+    """Read the issue's body just before writing it, so that a box another command ticked before that read stays ticked,
     replace each box line with edit(line, finding number, whether its box is ticked), write the body when it changed,
     read it back, and close the issue when every box is then ticked; True when it was closed.
     Fails, naming the boxes, when the read-back body has unticked a box this write or the read before it had ticked,
-    since another command wrote the whole body over this one at the same time."""
+    since another command wrote the whole body over this one at the same time.
+    Not caught: a box another command ticks, writes and reads back wholly between this read and this write; this
+    write unticks it, and neither command reports it."""
     read = fix_later_findings_issue_body_read(issue)
     new_body = fix_later_findings_issue_body_with_box_lines_edited(read, edit)
     body, done = read, ""
@@ -1603,7 +1606,8 @@ def fix_later_findings_issue_label_create_when_missing():
     output = gh(["label", "list", "--repo", REPOSITORY, "--search", FIX_LATER_FINDINGS_ISSUE_LABEL, "--limit", "100",
                  "--json", "name"])
     try:
-        names = [label["name"] for label in json.loads(output)]
+        # gh label list prints nothing, not [], when no label matches the search.
+        names = [label["name"] for label in json.loads(output)] if output.strip() else []
     except (ValueError, TypeError, KeyError) as error:
         raise StepFailed(f"gh label list exited 0, but its output is not the JSON list of labels it prints: "
                          f"{type(error).__name__}: {error}") from None

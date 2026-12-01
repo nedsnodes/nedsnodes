@@ -1305,6 +1305,15 @@ def starting_cases(scratch):
           exit_code == 1 and output.startswith("FAILED: "), output)
 
 
+def follow_up_program_subcommand_name_cases():
+    # Every other case fakes the follow-up program, so only the real program's argparse can catch a renamed subcommand.
+    completed = subprocess.run([sys.executable, str(program.FOLLOW_UP_PROGRAM), "--help"], capture_output=True, text=True)
+    check("the real follow-up program's --help names the subcommand the merge batch runs",
+          completed.returncode == 0
+          and program.TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND
+          in completed.stdout, completed.stdout[-500:] + completed.stderr)
+
+
 def main():
     scratch = Path(tempfile.mkdtemp(prefix="merge-queue-test-")).resolve()
     try:
@@ -1314,6 +1323,7 @@ def main():
         one_directory_alone_cases(scratch)
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
+        follow_up_program_subcommand_name_cases()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failures:
