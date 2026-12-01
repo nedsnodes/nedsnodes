@@ -1070,7 +1070,7 @@ def read_supervisor_heartbeat(state_path: Path, now: datetime, naive_stamp_is_ut
     if stamp.tzinfo is None:
         if not naive_stamp_is_utc:
             return None, f"last_poll_at {stamped!r} carries no timezone"
-        # The user's ruling of 2026-09-16: the only writer stamps UTC.
+        # The only writer stamps UTC.
         stamp = stamp.replace(tzinfo=timezone.utc)
     # A running supervisor may stamp just after now was sampled.
     if (stamp - now).total_seconds() > LIVE_SET_WINDOW_SECONDS:
