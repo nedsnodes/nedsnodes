@@ -9077,8 +9077,14 @@ def blocking_walk():
                                      f"{BLOCKS_WORK_TAG} merge-lane-2: about 90 merges on main."))
 
 
+def agent_home(case, name):
+    """Give the case an agent-home for agent-seat name, as ~/agents/<name>/ is on ned-box."""
+    (case.agent_homes / name / ".git").mkdir(parents=True)
+    return case
+
+
 def test_the_blocking_bump_shows_the_oldest_unshown_item_blocking_work_next_whatever_its_category():
-    case = Case(next_to_present="item 1 of 9", document=blocking_walk())
+    case = agent_home(Case(next_to_present="item 1 of 9", document=blocking_walk()), "merge-lane-2")
     bumped = case.run("check", BLOCKING_BUMP, reply=None)
     check("the blocking bump prints BUMPED first, then what --bump prints, and bumps the item entered first, though "
           "its category comes last",
@@ -9177,7 +9183,7 @@ def test_the_blocking_bump_refuses_an_unshown_item_it_cannot_place():
 
 
 def test_close_prints_the_message_for_the_agent_seat_a_blocking_item_names():
-    case = Case(next_to_present="item 1 of 9", document=blocking_walk())
+    case = agent_home(Case(next_to_present="item 1 of 9", document=blocking_walk()), "merge-lane-2")
     case.run("check", BLOCKING_BUMP, reply=None)
     case.run("check", reply="A")
     closed = case.run("close")
@@ -9199,6 +9205,26 @@ def test_close_prints_the_message_for_the_agent_seat_a_blocking_item_names():
     check("an item blocking work whose line names no agent-seat gets no message",
           bumped.stdout.startswith("BUMPED") and unnamed.returncode == 0 and "SendMessage" not in unnamed.stdout,
           described(bumped) + described(unnamed))
+
+
+def test_the_blocking_bump_reads_a_prefix_as_an_agent_seat_only_when_it_has_an_agent_home():
+    for line, home, stops, names_seat in (
+            ("merges: 90 waiting", None, "It stops merges: 90 waiting.", False),
+            ("merge-lane-2: about 90 merges on main.", None, "It stops merge-lane-2: about 90 merges on main.", False),
+            ("merge-lane-2: about 90 merges on main.", "merge-lane-2",
+             "It stops merge-lane-2's work: about 90 merges on main.", True)):
+        case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+            unshown_item("blocks", f"{CATEGORY_TAG}fix_next", f"{BLOCKS_WORK_TAG} {line}")))
+        if home:
+            agent_home(case, home)
+        bumped = case.run("check", BLOCKING_BUMP, reply=None)
+        case.run("check", reply="A")
+        closed = case.run("close")
+        check(f"with {line!r} and {'an' if home else 'no'} agent-home for its prefix, the minutes line says "
+              f"{stops!r} and close {'tells' if names_seat else 'does not tell'} the agent to send a message",
+              bumped.stdout.startswith("BUMPED") and stops in case.minutes.read_text()
+              and closed.returncode == 0 and ("SendMessage" in closed.stdout) == names_seat,
+              described(bumped) + described(closed) + case.minutes.read_text())
 
 
 def test_a_bumped_item_answered_gives_way_to_the_once_deferred_item_it_suspended_not_to_another_unshown_item():

@@ -60,10 +60,12 @@ def user_alerts_directory():
     return Path.home() / USER_ALERTS_RELATIVE_TO_HOME
 
 
-def agent_home_on_ned_box_found(agent_seat):
-    """Whether ~/agents/<agent_seat> is a git checkout, as an agent-home is."""
+def agent_home_on_ned_box_found(agent_seat, agent_homes_directory=None):
+    """Whether agent_seat matches AGENT_SEAT_NAME_PATTERN and ~/agents/<agent_seat>, or <agent_homes_directory>/
+    <agent_seat> when one is given, is a git checkout, as an agent-home is."""
+    agent_homes = Path(agent_homes_directory) if agent_homes_directory else Path.home() / AGENTS_RELATIVE_TO_HOME
     return (isinstance(agent_seat, str) and bool(AGENT_SEAT_NAME_PATTERN.fullmatch(agent_seat))
-            and (Path.home() / AGENTS_RELATIVE_TO_HOME / agent_seat / ".git").exists())
+            and (agent_homes / agent_seat / ".git").exists())
 
 
 def user_alert_write_to_pending(title, alert_text, action, now=None, claiming_agent_seat_name=None):
