@@ -61,10 +61,10 @@ Exit codes: 0 marked ready for review, or already was; 1 refused or failed; 2 ba
 """
 
 import argparse
-import collections
 import importlib.util
 import json
 import os
+import queue
 import shlex
 import shutil
 import signal
@@ -113,6 +113,10 @@ TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
 TEST_RUNNER_ENDED = "ended"
 TEST_RUNNER_KILLED = "killed"
 TEST_RUNNER_NOT_CONFIRMED_ENDED = "not confirmed ended"
+# CPython runs a signal handler only in the main thread, between bytecodes: a stop signal that
+# lands just before a blocking wait starts is acted on when the wait ends, so the main thread
+# waits for the runner's lines in waits this short, and a reader thread does the blocking read.
+STOP_SIGNAL_LONGEST_WAIT_SECONDS = 0.2
 GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 # --untracked-files=normal overrides a status.showUntrackedFiles=no setting, which would hide
 # untracked files from the check.
@@ -214,17 +218,14 @@ def command_run_reaped_without_popen_wait(argv, timeout):
                                            stderr.read().decode())
 
 
-def test_runner_stop_outcome(process):
-    """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
-    TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out and its
-    exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace running
-    out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
+def test_runner_stop_outcome(process, reader):
+    """SIGTERM the test runner, while reader goes on reading and dropping its output; SIGKILL it
+    after TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out
+    and its exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace
+    running out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
     TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
     for a process stuck in an uninterruptible disk wait."""
     process.terminate()
-    # A runner whose report fills the pipe would block writing it, and be killed.
-    reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
-    reader.start()
     outcome = TEST_RUNNER_ENDED
     if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
         process.kill()
@@ -260,21 +261,52 @@ def test_runner_stop_report(outcome, pid, cwd):
     return ""
 
 
+END_OF_OUTPUT = object()
+
+
+def output_lines_put_on_queue_then_end(stream, lines):
+    """Put each line read from stream on lines, then END_OF_OUTPUT, or the exception reading raised."""
+    try:
+        for line in stream:
+            lines.put(line)
+    except Exception as error:
+        lines.put(error)
+    else:
+        lines.put(END_OF_OUTPUT)
+
+
 def run_passing_on_each_output_line(command, cwd, line_received):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
     that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
-    runner may then have left a suite's process group stopped, or may not have ended at all."""
+    runner may then have left a suite's process group stopped, or may not have ended at all. A
+    stop signal is acted on within STOP_SIGNAL_LONGEST_WAIT_SECONDS, while the runner prints
+    nothing."""
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                text=True)
+    lines = queue.SimpleQueue()
+    # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
+    reader = threading.Thread(target=output_lines_put_on_queue_then_end,
+                              args=(process.stdout, lines), daemon=True)
+    # Before the try: the stop joins the reader, and joining a thread never started raises.
+    reader.start()
     try:
-        for line in process.stdout:
+        while True:
+            try:
+                line = lines.get(timeout=STOP_SIGNAL_LONGEST_WAIT_SECONDS)
+            except queue.Empty:
+                continue
+            if line is END_OF_OUTPUT:
+                break
+            if isinstance(line, Exception):
+                raise line
             line_received(line)
-        process.wait()
+        while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
+            pass
     except BaseException:
-        sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process), process.pid,
-                                                 cwd))
+        sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
+                                                 process.pid, cwd))
         raise
     finally:
         process.stdout.close()
