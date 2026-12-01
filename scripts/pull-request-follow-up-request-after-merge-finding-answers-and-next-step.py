@@ -538,9 +538,11 @@ def start_topic_branch(number, branch, findings):
                          + f"\n{SUBAGENT_LINE}") from None
     # Read again: another subcommand can have written either file during the switch.
     records = read_json(branches_file, [])
-    record = {"branch": branch, "worktree": worktree}
-    if record not in records:
-        write_json(branches_file, [*records, record])
+    # Replaced, not added beside: a branch name used again must not carry the title and description an earlier pull
+    # request of that name was given.
+    write_json(branches_file, [*(entry for entry in records
+                                 if (entry["branch"], entry["worktree"]) != (branch, worktree)),
+                               {"branch": branch, "worktree": worktree}])
     answers_record = read_json(answers_file, {})
     answers_record["started"] = {**answers_record.get("started", {}),
                                  **{str(finding): branch for finding in findings}}
@@ -680,12 +682,12 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     if given is None:
         if opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
             set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file)
-        # Read again: start-topic-branch in another worktree can have written the file meanwhile.
-        records = read_json(branches_file, [])
-        for entry in records:
-            if entry["worktree"] == worktree and entry["branch"] == branch:
-                entry["title_and_description_given"] = title_and_description_text
         try:
+            # Read again: start-topic-branch in another worktree can have written the file meanwhile.
+            records = read_json(branches_file, [])
+            for entry in records:
+                if entry["worktree"] == worktree and entry["branch"] == branch:
+                    entry["title_and_description_given"] = title_and_description_text
             write_json(branches_file, records)
         except StepFailed as failure:
             raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file,
@@ -730,6 +732,7 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
             raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure) from None
         print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
               "request, and recorded it.")
+        forget_title_and_description_given_once_link_recorded(branches_file, branch, worktree)
     if answered_meanwhile:
         print(f"{opened} {link}, but {findings_text(answered_meanwhile)} of pull request {number}'s follow-up request "
               "got another answer while open-pull-request ran, so that answer was kept and the link was not recorded:\n"
@@ -741,8 +744,11 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     if text_now == title_and_description_text:
         remove_file(description_file)
     elif text_now is not None:
-        print(f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
-              "and description the file held when open-pull-request started.\n"
+        left = (f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
+                "and description the file held when open-pull-request started." if given is None else
+                f"{description_file} does not hold {link}'s title and description, so it was left in place; {link} keeps "
+                "the title and description an earlier open-pull-request run of this branch gave it.")
+        print(f"{left}\n"
               "If it now holds the next topic branch's title and description, leave it.\n"
               f"If it holds a correction for {link}: first add the line "
               f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\" at the file's end when it lacks it, then run "
@@ -750,6 +756,22 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
               "and once that succeeds remove the file.")
     print(still_unanswered_text(number, request, answers))
     return 1 if answered_meanwhile else 0
+
+
+def forget_title_and_description_given_once_link_recorded(branches_file, branch, worktree):
+    """Remove the text open-pull-request gave branch's pull request from its entry: once the link is recorded no run
+    again needs it, and a later pull request of the same branch name must not get it."""
+    try:
+        records = read_json(branches_file, [])
+        for entry in records:
+            if (entry["branch"], entry["worktree"]) == (branch, worktree):
+                entry.pop("title_and_description_given", None)
+        write_json(branches_file, records)
+    except StepFailed as failure:
+        # The link is recorded, and start-topic-branch replaces the entry before the branch name is used again.
+        print(f"The recorded title and description of {branch} were not cleared, because "
+              f"{str(failure).splitlines()[0]}; start-topic-branch clears them before {branch} is used again.",
+              file=sys.stderr)
 
 
 def opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure):
