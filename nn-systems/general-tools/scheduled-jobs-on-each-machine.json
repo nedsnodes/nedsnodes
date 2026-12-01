@@ -255,6 +255,16 @@
       "on": {
         "ned-box": {"scheduler": "cron", "schedule": "* * * * *"}
       }
+    },
+    {
+      "name": "obsidian-copy-sync-on-mac",
+      "owner": "ned-box-helper",
+      "program": "scripts/obsidian-copy-sync-on-mac.hack.py",
+      "arguments": ["sync", "--failures-only"],
+      "output": ".claude/obsidian-copy-sync-on-mac.log",
+      "on": {
+        "mac": {"scheduler": "cron", "schedule": "*/2 * * * *"}
+      }
     }
   ]
 }

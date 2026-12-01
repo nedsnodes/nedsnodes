@@ -348,7 +348,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
       "user-rulings store's each-minute add, the hourly file-name list of the newest "
-      "Timeshift snapshot, and no other",
+      "Timeshift snapshot, the Obsidian copy sync on the Mac, and no other",
       sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
                             "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
@@ -365,6 +365,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "nn-shared-database-newest-backup-copy-to-mac",
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
+                            "obsidian-copy-sync-on-mac",
                             "scheduled-full-test-run-of-main",
                             "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
                             "timeshift-newest-snapshot-file-name-list-write",
@@ -578,12 +579,14 @@ prune_part, _, backup_copy_and_captures_delete_part = prune_and_backup_copy_part
 captures_delete_heading = (
     "agent-seat-terminal-captures-older-than-seven-days-delete — launchd job, "
     "/Users/el/Library/LaunchAgents/com.nedsnodes.agent-seat-terminal-captures-older-than-seven-days-delete.plist:\n")
-backup_copy_part, _, captures_delete_part = backup_copy_and_captures_delete_part.partition(
+backup_copy_part, _, captures_delete_and_obsidian_part = backup_copy_and_captures_delete_part.partition(
     captures_delete_heading)
+captures_delete_part, _, obsidian_copy_sync_part = captures_delete_and_obsidian_part.partition(
+    "obsidian-copy-sync-on-mac — cron line:\n")
 check("--print as the Mac prints the mirror's cron line, the full test run's and the worktree "
       "cleanup's plists, the Remote Control reconnect watcher's cron line, the scheduled owner check's and the guarded-file prune's plists, the "
-      "nn-shared-database backup copy's plist and the terminal captures deletion's plist, and "
-      "runs nothing",
+      "nn-shared-database backup copy's plist, the terminal captures deletion's plist and the "
+      "Obsidian copy sync's cron line, and runs nothing",
       exit_code == 0 and stub.commands == [] and clean_part.startswith("<?xml")
       and full_test_run_part.startswith(
           "machine: mac (darwin, /Users/el)\ntranscript-mirror-to-log-store — cron line:\n"
@@ -602,7 +605,9 @@ check("--print as the Mac prints the mirror's cron line, the full test run's and
       == MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST
       and captures_delete_part.startswith("<?xml")
       and plistlib.loads(captures_delete_part.encode("utf-8"))
-      == MAC_TERMINAL_CAPTURES_DELETE_PLIST,
+      == MAC_TERMINAL_CAPTURES_DELETE_PLIST
+      and obsidian_copy_sync_part == installer.cron_line(
+          mac, real_jobs["obsidian-copy-sync-on-mac"], real_jobs["obsidian-copy-sync-on-mac"]["on"]["mac"]) + "\n",
       (exit_code, mac_printed, errors.getvalue()))
 
 
