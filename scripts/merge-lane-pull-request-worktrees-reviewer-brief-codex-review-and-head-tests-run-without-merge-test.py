@@ -21,6 +21,7 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -440,16 +441,33 @@ def main():
               completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
+        user_text_start = ("tell the user this text, adding anything you already tried: \"On "
+                           + socket.gethostname() + ", the review of pull request 7 stopped "
+                           "before any step ran, because main's "
+                           "scripts/pull-request-review-plan.py exited 1")
+        subagent_line = ("If you are a subagent, pass that text, with anything you already "
+                         "tried, to the agent that dispatched you instead of telling the "
+                         "user.\n")
         for case, changes, says in (
                 ("refuses", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1"},
                  "exited 1, so this round's review tier is not known. The review plan said: "
-                 "pull-request-review-plan: injected refusal\nDo what the review plan's "
-                 "message, quoted above after \"The review plan said:\", asks, then run this "
-                 "program again with the same arguments."),
+                 "pull-request-review-plan: injected refusal\nIf the review plan's message, "
+                 "quoted above after \"The review plan said:\", names a cause you can fix, "
+                 "fix it, then run this program again once with the same arguments.\nIf it "
+                 "names no cause you can fix, or this program refuses this way again after "
+                 "your fix, " + user_text_start + ", so the review tier is not known; the "
+                 "review cannot start until that failure is fixed. It said: "
+                 "pull-request-review-plan: injected refusal\"\n" + subagent_line),
                 ("exits 1 saying nothing",
                  {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1",
                   "MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT": "1"},
-                 "The review plan said: (nothing on stderr)"),
+                 "exited 1, so this round's review tier is not known. The review plan said "
+                 "nothing on stderr.\nTell the user this text: \"On " + socket.gethostname()
+                 + ", the review of pull request 7 stopped before any step ran, because "
+                 "main's scripts/pull-request-review-plan.py exited 1 and said nothing, so "
+                 "the review tier is not known; the review cannot start until that failure "
+                 "is fixed.\"\nIf you are a subagent, pass that text to the agent that "
+                 "dispatched you instead of telling the user.\n"),
                 ("prints no JSON", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": "not json"},
                  "but its output is not a plan with this round's tier"),
                 ("prints a plan with no tier",
