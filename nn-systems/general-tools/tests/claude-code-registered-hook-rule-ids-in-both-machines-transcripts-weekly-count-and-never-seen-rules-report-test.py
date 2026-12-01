@@ -188,6 +188,27 @@ def merge_resolution_fixture_repository(base):
     return repository
 
 
+GUARD_LIST = ".claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+
+
+def guard_list_fixture_repository(base):
+    """A repository whose settings register the Bash guard hooks dispatcher, with a committed guard list naming
+    one guard that writes no rule ID."""
+    repository = base / "guard-list-repository"
+    (repository / ".claude" / "guard-hooks").mkdir(parents=True)
+    (repository / "hooks").mkdir()
+    git(repository, "init", "-q", "-b", "main")
+    (repository / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command":
+            'python3 "$CLAUDE_PROJECT_DIR"/.claude/guard-hooks/bash-guard-hooks-dispatcher.py'}]}]}}))
+    (repository / GUARD_LIST).write_text(json.dumps({"guards": [{"path": "hooks/guard-hook.py", "timeout_seconds": 5}]}),
+                                         encoding="utf-8")
+    (repository / "hooks" / "guard-hook.py").write_text("X = 1\n", encoding="utf-8")
+    git(repository, "add", "-A")
+    git(repository, "commit", "-q", "-m", "start")
+    return repository
+
+
 def run_program(arguments, now):
     output, errors = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
@@ -634,6 +655,63 @@ with tempfile.TemporaryDirectory() as scratch:
           "agent-seat and pull request",
           status == 0 and "| `fixture-merge-added` | `hooks/guard-hook.py` | no commit adds it | seat-h | PR 11 |"
           in report.read_text(encoding="utf-8"), (status, errors))
+
+    guarded = guard_list_fixture_repository(base)
+    program.REPOSITORY = guarded
+    guard_list_file = guarded / GUARD_LIST
+    committed_guard_list = guard_list_file.read_text(encoding="utf-8")
+    new_guard = guarded / "hooks" / "new-guard.py"
+    new_guard.write_text('NEW = "[rule fixture-new-guard] Refused: new."\n', encoding="utf-8")
+    guard_list_file.write_text(json.dumps({"guards": [{"path": "hooks/guard-hook.py", "timeout_seconds": 5},
+                                                      {"path": "hooks/new-guard.py", "timeout_seconds": 5}]}),
+                               encoding="utf-8")
+    listed = guard_list_file.read_text(encoding="utf-8")
+    status, _, errors = run_program(arguments, now)
+    guard_step = step_of(errors, "fixture-new-guard")
+    undone = run_printed_undo(guard_step)
+    check("a new guard registered by an uncommitted guard-list entry, on main: the step moves and leaves by hand "
+          "the guard-list entry, and its undo, run as printed, deletes the guard and leaves the guard list",
+          status == 1 and undone
+          and f"make there, in {GUARD_LIST}, any changes that register hooks/new-guard.py, which "
+              f"`git -C {guarded} diff HEAD -- {GUARD_LIST}` shows" in guard_step
+          and f"undo by hand those changes to {GUARD_LIST} in {guarded}, keeping its other uncommitted changes"
+              in guard_step
+          and ".claude/settings.json" not in guard_step
+          and not new_guard.exists() and guard_list_file.read_text(encoding="utf-8") == listed,
+          (guard_step, git(guarded, "status", "--porcelain")))
+
+    settings_file = guarded / ".claude" / "settings.json"
+    committed_guarded_settings = settings_file.read_text(encoding="utf-8")
+    new_guard.write_text('NEW = "[rule fixture-new-guard] Refused: new."\n', encoding="utf-8")
+    guarded_settings = json.loads(committed_guarded_settings)
+    guarded_settings["hooks"]["PreToolUse"].append({"matcher": "Agent", "hooks": [
+        {"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR"/hooks/new-guard.py'}]})
+    settings_file.write_text(json.dumps(guarded_settings), encoding="utf-8")
+    status, _, errors = run_program(arguments, now)
+    guard_step = step_of(errors, "fixture-new-guard")
+    undo = printed_undo(guard_step)
+    both = ".claude/settings.json and .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json"
+    check("a new guard registered by uncommitted entries in both settings and the guard list, on main, gets the "
+          "step's sentences that name both files in what they copy, show, and leave to be undone by hand",
+          status == 1 and undo is not None
+          and "If the edit is your work, move the edit to a topic branch: make a worktree for the branch with "
+              f"`cd {guarded} && python3 scripts/agent-seat-worktree-create-with-owner-file.py <topic branch name>`, "
+              f"which prints the worktree's path; copy {guarded}/hooks/new-guard.py to the same path in that "
+              f"worktree, and make there, in {both}, any changes that register hooks/new-guard.py, which "
+              f"`git -C {guarded} diff HEAD -- .claude/settings.json .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json` "
+              f"shows; commit there and open a pull request. Then undo the edit here: run `{undo}`, and undo by "
+              f"hand those changes to {both} in {guarded}, keeping their other uncommitted changes, which may be "
+              f"another edit's." in guard_step, guard_step)
+
+    git(guarded, "checkout", "-q", "--detach")
+    status, _, errors = run_program(arguments, now)
+    git(guarded, "checkout", "-q", "main")
+    check("an uncommitted guard-list entry on a detached HEAD is named in the step with the guard and settings",
+          status == 1 and f"in an edit to hooks/new-guard.py, .claude/settings.json and {GUARD_LIST} not committed"
+          in step_of(errors, "fixture-new-guard"), step_of(errors, "fixture-new-guard"))
+    new_guard.unlink()
+    settings_file.write_text(committed_guarded_settings, encoding="utf-8")
+    guard_list_file.write_text(committed_guard_list, encoding="utf-8")
     program.REPOSITORY = repository
 
     check("the default report directory is the one NEDSNODES_MAINTENANCE_JOB_REPORTS_DIRECTORY names",

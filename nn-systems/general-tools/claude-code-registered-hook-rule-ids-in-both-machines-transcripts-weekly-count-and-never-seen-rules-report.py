@@ -421,13 +421,10 @@ def unknown_origin_case(repository, rule, branch):
     return "unpushed"
 
 
-SETTINGS_PATH = ".claude/settings.json"
-
-
 def uncommitted_rule_edit(repository, hook):
-    """(the paths among the hook and .claude/settings.json that differ from HEAD, the path the hook was
-    renamed from in the index or None). A new rule's registration in settings.json is part of the same
-    edit, and a move that leaves it behind merges a rule nothing runs."""
+    """(the paths among the hook and the files that register hooks that differ from HEAD, the path the hook
+    was renamed from in the index or None). A new rule's registration is part of the same edit, and a move
+    that leaves it behind merges a rule nothing runs."""
     # Not limited to the two paths: a pathspec hides the source of a rename and shows its target as added.
     fields = git(repository, "status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0")
     changed, renamed_from, index = set(), None, 0
@@ -440,7 +437,12 @@ def uncommitted_rule_edit(repository, hook):
             if entry[3:] == hook and entry[0] == "R":
                 renamed_from = fields[index]
             index += 1
-    return [path for path in (hook, SETTINGS_PATH) if path in changed], renamed_from
+    return ([path for path in (hook, *rule_ids.CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS) if path in changed],
+            renamed_from)
+
+
+def and_joined(words):
+    return " and ".join(words) if len(words) < 3 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def undo_of_uncommitted_edit(repository, path):
@@ -466,7 +468,7 @@ def unknown_origin_next_steps(repository, rules, machine, rerun_command):
             case = unknown_origin_case(repository, rule, branch)
             files, renamed_from = (([], None) if case == "merge"
                                    else uncommitted_rule_edit(repository, rule["hook"]))
-            # settings.json is left out: restoring it whole would drop other uncommitted edits to it.
+            # The registration files are left out: restoring one whole would drop other uncommitted edits to it.
             undo = (" && ".join(undo_of_uncommitted_edit(repository, path)
                                 for path in [rule["hook"], *([renamed_from] if renamed_from else [])])
                     if case == "main" else "")
@@ -476,7 +478,9 @@ def unknown_origin_next_steps(repository, rules, machine, rerun_command):
                 f"command, as it is written there, on {machine}, to see why it failed, and fix that; {rerun}")
     for rule, case, files, renamed_from, undo in cases:
         hook, rule_id = rule["hook"], rule["id"]
-        named = " and ".join(files) if files else hook
+        named = and_joined(files) if files else hook
+        registration_files = [path for path in files
+                              if path in rule_ids.CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS]
         if case == "merge":
             step = (f"HEAD's copy of {hook} holds the ID, so a merge commit's own change added it, such as a "
                     f"conflict resolution. Who wrote the rule is not known: the merge's author need not be the "
@@ -498,11 +502,13 @@ def unknown_origin_next_steps(repository, rules, machine, rerun_command):
             if renamed_from:
                 step += (f", run `git -C <that worktree's path> rm -q -- {renamed_from}`, as the edit renamed it to "
                          f"{hook}")
-            if SETTINGS_PATH in files:
-                step += (f", and make there, in {SETTINGS_PATH}, {registration}, which `git -C {repository} diff "
-                         f"HEAD -- {SETTINGS_PATH}` shows; commit there and open a pull request. Then undo the edit "
-                         f"here: run `{undo}`, and undo by hand those changes to {repository}/{SETTINGS_PATH}, "
-                         f"keeping its other uncommitted changes, which may be another edit's")
+            if registration_files:
+                in_files = and_joined(registration_files)
+                step += (f", and make there, in {in_files}, {registration}, which `git -C {repository} diff "
+                         f"HEAD -- {' '.join(registration_files)}` shows; commit there and open a pull request. Then "
+                         f"undo the edit here: run `{undo}`, and undo by hand those changes to {in_files} in "
+                         f"{repository}, keeping {'its' if len(registration_files) == 1 else 'their'} other "
+                         f"uncommitted changes, which may be another edit's")
             else:
                 step += f", commit there and open a pull request, then undo the edit here with `{undo}`"
             step += (". The first run of this program after the pull request merges into main and main reaches "
