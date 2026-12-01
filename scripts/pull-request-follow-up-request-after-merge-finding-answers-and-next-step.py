@@ -153,8 +153,10 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
-joined onto one line; a nit is a fix-later finding, so it is printed as one, whether or not a fix-round fixed it,
-since no record on GitHub says which findings a fix-round settled. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+joined onto one line; a nit is a fix-later finding, so it is printed as one. The comments of a review a round record
+names, one matching the fix-round program's ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN, are left out: that
+program's --check posts the record once the round has answered every finding of those reviews, so the round
+settled them. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -1305,6 +1307,22 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
     return reviews, [{**comment, "pull_request": number} for comment in comments]
 
 
+def review_ids_whose_every_finding_a_fix_round_answered(number, fix_round):
+    """The ids of the pull request's reviews that a round record matching fix_round's
+    ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN names: the fix-round program's --check posts one once a round's
+    answers answer every finding of those reviews and the round's commit, if any, is pushed."""
+    ids = set()
+    try:
+        for comment in gh_api_pages(f"issues/{number}/comments"):
+            record = fix_round.ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN.match(comment.get("body") or "")
+            if record:
+                ids |= {int(review_id) for review_id in record.group(2).split()}
+    except AttributeError as error:
+        raise StepFailed(f"GitHub's comments on pull request {number} were not in the expected shape: "
+                         f"{type(error).__name__}: {error}") from None
+    return ids
+
+
 def replaced_pull_request_numbers(number, description):
     """The pull requests this one, whose description is given, replaces by its #replaces lines, oldest first."""
     replaces_reader = load_script_beside_this_one(REPLACES_READER_FILE_NAME)
@@ -1349,6 +1367,13 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
     replaced_comments = []
     for replaced in replaced_pull_request_numbers(number, description):
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
+    # A fix-round answered every finding of these reviews, so their fix-later findings are settled; a later
+    # review that still wants one posts it again, and that comment stays.
+    answered = {pull_request: review_ids_whose_every_finding_a_fix_round_answered(pull_request, posting.fix_round)
+                for pull_request in {comment["pull_request"] for comment in replaced_comments + comments}}
+    replaced_comments = [comment for comment in replaced_comments
+                         if comment["review"] not in answered[comment["pull_request"]]]
+    comments = [comment for comment in comments if comment["review"] not in answered[comment["pull_request"]]]
     write_block_by_hand = (
         "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
         f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "

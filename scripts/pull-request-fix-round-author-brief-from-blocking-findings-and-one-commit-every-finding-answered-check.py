@@ -16,9 +16,12 @@ DISMISSED, and apart from those a round record names that does not name that lat
 commissioned reviewer posts its review as a comment, before merge-lane-2's, and merge-lane-2 may
 split its own review of one head into several changes-requested reviews, or re-post an earlier
 one's blockers in a later one. The brief names that latest review first. A round record is a pull request comment whose first line matches
-ROUND_RECORD_PATTERN; --check posts one when a round ends with no commit, naming the frozen-head
-and the round's reviews, because nothing else on GitHub tells that round's reviews apart from those
-of a later round on the same head. The round's number counts merge-lane-2's changes-requested
+ROUND_RECORD_PATTERN; --check posts one when a round ends, naming the frozen-head and the round's
+reviews, because nothing else on GitHub tells that round's reviews apart from those of a later round on
+the same head, and because pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py
+leaves out of its #follow_up_request block the fix-later findings of reviews such a record names, which the round answered.
+Only a record matching ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN says so: one in the older wording
+"answered without a commit" was posted when a round's answers covered only its blocking findings and nits. The round's number counts merge-lane-2's changes-requested
 reviews, taking as one those of the same commit that no round record tells apart. The blocking
 findings are the round's reviews' inline comments whose body starts with a match of
 BLOCKING_MARKER_PATTERN, and, in a review merge-lane-2's account posted, each such comment the
@@ -241,11 +244,13 @@ FIX_LATER_MARKS_READ = (NIT_MARK, RETIRED_FIX_IN_MAINTENANCE_NIT_REVIEW_COMMENT_
 OUTSIDE_THE_DIFF_HEADING = "Comments on lines outside this pull request's diff:"
 OUTSIDE_THE_DIFF_LINE_PATTERN = re.compile(r"^- `(?P<path>[^`]+):(?P<line>\d+)`: (?P<body>.*)$")
 OUTSIDE_THE_DIFF_CONTINUATION_INDENT = "  "
-ROUND_RECORD_FORMAT = ("Fix-round answered without a commit: frozen-head {frozen_head}, reviews {review_ids}.\n"
+ROUND_RECORD_FORMAT = ("Fix-round answered every finding: frozen-head {frozen_head}, reviews {review_ids}.\n"
                        "Posted by {program} --check. A changes-requested review of the same head posted "
                        "after this comment starts a new fix-round.")
-ROUND_RECORD_PATTERN = re.compile(r"Fix-round answered without a commit: frozen-head ([0-9a-f]+), "
+ROUND_RECORD_PATTERN = re.compile(r"Fix-round answered (?:without a commit|every finding): frozen-head ([0-9a-f]+), "
                                   r"reviews (\d+(?: \d+)*)\.")
+ROUND_RECORD_OF_EVERY_FINDING_ANSWERED_PATTERN = re.compile(r"Fix-round answered every finding: frozen-head ([0-9a-f]+), "
+                                                            r"reviews (\d+(?: \d+)*)\.")
 ANSWER_START_PATTERN = re.compile(r"^(\d+)\.\s+(\S.*)$")
 ANSWER_PLACEHOLDER_LINE_PATTERN = re.compile(rb"^\s*\d+\.\s*$")
 MOVED_TO_PULL_REQUEST_PREFIX = "Moved to pull request "
@@ -1209,9 +1214,9 @@ def print_brief(number, reviewer_login):
         "round's head; do what it prints.",
         f"7. When it passes with a commit not yet pushed, push once, with: {in_worktree}git push origin HEAD:{shlex.quote(branch)}",
         "   Then run the same check command "
-        f"again. When it passes and prints a message for {merge_lane}, which it does at once if you "
-        "made no commit, after recording on the pull request, in a comment, which reviews this round "
-        f"answered, send that message to {merge_lane} with SendMessage.",
+        f"again. When it passes, it records on the pull request, in a comment, which reviews this round "
+        f"answered, and prints a message for {merge_lane}, at once if you made no commit; send that message to "
+        f"{merge_lane} with SendMessage. Post no comment of your own about the round.",
         "8. If anything fails after the push, do not push again or rewrite the branch: tell "
         f"{merge_lane} with SendMessage what failed, and the next fix-round takes it.",
         "   If the push itself fails, do not retry it by force or rewrite the branch: tell "
@@ -1752,7 +1757,7 @@ def check_round(number, reviewer_login, answers_path, commit_name,
     if recorded_suites:
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
-    if commit == frozen_head and unrecorded_review_ids:
+    if unrecorded_review_ids:
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
             frozen_head=frozen_head, review_ids=" ".join(map(str, unrecorded_review_ids)),
             program=f"scripts/{Path(PROGRAM).name}")])

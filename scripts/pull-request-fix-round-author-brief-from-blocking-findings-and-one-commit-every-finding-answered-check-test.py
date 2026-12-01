@@ -277,10 +277,11 @@ def gh_calls(root):
     return [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
 
 
-def round_record(frozen_head, review_ids, comment_id=900):
-    """An issue comment as GitHub returns it, holding the record --check posts for a round with no commit."""
+def round_record(frozen_head, review_ids, comment_id=900, wording="every finding"):
+    """An issue comment as GitHub returns it, holding the record --check posts when a round ends; wording "without a
+    commit" is the record earlier versions posted only for a round with no commit."""
     return {"id": comment_id, "html_url": f"{URL}#issuecomment-{comment_id}",
-            "body": f"Fix-round answered without a commit: frozen-head {frozen_head}, reviews "
+            "body": f"Fix-round answered {wording}: frozen-head {frozen_head}, reviews "
                     f"{' '.join(map(str, review_ids))}.\nSomething else on the next line."}
 
 
@@ -1820,6 +1821,11 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
           and f"The round's reviews: {URL}#pullrequestreview-22\n" in out, err + out)
     check("a round answered without a commit counts as a round, so the next one on the same head "
           "is the third and asks for the advisor", code == 0 and out.count(ADVISOR_SENTENCE) == 1, err + out)
+    older_wording = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                                    wording="without a commit")])}})
+    code, out, err = run(root, repository, older_wording)
+    check("a record in the older wording, answered without a commit, still tells that round's reviews apart",
+          code == 0 and "Blocking findings (1)" in out and "hook.py swallows" not in out, err + out)
     unanswered = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record("f" * 40, [20, 21])])}})
     code, out, err = run(root, repository, unanswered)
     check("a record of a round on another head leaves both changes-requested reviews of this head in one round",
@@ -1831,7 +1837,7 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     check("check: a round with no commit records on the pull request which reviews it answered",
           code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
           and posts[0][:3] == ["api", f"repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments", "-f"]
-          and posts[0][3].startswith(f"body=Fix-round answered without a commit: frozen-head {frozen_head}, "
+          and posts[0][3].startswith(f"body=Fix-round answered every finding: frozen-head {frozen_head}, "
                                      "reviews 20 21.\n")
           and f"Posted by scripts/{PROGRAM.name} --check." in posts[0][3]
           and str(PROGRAM.resolve()) not in posts[0][3], err + out + json.dumps(posts))
@@ -1847,9 +1853,11 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     fix = commit_file(repository, "hook.py", "fixed\n", "fix")
     code, out, err = run(root, repository, routes_for(fix, [reviewer, first], review_id=21) | comments_route(20, []),
                          "--check", "--answers", answers_file(root, GOOD_ANSWERS))
-    check("check: a round that pushed a commit posts no record",
-          code == 0 and f"New head {fix}" in out
-          and not any("-f" in call for call in gh_calls(root)), err + out)
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: a round that pushed a commit records on the pull request which reviews it answered",
+          code == 0 and f"New head {fix}" in out and len(posts) == 1
+          and posts[0][3].startswith(f"body=Fix-round answered every finding: frozen-head {frozen_head}, "
+                                     "reviews 20 21.\n"), err + out + json.dumps(posts))
     git(repository, "reset", "-q", "--hard", frozen_head)
     del base
 
