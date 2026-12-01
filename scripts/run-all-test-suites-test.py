@@ -2451,6 +2451,9 @@ with tempfile.TemporaryDirectory() as scratch:
 
     git_cannot_start = CheckoutGitCannotStart(repo, module.checkout_files(repo), [],
                                               module.untracked_checkout_files(repo))
+    failing_other = stored({"data.txt": "c" * 40}, "2026-11-05T12:00:00Z", exit_code=1)
+    module.save_recording(store, failing_other, this_checkout)
+    failing_other_file = directory / (module.recording_inputs_key(failing_other) + ".json")
     after_rename = stored({"data.txt": "d" * 40}, "2026-11-06T00:00:00Z")
     after_rename_file = directory / (module.recording_inputs_key(after_rename) + ".json")
     others_before = [path for _, path, _ in
@@ -2468,8 +2471,29 @@ with tempfile.TemporaryDirectory() as scratch:
           raised is None and len(not_removed) == 1
           and "could not be compared with the checkout" in not_removed[0]
           and "injected" in not_removed[0] and after_rename_file.exists(), (raised, not_removed))
-    check("after the comparison fails, no older recording is left to let a later run skip the "
-          "suite", others_before != [] and left == [after_rename_file], (others_before, left))
+    check("after the comparison fails, no older passing recording is left to let a later run "
+          "skip the suite, and a failing one, which cannot, stays for eviction",
+          len(others_before) > 2 and sorted(left) == sorted([after_rename_file,
+                                                              failing_other_file]),
+          (others_before, left))
+
+    passing_a = stored({"data.txt": "b" * 40}, "2026-11-06T00:00:02Z")
+    passing_b = stored({"data.txt": "a" * 40}, "2026-11-06T00:00:03Z")
+    for passing in (passing_a, passing_b):
+        module.save_recording(store, passing, this_checkout)
+    stuck_name = module.recording_inputs_key(passing_a) + ".json"
+    pathlib.Path.unlink = unlink_failing_for(stuck_name)
+    try:
+        not_removed = module.save_recording(
+            store, stored({"data.txt": "7" * 40}, "2026-11-06T00:00:04Z"), git_cannot_start)
+    finally:
+        pathlib.Path.unlink = real_unlink
+    check("after the comparison fails, a passing recording that cannot be removed is reported "
+          "and not counted as removed",
+          len(not_removed) == 2 and stuck_name in not_removed[0]
+          and "could not be removed" in not_removed[0]
+          and "2 of the 3 of runs that passed are removed" in not_removed[1]
+          and (directory / stuck_name).exists(), not_removed)
 
     real_lock = module.recording_publication_lock
 
