@@ -273,8 +273,9 @@ was before it became a dict, as an older checkout does, is taken from this
 file instead; the report names each file that supplied a list. A run refuses, exit 2, when the last
 top-level assignment to one of the four gives it a value not written out literally, such as a dict
 built by a call, or when the file binds it only by another statement, such as a `for` loop, an
-augmented assignment or an assignment inside an `if` block. Such a statement after a literal
-assignment is not seen, so the literal value is read. A `def`, `class` or `import ... as` of
+augmented assignment or an assignment inside an `if` block. One of those three after a literal
+assignment is not seen, so the literal value is read; a later top-level assignment is the last
+one, so a value it does not write out literally makes the run refuse. A `def`, `class` or `import ... as` of
 the name is not seen either, so the list is taken from this file as if the checkout lacked it.
 A suite bwrap reports as exiting 128+N is reported as killed by signal N;
 sandbox-exec replaces itself with the suite, so a suite's exit passes through.
@@ -4408,8 +4409,13 @@ def save_recording(recordings_dir, recording, checkout):
             written.write(json.dumps(recording, indent=1, sort_keys=True) + "\n")
         with recording_publication_lock(recordings_dir, suite):
             os.replace(temporary, target)
-            return remove_other_recordings_matching_the_checkout_then_the_oldest(
-                directory, target, checkout)
+            try:
+                return remove_other_recordings_matching_the_checkout_then_the_oldest(
+                    directory, target, checkout)
+            except OSError as error:
+                # The recording is in place, so this is a failed cleanup, not a failed save.
+                return [f"its other recordings on the same inputs and its oldest could not be "
+                        f"removed: {error}"]
     except BaseException:
         try:
             os.unlink(temporary)

@@ -2411,6 +2411,25 @@ with tempfile.TemporaryDirectory() as scratch:
           not_removed)
     check("a directory that cannot be listed holds no recording", listed_at_start == [])
 
+    class CheckoutGitCannotStart(module.CheckoutMatchedAgainstRecordings):
+        def compared_by_hashes_of(self, suites_recordings):
+            raise FileNotFoundError(2, "injected: git cannot start", "git")
+
+    git_cannot_start = CheckoutGitCannotStart(repo, module.checkout_files(repo), [],
+                                              module.untracked_checkout_files(repo))
+    after_rename = stored({"data.txt": "d" * 40}, "2026-11-06T00:00:00Z")
+    try:
+        not_removed = module.save_recording(store, after_rename, git_cannot_start)
+        raised = None
+    except OSError as error:
+        not_removed, raised = None, error
+    check("a save whose removal of other recordings fails after the rename reports a failed "
+          "cleanup, not a failed save, and the save stands",
+          raised is None and len(not_removed) == 1
+          and "could not be removed: " in not_removed[0] and "injected" in not_removed[0]
+          and (directory / (module.recording_inputs_key(after_rename) + ".json")).exists(),
+          (raised, not_removed))
+
 # --- Saving recordings while runs in other checkouts save them too -----------
 # A sitecustomize.py on the program's PYTHONPATH holds each run at a barrier
 # after its recording is written and before it is published: at the suite's
