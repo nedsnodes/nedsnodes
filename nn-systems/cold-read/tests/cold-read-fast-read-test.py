@@ -3,7 +3,7 @@
 
 WHAT IS PINNED HERE.
 
-  - The report-path rule. A walk draft, docs/walk/<name>-draft.md under the
+  - The report-path rule. A walk draft, docs/walk/<name>.draft.md under the
     checkout, is read into docs/walk/<name>-cold-read-fast-read.md beside it, and a
     suggestions file left by an earlier read is replaced, whatever the clock
     says. Anything else -- another directory in the checkout, a file outside
@@ -426,7 +426,7 @@ def build_scratch_repository(scratch):
     repository = scratch / "scratch-checkout"
     if repository.exists():
         shutil.rmtree(repository)
-    walk_draft = repository / "docs" / "walk" / "a-walk-item-draft.md"
+    walk_draft = repository / "docs" / "walk" / "a-walk-item.draft.md"
     walk_draft.parent.mkdir(parents=True)
     walk_draft.write_text("# A walk item\n\nOne committed line.\n", encoding="utf-8")
     other_document = repository / "docs" / "drafts" / "a-design.md"
@@ -580,7 +580,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a skill's prompt file is its stem alone, like any other document",
           record_name(terminology_target) == "terminology-prompt", record_name(terminology_target))
     check("an ordinary document is its stem, with no directory",
-          record_name(Path("/r/docs/drafts/explain-skill-draft.md")) == "explain-skill-draft")
+          record_name(Path("/r/docs/drafts/explain-skill.draft.md")) == "explain-skill.draft")
     check("README gets no special case",
           record_name(Path("/r/docs/nedsnodes-wiki/README.md")) == "README")
     check("a file whose parent has no name is still its stem",
@@ -641,7 +641,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   "in this checkout")
               and str(in_process_log_store) in unlisted_stderr.getvalue(),
               unlisted_stderr.getvalue())
-    walk_target = name_module.REPO_ROOT / "docs" / "walk" / "some-item-draft.md"
+    walk_target = name_module.REPO_ROOT / "docs" / "walk" / "some-item.draft.md"
     check("the walk-draft route is untouched: docs/walk/<name>-cold-read-fast-read.md, whatever the clock",
           name_module.fast_read_report_path_for_target(walk_target, clock_at_1042)
           == name_module.fast_read_report_path_for_target(
@@ -651,7 +651,7 @@ with tempfile.TemporaryDirectory() as scratch:
 
     # --- The report-path rule: a walk draft ------------------------------
     repository = build_scratch_repository(scratch)
-    walk_draft_relative = "docs/walk/a-walk-item-draft.md"
+    walk_draft_relative = "docs/walk/a-walk-item.draft.md"
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     suggestions.write_text("LEFT BY AN EARLIER READ\n", encoding="utf-8")
     result = run_fast_read(
@@ -660,7 +660,7 @@ with tempfile.TemporaryDirectory() as scratch:
     )
     check("a walk draft's read exits 0",
           result.returncode == 0, f"exit {result.returncode}; stderr={result.stderr!r}")
-    check("a walk draft docs/walk/<name>-draft.md is read into docs/walk/<name>-cold-read-fast-read.md",
+    check("a walk draft docs/walk/<name>.draft.md is read into docs/walk/<name>-cold-read-fast-read.md",
           result.stdout.strip() == str(suggestions) and suggestions.is_file(),
           f"stdout={result.stdout!r}")
     suggestions_text = suggestions.read_text(encoding="utf-8") if suggestions.is_file() else ""
@@ -733,19 +733,19 @@ with tempfile.TemporaryDirectory() as scratch:
           f"exit {result.returncode}; written={agent_session_written_beside(records_report)!r}")
 
     # A file outside the checkout entirely takes the same route, under its
-    # own name, and the walk rule does not fire on a `-draft.md` name that
+    # own name, and the walk rule does not fire on a `.draft.md` name that
     # sits somewhere other than docs/walk.
     repository = build_scratch_repository(scratch)
-    outside_draft = scratch / "elsewhere" / "some-item-draft.md"
+    outside_draft = scratch / "elsewhere" / "some-item.draft.md"
     outside_draft.parent.mkdir(parents=True, exist_ok=True)
     outside_draft.write_text("# Outside\n", encoding="utf-8")
-    outside_report = (repository / "cold-read-records" / f"some-item-draft-{record_stamp}"
+    outside_report = (repository / "cold-read-records" / f"some-item.draft-{record_stamp}"
                       / "cold-read-fast-read.md")
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the outside file\n"}},
         outside_report, outside_draft, counter,
     )
-    check("a -draft.md outside docs/walk is read into the records tree, not into docs/walk",
+    check("a .draft.md outside docs/walk is read into the records tree, not into docs/walk",
           result.returncode == 0 and result.stdout.strip() == str(outside_report)
           and outside_report.is_file()
           and not (repository / "docs" / "walk" / "some-item-cold-read-fast-read.md").exists(),
@@ -1817,7 +1817,7 @@ with tempfile.TemporaryDirectory() as scratch:
     repository = build_scratch_repository(scratch)
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ\n"}},
-        repository / "never-written.md", "docs/walk/no-such-item-draft.md", counter,
+        repository / "never-written.md", "docs/walk/no-such-item.draft.md", counter,
     )
     check("a --target that is not a file exits 64 with FAILED on stdout, launching nothing",
           result.returncode == 64 and result.stdout.startswith("FAILED")
@@ -1830,12 +1830,12 @@ with tempfile.TemporaryDirectory() as scratch:
     # launches; the second target is no file and is refused, exit 64.
     repository = build_scratch_repository(scratch)
     walk_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
-    missing_target = "docs/walk/no-such-item-draft.md"
+    missing_target = "docs/walk/no-such-item.draft.md"
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
-        walk_suggestions, "docs/walk/a-walk-item-draft.md", counter,
+        walk_suggestions, "docs/walk/a-walk-item.draft.md", counter,
         options=("--without-question-4", "--target", missing_target))
-    walk_header = "==> --target docs/walk/a-walk-item-draft.md <=="
+    walk_header = "==> --target docs/walk/a-walk-item.draft.md <=="
     missing_header = f"==> --target {missing_target} <=="
     check("--target given twice reads each document, each read's one stdout line under its header, in the "
           "order given, and exits with the highest exit code, the refused target's 64",
@@ -2076,7 +2076,7 @@ with tempfile.TemporaryDirectory() as scratch:
     # The walk route: no record, no freeze, no ship, so a store that cannot be
     # reached leaves the exit 0.
     repository = build_scratch_repository(scratch)
-    walk_draft_relative = "docs/walk/a-walk-item-draft.md"
+    walk_draft_relative = "docs/walk/a-walk-item.draft.md"
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
@@ -2387,7 +2387,7 @@ check("CLAUDE.md is recognised by its name, wherever it sits",
       class_of(root / "CLAUDE.md") == "CLAUDE.md"
       and class_of(root / "nn-systems/cold-read/CLAUDE.md") == "CLAUDE.md")
 check("step 2's own exception is not in the class: a walk file",
-      class_of(root / "docs/walk/an-item-draft.md") is None)
+      class_of(root / "docs/walk/an-item.draft.md") is None)
 check("a seat-brief, a seat's CLAUDE.local.md, is recognised by its name, wherever it sits",
       class_of(root / "CLAUDE.local.md") == "a seat-brief"
       and class_of(root / "nn-systems/cold-read/CLAUDE.local.md") == "a seat-brief")
@@ -2453,10 +2453,10 @@ with tempfile.TemporaryDirectory() as worktree_scratch:
     loose_brief = worktree_scratch / "no-repository/docs/agents/a-seat-instructions.md"
     loose_brief.parent.mkdir(parents=True)
     loose_brief.write_text("# A seat\n", encoding="utf-8")
-    walk_draft_in_second = second_worktree / "docs/walk/a-walk-item-draft.md"
+    walk_draft_in_second = second_worktree / "docs/walk/a-walk-item.draft.md"
     walk_draft_in_second.parent.mkdir(parents=True)
     walk_draft_in_second.write_text("## Item 1 of 1\n", encoding="utf-8")
-    loose_walk_draft = worktree_scratch / "no-repository/docs/walk/a-walk-item-draft.md"
+    loose_walk_draft = worktree_scratch / "no-repository/docs/walk/a-walk-item.draft.md"
     loose_walk_draft.parent.mkdir(parents=True)
     loose_walk_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
 
@@ -2612,7 +2612,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     bare_counter = bare_scratch / "stub-launch-counter"
 
     repository = build_scratch_repository(bare_scratch)
-    draft = repository / "docs" / "walk" / "a-bare-walk-draft.md"
+    draft = repository / "docs" / "walk" / "a-bare-walk.draft.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
     draft.write_text("# A walk\n\nPR #466 merged.\n\n"
                      "It closes [nedschorus#418](https://example.com/418).\n",
@@ -2620,7 +2620,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     draft_suggestions = repository / "docs" / "walk" / "a-bare-walk-cold-read-fast-read.md"
     result = run_fast_read(
         repository, bare_stubs, {"*": {"report": "STUB FAST READ: of the draft\n"}},
-        draft_suggestions, "docs/walk/a-bare-walk-draft.md", bare_counter,
+        draft_suggestions, "docs/walk/a-bare-walk.draft.md", bare_counter,
     )
     check("a walk draft with bare numbers is still read: the check never refuses",
           result.returncode == 0 and draft_suggestions.is_file(),
@@ -2644,7 +2644,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           > 0, repr(suggestions_text[-500:]))
 
     repository = build_scratch_repository(bare_scratch)
-    clean = repository / "docs" / "walk" / "a-clean-walk-draft.md"
+    clean = repository / "docs" / "walk" / "a-clean-walk.draft.md"
     clean.parent.mkdir(parents=True, exist_ok=True)
     clean.write_text("# A walk\n\nThe pull request "
                      "[Fast read: say when](https://example.com/466) merged.\n",
@@ -2652,7 +2652,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     clean_suggestions = repository / "docs" / "walk" / "a-clean-walk-cold-read-fast-read.md"
     result = run_fast_read(
         repository, bare_stubs, {"*": {"report": "STUB FAST READ: of a clean draft\n"}},
-        clean_suggestions, "docs/walk/a-clean-walk-draft.md", bare_counter,
+        clean_suggestions, "docs/walk/a-clean-walk.draft.md", bare_counter,
     )
     clean_text = (clean_suggestions.read_text(encoding="utf-8")
                   if clean_suggestions.is_file() else "")
@@ -2687,7 +2687,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     # the pull request that added the check found the promise printed before
     # the cell ran, and broken whenever the read then failed).
     repository = build_scratch_repository(bare_scratch)
-    failing = repository / "docs" / "walk" / "a-failing-walk-draft.md"
+    failing = repository / "docs" / "walk" / "a-failing-walk.draft.md"
     failing.parent.mkdir(parents=True, exist_ok=True)
     failing.write_text("# A walk\n\nPR #466 merged.\n\nSee #418/#419.\n",
                        encoding="utf-8")
@@ -2695,7 +2695,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     result = run_fast_read(
         repository, bare_stubs,
         {"*": {"fail_first_attempts": 99, "report": "STUB FAST READ: never\n"}},
-        failing_suggestions, "docs/walk/a-failing-walk-draft.md", bare_counter,
+        failing_suggestions, "docs/walk/a-failing-walk.draft.md", bare_counter,
     )
     check("a failed read of a walk draft with bare numbers still fails, with no file",
           result.returncode == 1 and result.stdout.startswith("FAILED")
@@ -2727,7 +2727,7 @@ with tempfile.TemporaryDirectory() as git_failure_scratch:
     failing_agy = failing_git_directory / "agy"
     failing_agy.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     failing_agy.chmod(0o755)
-    draft_git_cannot_place = git_failure_scratch / "docs/walk/a-walk-item-draft.md"
+    draft_git_cannot_place = git_failure_scratch / "docs/walk/a-walk-item.draft.md"
     draft_git_cannot_place.parent.mkdir(parents=True)
     draft_git_cannot_place.write_text("## Item 1 of 1\n", encoding="utf-8")
     path_before = os.environ["PATH"]
@@ -2768,7 +2768,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
         f"gitdir: {missing_git_directory_scratch / 'gone' / '.git' / 'worktrees' / 'a-worktree'}\n",
         encoding="utf-8")
     draft_in_worktree_with_missing_git_directory = (
-        worktree_with_missing_git_directory / "docs" / "walk" / "a-walk-item-draft.md")
+        worktree_with_missing_git_directory / "docs" / "walk" / "a-walk-item.draft.md")
     draft_in_worktree_with_missing_git_directory.write_text("## Item 1 of 1\n", encoding="utf-8")
     try:
         warning_module.checkout_root_holding(draft_in_worktree_with_missing_git_directory)
@@ -2828,7 +2828,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
     # no-worktree words, so the read fails rather than guessing a checkout.
     bare_repository = missing_git_directory_scratch / "a-bare-repository.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare_repository)], check=True)
-    document_in_bare_repository = bare_repository / "a-walk-item-draft.md"
+    document_in_bare_repository = bare_repository / "a-walk-item.draft.md"
     document_in_bare_repository.write_text("## Item 1 of 1\n", encoding="utf-8")
     try:
         warning_module.checkout_root_holding(document_in_bare_repository)
@@ -2846,7 +2846,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
     os.environ["GIT_CEILING_DIRECTORIES"] = str(missing_git_directory_scratch)
     try:
         no_repository_root = warning_module.checkout_root_holding(
-            no_repository_directory / "a-walk-item-draft.md")
+            no_repository_directory / "a-walk-item.draft.md")
     finally:
         if environment_before is None:
             del os.environ["GIT_CEILING_DIRECTORIES"]
@@ -2904,14 +2904,14 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
     (mac_worktree / ".git").write_text(
         f"gitdir: {ned_box_home / 'Projects' / 'gone' / '.git' / 'worktrees' / 'seat'}\n",
         encoding="utf-8")
-    mac_draft = mac_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+    mac_draft = mac_worktree / "docs" / "walk" / "a-walk-item.draft.md"
     mac_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
     ned_box_worktree = ned_box_home / seat_relative
     subprocess.run(["git", "init", "-q", str(ned_box_worktree)], check=True)
     (ned_box_worktree / "nn-systems" / "cold-read").mkdir(parents=True)
     (ned_box_worktree / "nn-systems" / "cold-read" / "cold-read-fast-read.py").write_text(
         STAND_IN_REMOTE_FAST_READ, encoding="utf-8")
-    ned_box_draft = ned_box_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+    ned_box_draft = ned_box_worktree / "docs" / "walk" / "a-walk-item.draft.md"
     ned_box_suggestions = ned_box_worktree / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     ned_box_draft.parent.mkdir(parents=True)
     ned_box_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
@@ -3132,12 +3132,12 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         # A walk draft's frozen copy in a cold-read-record is no walk draft: its
         # read takes the records route, so its report is never a suggestions file.
         frozen_copy_relative = (seat_relative / "cold-read-records" / "item-2026-10-19"
-                                / "target" / "docs" / "walk" / "item-draft.md")
+                                / "target" / "docs" / "walk" / "item.draft.md")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
             str(ned_box_home / frozen_copy_relative))
         check("the report place named for a walk draft's frozen copy read over ssh is "
               "its cold-read-record in the log-store",
-              place == "cold-read-fast-read.md in the newest directory whose name starts item-draft- in "
+              place == "cold-read-fast-read.md in the newest directory whose name starts item.draft- in "
                        "nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/",
               repr(place))
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(str(ned_box_draft))
@@ -3151,7 +3151,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         mac_frozen_copy.write_text("## Item 1 of 1\n", encoding="utf-8")
         exit_code, stdout, stderr = read_from_mac(mac_frozen_copy, ssh_mode="hangs",
                                                   timeout_seconds=0.5)
-        records_place = ("cold-read-fast-read.md in the newest directory whose name starts item-draft- in "
+        records_place = ("cold-read-fast-read.md in the newest directory whose name starts item.draft- in "
                          "nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/")
         check("when the read of a walk draft's frozen copy outlasts the time limit, the "
               "message names its cold-read-record in the log-store, not a suggestions file",
@@ -3166,7 +3166,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (mac_mount / inner_relative / ".git").write_text(
             f"gitdir: {ned_box_home / 'Projects' / 'gone-too' / '.git'}\n", encoding="utf-8")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
-            str(ned_box_home / inner_relative / "docs" / "walk" / "inner-draft.md"))
+            str(ned_box_home / inner_relative / "docs" / "walk" / "inner.draft.md"))
         check("the report place of a walk draft in a worktree inside another worktree is "
               "taken from the nearer worktree",
               place == str(mac_mount / inner_relative / "docs" / "walk"
@@ -3179,11 +3179,11 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (mac_mount / twice_relative / "docs" / "walk").mkdir(parents=True)
         (mac_mount / twice_relative / ".git").write_text(
             f"gitdir: {ned_box_home / 'Projects' / 'gone-twice' / '.git'}\n", encoding="utf-8")
-        mac_twice_draft = mac_mount / twice_relative / "docs" / "walk" / "twice-draft.md"
+        mac_twice_draft = mac_mount / twice_relative / "docs" / "walk" / "twice.draft.md"
         mac_twice_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
         mac_twice_suggestions = mac_twice_draft.with_name("twice-cold-read-fast-read.md")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
-            str(ned_box_home / twice_relative / "docs" / "walk" / "twice-draft.md"))
+            str(ned_box_home / twice_relative / "docs" / "walk" / "twice.draft.md"))
         check("the report place of a walk draft whose path holds ned-box's home twice "
               "is its suggestions file seen through this Mac's mount, with only the "
               "leading home replaced", place == str(mac_twice_suggestions), repr(place))
@@ -3266,7 +3266,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (elsewhere_worktree / "docs" / "walk").mkdir(parents=True)
         (elsewhere_worktree / ".git").write_text(
             f"gitdir: {over_ssh_scratch / 'gone' / '.git'}\n", encoding="utf-8")
-        elsewhere_draft = elsewhere_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+        elsewhere_draft = elsewhere_worktree / "docs" / "walk" / "a-walk-item.draft.md"
         elsewhere_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
         exit_code, stdout, stderr = read_from_mac(elsewhere_draft)
         check("a broken worktree outside the mount still stops the read, exit 1, with no ssh",
@@ -3607,7 +3607,7 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
                "answers_by_prompt": [
                    ["takes it to mean", "A person riding a horse."],
                    ["Decide whether a reader who acted on the guessed meaning", new_words_module.NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS]]}},
-        new_words_suggestions, "docs/walk/a-walk-item-draft.md", new_words_counter)
+        new_words_suggestions, "docs/walk/a-walk-item.draft.md", new_words_counter)
     new_words_text = (new_words_suggestions.read_text(encoding="utf-8")
                       if new_words_suggestions.is_file() else "")
     check("a listed word a fresh reader takes another way is named in the report's new words section, "

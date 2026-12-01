@@ -123,7 +123,7 @@ COLLISION_WARNING_TEMPLATE = (
     "so the file can be cited by its basename.\n"
     "If you are moving the file, delete {moved_from} in this change.\n"
     "If the file you wrote is a draft of a new version of {draft_of}, rename the file you "
-    "wrote so its name ends -draft before the extension, or at the end of a name that has "
+    "wrote so its name ends .draft before the extension, or at the end of a name that has "
     "none; tell whoever expects the old path the new one; and leave {draft_of} as it is.\n"
     "If both files are meant to exist and the file you wrote is not a draft, rename the file "
     "you wrote following the rules in docs/nedsnodes-wiki/nedsnodes-how-to-choose-a-name-for-files-code-and-"

@@ -137,7 +137,7 @@ def one_line(text: str) -> bool:
 
 
 WALK = "demo-walk-2026-09-18"
-FILES = {"-draft": "# draft\n", "-cold-read-fast-read": "# cold-read-fast-read report\n",
+FILES = {".draft": "# draft\n", "-cold-read-fast-read": "# cold-read-fast-read report\n",
          "": "# walk\n\n## Item 1 of 2\n", "-minutes": "# minutes\n\nItem 1 ruled.\n"}
 
 with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name:
@@ -172,7 +172,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
     check("the sibling's files were named on stderr as not shipped",
           f"{sibling}.md" in result.stderr and "not shipped" in result.stderr, result.stderr)
     check("the not-shipped note lists the names a file of the walk can have",
-          f"{WALK}-draft.md, {WALK}-cold-read-fast-read.md, {WALK}.md, "
+          f"{WALK}.draft.md, {WALK}-cold-read-fast-read.md, {WALK}.md, "
           f"{WALK}-minutes.md, {WALK}-dispositions.md; or, in a walk started before "
           f"its fast read's report took the name {WALK}-cold-read-fast-read.md, that "
           f"report's earlier name {WALK}-suggestions.md." in result.stderr,
@@ -428,7 +428,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
     (store_walk / f"{order_walk}.md").write_text("# an older walk text\n", encoding="utf-8")
     result = ship(local_destination, str(order_walk_document))
     check("files added with a new revised copy are listed draft, cold-read-fast-read report, revised copy, minutes",
-          f"4 file(s) added ({order_walk}-draft.md, {order_walk}-cold-read-fast-read.md, "
+          f"4 file(s) added ({order_walk}.draft.md, {order_walk}-cold-read-fast-read.md, "
           f"{order_walk}-revised-1.md, {order_walk}-minutes.md)" in result.stdout,
           result.stdout + result.stderr)
 
@@ -478,19 +478,19 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
     result = ship(local_destination, str(walks / f"{partial}.md"))
     check("a walk without draft or cold-read-fast-read report ships, and stderr notes each missing file",
           result.returncode == 0 and "2 file(s) added" in result.stdout
-          and f"{partial}-draft.md" in result.stderr
+          and f"{partial}.draft.md" in result.stderr
           and f"{partial}-cold-read-fast-read.md" in result.stderr, result.stdout + result.stderr)
 
     # --- A walk started before the report was named -cold-read-fast-read.md ---
     earlier = "earlier-walk-2026-10-01"
-    earlier_files = {"-draft": "# draft\n", "-suggestions": "# fast read's report\n",
+    earlier_files = {".draft": "# draft\n", "-suggestions": "# fast read's report\n",
                      "": "# walk\n", "-minutes": "# minutes\n"}
     write_walk(walks, earlier, earlier_files)
     result = ship(local_destination, str(walks / f"{earlier}.md"))
     check("an earlier walk's <name>-suggestions.md ships under its own name, in the report's place, "
           "and stderr notes no missing report and no unshipped file",
           result.returncode == 0
-          and f"4 file(s) added ({earlier}-draft.md, {earlier}-suggestions.md, "
+          and f"4 file(s) added ({earlier}.draft.md, {earlier}-suggestions.md, "
               f"{earlier}.md, {earlier}-minutes.md)" in result.stdout
           and all(text_or_none(store_walk / f"{earlier}{suffix}.md") == text
                   for suffix, text in earlier_files.items())
@@ -501,6 +501,18 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
     check("a path to an earlier walk's <name>-suggestions.md names that walk",
           result.returncode == 0 and result.stdout.startswith(f"shipped: {earlier} "),
           result.stdout + result.stderr)
+
+    # A walk started before its draft's ending became .draft.md holds the draft
+    # as <name>-draft.md; the run names it as not shipped and says to rename it.
+    hyphen_draft = "hyphen-draft-walk"
+    write_walk(walks, hyphen_draft, {"-draft": "# draft\n", "": "# walk\n", "-minutes": "# minutes\n"})
+    result = ship(local_destination, str(walks / f"{hyphen_draft}.md"))
+    check("a walk's <name>-draft.md is not shipped, and stderr names it and says to rename it to <name>.draft.md",
+          result.returncode == 0
+          and not (store_walk / f"{hyphen_draft}-draft.md").exists()
+          and f"not shipped: {hyphen_draft}-draft.md" in result.stderr
+          and f"no {hyphen_draft}.draft.md in" in result.stderr
+          and "rename it to that name" in result.stderr, result.stdout + result.stderr)
 
     # --- The store cannot be written: FAILED, exit 1 --------------------------
     result = ship(str(scratch / "no-store" / "cold-read-records"), str(walk_document),
@@ -560,7 +572,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           "existing file, and removes the staging directory",
           len(placing_calls) == 1 and "ln -- " in placing_calls[0][-1]
           and "ln -f" not in placing_calls[0][-1]
-          and all(f"{WALK}{s}.md" in placing_calls[0][-1] for s in ("-draft", "-cold-read-fast-read", ""))
+          and all(f"{WALK}{s}.md" in placing_calls[0][-1] for s in (".draft", "-cold-read-fast-read", ""))
           and f"{WALK}-minutes.md" not in placing_calls[0][-1]
           and f"rm -rf -- {RULED_WALK_PATH}/.ship-staging-{WALK}-" in placing_calls[0][-1],
           str(placing_calls))
@@ -569,7 +581,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           len(replacing_calls) == 1 and "mv -f -- " in replacing_calls[0][-1]
           and f"{WALK}-minutes.md" in replacing_calls[0][-1]
           and f"{WALK}-dispositions.md" in replacing_calls[0][-1]
-          and f"{WALK}-draft.md" not in replacing_calls[0][-1],
+          and f"{WALK}.draft.md" not in replacing_calls[0][-1],
           str(replacing_calls))
     check("rsync is never asked to delete or to write in place",
           not any(flag in rsync_calls[0] for flag in ("--delete", "--inplace")),
@@ -829,7 +841,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           and "walk-me-through skill" in module.shipper.STORE_README
           and "nn-systems/skills/walk-me-through/walk-files-ship.py" in module.shipper.STORE_README
           and not any(ending in module.shipper.STORE_README
-                      for ending in ("-draft.md", "-cold-read-fast-read.md", "-suggestions.md",
+                      for ending in (".draft.md", "-cold-read-fast-read.md", "-suggestions.md",
                                      "-minutes.md", "-dispositions.md")),
           module.shipper.STORE_README)
 
@@ -909,7 +921,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-race-test-") as race_sc
             subprocess.run = saved_subprocess_run
             os.replace = saved_os_replace
         kept = {suffix: (walk_store / f"{WALK}{suffix}.md").read_text(encoding="utf-8")
-                for suffix in ("-draft", "-cold-read-fast-read", "", "-minutes", "-dispositions")
+                for suffix in (".draft", "-cold-read-fast-read", "", "-minutes", "-dispositions")
                 if (walk_store / f"{WALK}{suffix}.md").is_file()}
         return (code, out.getvalue(), err.getvalue(), kept,
                 sorted(p.name for p in walk_store.iterdir()))
@@ -919,30 +931,30 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-race-test-") as race_sc
 
     other_draft = "# draft, the other checkout's\n"
     code, out, err, kept, names = ship_while_the_other_lands(
-        "draft-taken", FILES, {}, "-draft", other_draft, "after-listing")
+        "draft-taken", FILES, {}, ".draft", other_draft, "after-listing")
     check("an add-only draft the other shipment lands between this one's listing "
           "and its copy is REFUSED by name, never shipped:",
-          code == 2 and out.startswith("REFUSED:") and f"{WALK}-draft.md" in out
+          code == 2 and out.startswith("REFUSED:") and f"{WALK}.draft.md" in out
           and one_line(out), f"exit {code}: {out}{err}")
     check("that refusal leaves the other shipment's draft in the store, not "
-          "overwritten", kept.get("-draft") == other_draft, repr(kept.get("-draft")))
+          "overwritten", kept.get(".draft") == other_draft, repr(kept.get(".draft")))
     check("and the walk's other files still ship: the minutes and the walk text "
           "are this checkout's", kept.get("-minutes") == FILES["-minutes"]
           and kept.get("") == FILES[""], repr(kept))
 
     code, out, err, kept, names = ship_while_the_other_lands(
-        "draft-taken-after-copy", FILES, {}, "-draft", other_draft, "after-copy")
+        "draft-taken-after-copy", FILES, {}, ".draft", other_draft, "after-copy")
     check("an add-only draft the other shipment lands after this one's copy ran "
           "never lets this one print shipped: while the store holds the other's",
-          (code == 2 and out.startswith("REFUSED:") and kept.get("-draft") == other_draft)
-          or (code == 0 and out.startswith("shipped:") and kept.get("-draft") == FILES["-draft"]),
-          f"exit {code}: {out}; store keeps {kept.get('-draft')!r}")
+          (code == 2 and out.startswith("REFUSED:") and kept.get(".draft") == other_draft)
+          or (code == 0 and out.startswith("shipped:") and kept.get(".draft") == FILES[".draft"]),
+          f"exit {code}: {out}; store keeps {kept.get('.draft')!r}")
 
     code, out, err, kept, names = ship_while_the_other_lands(
-        "draft-same-bytes", FILES, {}, "-draft", FILES["-draft"], "after-listing")
+        "draft-same-bytes", FILES, {}, ".draft", FILES[".draft"], "after-listing")
     check("the other shipment landing the SAME draft bytes is no difference: "
           "shipped:, exit 0",
-          code == 0 and out.startswith("shipped:") and kept.get("-draft") == FILES["-draft"],
+          code == 0 and out.startswith("shipped:") and kept.get(".draft") == FILES[".draft"],
           f"exit {code}: {out}{err}")
 
     stored_prefix = FILES[""]
@@ -1252,7 +1264,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-partial-ssh-") as 
           f"exit {failed_code}: {failed_out}{failed_err}")
 
     fresh_walk_and_store("after-link")
-    draft_name = f"{PARTIAL_WALK}-draft.md"
+    draft_name = f"{PARTIAL_WALK}.draft.md"
     failed_code, failed_out, failed_err = ship_with_read_failing_for(draft_name)
     check("a local run whose read-back after the add-only links raises OSError is "
           "FAILED, exit 1, and names the OS's reason and not an ssh exit",
@@ -1263,7 +1275,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-partial-ssh-") as 
           f"exit {failed_code}: {failed_out}{failed_err}")
 
     fresh_walk_and_store("listing")
-    (partial_store / draft_name).write_text(FILES["-draft"], encoding="utf-8")
+    (partial_store / draft_name).write_text(FILES[".draft"], encoding="utf-8")
     failed_code, failed_out, failed_err = ship_with_read_failing_for(draft_name)
     check("a local run whose listing of the store raises OSError is FAILED, exit 1, "
           "names the OS's reason and not an ssh exit, and copies nothing",
@@ -1375,7 +1387,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-left-behind-") as 
           and one_line(out) and names_the_directory_and_its_deletion(out, store)
           and "file(s) added" in out
           and out.rstrip().endswith(f"minutes at {store}/{LEFT_WALK}-minutes.md")
-          and (store / f"{LEFT_WALK}-draft.md").is_file()
+          and (store / f"{LEFT_WALK}.draft.md").is_file()
           and len(list(store.glob(f"{staging_marker}*"))) == 1,
           f"exit {code}: {out}{err}")
 
@@ -1384,7 +1396,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-left-behind-") as 
     first = ship_left(walks, destination, removal=real_removal)
     # The draft, not the walk text: a rewritten walk text ships as a revised
     # copy, which the link step places, and this case is the one with nothing to place.
-    (walks / f"{LEFT_WALK}-draft.md").write_text("# draft, rewritten\n", encoding="utf-8")
+    (walks / f"{LEFT_WALK}.draft.md").write_text("# draft, rewritten\n", encoding="utf-8")
     (walks / f"{LEFT_WALK}-minutes.md").write_text("# minutes\n\nItem 2 ruled.\n",
                                                     encoding="utf-8")
     code, out, err = ship_left(walks, destination)
@@ -1392,7 +1404,7 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-left-behind-") as 
           "is FAILED, exit 1, and lists the refused file after it",
           first[0] == 0 and code == 1 and out.startswith(f"FAILED: {LEFT_WALK} — This run's")
           and one_line(out) and names_the_directory_and_its_deletion(out, store)
-          and out.index("staging directory") < out.index(f"Refused, add-only: {LEFT_WALK}-draft.md")
+          and out.index("staging directory") < out.index(f"Refused, add-only: {LEFT_WALK}.draft.md")
           and out.rstrip().endswith(f"minutes at {store}/{LEFT_WALK}-minutes.md"),
           f"exit {code}: {out}{err}")
 

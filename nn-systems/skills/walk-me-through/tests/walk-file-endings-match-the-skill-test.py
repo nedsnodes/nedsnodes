@@ -2,7 +2,7 @@
 """The walk-me-through skill names the walk files' endings, and this test
 keeps the two programs that build those names agreeing with it.
 
-A walk's files are `<name>-draft.md`, `<name>-cold-read-fast-read.md`, `<name>.md`,
+A walk's files are `<name>.draft.md`, `<name>-cold-read-fast-read.md`, `<name>.md`,
 `<name>-minutes.md` and, for a walk on a cold-read-full-run,
 `<name>-dispositions.md`. `.claude/skills/walk-me-through/SKILL.md` is where
 that list is decided, and two programs carry a copy in code:
@@ -37,14 +37,14 @@ _rule_failure_lines_spec = importlib.util.spec_from_file_location(
     / "rule-enforcing-nn-test-suite-failure-message-closing-lines-text-common.py")
 RULE_FAILURE_LINES = importlib.util.module_from_spec(_rule_failure_lines_spec)
 _rule_failure_lines_spec.loader.exec_module(RULE_FAILURE_LINES)
-# Every `<name>-something.md` and `<name>.md` the skill writes. The skill
+# Every `<name>-something.md`, `<name>.something.md` and `<name>.md` the skill writes. The skill
 # spells the stem `<name>`, which is what makes an ending findable in prose.
 # The role itself may be several hyphenated words: the project's naming rule
 # pushes new names that way, so `<name>-fast-read.md` has to read as one
 # ending rather than not read at all (reviewer of PR 546, non-blocking; the
 # first version stopped at a single word and refused a multi-part role as
 # unnamed, which is the opposite of what this test promises).
-SKILL_ENDING = re.compile(r"<name>(-[a-z]+(?:-[a-z]+)*)?\.md")
+SKILL_ENDING = re.compile(r"<name>([-.][a-z]+(?:-[a-z]+)*)?\.md")
 
 failures = []
 
@@ -78,10 +78,10 @@ ASK_THE_USER_TO_CHANGE_THE_SKILL_FIRST = (
 def too_few_skill_endings_failure_detail(suffixes):
     return "\n".join([
         f"found only {sorted(suffixes)} in {SKILL_FILE_RELATIVE_PATH}, which decides the endings "
-        f"of an approval-walk's files; this suite reads them from names written as <name>.md and "
-        f"<name>-<ending>.md, and needs at least four.",
-        "If your change rewrote those names in the skill, write them again as <name>.md and "
-        "<name>-<ending>.md.",
+        f"of an approval-walk's files; this suite reads them from names written as <name>.md, "
+        f"<name>-<ending>.md and <name>.<ending>.md, and needs at least four.",
+        "If your change rewrote those names in the skill, write them again as <name>.md, "
+        "<name>-<ending>.md and <name>.<ending>.md.",
         RULE_FAILURE_LINES.guarded_file_fix_failure_message_line_pointing_to_approval_page_and_guard_refusal(SKILL_FILE_RELATIVE_PATH),
         RULE_FAILURE_LINES.FAILURE_MAY_COME_FROM_MAIN_NOT_YOUR_CHANGE_REPORT_IT_CLOSING_LINE])
 
@@ -117,7 +117,7 @@ def suggestions_ending_disagrees_failure_detail(written, roles):
 
 
 def skill_suffixes_in(skill_text):
-    """Each role suffix the skill writes: "-draft", "" for the walk text itself."""
+    """Each role suffix the skill writes: ".draft", "" for the walk text itself."""
     return {match.group(1) or "" for match in SKILL_ENDING.finditer(skill_text)}
 
 
@@ -180,10 +180,10 @@ check("the shipper ships one ending beyond the skill's roles, an earlier walk's 
       + RULE_FAILURE_LINES.FAILURE_MAY_COME_FROM_MAIN_NOT_YOUR_CHANGE_REPORT_IT_CLOSING_LINE)
 
 # Each failure above, made to print from a planted input rather than the real files.
-PLANTED_SKILL_TEXT = "<name>-draft.md, <name>-cold-read-fast-read.md, <name>.md and <name>-minutes.md"
-PLANTED_FAST_READ_ENDINGS = [("WALK_DRAFT_SUFFIX", "-draft.md"),
+PLANTED_SKILL_TEXT = "<name>.draft.md, <name>-cold-read-fast-read.md, <name>.md and <name>-minutes.md"
+PLANTED_FAST_READ_ENDINGS = [("WALK_DRAFT_SUFFIX", ".draft.md"),
                              ("WALK_SUGGESTIONS_SUFFIX", "-cold-read-fast-read.md")]
-PLANTED_WALK_FILE_ROLES = [("-draft", "draft"), ("-cold-read-fast-read", "report"),
+PLANTED_WALK_FILE_ROLES = [(".draft", "draft"), ("-cold-read-fast-read", "report"),
                            ("", "walk"), ("-minutes", "minutes")]
 check("the planted input passes every case, or the planted failures below prove nothing",
       all(passed for _name, passed, _detail in walk_file_endings_cases(
@@ -197,10 +197,10 @@ check("too few endings in the skill fails with the rule, the fix, the guarded-fi
       "line for a rule main broke",
       not too_few_passed and too_few_detail.split("\n") == [
           "found only [] in .claude/skills/walk-me-through/SKILL.md, which decides the endings of "
-          "an approval-walk's files; this suite reads them from names written as <name>.md and "
-          "<name>-<ending>.md, and needs at least four.",
-          "If your change rewrote those names in the skill, write them again as <name>.md and "
-          "<name>-<ending>.md.",
+          "an approval-walk's files; this suite reads them from names written as <name>.md, "
+          "<name>-<ending>.md and <name>.<ending>.md, and needs at least four.",
+          "If your change rewrote those names in the skill, write them again as <name>.md, "
+          "<name>-<ending>.md and <name>.<ending>.md.",
           RULE_FAILURE_LINES.guarded_file_fix_failure_message_line_pointing_to_approval_page_and_guard_refusal(".claude/skills/walk-me-through/SKILL.md"),
           RULE_FAILURE_LINES.FAILURE_MAY_COME_FROM_MAIN_NOT_YOUR_CHANGE_REPORT_IT_CLOSING_LINE],
       too_few_detail)
@@ -208,7 +208,7 @@ check("too few endings in the skill fails with the rule, the fix, the guarded-fi
 unnamed_ending_passed, unnamed_ending_detail = case_outcome(
     walk_file_endings_cases(
         PLANTED_SKILL_TEXT,
-        [("WALK_DRAFT_SUFFIX", "-draft.md"), ("WALK_SUGGESTIONS_SUFFIX", "-review.md")],
+        [("WALK_DRAFT_SUFFIX", ".draft.md"), ("WALK_SUGGESTIONS_SUFFIX", "-review.md")],
         PLANTED_WALK_FILE_ROLES),
     fast_read_ending_named_case("WALK_SUGGESTIONS_SUFFIX"))
 check("a fast-read ending the skill does not name fails with one fix per cause",
@@ -243,13 +243,13 @@ check("a shipper role the skill does not name fails with one fix per cause",
 unshipped_passed, unshipped_detail = case_outcome(
     walk_file_endings_cases(
         PLANTED_SKILL_TEXT + " <name>-suggestions.md <name>-suggestion.md",
-        [("WALK_DRAFT_SUFFIX", "-draft.md"), ("WALK_SUGGESTIONS_SUFFIX", "-suggestions.md")],
-        [("-draft", "draft"), ("-suggestion", "report"), ("", "walk")]),
+        [("WALK_DRAFT_SUFFIX", ".draft.md"), ("WALK_SUGGESTIONS_SUFFIX", "-suggestions.md")],
+        [(".draft", "draft"), ("-suggestion", "report"), ("", "walk")]),
     FAST_READ_REPORT_SHIPPED_CASE)
 check("a suggestions ending the shipper does not ship fails saying what is lost and which to set back",
       not unshipped_passed and unshipped_detail.split("\n") == [
           "the fast read writes '-suggestions.md' but the shipper's roles are "
-          "['-draft', '-suggestion', ''], so nn-systems/skills/walk-me-through/walk-files-ship.py would not ship a walk's "
+          "['.draft', '-suggestion', ''], so nn-systems/skills/walk-me-through/walk-files-ship.py would not ship a walk's "
           "cold-read-fast-read report to the log-store.",
           "Set back whichever of the two your change altered: WALK_SUGGESTIONS_SUFFIX in "
           "nn-systems/cold-read/cold-read-fast-read.py, which ends in .md, or the cold-read-fast-read report role "

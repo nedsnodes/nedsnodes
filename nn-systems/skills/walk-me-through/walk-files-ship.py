@@ -15,7 +15,7 @@ WHAT A WALK'S FILES ARE. Five, flat in docs/walk/ and flat in the store's
 walk/, each named by the walk's name and a role suffix
 (.claude/skills/walk-me-through/SKILL.md):
 
-  <name>-draft.md          the walk as first written, before the fast read
+  <name>.draft.md          the walk as first written, before the fast read
   <name>-cold-read-fast-read.md
                            the fast read's report on the draft; a walk
                            started before that name holds it as
@@ -268,7 +268,7 @@ EXIT_BAD_INVOCATION = shipper.EXIT_BAD_INVOCATION
 # (role suffix, role name) in the order the skill names them; "" is the walk
 # text.
 WALK_FILE_ROLES = (
-    ("-draft", "draft"),
+    (".draft", "draft"),
     ("-cold-read-fast-read", "cold-read-fast-read report"),
     ("", "walk text"),
     ("-minutes", "minutes"),
@@ -290,7 +290,7 @@ APPROVAL_WALK_DOCUMENT_FILE_ROLE_SUFFIX = ""
 REQUIRED_ROLE_SUFFIXES = (APPROVAL_WALK_DOCUMENT_FILE_ROLE_SUFFIX, MINUTES_ROLE_SUFFIX)
 # Each group is noted on stderr, by its first suffix, when none of its files is present.
 NOTED_WHEN_ABSENT_ROLE_SUFFIX_GROUPS = (
-    ("-draft",),
+    (".draft",),
     ("-cold-read-fast-read", APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME))
 # The files a walk replaces in the store (see REPLACED in the docstring); every
 # other role is add-only.
@@ -671,7 +671,7 @@ def ship_walk_with_revised_copies_directory(destination: WalkStoreDestination,
               f"{walk_file_name(name, '-cold-read-fast-read')}, that report's earlier name "
               f"{walk_file_name(name, APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)}.\n"
               f"For a file of another walk, which it is when {directory} holds that "
-              f"walk's minutes, such as {name}-x-minutes.md for {name}-x-draft.md "
+              f"walk's minutes, such as {name}-x-minutes.md for {name}-x.draft.md "
               f"or for {name}-x.md: do nothing; it "
               f"ships when that walk is shipped.\n"
               f"For a file of walk {name} that fills one of those roles under "

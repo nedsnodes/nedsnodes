@@ -2,7 +2,7 @@
 """Say whether a file is a log, by its log suffix and its extension.
 
 docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md, section
-"Filename suffixes", names six log suffixes and two extension lists: a file
+"Filename suffixes", names five log suffixes and two extension lists: a file
 whose name ends with a log suffix just before its extension is a log when the
 extension is on the first list, and not a log when it is on the second. A
 suffixed file whose extension neither list names is unlisted. A file without a
@@ -20,7 +20,7 @@ Load it by path, under the snake_case form of its file name:
 
 from pathlib import PurePosixPath
 
-FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG = ("-log", "-report", "-capture", "-draft", "-candidate", "-analysis")
+FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG = ("-log", "-report", "-capture", ".draft", "-analysis")
 LOG_SUFFIX_LOG_EXTENSIONS = (".md", ".txt", ".log", ".out", ".err", ".json", ".jsonl", ".patch")
 LOG_SUFFIX_IGNORED_CODE_SETTINGS_AND_PICTURE_EXTENSIONS = (
     ".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".cts", ".yml", ".yaml", ".toml", ".png", ".svg")
