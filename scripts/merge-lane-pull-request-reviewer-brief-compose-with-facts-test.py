@@ -8,8 +8,8 @@ instructions file committed on main. wt/pr7-merged is a worktree of that
 repository. The reviewer's scratch directories are made in their own directory
 of the scratch, in place of the default parent outside the log-store. The program runs with GIT_DIR pointing at a directory that does
 not exist, so a case passes only if the program drops it. A stand-in for gh
-on PATH serves the pull request's closing issues and description and the merged
-pull requests from routes each case arranges, and logs each call with the GH_TOKEN it saw;
+on PATH serves the pull request's closing issues and description and the timelines of
+the pull request and the issues it closes from routes each case arranges, and logs each call with the GH_TOKEN it saw;
 a stand-in for the follow-up request program, committed on main, does the same for the
 follow-up request blocks; HOME is a scratch directory holding the merge account's token file.
 
@@ -53,8 +53,18 @@ argv = sys.argv[1:]
 with open(os.environ["BRIEF_COMPOSE_TEST_GH_CALL_LOG"], "a") as log:
     log.write(json.dumps({"argv": argv, "gh_token": os.environ.get("GH_TOKEN")}) + "\n")
 routes = json.load(open(os.environ["BRIEF_COMPOSE_TEST_GH_ROUTES"]))
-key = {"view": "closing", "list": "merged"}.get(argv[1] if argv[:1] == ["pr"] else "")
-route = routes.get(key)
+if argv[:2] == ["pr", "view"]:
+    route = routes.get("closing")
+elif argv[:3] == ["api", "--paginate", "--slurp"]:
+    timelines = routes.get("timeline", {})
+    route = timelines.get(argv[3], timelines.get("*"))
+else:
+    route = None
+if isinstance(route, list):
+    # Successive identical calls get successive responses, the last one repeating.
+    with open(os.environ["BRIEF_COMPOSE_TEST_GH_CALL_LOG"]) as log:
+        earlier = sum(1 for line in log if json.loads(line)["argv"] == argv) - 1
+    route = route[min(earlier, len(route) - 1)]
 if route is None:
     sys.stderr.write("brief-compose-test stand-in: unarranged gh call %r\n" % (argv,))
     sys.exit(97)
@@ -84,7 +94,11 @@ def closing_route(closing_issues=(), body=DESCRIPTION):
     return {"stdout": json.dumps({"closingIssuesReferences": list(closing_issues), "body": body})}
 
 
-QUIET_GH_ROUTES = {"closing": closing_route(), "merged": {"stdout": "[]"}}
+def timeline_path(number):
+    return f"repos/nedsnodes/nedsnodes/issues/{number}/timeline"
+
+
+QUIET_GH_ROUTES = {"closing": closing_route(), "timeline": {"*": {"stdout": "[[]]"}}}
 
 failures = []
 
@@ -114,7 +128,8 @@ def commit_file(repository, path, text, message):
     return git(repository, "rev-parse", "HEAD")
 
 
-def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None):
+def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None,
+                environment_changes=None):
     specs_file = scratch / "brief-specs.json"
     specs_file.write_text(json.dumps(specs))
     stand_in_directory = scratch / "gh-stand-in"
@@ -144,7 +159,8 @@ def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKE
              "BRIEF_COMPOSE_TEST_GH_ROUTES": str(scratch / "gh-routes.json"),
              "BRIEF_COMPOSE_TEST_GH_CALL_LOG": str(scratch / "gh-calls.jsonl"),
              "BRIEF_COMPOSE_TEST_FOLLOW_UP_ROUTES": str(scratch / "follow-up-routes.json"),
-             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl")})
+             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl"),
+             **(environment_changes or {})})
 
 
 def gh_calls(scratch):
@@ -170,11 +186,41 @@ MERGED_PULL_REQUESTS = [
     {"number": 106, "title": "No description", "url": "https://github.com/nedsnodes/nedsnodes/pull/106",
      "body": None},
 ]
+MATCHING_NOT_FIXED_BODY = f"#root_cause_not_fixed it stays. #follow_up {ISSUE_THIS_PULL_REQUEST_CLOSES}"
+
+
+def cross_reference(number, title, body, merged=True, pull_request=True, repository="nedsnodes/nedsnodes"):
+    """A timeline event as GitHub's REST API gives it, for a cross-reference from issue or pull request `number`."""
+    source = {"number": number, "title": title, "html_url": f"https://github.com/{repository}/pull/{number}",
+              "body": body, "repository": {"full_name": repository}}
+    if pull_request:
+        source["pull_request"] = {"merged_at": "2026-11-20T10:00:00Z" if merged else None}
+    return {"event": "cross-referenced", "source": {"type": "issue", "issue": source}}
+
+
+def merged_cross_reference(merged):
+    return cross_reference(merged["number"], merged["title"], merged["body"])
+
+
+# Issue 50's timeline in two pages, holding besides the merged pull requests that link to it: an open pull
+# request, an issue, another repository's merged pull request, all with a matching not-fixed line, and an event
+# that is no cross-reference. Pull request 7's timeline holds the second merged pull request, which links it by
+# the old name, and the first one again.
+FOLLOW_UP_TIMELINES = {
+    timeline_path(50): {"stdout": json.dumps([
+        [merged_cross_reference(MERGED_PULL_REQUESTS[0]), {"event": "labeled"},
+         cross_reference(107, "Still open", MATCHING_NOT_FIXED_BODY, merged=False)],
+        [*(merged_cross_reference(merged) for merged in MERGED_PULL_REQUESTS[2:]),
+         cross_reference(108, "An issue", MATCHING_NOT_FIXED_BODY, pull_request=False),
+         cross_reference(109, "Elsewhere", MATCHING_NOT_FIXED_BODY, repository="cli/cli")]])},
+    timeline_path(7): {"stdout": json.dumps(
+        [[merged_cross_reference(MERGED_PULL_REQUESTS[1]), merged_cross_reference(MERGED_PULL_REQUESTS[0])]])},
+}
 FOLLOW_UP_GH_ROUTES = {
     "closing": closing_route([
         {"number": 50, "url": ISSUE_THIS_PULL_REQUEST_CLOSES,
          "repository": {"name": "nedschorus", "owner": {"login": "nedschorus"}}}]),
-    "merged": {"stdout": json.dumps(MERGED_PULL_REQUESTS)}}
+    "timeline": FOLLOW_UP_TIMELINES}
 
 
 def main():
@@ -243,10 +289,11 @@ def main():
 
         calls = gh_calls(scratch)
         check("gh is asked for this pull request's closing issues and description in one call, "
-              "and for the merged pull requests, as the merge account",
-              [call["argv"][:3] for call in calls] == [["pr", "view", "7"], ["pr", "list", "--repo"]]
-              and calls[0]["argv"][-2:] == ["--json", "closingIssuesReferences,body"]
-              and "merged" in calls[1]["argv"] and "body" in calls[1]["argv"][-1]
+              "and, for a pull request that closes no issue, only for its own timeline, as the merge account; "
+              "never for the list of every merged pull request",
+              [call["argv"] for call in calls]
+              == [["pr", "view", "7", "--repo", "nedsnodes/nedsnodes", "--json", "closingIssuesReferences,body"],
+                  ["api", "--paginate", "--slurp", timeline_path(7)]]
               and all(call["gh_token"] == TEST_TOKEN for call in calls), json.dumps(calls))
         check("a description that names no follow-up request runs no follow-up request program",
               not follow_up_calls(scratch), json.dumps(follow_up_calls(scratch)))
@@ -356,20 +403,48 @@ def main():
                    "line is `**Root cause not fixed:** the cause stays until "
                    "https://github.com/NedSchorus/nedschorus/pull/7 merges.`.\n") in brief,
               f"exit {completed.returncode}\n{completed.stderr}\n--- brief ---\n{brief}")
-        check("the merged pull requests are read once for two briefs",
-              [call["argv"][1] for call in gh_calls(scratch)]
-              == ["view", "list", "view"],
+        check("the merged pull requests are read from the timelines of the closing issue and of this pull "
+              "request, once each for two briefs",
+              [call["argv"][-1] for call in gh_calls(scratch)]
+              == ["closingIssuesReferences,body", timeline_path(7), timeline_path(50),
+                  "closingIssuesReferences,body"],
               json.dumps(gh_calls(scratch)))
 
-        for route, what in (("closing", "closing issues"), ("merged", "merged pull requests")):
-            failing = {**QUIET_GH_ROUTES, route: {"exit": 1, "stderr": "HTTP 502: Bad Gateway\n"}}
-            (helpers / "briefs" / "brief-10-mac-claude.md").unlink(missing_ok=True)
-            completed = run_program(scratch, helpers, [{**first_round, "tag": "10"}], gh_routes=failing)
-            check(f"gh failing on the {what} exits 1, naming gh's error, and writes no brief",
-                  completed.returncode == 1 and "brief not composed: StepFailed" in completed.stderr
-                  and "HTTP 502: Bad Gateway" in completed.stderr
-                  and not (helpers / "briefs" / "brief-10-mac-claude.md").exists(),
-                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+        # Each in the form that gh command prints it.
+        for route, what, answer, error_text in (
+                ("closing", "closing issues", QUIET_GH_ROUTES["closing"],
+                 "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)"),
+                ("timeline", "merged pull requests", QUIET_GH_ROUTES["timeline"]["*"],
+                 "gh: Gateway Timeout (HTTP 504)")):
+            gateway_error = {"exit": 1, "stderr": error_text + "\n"}
+            for responses, outcome in (([gateway_error, answer], "passing"),
+                                       ([gateway_error], "failing")):
+                routes = {**QUIET_GH_ROUTES,
+                          route: {"*": responses} if route == "timeline" else responses}
+                (helpers / "briefs" / "brief-10-mac-claude.md").unlink(missing_ok=True)
+                completed = run_program(scratch, helpers, [{**first_round, "tag": "10"}], gh_routes=routes)
+                asked = sum(1 for call in gh_calls(scratch)
+                            if (call["argv"][0] == "api") == (route == "timeline"))
+                if outcome == "passing":
+                    check(f"gh failing once with `{error_text}` on the {what} is run again, and the brief is written",
+                          completed.returncode == 0 and asked == 2
+                          and (helpers / "briefs" / "brief-10-mac-claude.md").exists(),
+                          f"exit {completed.returncode}, asked {asked}\n{completed.stdout}{completed.stderr}")
+                else:
+                    check(f"gh failing twice with `{error_text}` on the {what} exits 1 after two tries, naming "
+                          "gh's error, and writes no brief",
+                          completed.returncode == 1 and asked == 2
+                          and "brief not composed: StepFailed" in completed.stderr
+                          and error_text in completed.stderr
+                          and not (helpers / "briefs" / "brief-10-mac-claude.md").exists(),
+                          f"exit {completed.returncode}, asked {asked}\n{completed.stdout}{completed.stderr}")
+
+        routes = {**QUIET_GH_ROUTES, "timeline": {"*": {"exit": 1, "stderr": "gh: Not Found (HTTP 404)\n"}}}
+        completed = run_program(scratch, helpers, [{**first_round, "tag": "10"}], gh_routes=routes)
+        asked = sum(1 for call in gh_calls(scratch) if call["argv"][0] == "api")
+        check("gh failing with an error other than HTTP 502 or 504 is not run again, and exits 1",
+              completed.returncode == 1 and asked == 1 and "gh: Not Found (HTTP 404)" in completed.stderr,
+              f"exit {completed.returncode}, asked {asked}\n{completed.stdout}{completed.stderr}")
 
         completed = run_program(scratch, helpers, [{**first_round, "tag": "11"}], token=None)
         check("a missing merge account token exits 1, naming the token file, and asks gh nothing",
@@ -382,6 +457,10 @@ def main():
         program_spec = importlib.util.spec_from_file_location("brief_compose", PROGRAM)
         program = importlib.util.module_from_spec(program_spec)
         program_spec.loader.exec_module(program)
+        found = program.FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER.findall(
+            "#follow_up_request pull request 31\n#follow_up_request# pull request 32\n")
+        check("a follow-up request line is read in its open form and in its closed form, with the closing `#`",
+              found == ["31", "32"], repr(found))
         log_store = Path("/home/nedlern/nedsnodes-logs")
         default_parent = program.DEFAULT_MERGE_LANE_PULL_REQUEST_REVIEWER_SCRATCH_DIRECTORIES_PARENT_DIRECTORY
         check("the default reviewer scratch parent is outside the log-store, which the "
@@ -436,6 +515,104 @@ def main():
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}"
               f"\n--- brief ---\n{brief}")
 
+        # New branches only: the cases above and below read main and topic as they stand.
+        git(repository, "checkout", "-q", "-b", "main-advanced", main_commit)
+        advanced_main = commit_file(repository, "docs/mains-own.md", "main\n", "main's own change")
+        git(repository, "checkout", "-q", "-b", "topic-merged-main", rename_head)
+        git(repository, "merge", "-q", "--no-ff", "-m", "merge main", "main-advanced")
+        merged_main_head = commit_file(repository, "scripts/round-fix.py", "fix\n", "fix after merging main")
+        git(repository, "checkout", "-q", "-b", "topic-rewritten", main_commit)
+        rewritten_head = commit_file(repository, "scripts/rewritten.py", "rewritten\n", "rewritten head")
+        git(repository, "checkout", "-q", "main")
+        for name, spec, reason, files in (
+                ("a fix-round whose head merged main lists the whole pull request's files from the merge base, "
+                 "none of main's",
+                 {"tag": "7r4", "head": merged_main_head, "main": advanced_main, "reviewed_before": rename_head},
+                 "the commits since the nn-head-commit reviewed before hold merge commit(s) ",
+                 "`docs/côté notes.md` (+1/-0), `scripts/round-fix.py` (+1/-0), `scripts/thing renamed.py` (+2/-0)"),
+                ("a fix-round whose head does not descend from the nn-head-commit reviewed before lists the whole "
+                 "pull request's files from the merge base",
+                 {"tag": "7r5", "head": rewritten_head, "reviewed_before": rename_head},
+                 "the head does not descend from the nn-head-commit reviewed before",
+                 "`scripts/rewritten.py` (+1/-0)")):
+            completed = run_program(scratch, helpers, [{**fix_round, **spec}])
+            brief_file = helpers / "briefs" / f"brief-{spec['tag']}-mac-claude.md"
+            brief = brief_file.read_text() if brief_file.exists() else ""
+            fact = next((line for line in brief.splitlines() if line.startswith("- Files the ")), "")
+            check(name,
+                  completed.returncode == 0
+                  and fact.startswith("- Files the whole pull request touches, from the merge base, because "
+                                      + reason)
+                  and fact.endswith(": " + files + "."),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- fact ---\n{fact}")
+
+        for reviewed_before, said in (("", "which names no commit"), ("0" * 40, "which names no commit"),
+                                      (None, "is null; set it to a string"), (7, "is 7; set it to a string")):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
+            check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
+                  "field, writing no brief",
+                  completed.returncode == 1
+                  and ("brief not composed: StepFailed: field `reviewed_before` (the nn-head-commit reviewed in the earlier "
+                       "round) of entry `7r6`") in completed.stderr
+                  and said in completed.stderr
+                  and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        unreadable_head = git(repository, "commit-tree", "-m", "a commit whose object file is emptied",
+                              f"{fix_round['head']}^{{tree}}")
+        object_file = Path(git(repository, "rev-parse", "--path-format=absolute", "--git-path",
+                               f"objects/{unreadable_head[:2]}/{unreadable_head[2:]}"))
+        object_file.chmod(0o644)
+        object_file.write_bytes(b"")
+        for described, reviewed_before, git_error in (
+                ("a commit whose object file cannot be read", unreadable_head, "is empty"),
+                ("a tree", git(repository, "rev-parse", f"{fix_round['head']}^{{tree}}"), "expected commit type")):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
+            check(f"a fix-round whose reviewed_before is {described} exits 1 with git's error and the entry's field, "
+                  "not as a reviewed_before that names no commit, writing no brief",
+                  completed.returncode == 1 and git_error in completed.stderr
+                  and "of entry `7r6`" in completed.stderr and "names no commit" not in completed.stderr
+                  and "If git's error says the value is not a commit, set the field" in completed.stderr
+                  and "If it says anything else, leave the field as it is and tell the user" in completed.stderr
+                  and "If the error names an entry of the specifications file" not in completed.stderr
+                  and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+        object_file.unlink()
+
+        for trace_variable in ("GIT_TRACE", "GIT_TRACE2_EVENT"):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                    environment_changes={trace_variable: "2"})
+            check(f"with {trace_variable} set, a reviewed_before that names no commit is still reported as naming "
+                  "no commit, not as a commit git could not check",
+                  completed.returncode == 1 and "which names no commit" in completed.stderr
+                  and "git could not check it" not in completed.stderr,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        trace2_global_config = scratch / "trace2-global-config"
+        trace2_global_config.write_text("[trace2]\n\teventTarget = 2\n\tnormalTarget = 2\n\tperfTarget = 2\n")
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                environment_changes={"GIT_CONFIG_GLOBAL": str(trace2_global_config),
+                                                     "GIT_TRACE2_EVENT": "0"})
+        check("with trace2 targets in git's global config and GIT_TRACE2_EVENT=0, a reviewed_before that names no "
+              "commit is still reported as naming no commit, not as a commit git could not check",
+              completed.returncode == 1 and "which names no commit" in completed.stderr
+              and "git could not check it" not in completed.stderr,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        git_stand_in = scratch / "gh-stand-in" / "git"
+        git_stand_in.write_text("#!/bin/sh\n"
+                                'case "$*" in *"rev-parse --verify --quiet"*) kill -KILL $$ ;; esac\n'
+                                f'exec "{shutil.which("git")}" "$@"\n')
+        git_stand_in.chmod(0o755)
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r7"}])
+        git_stand_in.unlink()
+        check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
+              "reviewed_before that names no commit, writing no brief",
+              completed.returncode == 1 and "exit -9" in completed.stderr
+              and "names no commit" not in completed.stderr
+              and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
         completed = run_program(scratch, helpers, [{**first_round, "tag": "8", "number": 8}])
         check("a pull request with no merged worktree exits 1, writing no brief",
               completed.returncode == 1 and "brief not composed" in completed.stderr
@@ -476,14 +653,14 @@ def main():
         shutil.rmtree(scratch, ignore_errors=True)
 
     class MergedWithOldName:
-        def all(self):
+        def linking_to(self, item):
             return [{"number": 5, "title": "Kept with an old link", "url": "https://github.com/nedsnodes/nedsnodes/pull/5",
                      "body": f"#root_cause_not_fixed it stays. #follow_up https://github.com/{program.repository_names.OLD_REPOSITORY}/pull/7"}]
     old_name_fact = program.follow_up_pull_requests_text(7, [], MergedWithOldName())
     check("a not-fixed line linking this pull request by the repository's old name, which GitHub redirects, is found",
           "#5 " in old_name_fact, old_name_fact)
     class MergedLinkingClosedIssueByOldName:
-        def all(self):
+        def linking_to(self, item):
             return [{"number": 5, "title": "Left an issue open", "url": "https://github.com/nedsnodes/nedsnodes/pull/5",
                      "body": f"#root_cause_not_fixed it stays. #follow_up https://github.com/{program.repository_names.OLD_REPOSITORY}/issues/9"}]
     old_issue_fact = program.follow_up_pull_requests_text(

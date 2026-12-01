@@ -26,14 +26,19 @@ WHAT IS PINNED HERE.
     GIT_DIR at a directory that does not exist: eight `saved:` lines, and not
     one word saying nothing had been checked.
 
-  - A failed cell is retried once, with the same model, and no cell is
-    special (user-ruled 2026-09-11; the design is
+  - A failed cell is retried once, with the same model (user-ruled
+    2026-09-11; the design is
     nn-systems/cold-read/cold-read-grid-cell-failure-handling.tool.design.md, whose
     section 8 lists the cases below). The first failure prints RETRYING:
     with the attempt's cause and keeps the attempt-1 log; a retry that
     lands prints saved: and its log is deleted; a retry that fails prints
     FAILED (exit N): with the second attempt's cause, keeps both logs, and
-    the report is absent. Two first failures are not retried: a cause the
+    the report is absent. One failure is neither retried nor absent: Gemini
+    refusing the Gemini cell on its quota, on agy's own error line, skips the
+    cell, on its first attempt or its retry, leaves the run complete with no
+    INCOMPLETE SET marker, and closes with a sentence saying so; another agy error, and the same line in a
+    Codex cell, are retried and absent as any failure is. Two first failures
+    are not retried: a cause the
     user can clear, whose FAILED line tells the user at once while the other
     cells read, once per agent-binary and cause; and an attempt the grid
     stopped at its time limit, shortened here to seconds, whose cause is
@@ -255,20 +260,23 @@ def reviews_saved_lines(result):
 # whether it is a cell's first attempt or its retry: the grid launches the
 # same command twice and the stub keeps no other state.
 # COLD_READ_GRID_TEST_STUB_FAILURE_PLAN, when set, is a JSON list of entries
-# {"fragment", "attempts", "stdout", "stdout_by_attempt", "edit"}: a cell
+# {"fragment", "attempts", "stdout", "stdout_by_attempt", "stderr",
+# "stderr_by_attempt", "edit"}: a cell
 # whose report name contains "fragment" (the first matching entry wins)
 # writes nothing and exits 1 on its first "attempts" launches, printing
 # "stdout" on stdout first -- the real texts of the cases below -- or the
-# attempt's own text from "stdout_by_attempt" ({"2": ...}), and appending to the file
+# attempt's own text from "stdout_by_attempt" ({"2": ...}), and "stderr" on
+# stderr, where agy prints its error line, or the attempt's own from
+# "stderr_by_attempt", and appending to the file
 # "edit" before failing, for a stray write by a failed first attempt.
 # COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS, when set, is how long the stub waits
 # before writing its report -- a reviewer still reading -- except in a cell
 # whose report name contains COLD_READ_GRID_TEST_STUB_FAST_REPORT_NAME_FRAGMENT,
 # which does not wait. One fast cell that edits the target while six slow
 # ones read is how a case moves the target mid-run.
-# COLD_READ_GRID_TEST_STUB_FINISHED_READING_MARKER_DIRECTORY, when set, gets a file
-# named for the report once that wait ends. The grid deletes a stopped cell's report
-# but not this file, so the file shows the cell outlived its time limit.
+# COLD_READ_GRID_TEST_STUB_STARTED_READING_MARKER_DIRECTORY, when set, gets a nonempty
+# file named for the report once the stub has made its writes outside the report and
+# starts that wait.
 # COLD_READ_GRID_TEST_STUB_SHIP_RECORD_FIRST_LINE_FILE, when set, is a file outside
 # the scratch repository: the fast cell runs the real shipper on its record
 # before writing its report, as the pre-remove hook does when an agent-seat
@@ -333,6 +341,9 @@ for entry in json.loads(os.environ.get("COLD_READ_GRID_TEST_STUB_FAILURE_PLAN") 
         text = entry.get("stdout_by_attempt", {}).get(str(attempt), entry.get("stdout", ""))
         if text:
             sys.stdout.write(text + "\n")
+        error_text = entry.get("stderr_by_attempt", {}).get(str(attempt), entry.get("stderr", ""))
+        if error_text:
+            sys.stderr.write(error_text + "\n")
         if entry.get("edit"):
             with open(entry["edit"], "a", encoding="utf-8") as handle:
                 handle.write("The reviewer's own edit on a failed attempt.\n")
@@ -353,14 +364,14 @@ for written_path in filter(None, os.environ.get(
         "COLD_READ_GRID_TEST_STUB_WRITE_PATHS_BEFORE_SLEEPING", "").split(",")):
     with open(written_path, "a", encoding="utf-8") as handle:
         handle.write("A reviewer's write outside its report, made before it was stopped.\n")
+started_marker_directory = os.environ.get("COLD_READ_GRID_TEST_STUB_STARTED_READING_MARKER_DIRECTORY")
+if started_marker_directory:
+    pathlib.Path(started_marker_directory).mkdir(parents=True, exist_ok=True)
+    (pathlib.Path(started_marker_directory) / given.name).write_text("reading\n", encoding="utf-8")
 sleep_seconds = float(os.environ.get("COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS") or 0)
 fast_fragment = os.environ.get("COLD_READ_GRID_TEST_STUB_FAST_REPORT_NAME_FRAGMENT")
 if sleep_seconds and not (fast_fragment and fast_fragment in given.name):
     time.sleep(sleep_seconds)
-finished_marker_directory = os.environ.get("COLD_READ_GRID_TEST_STUB_FINISHED_READING_MARKER_DIRECTORY")
-if finished_marker_directory:
-    pathlib.Path(finished_marker_directory).mkdir(parents=True, exist_ok=True)
-    (pathlib.Path(finished_marker_directory) / given.name).touch()
 ship_line_file =os.environ.get("COLD_READ_GRID_TEST_STUB_SHIP_RECORD_FIRST_LINE_FILE")
 if ship_line_file and fast_fragment and fast_fragment in given.name:
     import subprocess
@@ -451,17 +462,17 @@ def write_target(repository, relative_path):
 
 # Runs the grid with its clock jumped past any attempt time limit once the record holds
 # this many nonempty reports, so a limit cannot expire before a slow cell has written.
-GRID_WITH_CLOCK_JUMPED_ONCE_REPORTS_EXIST = r'''import pathlib, runpy, sys, time
-grid, records, report_count, jump_seconds = sys.argv[1:5]
+GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST = r'''import pathlib, runpy, sys, time
+grid, watched_directory, watched_pattern, file_count, jump_seconds = sys.argv[1:6]
 real_monotonic = time.monotonic
 jumped = False
 def monotonic():
     global jumped
-    jumped = jumped or sum(path.stat().st_size > 0 for path in pathlib.Path(records).glob("*/*.md")
-                           if path.name != "cold-read-reference-check.md") >= int(report_count)
+    jumped = jumped or sum(path.stat().st_size > 0 for path in pathlib.Path(watched_directory).glob(watched_pattern)
+                           if path.name != "cold-read-reference-check.md") >= int(file_count)
     return real_monotonic() + (float(jump_seconds) if jumped else 0)
 time.monotonic = monotonic
-sys.argv = [grid, *sys.argv[5:]]
+sys.argv = [grid, *sys.argv[6:]]
 sys.path.insert(0, str(pathlib.Path(grid).parent))
 runpy.run_path(grid, run_name="__main__")
 '''
@@ -472,8 +483,8 @@ def run_grid(repository, stub_directory, environment_overrides=None,
              current_directory=None, launcher_arguments_before_grid=None, timeout_seconds=None):
     """The grid in `repository` as a subprocess, run from `current_directory`,
     by default `repository`. `launcher_arguments_before_grid`, when given, is
-    (launcher file, report count, jump seconds) for
-    GRID_WITH_CLOCK_JUMPED_ONCE_REPORTS_EXIST. Past `timeout_seconds` the grid is
+    (launcher file, watched directory, glob of the watched files inside it, their count, jump seconds) for
+    GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST. Past `timeout_seconds` the grid is
     killed and subprocess.TimeoutExpired raised; its cells keep running."""
     stub_directory.mkdir(parents=True, exist_ok=True)
     for runtime_name in ("claude", "codex", "agy"):
@@ -500,8 +511,7 @@ def run_grid(repository, stub_directory, environment_overrides=None,
         [sys.executable,
          *([str(launcher_arguments_before_grid[0]),
             str(repository / "nn-systems" / "cold-read" / "cold-read-grid.py"),
-            str(repository / "cold-read-records"),
-            str(launcher_arguments_before_grid[1]), str(launcher_arguments_before_grid[2])]
+            *map(str, launcher_arguments_before_grid[1:])]
            if launcher_arguments_before_grid
            else [str(repository / "nn-systems" / "cold-read" / "cold-read-grid.py")]),
          "--target", target_relative_path, *extra_arguments],
@@ -598,6 +608,23 @@ def run_grid_stopped_at_deadline(repository, stub_directory, environment_overrid
         left_running = processes_running_programs_under(stub_directory, repository)
         kill_processes_running_programs_under(stub_directory, repository)
     return result, left_running
+
+
+def run_grid_with_every_stub_timed_out_once_all_are_reading(repository, stub_directory, environment_overrides):
+    """(the grid's result, the lines of its processes left running), after stopping them, for a grid
+    whose eight stubs each make their writes and then read until stopped, and whose clock passes
+    the attempt time limit only once all eight are reading. However loaded the machine, no stub
+    finishes before the grid stops it, and none is stopped before it has made its writes."""
+    started_reading_markers = repository.parent / f"{repository.name}-stubs-started-reading"
+    clock_launcher = repository.parent / f"{repository.name}-grid-with-clock-jumped-once-files-exist.py"
+    clock_launcher.write_text(GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST, encoding="utf-8")
+    attempt_limit_seconds = 3600
+    return run_grid_stopped_at_deadline(repository, stub_directory, {
+        "COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS": "86400",
+        "COLD_READ_GRID_TEST_STUB_STARTED_READING_MARKER_DIRECTORY": str(started_reading_markers),
+        "COLD_READ_GRID_CELL_ATTEMPT_TIMEOUT_SECONDS": str(attempt_limit_seconds),
+        **environment_overrides}, 240,
+        launcher_arguments_before_grid=(clock_launcher, started_reading_markers, "*", 8, attempt_limit_seconds))
 
 
 def wrote_then_hung_checks(result, left_running, repository, elapsed):
@@ -1173,21 +1200,12 @@ try:
           repr(result.stdout))
 
     # --- An attempt that runs past the time limit is stopped, not retried -----
-    # The limit is shortened to seconds; every stub reads for longer than that.
-    stub_reading_seconds = 8
     repository = build_scratch_repository(scratch, "checkout-attempts-timed-out")
-    finished_reading_markers = scratch / "timed-out-stubs-finished-reading-markers"
     timed_out_stubs = scratch / "stub-bin-attempts-timed-out"
     started = time.monotonic()
-    result = run_grid(repository, timed_out_stubs, {
-        "COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS": str(stub_reading_seconds),
-        "COLD_READ_GRID_TEST_STUB_FINISHED_READING_MARKER_DIRECTORY": str(finished_reading_markers),
-        "COLD_READ_GRID_CELL_ATTEMPT_TIMEOUT_SECONDS": "2"})
+    result, left_running = run_grid_with_every_stub_timed_out_once_all_are_reading(
+        repository, timed_out_stubs, {})
     elapsed = time.monotonic() - started
-    # Read before anything else: a stub the grid left running could still write its marker later.
-    left_running = processes_running_programs_under(timed_out_stubs, repository)
-    finished_before_the_grid_returned = sorted(path.name for path in finished_reading_markers.glob("*"))
-    kill_processes_running_programs_under(timed_out_stubs, repository)
     failed_lines = lines_opening(result, "FAILED")
     check("every attempt past the limit, the Question 4 cell's included, is FAILED as timed out, "
           "with no RETRYING line",
@@ -1207,9 +1225,9 @@ try:
     check("the stopped stubs never wrote their reports",
           sorted(path.name for path in record_directory.glob("*.md")) == ["cold-read-reference-check.md"],
           sorted(path.name for path in record_directory.glob("*.md")))
-    check("the grid stopped every timed-out stub instead of waiting for it to finish",
-          finished_before_the_grid_returned == [], finished_before_the_grid_returned)
-    check("no timed-out stub or its launcher is left running", left_running == [], left_running)
+    check("the grid stopped every timed-out stub instead of waiting for it to finish, and none is left running",
+          result.returncode != -signal.SIGKILL and left_running == [],
+          f"exit {result.returncode}; still running: {left_running}")
 
     # --- Stopped cells that wrote outside their reports ------------------------
     # Every cell writes two files before it is stopped: a new file, and a committed one
@@ -1220,9 +1238,7 @@ try:
     new_file = "notes-a-reviewer-left.md"
     already_untracked = "already-untracked-before-the-run.md"
     (repository / already_untracked).write_text("The agent's own draft.\n", encoding="utf-8")
-    result = run_grid(repository, stubs, {
-        "COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS": str(stub_reading_seconds),
-        "COLD_READ_GRID_CELL_ATTEMPT_TIMEOUT_SECONDS": "2",
+    result, _ = run_grid_with_every_stub_timed_out_once_all_are_reading(repository, stubs, {
         "COLD_READ_GRID_TEST_STUB_WRITE_PATHS_BEFORE_SLEEPING": ",".join(
             str(repository / name) for name in (new_file, TARGET_RELATIVE_PATH))})
     stray_lines = lines_opening_with_their_next_step(result, "STRAY WRITE:")
@@ -1248,15 +1264,12 @@ try:
               and f"`git -C {shlex.quote(str(resolved_repository))} --literal-pathspecs restore --staged --worktree -- "
                   f"{TARGET_RELATIVE_PATH}`" in line
               for line in stray_lines), repr(stray_lines))
-    time.sleep(stub_reading_seconds)
 
     # --- Stopped cells, and no snapshot to check them against -----------------
     # GIT_DIR points at nothing, so the grid's own snapshot fails as well as each cell's.
     repository = build_scratch_repository(scratch, "checkout-stopped-cells-no-snapshot")
-    result = run_grid(repository, stubs, {
-        "GIT_DIR": str(scratch / "no-such-git-directory"),
-        "COLD_READ_GRID_TEST_STUB_SLEEP_SECONDS": str(stub_reading_seconds),
-        "COLD_READ_GRID_CELL_ATTEMPT_TIMEOUT_SECONDS": "2"})
+    result, _ = run_grid_with_every_stub_timed_out_once_all_are_reading(repository, stubs, {
+        "GIT_DIR": str(scratch / "no-such-git-directory")})
     unchecked_lines = lines_opening(result, "WRITE CHECK DID NOT RUN:")
     unchecked_lines_with_next_step = lines_opening_with_their_next_step(result, "WRITE CHECK DID NOT RUN:")
     check("a stopped cell's WRITE CHECK DID NOT RUN line has what to do on the next line",
@@ -1269,7 +1282,6 @@ try:
               and cell_common.COLD_READ_CELL_STRAY_WRITE_CHECK_SKIPPED_IS_NOT_A_CLEAN_RESULT_PHRASE in line
               for line in unchecked_lines),
           repr(unchecked_lines))
-    time.sleep(stub_reading_seconds)
 
     # --- A cell that writes its report and then hangs is stopped, report deleted
     # The clock jumps only once all eight have written, so no stub may exit before the last
@@ -1281,15 +1293,30 @@ try:
     hung_after_writing_stubs = scratch / "stub-bin-wrote-then-hung"
     attempt_limit_seconds = 3600
     clock_launcher = scratch / "grid-with-clock-jumped-once-reports-exist.py"
-    clock_launcher.write_text(GRID_WITH_CLOCK_JUMPED_ONCE_REPORTS_EXIST, encoding="utf-8")
+    clock_launcher.write_text(GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST, encoding="utf-8")
     started = time.monotonic()
     result, left_running = run_grid_stopped_at_deadline(repository, hung_after_writing_stubs, {
         "COLD_READ_GRID_TEST_STUB_HANG_AFTER_WRITING_REPORT_SECONDS": str(hang_seconds),
         "COLD_READ_GRID_CELL_ATTEMPT_TIMEOUT_SECONDS": str(attempt_limit_seconds)}, grid_deadline_seconds,
-        launcher_arguments_before_grid=(clock_launcher, 8, attempt_limit_seconds))
+        launcher_arguments_before_grid=(clock_launcher, repository / "cold-read-records", "*/*.md", 8,
+                                        attempt_limit_seconds))
     for case_name, condition, detail in wrote_then_hung_checks(
             result, left_running, repository, time.monotonic() - started):
         check(case_name, condition, detail)
+
+    # --- The clock launcher finds its watched files in a directory whose name is a glob pattern ---
+    bracketed_directory = scratch / "watched[local]"
+    bracketed_directory.mkdir()
+    (bracketed_directory / "report.md").write_text("written\n", encoding="utf-8")
+    clock_probe = scratch / "print-whether-the-clock-jumped.py"
+    clock_probe.write_text("import time\nprint(time.monotonic() > 10**8)\n", encoding="utf-8")
+    bracket_launcher = scratch / "grid-with-clock-jumped-once-files-exist-in-bracketed-directory.py"
+    bracket_launcher.write_text(GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST, encoding="utf-8")
+    probe = subprocess.run(
+        [sys.executable, str(bracket_launcher), str(clock_probe), str(bracketed_directory), "*.md", "1",
+         str(10**9)], capture_output=True, text=True, timeout=60)
+    check("the clock launcher counts the watched files in a directory whose name holds [ and ]",
+          probe.stdout.strip() == "True", f"stdout {probe.stdout!r} stderr {probe.stderr[-500:]!r}")
 
     # --- The deadline passes before the grid has made a record -----------------
     repository = build_scratch_repository(scratch, "checkout-deadline-before-any-record")
@@ -1302,7 +1329,7 @@ try:
     deadline_seconds = 2
     result, left_running = run_grid_stopped_at_deadline(
         repository, deadline_stubs, {}, deadline_seconds,
-        launcher_arguments_before_grid=(holding_launcher, 0, 0))
+        launcher_arguments_before_grid=(holding_launcher, "", "", 0, 0))
     deadline_checks = wrote_then_hung_checks(result, left_running, repository, deadline_seconds)
     check("a grid stopped at the deadline before making a record fails on the deadline alone",
           result.returncode == -signal.SIGKILL and record_directory_of(repository) is None
@@ -1421,7 +1448,7 @@ try:
     result = run_grid(
         repository, stubs,
         {"COLD_READ_GRID_TEST_STUB_EDIT_GIVEN_TARGET": "1",
-         "COLD_READ_GRID_TEST_STUB_FAILING_MODEL": "claude-fable-5-1",
+         "COLD_READ_GRID_TEST_STUB_FAILING_MODEL": "claude-fable-5-2",
          **END_OF_RUN_COMPARISON_ONLY},
     )
     check("a run can lose a cell and its target at once: six saved, exit 3",
@@ -1521,6 +1548,126 @@ try:
           and "6 of 7 reports landed in" in result.stdout
           and any(line.startswith("- agy-hunt-gemini-4-neon-high: exit-1 — ")
                   for line in result.stdout.splitlines()),
+          f"exit {result.returncode}; stdout={result.stdout!r}")
+
+    # --- Gemini's quota refusal skips the Gemini cell, unretried and not absent
+    # agy prints Gemini's refusal on its own error line, on stderr, in the
+    # words agy's own log records.
+    gemini_quota_agy_error_line = (
+        'AGY_ERROR: {"short_error":"agent executor error: generating and executing: '
+        'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your '
+        'subscription to increase your limits. Resets in 2h27m27s.",'
+        '"error_code":429,"retryable":true}')
+    gemini_spending_cap_agy_error_line = (
+        'AGY_ERROR: {"short_error":"agent executor error: generating and executing: '
+        'Error 429, Message: Your project has exceeded its monthly spending cap. '
+        'Please go to AI Studio at https://ai.studio/spend to manage your project '
+        'spend cap.","error_code":429,"retryable":true}')
+    gemini_quota_skipped_sentence_opening = (
+        "The Gemini cell agy-hunt-gemini-4-neon-high was skipped because Gemini's quota "
+        "was used up: its quota error was not retried, and its report is not counted as absent (log: ")
+    repository = build_scratch_repository(scratch, "checkout-agy-cell-gemini-quota")
+    attempt_counts = scratch / "gemini-quota-attempt-counts"
+    result = run_grid(repository, stubs, {
+        "COLD_READ_GRID_TEST_STUB_ATTEMPT_COUNTER_DIRECTORY": str(attempt_counts),
+        "COLD_READ_GRID_TEST_STUB_FAILURE_PLAN": json.dumps(
+            [{"fragment": "agy-hunt-gemini-4-neon-high.md", "attempts": 2,
+              "stderr": gemini_quota_agy_error_line}])})
+    record_directory = record_directory_of(repository)
+    agy_attempts = attempt_counts / "agy-hunt-gemini-4-neon-high.md"
+    check("a Gemini quota refusal is not retried: one launch, no RETRYING, no FAILED",
+          agy_attempts.is_file() and len(agy_attempts.read_text().splitlines()) == 1
+          and lines_opening(result, "RETRYING:") == [] and lines_opening(result, "FAILED") == [],
+          repr(result.stdout))
+    check("a Gemini quota refusal leaves the run complete: six saved, exit 0, no absent list",
+          result.returncode == 0 and len(reviews_saved_lines(result)) == 6
+          and "All 6 reports of the other cells landed in" in result.stdout
+          and "the set is complete without the Gemini cell's report." in result.stdout
+          and "All seven reports landed" not in result.stdout
+          and "- agy-hunt-gemini-4-neon-high:" not in result.stdout,
+          f"exit {result.returncode}; stdout={result.stdout!r}")
+    check("the closing text says the Gemini cell was skipped on Gemini's quota, with its log",
+          any(line.startswith(gemini_quota_skipped_sentence_opening)
+              and line.endswith("agy-hunt-gemini-4-neon-high.md.stderr.log).")
+              for line in result.stdout.splitlines()),
+          repr(result.stdout))
+    check("a Gemini quota refusal puts no INCOMPLETE SET marker in any report",
+          record_directory is not None
+          and markers_in(record_directory, "<!-- INCOMPLETE SET:") == [],
+          markers_in(record_directory, "<!-- INCOMPLETE SET:") if record_directory else "no record")
+
+    # --- Gemini's quota refusal on the retry skips the Gemini cell too ------
+    repository = build_scratch_repository(scratch, "checkout-agy-cell-gemini-quota-on-retry")
+    attempt_counts = scratch / "gemini-quota-on-retry-attempt-counts"
+    result = run_grid(repository, stubs, {
+        "COLD_READ_GRID_TEST_STUB_ATTEMPT_COUNTER_DIRECTORY": str(attempt_counts),
+        "COLD_READ_GRID_TEST_STUB_FAILURE_PLAN": json.dumps(
+            [{"fragment": "agy-hunt-gemini-4-neon-high.md", "attempts": 2,
+              "stderr_by_attempt": {"2": gemini_quota_agy_error_line}}])})
+    record_directory = record_directory_of(repository)
+    agy_attempts = attempt_counts / "agy-hunt-gemini-4-neon-high.md"
+    check("a Gemini quota refusal on the retry: two launches, one RETRYING, no FAILED, "
+          "the skip sentence with the retry's log, exit 0, no marker",
+          agy_attempts.is_file() and len(agy_attempts.read_text().splitlines()) == 2
+          and len(lines_opening(result, "RETRYING:")) == 1
+          and lines_opening(result, "FAILED") == []
+          and result.returncode == 0
+          and "All 6 reports of the other cells landed in" in result.stdout
+          and any(line.startswith(gemini_quota_skipped_sentence_opening)
+                  and line.endswith("agy-hunt-gemini-4-neon-high.md.attempt-2.stderr.log).")
+                  for line in result.stdout.splitlines())
+          and record_directory is not None
+          and markers_in(record_directory, "<!-- INCOMPLETE SET:") == [],
+          f"exit {result.returncode}; stdout={result.stdout!r}")
+
+    # --- A skipped Gemini cell beside an absent one: counts stay of seven -----
+    repository = build_scratch_repository(scratch, "checkout-agy-cell-gemini-quota-and-one-absent")
+    result = run_grid(repository, stubs, {"COLD_READ_GRID_TEST_STUB_FAILURE_PLAN": json.dumps(
+        [{"fragment": "agy-hunt-gemini-4-neon-high.md", "attempts": 2,
+          "stderr": gemini_quota_agy_error_line},
+         {"fragment": "claude-terminology-deep.md", "attempts": 2}])})
+    record_directory = record_directory_of(repository)
+    check("a skipped Gemini cell and an absent cell: 5 of 7 landed, marker 1 of 7, the skip sentence, exit 1",
+          result.returncode == 1 and "5 of 7 reports landed in" in result.stdout
+          and record_directory is not None
+          and len(markers_in(record_directory, "<!-- INCOMPLETE SET: 1 of 7 reports absent — "
+                                               "claude-terminology-deep (")) == 7
+          and any(line.startswith(gemini_quota_skipped_sentence_opening)
+                  for line in result.stdout.splitlines()),
+          f"exit {result.returncode}; stdout={result.stdout!r}")
+
+    # --- Another agy error is retried and absent, as any failure is ----------
+    repository = build_scratch_repository(scratch, "checkout-agy-cell-other-agy-error")
+    result = run_grid(repository, stubs, {"COLD_READ_GRID_TEST_STUB_FAILURE_PLAN": json.dumps(
+        [{"fragment": "agy-hunt-gemini-4-neon-high.md", "attempts": 2,
+          "stderr": gemini_spending_cap_agy_error_line}])})
+    record_directory = record_directory_of(repository)
+    check("an agy error other than the quota is RETRYING, then FAILED, absent, marked, exit 1",
+          len(lines_opening(result, "RETRYING:")) == 1
+          and any(line.startswith("FAILED (exit 1): agy-hunt-gemini-4-neon-high — ")
+                  for line in lines_opening(result, "FAILED"))
+          and result.returncode == 1 and "6 of 7 reports landed in" in result.stdout
+          and record_directory is not None
+          and len(markers_in(record_directory, "<!-- INCOMPLETE SET: 1 of 7 reports absent — "
+                                               "agy-hunt-gemini-4-neon-high (")) == 8
+          and "was skipped because Gemini's quota" not in result.stdout,
+          f"exit {result.returncode}; stdout={result.stdout!r}")
+
+    # --- The quota line in another agent-binary's cell changes nothing --------
+    repository = build_scratch_repository(scratch, "checkout-codex-cell-gemini-quota-text")
+    result = run_grid(repository, stubs, {"COLD_READ_GRID_TEST_STUB_FAILURE_PLAN": json.dumps(
+        [{"fragment": "codex-hunt-deep.md", "attempts": 2,
+          "stderr": gemini_quota_agy_error_line}])})
+    record_directory = record_directory_of(repository)
+    check("Gemini's quota line in a Codex cell's output: RETRYING, FAILED, absent, marked, exit 1",
+          len(lines_opening(result, "RETRYING:")) == 1
+          and any(line.startswith("FAILED (exit 1): codex-hunt-deep — ")
+                  for line in lines_opening(result, "FAILED"))
+          and result.returncode == 1 and "6 of 7 reports landed in" in result.stdout
+          and record_directory is not None
+          and len(markers_in(record_directory, "<!-- INCOMPLETE SET: 1 of 7 reports absent — "
+                                               "codex-hunt-deep (")) == 8
+          and "was skipped because Gemini's quota" not in result.stdout,
           f"exit {result.returncode}; stdout={result.stdout!r}")
 
     # --- The model's echoed words are not the cell's status -----------------
@@ -2636,6 +2783,79 @@ try:
         os.close(read_end)
     check("a timed-out cell's stray-write line reaches the grid's piped stdout while another cell still runs",
           running_process.line_seen_while_running, repr(running_process.read_so_far))
+
+    # --- A Codex cell whose report is valid, but a process Codex left survived the kill ----
+    survivor_directory = scratch / "codex-cell-whose-leftover-process-survived"
+    survivor_directory.mkdir()
+    survivor_report = survivor_directory / "codex-hunt-deep.md"
+    survivor_report.write_text("STUB REVIEW\n", encoding="utf-8")
+    survivor_stderr = survivor_directory / "codex-hunt-deep.md.stderr.log"
+    survivor_line = ("cold-read-codex-cell: process 4321, which Codex left running when it ended, could not "
+                     "be killed: it still runs")
+    survivor_stderr.write_text(f"cold-read-codex-cell: progress\n{survivor_line}\n", encoding="utf-8")
+
+    class CellThatExitedWithTheLeftoverSurvivedStatus:
+        returncode = grid_module.left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS
+
+        def poll(self):
+            return self.returncode
+
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        survivor_outcome = grid_module.wait_for_cells(
+            {survivor_report: grid_module.CellAttempt(
+                survivor_report, ["unused"], 1, CellThatExitedWithTheLeftoverSurvivedStatus(), survivor_stderr,
+                "", time.monotonic())},
+            lambda: None, cell_poll_interval_seconds=0.01)
+    check("a Codex cell that exits with the leftover-survived status has its report saved, not retried, and "
+          "the grid prints the cell's line about the process",
+          survivor_outcome.landed == ["codex-hunt-deep"] and f"saved: {survivor_report}" in printed.getvalue()
+          and f"codex-hunt-deep: the report is saved, but: {survivor_line}" in printed.getvalue()
+          and "RETRYING" not in printed.getvalue() and "progress" not in printed.getvalue(),
+          printed.getvalue())
+
+    # --- A cell that ran its own write check before it was stopped is reported once ----
+    # Its log already holds the lines its own check printed when the grid finds it still
+    # running, past its time limit or once the target moved, so only the grid's line may
+    # report it.
+    own_check_directory = scratch / "stopped-cell-whose-own-write-check-already-ran"
+    own_check_directory.mkdir()
+    grid_stopped_without_snapshot_reason = "its snapshot of the working tree before the cells launched failed (test)"
+    own_skipped_check_line = io.StringIO()
+    with contextlib.redirect_stderr(own_skipped_check_line):
+        grid_module.cell_common.report_stray_writes(
+            "cold-read-claude-cell", grid_module.cell_common.WriteDetectorUnavailable("test"))
+    own_check_lines = (
+        own_skipped_check_line.getvalue()
+        + f"cold-read-claude-cell: {grid_module.cell_common.STRAY_WRITE_PHRASE} — notes.md.\n"
+        "cold-read-claude-cell: fell back to claude-opus-5-5 after claude-fable-5-2(exit1).\n")
+    for case_label, timeout_seconds, target_move in (
+            ("past its time limit", 60, lambda: None),
+            ("once the target moved", 3600, lambda: ("target moved",))):
+        own_check_report = own_check_directory / f"claude-hunt-deep-{timeout_seconds}.md"
+        own_check_stderr = own_check_directory / f"claude-hunt-deep-{timeout_seconds}.md.stderr.log"
+        own_check_stderr.write_text(own_check_lines, encoding="utf-8")
+        own_check_attempt = grid_module.CellAttempt(
+            own_check_report, ["unused"], 1, TimedOutCell(), own_check_stderr, "", time.monotonic() - 120)
+        printed = io.StringIO()
+        with mock.patch.object(grid_module.cell_common, "stop_process_tree", stop_timed_out_cell), \
+                contextlib.redirect_stdout(printed):
+            grid_module.wait_for_cells(
+                {own_check_report: own_check_attempt}, target_move, cell_poll_interval_seconds=0.01,
+                cell_attempt_timeout_seconds=timeout_seconds,
+                working_tree_baseline=None,
+                working_tree_baseline_failure_reason=grid_stopped_without_snapshot_reason)
+        printed_lines = printed.getvalue().splitlines()
+        unchecked_lines = [line for line in printed_lines if line.startswith("WRITE CHECK DID NOT RUN:")]
+        check(f"a cell stopped {case_label} after its own write check ran gets one WRITE CHECK DID NOT RUN "
+              "line, the grid's, and none of its own STRAY WRITE lines",
+              len(unchecked_lines) == 1 and grid_stopped_without_snapshot_reason in unchecked_lines[0]
+              and not any(line.startswith("STRAY WRITE:") for line in printed_lines),
+              repr(printed_lines))
+        check(f"a cell stopped {case_label} still has the FELL BACK line from its log printed",
+              any(line.startswith(f"FELL BACK: {own_check_report.name} — cold-read-claude-cell: "
+                                  f"{grid_module.cell_common.FELL_BACK_PHRASE}")
+                  for line in printed_lines), repr(printed_lines))
 
     # --- The reference pre-pass: a web link is not a path, a bare name is looked up --
     reference_directory = scratch / "reference-pre-pass"

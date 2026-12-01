@@ -71,8 +71,9 @@ changes or untracked files, ignored files apart, or its HEAD is not the frozen-h
 commit on top of the frozen-head and the answers file, written after the round's review was submitted,
 has an entry for every finding, the refusal says to finish the round with --check. Refuse too when HEAD is
 the frozen-head and that answers file has an entry for every finding: the refusal says to finish the round
-with --check, or, when the answers describe fixes, whose commit was reset away, to delete the answers file
-and run this again; this program cannot tell the two apart. Otherwise write the answers file with a line
+with --check, or, when the answers describe fixes, whose commit was reset away, to move the answers file
+into the round's kept-copies directory and run this again, so that the brief names that copy; this program
+cannot tell the two apart. Otherwise write the answers file with a line
 "<n>. " per finding, replacing any file there, and print the brief:
 the frozen-head, ADVISOR_FIX_ROUND_INSTRUCTION when the round's number is ADVISOR_FIX_ROUND_NUMBER and on
 no other, each blocking finding word for word, then each nit word for word, numbered on from the blocking
@@ -151,7 +152,8 @@ Exit codes: 0 brief or replace steps printed, round passes or move step done; 1 
 a rule, said on stderr; 2 gh, git or the answers file could not be read, the answers file could not be written, the
 kept copies of the answers file could not be listed, the conflict check could not answer,
 the new shared names could not be listed, the worktree creator failed, or the suite runner stopped before
-judging every suite, said on stderr.
+judging every suite, said on stderr; 143 or 129 a --check stopped by SIGTERM or SIGHUP, its scratch worktree removed, unless the signal arrived
+while git worktree remove ran: git is then stopped with no message, and git worktree prune removes the entry it leaves.
 """
 
 import argparse
@@ -173,6 +175,12 @@ _git_output_spec = importlib.util.spec_from_file_location(
     / "git-machine-readable-output-runner-and-parser-common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_frozen_heads_record_spec = importlib.util.spec_from_file_location(
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
+_frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 _ready_command_spec = importlib.util.spec_from_file_location(
     "pull_request_ready_for_review_mark_after_description_defect_line_and_test_suites_check",
     Path(__file__).resolve().parent
@@ -955,7 +963,7 @@ def answers_file_with_one_line_per_finding_write(path, finding_count, kept_copie
 
 
 def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, finding_count, review_submitted_at,
-                                  merge_lane):
+                                  round_review_id, merge_lane):
     """The pull request's topic-worktree, made when this clone has none; refuse unless it is clean at frozen_head,
     and say how to finish the round when a stopped fix-round subagent left every answer, with its commit or none."""
     worktree = topic_worktree_of_branch(branch) or topic_worktree_made_by_creator(branch)
@@ -996,12 +1004,22 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     answers = worktree / answers_name
     if head == frozen_head:
         if answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at):
+            kept_copies_directory = (
+                pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
+                    worktree, number, round_review_id))
+            # Named by the file's modification time, so that a second move in the same round cannot overwrite the
+            # first; .md, so that answers_kept_copies_oldest_first lists it.
+            moved = kept_copies_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
             raise Refused(f"Pull request {number}'s topic-worktree {worktree} is at the frozen-head "
                           f"{frozen_head[:12]} with no fix-round commit, and its answers file {answers} answers "
                           "every finding of this round, so a fix-round subagent wrote every answer.\n"
                           "If that subagent is still working there, wait for it to finish.\n"
                           "If the answers describe fixes, which means the fix-round commit was reset away, or if you "
-                          f"mean to start the round again: delete {answers}, then run this command:\n"
+                          "mean to start the round again: move the answers file into this round's kept-copies "
+                          "directory with this command, then run the command after it, whose brief names the moved "
+                          "copy for the next subagent to read:\n"
+                          f"mkdir -p {shlex.quote(str(kept_copies_directory))} && "
+                          f"mv {shlex.quote(str(answers))} {shlex.quote(str(moved))}\n"
                           f"{rerun}\n" + finish)
         return worktree
     if (git([*in_worktree, "rev-list", "--parents", "-n", "1", head]).split()[1:] == [frozen_head]
@@ -1051,7 +1069,11 @@ def print_brief(number, reviewer_login):
                          REPLACE_INSTEAD_OF_ROUND_INSTRUCTION.format(number=number, merge_lane=merge_lane)]))
         return
     worktree = topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, len(findings) + len(nits),
-                                             review_submitted_at, merge_lane)
+                                             review_submitted_at, round_review_id, merge_lane)
+    # Step 1 may merge origin/main into the frozen-head; the record tells scripts/checkout-freshness-catch-up.py
+    # that merge is this round's, not the catch-up merge it reports.
+    frozen_heads_record.pull_request_fix_round_frozen_head_record_add(
+        Path(git(["-C", str(worktree), "rev-parse", "--absolute-git-dir"]).strip()), frozen_head)
     answers_path = worktree / ANSWERS_FILE_NAME_FORMAT.format(number=number)
     kept_copies_directory = pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
         worktree, number, round_review_id
@@ -1076,9 +1098,10 @@ def print_brief(number, reviewer_login):
         f"The round's reviews: {review_link}",
     ]
     for kept_answers in kept_copies:
-        lines.append(f"The answers file held text, which may be numbered for another round, so this program copied it "
-                     f"unchanged to {kept_answers} and wrote a new answers file. Read that copy, and copy into the "
-                     "new file each answer that still answers a finding below, under that finding's number.")
+        lines.append(f"The answers file held text, now kept unchanged at {kept_answers}, which may be numbered for "
+                     "another round; this program wrote a new answers file. Read that copy, and copy into the new "
+                     "file each answer that still answers a finding below, under that finding's number. An answer "
+                     "that describes a fix answers its finding only when that fix is in the topic-worktree.")
     # A copies directory named by another review on this frozen-head: one an earlier version of this program
     # named by the round's latest changes-requested review, or one named by a first review since dismissed.
     for kept_answers in other_reviews_kept_copies:
@@ -1434,6 +1457,18 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
     its output through as it arrives; return each suite it reports failing, once, in its order."""
     failing = []
     unfinished = []
+
+    def line_received(line):
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
+            suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
+            if suite not in failing:
+                failing.append(suite)
+        elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
+                              *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
+            unfinished.append(line.strip())
+
     with tempfile.TemporaryDirectory(prefix="fix-round-check-suites-") as scratch:
         checkout = Path(scratch) / "checkout"
         git(["worktree", "add", "--quiet", "--detach", str(checkout), commit])
@@ -1441,19 +1476,7 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
             command = command_for_checkout(checkout)
             print(f"Running the nn-test-suites in a scratch worktree of {commit[:12]}: {shlex.join(command)}",
                   flush=True)
-            with subprocess.Popen(command, cwd=checkout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  text=True) as runner:
-                for line in runner.stdout:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
-                    if line.startswith(test_suite_runner.FAILED_SUITE_LINE_PREFIX):
-                        suite = line[len(test_suite_runner.FAILED_SUITE_LINE_PREFIX):].split(" ", 1)[0].strip()
-                        if suite not in failing:
-                            failing.append(suite)
-                    elif line.startswith((test_suite_runner.NOT_RUN_SUITE_LINE_PREFIX,
-                                          *test_suite_runner.TEST_RUNNER_WHOLE_RUN_NOT_RUN_TO_THE_END_LINE_PREFIXES_FILE_PATH_AND_BARE_NAME_FORMS)):
-                        unfinished.append(line.strip())
-            status = runner.returncode
+            status = ready_command.run_passing_on_each_output_line(command, checkout, line_received)
         finally:
             git(["worktree", "remove", "--force", str(checkout)])
     # The runner exits 1 when a suite failed even if others never ran, so a failure the
@@ -1944,10 +1967,12 @@ def main(argv=None):
         elif arguments.move_finish:
             move_finish(arguments.number, arguments.reviewer_login, arguments.title, arguments.body_file)
         elif arguments.check:
-            check_round(arguments.number, arguments.reviewer_login, arguments.answers,
-                        arguments.commit,
-                        arguments.confirm_dispatching_agent_checked_new_shared_names,
-                        arguments.overview_write_architecture_overview_claim_check_report_directory)
+            # A stop by SIGTERM or SIGHUP still removes the scratch worktree.
+            with ready_command.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                check_round(arguments.number, arguments.reviewer_login, arguments.answers,
+                            arguments.commit,
+                            arguments.confirm_dispatching_agent_checked_new_shared_names,
+                            arguments.overview_write_architecture_overview_claim_check_report_directory)
         else:
             print_brief(arguments.number, arguments.reviewer_login)
     except Refused as refusal:

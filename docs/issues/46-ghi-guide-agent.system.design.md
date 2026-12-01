@@ -91,7 +91,7 @@ GHI authors write with `gh` as trained for create, edit, and close; comments are
 
 **Creating an issue.** The author writes the GHI-MD, gives it its cold read and acts on what that returns, then runs `scripts/ghi-issue-write.py create <path>`. **The author runs the read, not the tool** (user-ruled 2026-09-20). The user ruled on 2026-09-16, at the merge-lane seat, that a GHI-MD is cold-read before its issue links to it: "These MD files should be cold read". The read is the one the cold-read skill gives a document of that kind, and the ruling also settled the 2026-09-04 direction that `ghi-write`'s prose outputs get a cold read like every other node's. Putting the read inside the tool would block the author in one command while a reviewer reads the whole document, and would separate the reviewer's notes from the author still holding the file's context. The tool does not check that a read happened: this is the front-loading layer's job, like routing. A file not yet filed lives in `docs/issues/queue/` under any name. The tool does the rest:
 
-1. **Validate.** The file exists, opens with a heading, and is not already paired with an issue.
+1. **Validate.** The file exists, opens with a heading, and is not already paired with an issue. A file is a design when it has a `kind: design` line or its name ends `.design.md`, and the tool runs `scripts/design-to-main/design-to-main-deferred-and-rejected-decisions-line-form-check.py` on a design it files or edits. `create` refuses a design that has a line under `Deferred-decisions` or `Rejected-decisions` that the check reports, and prints the check's report.
 2. **Adjudicate** (§ What ghi-guide-agent is; on an edit, the edit's own issue excluded). Fail-open: `ghi-guide-agent` unreachable means the write proceeds without adjudication — the mechanical checks still run.
 3. **File.** `gh issue create`, the title taken verbatim from the file's first heading, the body a placeholder. The tool generates the title rather than an agent typing it, so the two cannot disagree (user-ruled 2026-09-16 at the merge-lane seat: "the titles should be generated from them"). The tool relays `gh`'s own output verbatim and appends its lines after it.
 4. **Name and land.** Move the file to `docs/issues/<number>-<slug>.md` and land it on main through the tool's own pull request, merged by merge-lane exactly as every other pull request is (user-ruled 2026-09-20: "like every other change seems fine"). A raw push stays refused for every tool. This replaces the 2026-09-15 rule that the pull request merges without waiting on a person, which put the deferred approving identity of issue [Deferred: main-gatekeeper activation shape 2 — a reviewer attached to the gate and an approving identity of its own](https://github.com/nedsnodes/nedsnodes/issues/357) on this build's critical path; measured 2026-09-20, the lane merged 49 pull requests in a day against about 2.3 issues created a day over the preceding 30 days, so issue filings add roughly 5% to the lane's load and, counting edits to GHI-MDs, well under a fifth; and a GHI-MD is prose under `docs/`, which the review-scope rule makes silent, so the lane reads nothing and merges. **Accepted consequence:** between lane sessions an issue exists with a placeholder body and a link that does not yet resolve; the sequence is resumable, so the author reruns the tool and it continues.
@@ -101,7 +101,7 @@ GHI authors write with `gh` as trained for create, edit, and close; comments are
 
 The tool is a script, not the `ghi-guide-agent` agent: it calls the agent once, at step 2, and does every other step itself. It runs from the author's own checkout, on either machine, and does its git work in a throwaway worktree cut from a just-fetched origin/main and removed afterwards (user-ruled 2026-09-20), so a write cannot run against stale or dirty disk. Only step 2's consult, through `scripts/ghi-guide-agent-ask.py`, and the recording of a ruling question in the log-store reach ned-box. A read may fall back to stale disk; a write never does.
 
-**Editing an issue** is editing its GHI-MD, through `scripts/ghi-issue-write.py edit <path>`. No author ever writes an issue body. The tool rewrites it from the pairing whenever the file set changes — a file added, a file moved into its system's directory when code starts — and leaves it alone otherwise. The change lands through the tool's pull request; the tool refuses on conflict, under the 2026-09-08 ruling — no retry, no lock, no merge; show the diff and hand it back. The tool absorbs that guard (user-ruled 2026-09-15). When the edit changes the file's first heading, the tool updates the issue's title to match, which is a title-only edit and passes the hook.
+**Editing an issue** is editing its GHI-MD, through `scripts/ghi-issue-write.py edit <path>`. No author ever writes an issue body. The tool rewrites it from the pairing whenever the file set changes — a file added, a file moved into its system's directory when code starts — and leaves it alone otherwise. The change lands through the tool's pull request; the tool refuses on conflict, under the 2026-09-08 ruling — no retry, no lock, no merge; show the diff and hand it back. The tool absorbs that guard (user-ruled 2026-09-15). When the edit changes the file's first heading, the tool updates the issue's title to match, which is a title-only edit and passes the hook. `edit` refuses a design only for a reported line that is not word for word in the issue's file on main, so a design edited for another reason is not refused for lines it already had.
 
 **Where the tool may write.** Any path holding a file paired with an issue: `docs/issues/` before code starts, and the system's own directory after. It writes nowhere else. A closed GHI's GHI-MD stays where it is (user-ruled 2026-09-15).
 
@@ -117,7 +117,7 @@ Accepted residual: an issue can change between verdict and write.
 
 **What link-only-GHI costs.** Every issue gets a file and a pull request: a two-line issue needs a markdown document and a merge. Merge-lane merges those pull requests as it merges every other, and reads nothing, since a GHI-MD is prose under `docs/` and silent to reviewers; so the cost is small rather than zero, and it is the price of one copy of every fact. **The existing corpus is migrated in its own build-slice, after this tool exists:** measured 2026-09-19, 81 open issues of which 20 have a GHI-MD, so 61 need one written. Until an issue is migrated it keeps its prose body and is read as it stands.
 
-**Codex** is in scope as the planned companion runtime; until its hook equivalence is verified at build, Codex-side writes ride the accepted-holes class with the skill as their up-front layer.
+**Codex** is in scope as the planned companion agent-binary; until its hook equivalence is verified at build, Codex-side writes ride the accepted-holes class with the skill as their up-front layer.
 
 ## Maintenance and fixers
 
@@ -133,7 +133,7 @@ Pair staleness is swept in one direction only — issue moved, GHI-MD not. The r
 
 **Overtaken by the link-only-GHI ruling of 2026-09-15.** No author performs the cite step: the tool writes the body, and a failure between its steps is resumable. The residual below is kept for the reader who remembers it.
 
-**Accepted residual:** an author who lands the MD but never completes the cite step goes uncaught by this sweep; the link-integrity scan does not catch it either (a never-added link resolves vacuously). Which model and runtime serve each role best — `ghi-guide-agent`, fixers, adjudication; Claude or Codex; fable, opus, sonnet — is an open question, settled empirically as this build proceeds.
+**Accepted residual:** an author who lands the MD but never completes the cite step goes uncaught by this sweep; the link-integrity scan does not catch it either (a never-added link resolves vacuously). Which model and agent-binary serve each role best — `ghi-guide-agent`, fixers, adjudication; Claude or Codex; fable, opus, sonnet — is an open question, settled empirically as this build proceeds.
 
 ## The three-layer stack
 
@@ -294,7 +294,7 @@ The git gate's guarantee rests on branch protection: one credential can push, so
 | Cut | Why | Grows back when |
 |---|---|---|
 | Vector or graph database | The context window is the database | Retrieval quality measurably degrades, or the open corpus outgrows the window |
-| GitHub MCP server as the write surface | Generic writes carrying none of our checks | A runtime whose writes cannot be hooked becomes a write surface |
+| GitHub MCP server as the write surface | Generic writes carrying none of our checks | An agent-binary whose writes cannot be hooked becomes a write surface |
 | Hard block on raw `gh` writes | Single point of failure for all issue writes | The delta shows deliberate evasion, not breakage |
 | GitHub-side purge of old closed issues | The weight lands on context and attention; the closed file carries them cheaply | The closed-file treatment no longer suffices |
 | Multi-watchdog process supervision | One overall timeout at one-question scale | The single timeout proves too blunt |
@@ -306,7 +306,7 @@ Each with its failure branch (item 7 is a plain measurement and carries none):
 
 1. An issue's `updated` timestamp moves on close, reopen, and label changes as on body edits and comments (documented; untested here) — else the reincarnation-time rewrite bounds the lag.
 2. `updatedInput` combined with `additionalContext` in one PreToolUse reply (undocumented) — else the tool's reply carries everything and context injection goes unused.
-3. Codex-side pre-tool hook equivalents (the runtime has hooks; field names unverified) — else Codex writes stay in the accepted-holes class.
+3. Codex-side pre-tool hook equivalents (Codex has hooks; field names unverified) — else Codex writes stay in the accepted-holes class.
 4. The cross-reference timeline event as the backlink source for issue↔issue links (API shape) — else backlinks derive from body parsing alone.
 5. The tool's appended lines after relayed `gh` output do not confuse authors — else adjust the reply format.
 6. Both box credentials survive unattended operation (the box's auth has expired before) — the sweep checks validity and flags expiry before it bites.
