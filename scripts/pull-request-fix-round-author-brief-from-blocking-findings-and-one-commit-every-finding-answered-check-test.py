@@ -48,14 +48,19 @@ ADVISOR_SENTENCE = ("This is the pull request's third fix-round, its last before
                     "the fix you plan.")
 
 
-# The brief prints its checkout's path, and a checkout's directory can be named after a branch such as
-# "...-with-advisor-turned-off-topic-branch", so these look for prose and commands, never a bare word.
-def asks_for_no_advisor(out):
-    return "the advisor" not in out
+# The brief prints its checkout's path, which can hold any words, such as a topic-worktree named after a
+# branch "...-with-advisor-turned-off-topic-branch": these checks read the brief with that path taken out.
+def brief_without_checkout_path(out, program=PROGRAM):
+    return out.replace(str(program.resolve().parents[1]), "<checkout>")
 
 
-def runs_no_test_suites_of_its_own(out):
-    return "run-all-test-suites.py" not in out and "Run the affected nn-test-suites" not in out
+def asks_for_no_advisor(out, program=PROGRAM):
+    return "the advisor" not in brief_without_checkout_path(out, program)
+
+
+def runs_no_test_suites_of_its_own(out, program=PROGRAM):
+    brief = brief_without_checkout_path(out, program)
+    return "run-all-test-suites.py" not in brief and "Run the affected nn-test-suites" not in brief
 
 
 CARRYING_OUT_USER_RULING_PARAGRAPH = (
@@ -3537,16 +3542,19 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
 
 def checkout_path_holding_checked_words_case(root, repository, _base, frozen_head):
     # A copy, not a symlink: the program prints its own resolved path.
-    checkout = root / "run-all-test-suites-with-advisor-checkout"
+    checkout = root / "run-all-test-suites.py the advisor checkout"
     for directory in ["scripts", "nn-systems", ".claude/guard-hooks"]:
         shutil.copytree(PROGRAM.resolve().parents[1] / directory, checkout / directory,
                         ignore=shutil.ignore_patterns("__pycache__"))
+    copied_program = checkout / "scripts" / PROGRAM.name
     code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head)]),
-                         program=checkout / "scripts" / PROGRAM.name)
-    check("checkout path: the brief run from a checkout whose path holds run-all-test-suites and advisor prints "
-          "that path", code == 0 and f"python3 {checkout / 'scripts' / PROGRAM.name} {NUMBER}" in out, err + out)
+                         program=copied_program)
+    check("checkout path: the brief run from a checkout whose path holds run-all-test-suites.py and the advisor "
+          "prints that path", code == 0 and shlex.join(["python3", str(copied_program.resolve()), str(NUMBER)]) in out,
+          err + out)
     check("checkout path: that brief still counts as running no test suites of its own and not asking for the "
-          "advisor", runs_no_test_suites_of_its_own(out) and asks_for_no_advisor(out), out)
+          "advisor", runs_no_test_suites_of_its_own(out, copied_program)
+          and asks_for_no_advisor(out, copied_program), out)
 
 
 gh_timeout_case()
