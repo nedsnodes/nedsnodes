@@ -159,7 +159,9 @@ def main() -> int:
         old = new
         for new_part, old_part in OLD_NAME_PARTS:
             old = old.replace(new_part, old_part)
-        if Path(old).exists():
+        # A snake_case path, which a later rename gave the file, holds no part OLD_NAME_PARTS
+        # matches, so its derived old path is the path itself and there is nothing to move.
+        if old != new and Path(old).exists():
             git("mv", old, new)
     leftovers = []
     for path in git("ls-files", "-z").split("\0"):
