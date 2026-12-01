@@ -51,6 +51,8 @@ HEAD = "0123456789abcdef0123456789abcdef01234567"
 CLEAN_CODEX_RUN = ((HEAD, 0, "<!-- provenance -->\nNo findings.\n"),)
 TOKEN = "stand-in-mac-claude-token-value"
 MERGE_TOKEN = "stand-in-ned-review-merge-token-value"
+# Stands in for the session's own GH_TOKEN, so that no real credential reaches a stand-in or a failing check.
+CALLER_GH_TOKEN = "stand-in-caller-session-gh-token-value"
 FIX_ROUND_PROGRAM = Path(__file__).with_name(
     "pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-"
     "answered-check.py")
@@ -200,7 +202,7 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     process = subprocess.Popen(
         [sys.executable, str(PROGRAM), *arguments, str(review_file)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "HOME": str(home), "FAKE_GH_STATE": str(state),
+        env={**os.environ, "GH_TOKEN": CALLER_GH_TOKEN, "HOME": str(home), "FAKE_GH_STATE": str(state),
              "PATH": f"{fake_gh_directory}{os.pathsep}{os.environ.get('PATH', '')}",
              "GIT_AUTHOR_NAME": "merge-lane-2", **fake_gh_environment})
     hanging = state / "gh-hanging"
@@ -1113,12 +1115,16 @@ def codex_finding_grade_cases(scratch):
     case = Path(tempfile.mkdtemp(dir=scratch))
     review_file = case / "review.json"
     review_file.write_text(graded())
+    (case / "home" / ".config" / "nedsnodes").mkdir(parents=True)
+    (case / "home" / ".config" / "nedsnodes" / "ned-review-merge.token").write_text(MERGE_TOKEN + "\n")
     completed = subprocess.run(
         [sys.executable, str(PROGRAM), *MERGE_LANE_ARGUMENTS, "--merge-lane-worktrees-and-outputs-directory",
          str(case), "--pull-request-review-plan-program", str(case / "no-such-plan.py"), str(review_file)],
-        capture_output=True, text=True)
-    check("a review plan program that cannot be run stops the post",
-          completed.returncode == 2 and "the review tier of commit" in completed.stderr, completed.stderr)
+        capture_output=True, text=True, env={**os.environ, "GH_TOKEN": CALLER_GH_TOKEN, "HOME": str(case / "home")})
+    check("a review plan program that cannot be run stops the post, saying the plan program is missing",
+          completed.returncode == 2 and "the review tier of commit" in completed.stderr
+          and "can't open file" in completed.stderr and "merge account's token" not in completed.stderr,
+          completed.stderr)
     result = run_program(scratch, graded(merge_lane_codex_review_finding_grades=all_grades),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), review_plan=plan("no-reviewer-tier"))
     check("grades with no run record at no-reviewer-tier are refused, saying to remove them",
