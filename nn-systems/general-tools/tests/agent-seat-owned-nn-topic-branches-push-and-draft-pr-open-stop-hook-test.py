@@ -416,8 +416,8 @@ class StopHookTest(unittest.TestCase):
             released.wait(60)
             return hook.emergency_stop.NoStop(folder)
 
-        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
-                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 0.3):
+        with mock.patch.object(hook.emergency_stop, "emergency_stop_file_state_read", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_TIMEOUT_SECONDS", 0.3):
             stdout = self.run_hook_in_process_with_seconds_left(20)
         self.assertTrue(self.on_origin("topic-a"))
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
@@ -435,8 +435,8 @@ class StopHookTest(unittest.TestCase):
             return hook.emergency_stop.NoStop(folder)
 
         # Longer than all the time the hook has left, so the read always uses it up.
-        with mock.patch.object(hook.emergency_stop, "read_state", hung_read), \
-                mock.patch.object(hook.emergency_stop, "READ_DEADLINE_SECONDS", 6):
+        with mock.patch.object(hook.emergency_stop, "emergency_stop_file_state_read", hung_read), \
+                mock.patch.object(hook.emergency_stop, "READ_TIMEOUT_SECONDS", 6):
             stdout = self.run_hook_in_process_with_seconds_left(5)
         context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(f"branch topic-a: not pushed, because reading the emergency-stop state in "
@@ -446,13 +446,13 @@ class StopHookTest(unittest.TestCase):
         self.assertIn("not tried this turn end, because the hook's time ran out: topic-b", context)
         self.assertFalse(self.on_origin("topic-a"))
 
-    def test_emergency_stop_read_deadline_fits_between_the_hooks_budget_and_claude_codes_timeout(self):
+    def test_emergency_stop_read_timeout_fits_between_the_hooks_budget_and_claude_codes_timeout(self):
         settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())
         [timeout] = [entry["timeout"] for group in settings["hooks"]["Stop"] for entry in group["hooks"]
                      if HOOK.name in entry["command"]]
-        self.assertGreater(hook.emergency_stop.READ_DEADLINE_SECONDS, 0)
+        self.assertGreater(hook.emergency_stop.READ_TIMEOUT_SECONDS, 0)
         self.assertLess(hook.PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS
-                        + hook.emergency_stop.READ_DEADLINE_SECONDS, timeout)
+                        + hook.emergency_stop.READ_TIMEOUT_SECONDS, timeout)
 
     def test_push_made_while_the_emergency_stop_file_cannot_be_read_is_made_and_reported(self):
         self.worktree("topic-a")

@@ -14,7 +14,7 @@ What it shows:
   read; the stop is treated as in force, and no agent-seat is coordinating, so
   every push and merge is refused.
 - Log-store unreachable, as on a Mac whose mount of ned-box is gone, or not
-  read within the reader's READ_DEADLINE_SECONDS, as when that mount hangs: "emergency-stop
+  read within the reader's READ_TIMEOUT_SECONDS, as when that mount hangs: "emergency-stop
   state unknown" once per agent-session, and work continues.
 - Lifted: a note saying so and that held-back work resumes, once per
   agent-session for each stop file.
@@ -207,7 +207,7 @@ def refusal_output(reason):
 
 def output_for(payload, environment):
     event = payload.get("hook_event_name") or "UserPromptSubmit"
-    state = common.read_state_within_deadline(common.emergency_stop_folder(environment))
+    state = common.emergency_stop_file_state_read_with_timeout(common.emergency_stop_folder(environment))
     record_path = note_record_path(payload.get("session_id"))
     if isinstance(state, common.NoStop):
         return None

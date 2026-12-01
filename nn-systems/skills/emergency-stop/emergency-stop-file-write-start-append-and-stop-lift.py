@@ -124,7 +124,7 @@ def failed(message):
 
 
 def require_in_force(folder):
-    state = common.read_state(folder)
+    state = common.emergency_stop_file_state_read(folder)
     if isinstance(state, common.InForce):
         return state, None
     if isinstance(state, common.Unreadable):
@@ -139,7 +139,7 @@ class StartRefused(Exception):
 
 
 def start(folder, agent_seat, kind, words, jobs_file, moment):
-    state = common.read_state(folder)
+    state = common.emergency_stop_file_state_read(folder)
     if isinstance(state, common.InForce):
         append(state.path, f"{moment.isoformat()} {kind} added by {agent_seat}: {one_line(words)}")
         return f"added to the emergency stop in force, {state.path}"
@@ -169,7 +169,7 @@ def start(folder, agent_seat, kind, words, jobs_file, moment):
 
 def in_force_check(folder, path, report):
     """report when the stop file at path is the one in force; else raises StartRefused saying which is."""
-    state = common.read_state(folder)
+    state = common.emergency_stop_file_state_read(folder)
     if isinstance(state, common.InForce) and state.path == path:
         return report
     found = getattr(state, "path", None) or folder
@@ -210,7 +210,7 @@ def run(arguments, environment):
     agent_seat = options.as_agent_seat or environment.get("GIT_AUTHOR_NAME")
     moment = now_utc()
     if options.command == "status":
-        print(type(common.read_state(folder)).__name__)
+        print(type(common.emergency_stop_file_state_read(folder)).__name__)
         return 0
     if not agent_seat:
         return failed("no agent-seat is known: GIT_AUTHOR_NAME is unset; pass --as-agent-seat")

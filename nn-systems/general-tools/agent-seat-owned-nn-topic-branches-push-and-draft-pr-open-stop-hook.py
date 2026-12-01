@@ -40,7 +40,7 @@ succeeds does only when the pre-push hook could not check the branch, when git p
 the pre-push hook because its file is not executable, and when an emergency stop, as
 nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py reads it just before
 that push, was in force and named another agent-seat as its coordinating one, or its state could
-not be read within the reader's READ_DEADLINE_SECONDS.
+not be read within the reader's READ_TIMEOUT_SECONDS.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -177,9 +177,9 @@ def emergency_stop_state_read_and_push_line_note_build(agent_seat):
     """What the line of a push about to be made says about the emergency stop, or None when no stop needs saying:
     a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
     stop file, which counts as in force, or a stop state that could not be read.
-    The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
+    The read has its own short timeout because a hung ned-box mount on the Mac would otherwise use
     up the hook's budget and stop every push."""
-    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
+    state = emergency_stop.emergency_stop_file_state_read_with_timeout(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
         return f"the emergency-stop state was unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (
