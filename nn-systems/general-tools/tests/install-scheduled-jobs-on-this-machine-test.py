@@ -347,7 +347,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
       "user-rulings store's each-minute add, the hourly file-name list of the newest "
-      "Timeshift snapshot, the Obsidian copy sync on the Mac, and no other",
+      "Timeshift snapshot, the Obsidian copy sync on the Mac, the Obsidian edits cleanup on ned-box, and no other",
       sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
                             "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
@@ -365,6 +365,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
                             "obsidian-copy-sync-on-mac",
+                            "obsidian-edits-cleanup-on-ned-box",
                             "scheduled-full-test-run-of-main",
                             "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
                             "timeshift-newest-snapshot-file-name-list-write",
@@ -551,7 +552,10 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "agent-seat-terminal-captures-older-than-seven-days-delete — cron line:",
           NED_BOX_TERMINAL_CAPTURES_DELETE_LINE,
           "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job — cron line:",
-          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE],
+          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE,
+          "obsidian-edits-cleanup-on-ned-box — cron line:",
+          installer.cron_line(ned_box, real_jobs["obsidian-edits-cleanup-on-ned-box"],
+                              real_jobs["obsidian-edits-cleanup-on-ned-box"]["on"]["ned-box"])],
       (exit_code, printed.getvalue(), errors.getvalue()))
 printed, errors = io.StringIO(), io.StringIO()
 with redirect_stdout(printed), redirect_stderr(errors):

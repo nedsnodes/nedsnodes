@@ -4,6 +4,7 @@
 Run: python3 scripts/obsidian-copy-sync-on-mac.hack-test.py
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -83,7 +84,19 @@ class World:
         result = run("git", "-C", str(self.origin), "show", f"{ref}:{path}", env=self.env, check_exit=False)
         return result.stdout if result.returncode == 0 else None
 
-    def delete_branch(self, branch):
+    def delete_branch(self, branch, answers=None):
+        """Delete an edit branch the way the ned-box cleanup does: answers first, unless answers is False."""
+        if answers is not False:
+            pages = run("git", "-C", str(self.origin), "diff", "--name-only", f"{branch}^", branch, env=self.env).stdout.split()
+            content = json.dumps(answers or {page: {"state": "CLEANED", "message": "tidied"} for page in pages})
+            git = ["git", "-C", str(self.origin)]
+            blob = subprocess.run(git + ["hash-object", "-w", "--stdin"], input=content, capture_output=True,
+                                  text=True, env=self.env).stdout.strip()
+            tree = subprocess.run(git + ["mktree"], input=f"100644 blob {blob}\tanswers.json\n", capture_output=True,
+                                  text=True, env=self.env).stdout.strip()
+            commit = run(*git, "commit-tree", tree, "-m", "answers", env=self.env).stdout.strip()
+            stamp = branch.split("obsidian-edits/", 1)[1]
+            run(*git, "update-ref", f"refs/heads/obsidian-edits-answers/{stamp}", commit, env=self.env)
         run("git", "-C", str(self.origin), "update-ref", "-d", f"refs/heads/{branch}", env=self.env)
 
 
@@ -240,6 +253,30 @@ def test_typing_during_a_refresh_is_not_lost():
     check("the next pass refreshes and still keeps the typing",
           w.page("docs/a.md") == "line 1\nline 2\nline 3 main\n"
           and w.page("docs/b.md") == "my draft, typed during the pass\n")
+
+
+def test_page_whose_branch_vanished_without_answers_is_kept_with_a_box():
+    w = world()
+    w.edit("docs/a.md", "line 1\nmine #publish\nline 3\n")
+    w.sync()
+    w.delete_branch(w.edit_branches()[0], answers=False)
+    w.sync()
+    page = w.page("docs/a.md")
+    check("a sent page whose branch is gone with no answers keeps his text and says so",
+          "mine" in page and "without saying what it decided" in page, page)
+
+
+def test_declined_page_is_combined_with_main_newer_changes():
+    w = world()
+    w.edit("docs/a.md", "line 1 mine #publish\nline 2\nline 3\n")
+    w.sync()
+    branch = w.edit_branches()[0]
+    w.write_upstream({"docs/a.md": "line 1\nline 2\nline 3 main\n"}, "main edits another line")
+    w.delete_branch(branch, answers={"docs/a.md": {"state": "DECLINED", "message": "no"}})
+    w.sync()
+    page = w.page("docs/a.md")
+    check("a declined page keeps his line and takes main's newer line on another line",
+          "line 1 mine" in page and "line 3 main" in page and "DECLINED" in page, page)
 
 
 def test_failed_fetch_exits_1_and_says_so_on_the_status_page():
