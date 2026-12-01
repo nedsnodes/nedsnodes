@@ -411,39 +411,82 @@ with tempfile.TemporaryDirectory() as scratch:
           (result.returncode, result.stdout, result.stderr))
 
 
-def run_without_log_dir(root, home):
-    """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
+def environment_without_tmpdir(root, home):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("TMPDIR", "TEMP", "TMP")}
     environment.update({"HOME": str(home), RAN_FILE_VARIABLE: str(root / "ran.txt")})
+    return environment
+
+
+def run_without_log_dir(root, home, driver=None):
+    """Run the program with no --log-dir and no TMPDIR, as a session on ned-box does."""
     command = program_command_line(root)
     del command[command.index("--log-dir"):command.index("--log-dir") + 2]
-    return subprocess.run([sys.executable, *command], capture_output=True, text=True,
-                          env=environment, stdin=subprocess.DEVNULL, check=False)
+    return subprocess.run([sys.executable, *(("-c", driver) if driver else ()), *command],
+                          capture_output=True, text=True,
+                          env=environment_without_tmpdir(root, home),
+                          stdin=subprocess.DEVNULL, check=False)
 
 
-# --- Without --log-dir or TMPDIR, the log directory is on disk under ~/.cache ----
+RUN_AS_DARWIN_DRIVER = r'''
+import importlib.util, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+sys.exit(program.main(arguments, platform="darwin"))
+'''
+
+# --- Off Linux, with no --log-dir or TMPDIR, the report is under the system temp directory ---
+# The driver makes this case run the same on ned-box as on the Mac.
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     make_repo(root, {"a-test.py": PASSES})
     home = root / "home"
     home.mkdir()
-    result = run_without_log_dir(root, home)
-    parent = home / ".cache" / "run-all-test-suites-temporary-log-directories"
-    made = list(parent.glob("run-all-test-suites-*"))
-    check("with no --log-dir and TMPDIR unset, the log directory is made under "
-          "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
-          result.returncode == 0 and len(made) == 1
-          and (made[0] / "test-run-report.txt").is_file(),
-          (result.returncode, result.stderr, made))
-    (home / ".cache").rename(home / "cache-moved-aside")
-    (home / ".cache").write_text("a file where the directory should be\n")
-    result = run_without_log_dir(root, home)
-    check("when that directory cannot be made, the program exits 2, names it and says "
-          "to give a --log-dir",
-          result.returncode == 2 and str(parent) in result.stderr
-          and "Run this again with a --log-dir" in result.stderr,
-          (result.returncode, result.stderr))
+    system_temp = pathlib.Path(subprocess.run(
+        [sys.executable, "-c", "import tempfile; print(tempfile.gettempdir())"],
+        capture_output=True, text=True, env=environment_without_tmpdir(root, home),
+        check=True).stdout.strip())
+    result = run_without_log_dir(root, home, driver=RUN_AS_DARWIN_DRIVER)
+    first = lines(result.stdout)[0] if result.stdout else ""
+    named = pathlib.Path(first.split("; logs in ", 1)[1]) if "; logs in " in first else None
+    check("off Linux, with no --log-dir and TMPDIR unset, the report is written in the log "
+          "directory the first line names, under the system temp directory, not ~/.cache",
+          result.returncode == 0 and named is not None and named.parent == system_temp
+          and (named / "test-run-report.txt").is_file()
+          and not (home / ".cache" / "run-all-test-suites-temporary-log-directories").exists(),
+          (result.returncode, first, result.stderr, system_temp))
+    if named is not None and named.parent == system_temp:
+        shutil.rmtree(named, ignore_errors=True)
+
+
+# --- On Linux, without --log-dir or TMPDIR, the log directory is on disk under ~/.cache ----
+if sys.platform.startswith("linux"):
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        make_repo(root, {"a-test.py": PASSES})
+        home = root / "home"
+        home.mkdir()
+        result = run_without_log_dir(root, home)
+        parent = home / ".cache" / "run-all-test-suites-temporary-log-directories"
+        made = list(parent.glob("run-all-test-suites-*"))
+        check("with no --log-dir and TMPDIR unset, the log directory is made under "
+              "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
+              result.returncode == 0 and len(made) == 1
+              and (made[0] / "test-run-report.txt").is_file(),
+              (result.returncode, result.stderr, made))
+        (home / ".cache").rename(home / "cache-moved-aside")
+        (home / ".cache").write_text("a file where the directory should be\n")
+        result = run_without_log_dir(root, home)
+        check("when that directory cannot be made, the program exits 2, names it and says "
+              "to give a --log-dir",
+              result.returncode == 2 and str(parent) in result.stderr
+              and "Run this again with a --log-dir" in result.stderr,
+              (result.returncode, result.stderr))
+else:
+    print("SKIP  2 cases: a run with no --log-dir and no TMPDIR uses ~/.cache only on Linux")
 
 # --- Off Linux, a run with no --log-dir and no TMPDIR uses the system temp directory ---
 module = load_program_module()

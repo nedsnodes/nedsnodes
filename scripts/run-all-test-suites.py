@@ -26,8 +26,8 @@ Usage:
                 ceiling, and otherwise the machine's core count, or the number
                 of suites to run when that is fewer
   --log-dir     where each suite's output and the report are written;
-                default, a new directory under TMPDIR when it is set or off
-                Linux, and otherwise under
+                default, a new directory under TMPDIR when it is set, under
+                the system temp directory off Linux, and otherwise under
                 ~/.cache/run-all-test-suites-temporary-log-directories,
                 on Linux removed two days after its run ends. Two runs cannot share
                 one --log-dir: the second exits 3
@@ -5197,7 +5197,7 @@ def main(argv=None, platform=None):
                       f"run has finished.", file=sys.stderr)
                 return EXIT_LOCKED
         else:
-            log_dirs_parent = temporary_log_directories_parent_from_tmpdir_or_home_cache()
+            log_dirs_parent = temporary_log_directories_parent_from_tmpdir_or_home_cache(platform)
             try:
                 log_dirs_parent.mkdir(parents=True, exist_ok=True)
                 log_dir = Path(tempfile.mkdtemp(prefix=f"{PROGRAM_FILE_NAME_STEM}-",
