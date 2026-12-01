@@ -416,7 +416,9 @@ def run_classification_cases(fixture):
             ("spelled with a doubled slash", f"{request} docs//review-note.md"),
             ("in a list item", f"- {request} `docs/review-note.md`"),
             ("after a list item that opens a fenced block", f"- ```\n  print('x')\n  ```\n\n{request} docs/review-note.md"),
-            ("in a nested list item indented four spaces", f"- Tests:\n    - {request} docs/review-note.md")]:
+            ("in a nested list item indented four spaces", f"- Tests:\n    - {request} docs/review-note.md"),
+            ("directly above a --- line, which makes it a setext heading", f"{request} docs/review-note.md\n---\n"),
+            ("on a line after a hard line break", f"Please review:  \n{request} docs/review-note.md")]:
         plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
         check(f"a request {name} is read in git's spelling and gets codex-review-and-head-tests-tier",
               plan["tier"] == "codex-review-and-head-tests-tier", plan)
@@ -424,7 +426,10 @@ def run_classification_cases(fixture):
             ("quoted with >", f"> {request} docs/review-note.md"),
             ("in a fenced example", f"Write it like this:\n\n```\n{request} docs/review-note.md\n```\n"),
             ("in a list item's code span", f"- `{request} docs/review-note.md`"),
-            ("in a code span inside a sentence", f"Add `{request} docs/review-note.md` to ask for it.")]:
+            ("in a code span inside a sentence", f"Add `{request} docs/review-note.md` to ask for it."),
+            ("on a continuation line of a multi-line code span", f"Write `the line\n  {request} docs/review-note.md` to ask."),
+            ("on an indented continuation line of a multi-line code span naming ./",
+             f"Write `the line\n    {request} ./docs/review-note.md` to ask.")]:
         plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
         check(f"a request line {name} only shows the line, so the file stays at no-reviewer-tier",
               plan["tier"] == "no-reviewer-tier" and "does not ask for a review of its code" in plan["tier_decided_by"], plan)
