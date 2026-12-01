@@ -182,8 +182,8 @@ On 2026-11-04, `scripts/ghi-guide-agent-ask.py --include-closed`, asked for a GH
 
 ## Next action
 
-1. Agent-seat test-systems-master checks whether Part 1 still saves test-run time now that merge-lane-2's head test runs save their recordings apart, as What changed since filing says; pull request (1) waits for that check. If Part 1 no longer saves test-run time, agent-seat test-systems-master records the figures in this GHI-MD and brings them to the user instead of building it.
-2. If it does, agent-seat test-systems-master builds pull request (1), Part 1, from main, as Build says, which includes changing `adopt_passing_recordings_that_match_the_checkout` and `scripts/run-all-test-suites-recordings-saved-apart-then-adopted-when-they-match-the-merge-commit-test.py` to work with a directory of recordings per nn-test-suite.
+1. Done: agent-seat test-systems-master checked whether Part 1 still saves test-run time now that merge-lane-2's head test runs save their recordings apart, as What changed since filing says. With saving apart and adoption in place, Part 1 saves at most 4.5% of the head test runs' CPU time and 5.3% of the after-merge test runs' (nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/test-systems-master/ghi-2569-part-1-saving-with-recordings-saved-apart-2026-11-30/findings.md), and 35.5–38.5% of the CPU time of the nn-test-suites agent-seats' test runs select, at limit 32 (the replay under Evidence). So pull request (1) is built.
+2. Agent-seat test-systems-master builds pull request (1), Part 1, from main, as Build says, which includes changing `adopt_passing_recordings_that_match_the_checkout` and `scripts/run-all-test-suites-recordings-saved-apart-then-adopted-when-they-match-the-merge-commit-test.py` to work with a directory of recordings per nn-test-suite.
 
 ## Deferred-decisions
 
