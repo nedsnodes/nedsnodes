@@ -102,6 +102,22 @@ sys.exit(int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP_EXIT
          if os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_FAILING_STEP") == step else 0)
 '''
 
+REVIEW_PLAN = "pull-request-review-plan.py"
+# Prints MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier,
+# and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT, writing a refusal to stderr
+# when that is 1.
+STUB_REVIEW_PLAN = r'''#!/usr/bin/env python3
+import json, os, sys
+exit_code = int(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT", "0"))
+if exit_code == 1:
+    sys.stderr.write("pull-request-review-plan: injected refusal\n")
+    sys.exit(1)
+print(os.environ.get("MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN") or json.dumps(
+    {"tier": "claude-and-codex-review-and-head-tests-tier", "delta_tier": None,
+     "delta_only_review_applies": None}))
+sys.exit(exit_code)
+'''
+
 failures = []
 
 
@@ -150,6 +166,7 @@ def build_repositories(scratch):
     (checkout / "scripts").mkdir()
     for step in STEPS:
         (checkout / "scripts" / step).write_text(STUB_STEP)
+    (checkout / "scripts" / REVIEW_PLAN).write_text(STUB_REVIEW_PLAN)
     return checkout, main_commit, head_reviewed_before, head_commit, merge_base
 
 
@@ -310,8 +327,71 @@ def main():
               and f"step 5 of 5: {STEPS[4]}: skipped, because the entry's claude_reviewer is "
                   f"false" in completed.stdout
               and completed.stdout.rstrip().endswith(
-                  "PR 7: steps 1 to 4 exited 0 and step 5 was skipped; nothing was merged."),
+                  "PR 7: steps 1, 2, 3, 4 exited 0 and step 5 was skipped; nothing was merged."),
               detail)
+
+        no_reviewer = ("the review plan puts this round at no-reviewer-tier, which calls for "
+                       "no reviewer")
+        for case, plan in (
+                ("a whole round the review plan puts at no-reviewer-tier",
+                 {"tier": "no-reviewer-tier", "delta_tier": None,
+                  "delta_only_review_applies": None}),
+                ("a fix-round reviewed by its new commits alone, whose delta tier is "
+                 "no-reviewer-tier",
+                 {"tier": "claude-and-codex-review-and-head-tests-tier",
+                  "delta_tier": "no-reviewer-tier", "delta_only_review_applies": True})):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers, [first_round],
+                environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(plan)})
+            detail = f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}"
+            check(f"{case} runs steps 1, 2 and 4, runs neither Codex nor the Claude reviewer, "
+                  f"says why, and exits 0",
+                  completed.returncode == 0
+                  and [call["step"] for call in calls] == [STEPS[0], STEPS[1], STEPS[3]]
+                  and f"step 3 of 5: {STEPS[2]}: skipped, because {no_reviewer}."
+                  in completed.stdout
+                  and f"step 5 of 5: {STEPS[4]}: skipped, because {no_reviewer}."
+                  in completed.stdout
+                  and "review tier of this round no-reviewer-tier" in completed.stdout
+                  and completed.stdout.rstrip().endswith(
+                      "PR 7: steps 1, 2, 4 exited 0 and steps 3 and 5 were skipped; nothing "
+                      "was merged."), detail)
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [first_round],
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                {"tier": "no-reviewer-tier",
+                 "delta_tier": "claude-and-codex-review-and-head-tests-tier",
+                 "delta_only_review_applies": True})})
+        check("a fix-round whose delta tier calls for reviewers runs all five steps, though the "
+              "whole pull request is at no-reviewer-tier",
+              completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        completed, calls, _ = run_program(
+            scratch, checkout, helpers, [first_round],
+            environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "3"})
+        check("a review plan that exits 3 has still printed its plan, so every step runs",
+              completed.returncode == 0 and ran_in_order_then_together(calls, STEPS),
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        for case, changes, says in (
+                ("refuses", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT": "1"},
+                 "exited 1, so this round's review tier is not known: pull-request-review-plan: "
+                 "injected refusal"),
+                ("prints no JSON", {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": "not json"},
+                 "but its output is not a plan with this round's tier"),
+                ("prints a plan with no tier",
+                 {"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                     {"tier": None, "delta_tier": None, "delta_only_review_applies": None})},
+                 "but its plan gives this round's tier as None")):
+            completed, calls, _ = run_program(scratch, checkout, helpers, [first_round],
+                                              environment_changes=changes)
+            check(f"a review plan that {case} exits 2 before any step, saying why",
+                  completed.returncode == 2 and calls == []
+                  and completed.stdout.startswith("PR 7: no step run: ")
+                  and says in completed.stdout,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
         completed, calls, _ = run_program(
             scratch, checkout, helpers, [{**fix_round, "head": head_commit[:10],
@@ -789,7 +869,7 @@ def main():
               "Runs at the same time need separate --review-tools-worktree-at-main worktrees"
               in " ".join(completed.stdout.split()), completed.stdout)
 
-        for step in STEPS:
+        for step in (*STEPS, REVIEW_PLAN):
             stub = checkout / "scripts" / step
             stub.rename(stub.with_suffix(".away"))
             completed, calls, _ = run_program(scratch, checkout, helpers, [first_round])
