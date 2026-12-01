@@ -3269,8 +3269,6 @@ def test_every_typed_message_copies_a_bare_answer_with_the_walk_document_missing
 def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_check_programs_close_step():
     rulings_store = load_module_by_path("standing_user_rulings_store_for_copy_test", CHECKOUT / "scripts" / (
         "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"))
-    conversion = load_module_by_path("walk_minutes_conversion_hack_for_copy_test", HOOK_SCRIPT.parent / (
-        "walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py"))
     check_program = load_module_by_path("walk_check_program_for_bare_answer_copy_test", CHECK_PROGRAM_FILE)
     parser = COPY_WALK_FINDER.markdown_parser()
     for prompt in ("a", "approved", "I approve", "d", "disapproved", "z", "next"):
@@ -3286,8 +3284,6 @@ def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_c
         check(f"the copied {prompt!r} is no answer line", check_program.ANSWER_LINE.match(line) is None, line)
         check(f"the copied {prompt!r} is no user-ruling in the standing store",
               rulings_store.walk_minutes_said_at(line) is None, line)
-        check(f"the copied {prompt!r} is no line the one-time conversion reads as an item",
-              conversion.RECORDED_ITEMS.match(line) is None, line)
     case = CopyCase()
     (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + "\n#case_against weak: nothing argues against it.\n")
     case.run("a")
