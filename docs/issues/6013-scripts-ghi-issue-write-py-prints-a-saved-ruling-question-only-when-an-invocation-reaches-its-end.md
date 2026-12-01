@@ -34,9 +34,20 @@ One caller shows the harm: `nn-systems/handoff/handoff-task-list-close-keep-or-m
 
 ## What to do
 
-This is for ned-box-helper, the agent-seat that owns this code: its [PR 1708](https://github.com/nedsnodes/nedsnodes/pull/1708) added `report_open_ruling_questions()` at the end of each invocation.
+Done: PR 6138 did all four items below; see Outcome.
+
+This was for ned-box-helper, the agent-seat that owns this code: its [PR 1708](https://github.com/nedsnodes/nedsnodes/pull/1708) added `report_open_ruling_questions()` at the end of each invocation.
 
 1. In `scripts/ghi-issue-write.py`, make `create()` and `edit()` print the open ruling questions on every exit once a question may be saved, refused exits included, whether this invocation or an earlier one saved it. One way is a `try`/`finally` around the steps after ghi-guide-agent's check; another is one place in `main_with_stop_signals_raising_system_exit()` that reports for every operation. Reuse `report_open_ruling_questions()`, which GHI [1132](https://github.com/nedsnodes/nedsnodes/issues/1132)'s design governs, so the question is not shown in a second way. It already reports its own failures to read the log-store instead of raising them, so it does not hide the refusal.
 2. Settle two cases the reuse meets. When `file_issue()` is refused in `create()`, there is no GHI number yet for the block's first line. And the block opens "Filed GHI <number>" or "Edited GHI <number>" even when the push or pull request then failed, so on a refused exit it should say that the filing or the edit did not finish.
 3. Add a test case for each of the two operations that saves a question, has the push or pull-request step refused, and checks that the block is printed before the refusal.
 4. Make sure the handoff caller above sees the question on a failure, whether by reading the block from a failed invocation's whole output or by `ghi-issue-write.py` printing the saved question's log-store path in a line made for programs to read.
+
+## Outcome
+
+Done. PR [ghi-issue-write.py prints a saved ruling question when a create or edit stops on an error, the line-form refusal included](https://github.com/nedsnodes/nedsnodes/pull/6138), by ned-box-helper, merged to main at 2026-12-01T11:27:27Z as merge commit `2887dd1db`, and the issue is closed as completed. For each item under What to do:
+
+1. In `create()`, the steps after ghi-guide's check (filing the issue, landing the GHI-MD and linking the body) run inside a `try` whose `except Exception` reports the open ruling questions through `report_open_ruling_questions()` and then re-raises; the resumed filing's body link gets the same `try`. In `edit()`, the `try` covers everything from the landing-state branch onwards, `refuse_to_land_edit()` included, so a question an earlier run saved is shown when this run is refused there too. It catches `Exception`, not `BaseException`, so a stop signal raised as `SystemExit` is not held up by a log-store read.
+2. On a failed run the block opens "GHI <n> was not fully filed" or "GHI <n> was not fully edited", followed by "this run stopped early; the error it ends with says why". It opens "No GHI was filed: …" when GitHub never gave the issue a number, and the question is then looked up under the name it was saved under before the issue had a number. A successful run prints what it printed before.
+3. `scripts/ghi-issue-write-test.py` has four new checks: a create whose push fails, a create whose `gh issue create` fails, a resumed create whose body link fails while an earlier run's question is open, and an edit whose push fails. Each one checks the block's opening, its log-store citation and a nonzero `Refused.code`. Each fails on the main before the fix and passes after it.
+4. `nn-systems/handoff/handoff-task-list-close-keep-or-move-answers-check-and-apply.py`'s `RULING_QUESTION_BLOCK_FIRST_LINE` also matches the two failure openings, so `ruling_question_lines()` reads the whole block from a failed run. Its test builds each failure opening with ghi-issue-write.py's own `ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished` and checks that the whole block is returned.
