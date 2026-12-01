@@ -3160,12 +3160,36 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
         design_outcome = raised
     check("create on a landed design whose name carries no number, refused "
           "by validate for its issue: line, ends with the open question an "
-          "earlier edit saved",
+          "earlier edit saved, and, with no lookup of the issue's body, does "
+          "not call the filing finished",
           design_outcome is not None and design_outcome.code == 64
           and bool(design_lines)
-          and design_lines[-1].startswith("Filed GHI 571. ")
+          and design_lines[-1].startswith("GHI 571 was not fully filed")
           and f"The question is entry E1 of {resumed_store / design_question}"
           in design_lines[-1], (design_outcome, design_lines[-1:]))
+    headless = scratch / "headless-landed-design.feature.design.md"
+    headless.write_text(tool.with_issue_frontmatter(
+        "Body text whose heading a local edit removed.\n", REPO, 572,
+        EDIT_TITLE), encoding="utf-8")
+    headless_question, _ = tool.record_ruling_question(
+        headless.name[:-len(".md")], REPO,
+        tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
+        tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
+    headless_lines = []
+    try:
+        tool.create(headless, REPO, scratch, Recorder({}),
+                    headless_lines.append)
+        headless_outcome = None
+    except tool.Refused as raised:
+        headless_outcome = raised
+    check("create on a landed design with an issue: line but no heading, "
+          "refused by validate for its heading, ends with the open question "
+          "an earlier edit saved",
+          headless_outcome is not None and headless_outcome.code == 64
+          and "has no heading" in str(headless_outcome)
+          and bool(headless_lines)
+          and f"The question is entry E1 of {resumed_store / headless_question}"
+          in headless_lines[-1], (headless_outcome, headless_lines[-1:]))
     log_store_at(scratch / "resumed-filing-store-after")
     rerun, rerun_lines, rerun_outcome = numbered_run(
         "Handoff dialog: older words")
