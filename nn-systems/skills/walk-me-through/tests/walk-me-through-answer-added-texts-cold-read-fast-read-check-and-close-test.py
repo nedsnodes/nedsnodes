@@ -6504,10 +6504,10 @@ def test_two_successive_held_rulings_on_one_item_are_each_released():
           described(held_again) + described(closed) + minutes)
 
 
-def held_part_answers_released(check_flags, new_item_answer, earlier_ruling=None, reply="a"):
+def held_part_answers_released(check_flags, new_item_answer, earlier_ruling=None, reply="a", after_hold=None):
     """Run on a three-part item 3 of 9: an optional earlier ruling, `check` with check_flags, a hold for a new item a
-    finding raised, then the user's answer to it, new_item_answer as check's flags; return (the case, the runs, the
-    new item's label)."""
+    finding raised, after_hold(case) when given, then the user's answer to it, new_item_answer as check's flags;
+    return (the case, the runs, the new item's label)."""
     case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
     runs = []
     if earlier_ruling:
@@ -6519,8 +6519,85 @@ def held_part_answers_released(check_flags, new_item_answer, earlier_ruling=None
         document[:after] + unshown_item("the change a finding raised", FIX_NEXT_LINE) + document[after:])
     runs.append(case.run("close", "--hold-answer-until-new-item-answered"))
     new_item = marker(case)[len("#next_to_present "):]
+    if after_hold:
+        after_hold(case)
     runs += [case.run("check", *new_item_answer), case.run("close")]
     return case, runs, new_item
+
+
+ALL_PARTS_APPROVED = ("--part-answer", "1=A", "--part-answer", "2=A", "--part-answer", "3=A")
+HELD_PARTS_DECIDED_WITHOUT_FAST_READ = ("\nitem 3 of 9: part 1 disapproved <rejected>, part 2 disapproved <rejected>, "
+                                        "part 3 disapproved <rejected>; not every text the change adds has had a "
+                                        "fast read.\n")
+
+
+def test_a_held_approval_of_every_part_released_as_disapproved_claims_no_fast_read_of_the_unread_alternative():
+    case, runs, new_item = held_part_answers_released(ALL_PARTS_APPROVED, ("--disapproved",), reply="1 a 2 a 3 a")
+    minutes = case.minutes.read_text()
+    check("a held approval of every part, released by the new item's disapproval, records every part disapproved "
+          "without saying every text has had a fast read, since no fast read read the `#new_if_d` text it adds",
+          all(run.returncode == 0 for run in runs) and HELD_PARTS_DECIDED_WITHOUT_FAST_READ in minutes
+          and "part 3 disapproved <rejected>; every text" not in minutes
+          and NEW_IF_D_TEXT not in case.calls.read_text() and not marker(case).startswith("#next_to_present item 3"),
+          "".join(described(run) for run in runs) + minutes)
+    check("close names the `#new_if_d` text that has had no fast read and the fast read to give it",
+          f"item 3 of 9's `#new_if_d` text 1, `{NEW_IF_D_TEXT.strip()}`, which the answers recorded for its parts "
+          "add, has had no fast read" in runs[-1].stdout
+          and f"run `python3 {case.stand_in.resolve()} --target <that file> --without-question-4`" in runs[-1].stdout,
+          described(runs[-1]))
+    closed_again = [case.run("check", "--moved-on-no-decision", reply="next item"), case.run("close")]
+    check("a later close records item 3 of 9 no more",
+          case.minutes.read_text().count("\nitem 3 of 9: part 1 disapproved") == 1,
+          "".join(described(run) for run in closed_again) + case.minutes.read_text())
+
+
+def test_a_held_approval_of_every_part_released_as_disapproved_claims_the_fast_read_an_earlier_read_gave():
+    def alternative_already_read(case):
+        case.record_holding(NEW_IF_D_TEXT.strip(), name=f"{WALK_NAME}-item-3-of-9-new-if-d-1-2026-10-15")
+
+    case, runs, _ = held_part_answers_released(ALL_PARTS_APPROVED, ("--disapproved",), reply="1 a 2 a 3 a",
+                                               after_hold=alternative_already_read)
+    minutes = case.minutes.read_text()
+    check("a released disapproval whose `#new_if_d` text a fast read of the walk has read says every text has had one",
+          all(run.returncode == 0 for run in runs)
+          and "part 3 disapproved <rejected>; every text the change adds has had a fast read.\n" in minutes
+          and "has had no fast read" not in runs[-1].stdout,
+          "".join(described(run) for run in runs) + minutes)
+
+
+def test_a_held_approval_released_whose_item_cannot_be_read_says_its_texts_were_not_looked_up():
+    def item_removed(case):
+        path = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+        document = path.read_text()
+        start = document.index("## Item 3 of 9")
+        path.write_text(document[:start] + document[document.index("\n## ", start) + 1:])
+
+    case, runs, _ = held_part_answers_released(ALL_PARTS_APPROVED, ("--disapproved",), reply="1 a 2 a 3 a",
+                                               after_hold=item_removed)
+    check("a release whose held item is gone from the walk-document claims no fast read and says why its texts were "
+          "not looked up",
+          all(run.returncode == 0 for run in runs) and HELD_PARTS_DECIDED_WITHOUT_FAST_READ in case.minutes.read_text()
+          and "item 3 of 9's texts could not be looked up for a fast read, so the walk-minutes do not say every text "
+              f"the change adds has had one: the held answer's line in {case.minutes}, `item 3 of 9`: "
+              in runs[-1].stdout,
+          "".join(described(run) for run in runs) + case.minutes.read_text())
+
+
+def test_answers_to_an_item_s_last_parts_fast_read_what_its_parts_a_released_hold_disapproved_add():
+    case = Case(next_to_present="item 3 of 9", document=PARTS_DOCUMENT)
+    held, new_item = held_ruling_on_part_raised_new_item(case, 1, "the change a finding raised")
+    runs = [held, case.run("check", "--disapproved", reply="d"), case.run("close")]
+    calls_before = case.calls.read_text()
+    runs += [case.run("check", "--part-answer", "2=A", "--part-answer", "3=A", reply="2 a 3 a"), case.run("close")]
+    minutes = case.minutes.read_text()
+    check("the user's answer to an item's last parts, after a released hold recorded part 1 disapproved, fast-reads "
+          "the `#new_if_d` text part 1 adds before close says every text the change adds has had a fast read",
+          all(run.returncode == 0 for run in runs) and NEW_IF_D_TEXT not in calls_before
+          and NEW_IF_D_TEXT in case.calls.read_text()
+          and f'- `#new_if_d` text 1, "`{NEW_IF_D_TEXT.strip()}`": fast read had to be run (' in minutes
+          and "\nitem 3 of 9: part 2 approved <accepted>, part 3 approved <accepted>; every text the change adds has "
+              "had a fast read.\n" in minutes,
+          "".join(described(run) for run in runs) + minutes)
 
 
 def test_a_held_answer_that_completes_an_item_s_parts_records_only_those_parts():
