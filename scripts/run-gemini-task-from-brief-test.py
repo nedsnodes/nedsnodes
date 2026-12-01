@@ -39,7 +39,7 @@ with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps([os.getcwd(), args, sys.stdin.read()]) + "\n")
 print("agy stderr", file=sys.stderr, flush=True)
 if args == ["--version"]:
-    print("1.5.21", flush=True)
+    print("MEASURED_ON_AGY_VERSION", flush=True)
     sys.exit(0)
 if "GEMINI_API_KEY" in os.environ:
     print("agy was given GEMINI_API_KEY", flush=True)
@@ -94,6 +94,8 @@ class GeminiTaskTests(unittest.TestCase):
                               ("sandbox-exec", FAKE_SANDBOX)):
             script = self.bin / name
             script.write_text(content.replace("#!PYTHON", "#!" + sys.executable)
+                              .replace("MEASURED_ON_AGY_VERSION",
+                                       runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
                               .replace("@LISTED@", LISTED_MODEL).replace("@OTHER@", OTHER_LISTED_MODEL))
             script.chmod(0o755)
         self.brief = self.base / "brief.md"
@@ -180,7 +182,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn(runner.agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER,
                       result.stderr.splitlines()[0])
         self.assertIn(f"is {limit + 1:,} bytes of UTF-8, over {limit:,}", result.stderr)
-        self.assertIn("the installed agy is version 1.5.21.", result.stderr)
+        self.assertIn(f"the installed agy is version {runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}.", result.stderr)
         self.assertIn("Otherwise: run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o", result.stderr)
         self.assertIn("If you may edit that input and can cut it by 1 bytes or more", result.stderr)
         self.assertTrue(all(line.startswith("run-gemini-task-from-brief: ")
