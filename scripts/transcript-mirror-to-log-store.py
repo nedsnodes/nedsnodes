@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Mirror this machine's Claude Code transcripts, handoffs, task lists, seat-briefs,
 global CLAUDE.md and, on the Mac, the Remote Control reconnect watcher's log
-into the log-store on ned-box.
+and the reminder-cooldown's events into the log-store on ned-box.
 
 Usage:
   scripts/transcript-mirror-to-log-store.py                   # one pass, one line per source
   scripts/transcript-mirror-to-log-store.py --failures-only   # one pass, only FAILED lines (cron)
 
 WHAT IT MIRRORS AND WHERE (user-ruled 2026-09-07, "I think we should backup
-our transcripts to the nedbox"; recorded on nedschorus#7). Seven sources under
+our transcripts to the nedbox"; recorded on nedschorus#7). Eight sources under
 the home, the SOURCES table: `~/.claude/projects/`, which holds every
 session's transcript (`<project-key>/<session-id>.jsonl`) and beside them the
 memory store (`<project-key>/memory/`); `~/.claude/handoffs/`;
@@ -24,7 +24,12 @@ ned-box this source is absent and has nothing to mirror; and
 the Remote Control reconnect watcher's log directory on the Mac,
 `~/.local/state/claude/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>/`, its
 <REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>-decisions.jsonl and notices, which ned-box has nowhere else. ned-box has no
-such directory, because there the watcher writes into the log-store itself.
+such directory, because there the watcher writes into the log-store itself;
+and the reminder-cooldown's events on the Mac,
+`~/.local/state/claude/reminder-cooldown-events/`, which
+nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py
+writes there on the Mac only, writing ned-box's straight into the store's
+ned-box/reminder-cooldown-events/.
 Git tracks none of these; for the Mac, the store's copy is the only one off
 the machine.
 They go to the log-store as the third kind of byproduct, one subdirectory per
@@ -40,6 +45,7 @@ subagent definitions:
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/CLAUDE.md
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>-decisions.jsonl
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/agent-seat-terminal-captures/<seat>/<file>
+  /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/reminder-cooldown-events/reminder-cooldown-showings-held-back-triggers-and-replies.jsonl
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/ned-box/projects/...
 
 `mac` and `ned-box` are the names CLAUDE.md uses for the two machines; this
@@ -182,6 +188,13 @@ _agent_seat_terminal_captures_spec = importlib.util.spec_from_file_location(
 agent_seat_terminal_captures = importlib.util.module_from_spec(_agent_seat_terminal_captures_spec)
 _agent_seat_terminal_captures_spec.loader.exec_module(agent_seat_terminal_captures)
 
+_reminder_cooldown_spec = importlib.util.spec_from_file_location(
+    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
+    pathlib.Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py")
+reminder_cooldown = importlib.util.module_from_spec(_reminder_cooldown_spec)
+_reminder_cooldown_spec.loader.exec_module(reminder_cooldown)
+
 SEAT_BRIEF_FILE_NAME = "CLAUDE.local.md"
 GLOBAL_INSTRUCTIONS_FILE_NAME = "CLAUDE.md"
 # The Remote Control reconnect watcher's PROGRAM; on the Mac it logs to
@@ -215,6 +228,9 @@ SOURCES = (
     (agent_seat_terminal_captures.AGENT_SEAT_TERMINAL_CAPTURES_DIRECTORY_NAME,
      agent_seat_terminal_captures.AGENT_SEAT_TERMINAL_CAPTURES_DIRECTORY_UNDER_HOME_ON_A_MACHINE_WITHOUT_THE_LOG_STORE,
      agent_seat_terminal_captures.AGENT_SEAT_TERMINAL_CAPTURES_DIRECTORY_NAME, None),
+    (reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_NAME,
+     reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_UNDER_HOME_ON_A_MACHINE_WITHOUT_THE_LOG_STORE,
+     reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_NAME, None),
 )
 # mirror_one's outcome for a source that is absent or has no files to take.
 NOTHING_TO_MIRROR = "nothing to mirror"

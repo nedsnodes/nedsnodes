@@ -29,7 +29,7 @@ All three change what the page decides, so each needs the user's approval. Close
 
 ## Question 4: what should be code
 
-The answer is `question-4-what-should-be-code-answer.md` in the record directory. Each of its ten items proposes that code do a step the page now leaves to an agent. ghi-guide-agent was asked on 2026-11-29 which GHIs already cover each.
+The answer is `question-4-what-should-be-code-answer.md` in the record directory. Each of its ten items proposes that code do a step the page now leaves to an agent. ghi-guide was asked on 2026-11-29 which GHIs already cover each.
 
 - Item 1, the instruction-file guard checking that a `#pre_approved_change` marker's second line names one of the page's exceptions or "on neither list": proposal 9 of GHI [5472](https://github.com/nedsnodes/nedsnodes/issues/5472) is this same check, and it is settled there, not here.
 - Item 3, checking a quotation of the user in a marker against the transcripts: GHI 1268's § Checking a quotation of the user rules this check (user-ruled 2026-10-03), not yet built. It is settled there, not here.

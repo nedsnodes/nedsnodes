@@ -193,7 +193,7 @@ These go to the user in the approval-walk on this design.
 - GHI [A small HTTP service with SQLite on ned-box keeps one record of every agent-seat on both machines](https://github.com/nedsnodes/nedsnodes/issues/972): a service on ned-box whose database could hold what the metadata files hold.
 - GHI [Warn an agent when its reply names a document for the user without a link the user can open on his Mac](https://github.com/nedsnodes/nedsnodes/issues/1213): its check is about links to files on ned-box; a site URL is not one.
 - GHI 1186's trial page of 2026-10-12, [Question Page Trial](https://claude.ai/artifact/6dLHXaM8yPxEe1Uc2HH3PY), from the earlier pop-up design; it opens only under the account that published it.
-- Related-issue query, 2026-11-28: ghi-guide-agent, asked about answerable item pages and a password-protected public host, open and closed GHIs: GHIs 2175, 2168, 1186, 2390, 1213, 972 and 1809 are related; of the open issues other than 1186 itself, "No open issue covers hosting pages on a password-protected public web host"; and no closed GHI matches.
+- Related-issue query, 2026-11-28: ghi-guide, asked about answerable item pages and a password-protected public host, open and closed GHIs: GHIs 2175, 2168, 1186, 2390, 1213, 972 and 1809 are related; of the open issues other than 1186 itself, "No open issue covers hosting pages on a password-protected public web host"; and no closed GHI matches.
 
 ## Provisional additions (not yet vetted by the user)
 

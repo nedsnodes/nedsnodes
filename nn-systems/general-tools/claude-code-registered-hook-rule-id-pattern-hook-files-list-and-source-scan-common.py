@@ -33,6 +33,8 @@ RULE_ID_OPENING_PATTERN = re.compile(r"\[rule (" + RULE_ID_WORDS + r")\] ")
 # A `\[rule` is a regular expression that matches an ID, not an ID.
 RULE_ID_LIKE_PATTERN = re.compile(r"(?<!\\)\[rule\b[^\]\n]*\]?")
 CLAUDE_PROJECT_DIRECTORY_PREFIXES = ('"$CLAUDE_PROJECT_DIR"/', "$CLAUDE_PROJECT_DIR/")
+CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS = (
+    ".claude/settings.json", bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
 
 
 def registered_hook_paths(settings_path):

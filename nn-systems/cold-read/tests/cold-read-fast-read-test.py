@@ -378,7 +378,7 @@ GEMINI_ULTRA_QUOTA_STDERR = (
     + '","error_code":429,"retryable":true}\n')
 ULTRA_QUOTA_LINE = "Ultra quota used up; Sonnet read this; Gemini resets in 2h27m."
 ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the user, because he "
-                          "wants to know when the fast read fell back to Sonnet.")
+                          "wants to know when the cold-read-fast-read fell back to Sonnet.")
 
 failures = []
 passes = []
@@ -1305,7 +1305,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with --without-question-4, the Question 4 section says only that Question 4 "
           "was not asked because of the option, before the sentence coverage",
           question_4_part.lstrip("\n").startswith(
-              "Question 4 was not asked: this fast read was run with --without-question-4.\n")
+              "Question 4 was not asked: this cold-read-fast-read was run with --without-question-4.\n")
           and QUESTION_4_STUB_ANSWER.strip() not in report_text
           and "Question 4 was not answered" not in report_text
           and coverage_heading in question_4_part,
@@ -2512,16 +2512,22 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           result.returncode == 0 and brief_report.is_file(),
           f"exit {result.returncode}; stderr={result.stderr!r}")
     check("the warning is on stderr, naming the class and step 2's exemption",
-          "unless step 2 of the /cold-read skill exempts this change" in result.stderr
-          and "the cold-read-full-run is required before this document lands "
+          "unless step 2 of the /cold-read skill exempts this change, the "
+          "cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
+    full_run_command_tail = ("this cold-read-fast-read is its first step, not the whole review. "
+                             "Run `nn-systems/cold-read/cold-read-grid.py --target "
+                             f"{shlex.quote(str(brief.resolve()))}`.")
+    check("the warning ends with the cold-read-grid command, naming the target's path",
+          full_run_command_tail in result.stderr, repr(result.stderr))
     check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
     check("the report carries the same sentence, so the shipped record says it too",
-          "Unless step 2 of the /cold-read skill exempts this change" in brief_report_text
-          and "the cold-read-full-run is required before this document lands" in brief_report_text,
+          "Unless step 2 of the /cold-read skill exempts this change, the "
+          "cold-read-full-run is required before this document lands" in brief_report_text
+          and full_run_command_tail in brief_report_text,
           repr(brief_report_text[-400:]))
 
     # A document outside the class is read with nothing said.
@@ -2746,7 +2752,7 @@ with tempfile.TemporaryDirectory() as git_failure_scratch:
           "dubious ownership" in git_failure_raised, repr(git_failure_raised))
     check("the read fails and says why when git cannot place the target",
           git_failure_run.returncode == 1
-          and "FAILED (no fast read ran and no report was written: could not tell which checkout holds" in git_failure_run.stdout
+          and "FAILED (no cold-read-fast-read ran and no report was written: could not tell which checkout holds" in git_failure_run.stdout
           and "dubious ownership" in git_failure_run.stderr,
           f"exit {git_failure_run.returncode}; {git_failure_run.stdout!r}; {git_failure_run.stderr!r}")
 
@@ -2773,7 +2779,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
           "naming the target and a next step",
           "names a git directory that is missing or is not a git directory" in missing_git_directory_raised
           and str(draft_in_worktree_with_missing_git_directory) in missing_git_directory_raised
-          and "Run the fast read on the machine that made the worktree" in missing_git_directory_raised
+          and "Run the cold-read-fast-read on the machine that made the worktree" in missing_git_directory_raised
           and "git worktree repair" not in missing_git_directory_raised,
           repr(missing_git_directory_raised))
 
@@ -3051,7 +3057,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
               exit_code == 1
               and stdout.startswith("FAILED (ssh was killed by signal 15")
               and "ssh was killed by signal 15 before the cold-read-fast-read on ned-box finished"
-              in stderr and "the fast read on ned-box failed" not in stderr,
+              in stderr and "the cold-read-fast-read on ned-box failed" not in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
         check("when a signal kills ssh, the message gives the command to run once more "
               "on the Mac, with the target in its Mac form",
@@ -3069,7 +3075,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         check("when the read on ned-box outlasts the time limit, ssh is stopped, the read "
               "says so with the target and exits 1",
               exit_code == 1
-              and stdout.startswith("FAILED (no fast read result: the fast read on ned-box "
+              and stdout.startswith("FAILED (no cold-read-fast-read result: the cold-read-fast-read on ned-box "
                                     "did not finish within")
               and "so this program stopped waiting and ended ssh, and" in stderr
               and f"report, which this Mac sees at {mac_suggestions}." in stderr
@@ -3231,21 +3237,21 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         check("when the read on ned-box fails, its FAILED line is relayed in Mac mount form, "
               "a line says it failed, and its exit code is kept",
               exit_code == 64 and stdout == f"FAILED (target not found: {mac_draft})\n"
-              and "the fast read on ned-box failed (exit 64)" in stderr,
+              and "the cold-read-fast-read on ned-box failed (exit 64)" in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         exit_code, stdout, stderr = read_from_mac(mac_draft, remote_exit=1, remote_stdout="")
         check("when the read on ned-box fails printing no result line, the read prints a "
               "FAILED line of its own",
-              exit_code == 1 and stdout.startswith("FAILED (the fast read on ned-box exited 1"),
+              exit_code == 1 and stdout.startswith("FAILED (the cold-read-fast-read on ned-box exited 1"),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         exit_code, stdout, stderr = read_from_mac(mac_draft, remote_exit=1)
         check("when the read on ned-box wrote its report and exits 1 for its record, the "
               "report's path is relayed, the exit 1 kept, and no line says the read failed",
               exit_code == 1 and stdout == f"{mac_suggestions}\n"
-              and "the fast read on ned-box wrote its report" in stderr
-              and "the fast read on ned-box failed" not in stderr,
+              and "the cold-read-fast-read on ned-box wrote its report" in stderr
+              and "the cold-read-fast-read on ned-box failed" not in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         shutil.rmtree(ned_box_worktree / ".git")
@@ -3264,7 +3270,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         elsewhere_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
         exit_code, stdout, stderr = read_from_mac(elsewhere_draft)
         check("a broken worktree outside the mount still stops the read, exit 1, with no ssh",
-              exit_code == 1 and stdout.startswith("FAILED (no fast read ran")
+              exit_code == 1 and stdout.startswith("FAILED (no cold-read-fast-read ran")
               and "machine that made the worktree" in stderr
               and not ssh_arguments_file.exists(),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")

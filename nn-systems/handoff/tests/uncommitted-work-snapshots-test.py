@@ -47,35 +47,7 @@ _fixture.remove_git_redirecting_environment_variables_from_this_process()
 MODULE_RELATIVE = Path("nn-systems/handoff/uncommitted-work-snapshots.py")
 HOOK_RELATIVE = Path("scripts/uncommitted-work-snapshot-hook.py")
 POST_CHECKOUT_HOOK_RELATIVE = Path("scripts/git-client-side-hooks/post-checkout")
-OWNER_FILE_MODULE_RELATIVE = Path("scripts/worktree-owner-file-read-and-write.py")
-AGENT_SEAT_NAME_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/agent-seat-name-regular-expression-constant-same-as-launch-claude-ubuntu-check-common.py")
 CLEANER_RELATIVE = Path("scripts/clean-worktrees.py")
-GIT_OUTPUT_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
-TASK_WRITE_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/agent-seat-task-list-new-pending-task-write-common.py")
-TASK_FILE_REWRITE_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/agent-seat-task-list-task-file-rewrite-common.py")
-NEXT_STEP_LINES_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
-LOG_STORE_WRITER_MODULE_RELATIVE = Path(
-    "nn-systems/handoff/handoff-user-review-of-agent-memory-stores-mark.py")
-NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
-# The cleaner reads the review checkouts directory from the merge-lane helpers' common module,
-# which loads the repository-name module and the test runner, whose own files are listed below.
-MERGE_LANE_COMMON_MODULE_RELATIVE = Path(
-    "scripts/merge-lane-pull-request-helpers-common-options-paths-and-token.py")
-REPOSITORY_NAME_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
-TEST_RUNNER_RELATIVE = Path("scripts/run-all-test-suites.py")
-# The cleaner handles a repeated --remove-worktree-and-force-delete-its-branch through this module,
-# which loads the stop-signal module.
-REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
-STOP_SIGNAL_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py")
 
 # The cleaner's --remove run below would otherwise append to the real log-store's log of removals.
 _removals_log_directory = tempfile.mkdtemp(prefix="uncommitted-work-snapshots-test-removals-log-")
@@ -94,10 +66,12 @@ def load(path, name):
 _files_read_at_load_lister = load(
     REPOSITORY_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-lister-test-fixture.py",
     "python_program_repository_files_loaded_at_import_lister_test_fixture")
-TEST_RUNNER_FILES_READ_AT_LOAD = [
-    Path(relative) for relative in
-    _files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
-        REPOSITORY_ROOT, TEST_RUNNER_RELATIVE)]
+# The hook loads the snapshots module only when it runs; the cleaner loads it, and the test runner,
+# at load, so the cleaner's files cover both.
+FILES_THE_CLONE_RUNS = sorted({
+    Path(relative) for program in (CLEANER_RELATIVE, HOOK_RELATIVE)
+    for relative in _files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
+        REPOSITORY_ROOT, program)})
 
 
 snapshots = load(REPOSITORY_ROOT / MODULE_RELATIVE, "uncommitted_work_snapshots")
@@ -173,14 +147,7 @@ def new_clone():
     git(SCRATCH, "init", "-q", "--bare", str(origin))
     main = base / "main"
     git(SCRATCH, "clone", "-q", str(origin), str(main))
-    for relative in (MODULE_RELATIVE, HOOK_RELATIVE, CLEANER_RELATIVE, OWNER_FILE_MODULE_RELATIVE,
-                     AGENT_SEAT_NAME_MODULE_RELATIVE,
-                     GIT_OUTPUT_MODULE_RELATIVE, TASK_WRITE_MODULE_RELATIVE, TASK_FILE_REWRITE_MODULE_RELATIVE,
-                     NEXT_STEP_LINES_MODULE_RELATIVE,
-                     LOG_STORE_WRITER_MODULE_RELATIVE, NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE,
-                     MERGE_LANE_COMMON_MODULE_RELATIVE, REPOSITORY_NAME_MODULE_RELATIVE,
-                     REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE, STOP_SIGNAL_MODULE_RELATIVE,
-                     *TEST_RUNNER_FILES_READ_AT_LOAD):
+    for relative in FILES_THE_CLONE_RUNS:
         (main / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPOSITORY_ROOT / relative, main / relative)
     (main / "tracked.txt").write_text("one\n")

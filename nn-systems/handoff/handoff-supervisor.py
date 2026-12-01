@@ -419,6 +419,8 @@ def agent_seat_launch_environment_without_calling_agent_session_tmux_and_supervi
 
 # Heartbeat age serves login recovery and diagnostics; live ownership requires a process check.
 HEARTBEAT_INTERVAL_SECONDS = 10.0
+# Independent supervisor cycles can differ by a full heartbeat interval.
+LIVE_SET_WINDOW_SECONDS = 2 * HEARTBEAT_INTERVAL_SECONDS
 
 # Read the timeout at call time so tests can override it after import.
 PROCESS_COMMAND_LINE_READ_TIMEOUT_SECONDS = 15
@@ -1042,23 +1044,38 @@ def supervisor_liveness(state_path: Path):
 
 def heartbeat_age_sentence(state_path: Path) -> str:
     """Return a suffix giving the heartbeat's age, or saying why there is none."""
-    # The process answer holds whether or not the state file can be read.
-    try:
-        stamped = read_supervisor_state(state_path).get("last_poll_at")
-    except OSError as error:
-        return f", heartbeat not read: {error}"
-    if not stamped:
-        return ", no heartbeat recorded yet"
-    try:
-        last_poll = datetime.fromisoformat(stamped)
-    except ValueError:
-        return f", unreadable heartbeat {stamped!r}"
-    if last_poll.tzinfo is None:
-        last_poll = last_poll.replace(tzinfo=timezone.utc)
-    age_seconds = (datetime.now(timezone.utc) - last_poll).total_seconds()
+    now = datetime.now(timezone.utc)
+    last_poll, problem = read_supervisor_heartbeat(state_path, now, naive_stamp_is_utc=True)
+    if last_poll is None:
+        return f", heartbeat not read: {problem}"
+    age_seconds = max(0.0, (now - last_poll).total_seconds())
     if age_seconds >= 60:
         return f", last heartbeat {age_seconds / 60:.0f}m ago"
     return f", last heartbeat {age_seconds:.0f}s ago"
+
+
+def read_supervisor_heartbeat(state_path: Path, now: datetime, naive_stamp_is_utc: bool = False):
+    """Return (stamp, empty string), or (None, failure reason)."""
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return None, f"not readable as JSON: {error.__class__.__name__}: {error}"
+    stamped = state.get("last_poll_at") if isinstance(state, dict) else None
+    if not stamped:
+        return None, "the state file carries no last_poll_at"
+    try:
+        stamp = datetime.fromisoformat(stamped)
+    except (TypeError, ValueError):
+        return None, f"last_poll_at {stamped!r} does not parse"
+    if stamp.tzinfo is None:
+        if not naive_stamp_is_utc:
+            return None, f"last_poll_at {stamped!r} carries no timezone"
+        # The only writer stamps UTC.
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    # A running supervisor may stamp just after now was sampled.
+    if (stamp - now).total_seconds() > LIVE_SET_WINDOW_SECONDS:
+        return None, f"last_poll_at {stamped} is in the future"
+    return stamp, ""
 
 
 def counter_from(fields: dict):

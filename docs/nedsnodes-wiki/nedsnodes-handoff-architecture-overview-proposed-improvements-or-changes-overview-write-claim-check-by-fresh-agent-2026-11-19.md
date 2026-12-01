@@ -12,7 +12,7 @@ State: open
 
 ## E2 — possible problem: an assertion of the overview is contradicted
 
-Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, "apart from `scripts/ghi-guide-agent-ask.py`, which starts and resumes the ghi-guide-agent's agent-sessions itself".
+Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, "apart from `scripts/ghi-guide-ask.py`, which starts and resumes the ghi-guide-agent's agent-sessions itself".
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
 > docs/nedsnodes-wiki/nedsnodes-glossary.md:66 `guide-agent — ... It is not an agent-seat: a script runs it one question at a time, with no seat-brief and no handoffs ... ghi-guide-agent is the first.` So the exception names a session that is no agent-seat's, and suggests one breach of the rule that does not exist. Other non-seat programs resume headless sessions too, e.g. scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py:394 `"--resume", session_id`. The rule itself holds. A search for `"--resume"`/`claude --resume` in non-test code found only the launchers, the handoff-supervisor, recover, resupervise and non-seat headless programs. Drop the exception, or say the guide-agent is not an agent-seat.

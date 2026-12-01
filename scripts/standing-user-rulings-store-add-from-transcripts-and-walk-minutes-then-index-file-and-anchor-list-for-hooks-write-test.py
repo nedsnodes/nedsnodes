@@ -629,17 +629,18 @@ with tempfile.TemporaryDirectory() as directory:
     index_path = case.store_directory / program.INDEX_FILE_NAME
     anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
     earlier_index, earlier_anchors = index_path.read_bytes(), anchor_path.read_bytes()
-    case.transcript("ned-box", [human("kept, about AGENTS.md", "2026-10-22T00:00:00Z")])
+    case.transcript("ned-box", [human("kept, about scripts/tool-one.py", "2026-10-22T00:00:00Z")], append=True)
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
     result = case.run()
     check("an index file that cannot be written is reported FAILED, exit 1, the store keeps the entries, the "
-          "anchor list holds the anchors of the index file on disk, and the summary gives no count for the index",
+          "anchor list holds the anchors of the index file on disk, not the new entry's, and the summary gives no count for the index",
           earlier_run.returncode == 0 and result.returncode == 1
           and f"FAILED: the index file {index_path}:" in result.stderr
           and "FAILED: the anchor list" not in result.stderr
           and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
           and f"index file {index_path} not written;" in result.stdout
-          and sorted(entry[1] for entry in case.entries()) == ["earlier, about CLAUDE.md", "kept, about AGENTS.md"]
+          and sorted(entry[1] for entry in case.entries()) == ["earlier, about CLAUDE.md",
+                                                                 "kept, about scripts/tool-one.py"]
           and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors
           and earlier_anchors == b"/CLAUDE.md\n", described(result))
 
@@ -662,7 +663,7 @@ with tempfile.TemporaryDirectory() as directory:
           and earlier_anchors == b"/.claude/skills/find-info/SKILL.md\n/CLAUDE.md\n/nn-systems/skills/\n"
           and result.returncode == 1
           and f"FAILED: the anchor list {anchor_path}: the index file {index_path} holds 1 entries, but its "
-              f"header's standing_entry_count is 2" in result.stderr
+              f"header's standing_entry_count is 2, and the two must be equal" in result.stderr
           and anchor_path.read_bytes() == earlier_anchors
           and f"anchor list {anchor_path} not written" in result.stdout, described(result))
 
@@ -678,14 +679,38 @@ with tempfile.TemporaryDirectory() as directory:
     split_run = case.run()
     stale_anchors = case.anchors()
     anchor_partial.rmdir()
+    case.transcript("ned-box", [human("third, about scripts/tool-one.py", "2026-10-23T00:00:00Z")], append=True)
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir()
     result = case.run()
     check("after a run that left the anchor list behind the index file, a run that cannot replace the index file "
-          "writes the anchor list from the index file on disk, so the two agree again",
+          "writes the anchor list from the index file on disk, not from this run's new entry, so the two agree again",
           split_run.returncode == 1 and stale_anchors == ["/CLAUDE.md"] and result.returncode == 1
           and case.anchors() == ["/.claude/skills/find-info/SKILL.md", "/CLAUDE.md", "/nn-systems/skills/"]
           and f"anchor list {case.store_directory / program.ANCHOR_LIST_FILE_NAME} holds 3 anchors" in result.stdout,
           described(result) + f" stale {stale_anchors}, now {case.anchors()}")
+
+
+# The index file is replaced; the anchor list is written from this run's anchors, with no read of the file on disk.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("first, about CLAUDE.md", "2026-10-21T00:00:00Z")])
+    real_anchors_in_index_file = program.anchors_in_index_file
+
+    def index_file_unreadable(path):
+        raise OSError(5, "Input/output error")
+
+    program.anchors_in_index_file = index_file_unreadable
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = program.run(case.log_store, case.agents, case.checkout)
+    finally:
+        program.anchors_in_index_file = real_anchors_in_index_file
+    anchors = case.anchors() if (case.store_directory / program.ANCHOR_LIST_FILE_NAME).exists() else None
+    check("after the index file is replaced, the anchor list is written from this run's anchors, so an index file "
+          "that cannot be read back fails nothing",
+          exit_code == 0 and stderr.getvalue() == "" and anchors == ["/CLAUDE.md"],
+          f"exit {exit_code}: {stderr.getvalue()} anchors {anchors}")
 
 
 class StderrNotWritable(io.StringIO):

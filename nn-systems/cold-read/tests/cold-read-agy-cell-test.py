@@ -191,7 +191,7 @@ SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 # outside the stub's process group, that holds the stub's stdout and stderr
 # open for that many seconds,
 # and "exit" is the code to exit with. `agy --version` prints the plan's
-# "--version" step's "stdout", 1.5.20 by default, and exits with its "exit".
+# "--version" step's "stdout", by default the version agy's prompt limit was measured on, and exits with its "exit".
 # The report path arrives by
 # environment, as in the other cell tests, so a reworded template cannot
 # unhook the stub.
@@ -203,7 +203,7 @@ plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
 if argv[1:] == ["--version"]:
     version_step = plan.get("--version", {})
-    sys.stdout.write(version_step.get("stdout", "1.5.20\\n"))
+    sys.stdout.write(version_step.get("stdout", "MEASURED_ON_AGY_VERSION\\n"))
     sys.exit(version_step.get("exit", 0))
 prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
 stdin_line = ""
@@ -295,7 +295,7 @@ if "exit_leaving_child_writing_pid_to" in step:
     with open(step["exit_leaving_child_writing_pid_to"] + ".stub", "a", encoding="utf-8") as handle:
         handle.write("%d\\n" % os.getpid())
 sys.exit(step.get("exit", 0))
-"""
+""".replace("MEASURED_ON_AGY_VERSION", agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
 
 failures = []
 
@@ -605,9 +605,7 @@ def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
           f"<new log file under your agent-seat's folder in the log-store> {limit} {limit} {limit + 1} {limit + 1}\n"
           f"Each run prints canary_answered_whole. If both runs at {limit} are whole and both at {limit + 1} are "
           f"not, the limit holds: set AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in "
-          f"nn-systems/cold-read/cold-read-agy-cell.py to {installed!r}, and change the stubs that print "
-          f"{measured!r} in this suite, scripts/run-gemini-task-from-brief-test.py and "
-          f"nn-systems/general-tools/tests/agy-print-prompt-run-in-empty-home-sandbox-test.py to match.\n"
+          f"nn-systems/cold-read/cold-read-agy-cell.py to {installed!r}; the test stubs read it from there.\n"
           f"If the runs say otherwise, or disagree, do not change the constants: report these lines and the probe's "
           f"output to the agent or user who asked for this test run.\n"
           f"Make the change on a topic branch of its own, not on the branch under test.")
@@ -742,7 +740,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
             check("the refusal names the prompt's size, the limit, the installed agy's version and what to do",
                   f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
-                  and "the installed agy is version 1.5.20." in result.stderr
+                  and f"the installed agy is version {agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}." in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
                   and "also tell the user" not in result.stderr
@@ -759,7 +757,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
           result.returncode == 64
           and "the installed agy is version unknown: agy --version exited 3." in result.stderr
-          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.20, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
+          and f"Whichever you do, also tell the user: \"agy's prompt limit was measured on agy {agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
           repr(result.stderr))
     saved_run = agy_cell.subprocess.run
 
@@ -907,13 +905,13 @@ with tempfile.TemporaryDirectory() as scratch:
     report = report_path_for(repository, "override")
     result = run_agy_cell(
         repository, stubs,
-        {"gemini-3.8-flash-high": {"report": "STUB AGY REVIEW: at high\n"}},
-        report, "--model", "gemini-3.8-flash-high", "--effort", "high",
+        {"gemini-4-neon-high": {"report": "STUB AGY REVIEW: at high\n"}},
+        report, "--model", "gemini-4-neon-high", "--effort", "high",
     )
     stamp = provenance_stamp_of(report)
     check("--model and --effort are honored and stamped",
           result.returncode == 0
-          and " model=gemini-3.8-flash-high " in stamp and " effort=high " in stamp,
+          and " model=gemini-4-neon-high " in stamp and " effort=high " in stamp,
           f"exit {result.returncode}; stamp={stamp!r}; stderr={result.stderr!r}")
 
     print("Not run here: the credential-file cases need the real sandbox program, "

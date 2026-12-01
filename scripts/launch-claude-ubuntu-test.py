@@ -179,22 +179,26 @@ class LaunchHarness:
                    + GIT_IDENTITY_ECHO_LINES +
                    ' } '
                    '> "$LCU_TEST_DIR/after-exit-environment.txt"\n')
-        # has-session answers "no session" so socket selection stays on the
-        # per-seat socket; a new-session call records its argv, then replays
-        # its pane-command argument through a real sh — parse 2.
+        # has-session answers "no session" until a new-session has run, so
+        # socket selection stays on the per-seat socket and a detached launch
+        # finds the session it started; each other call appends its argv, so a detached
+        # launch's set-option calls follow its new-session, and a new-session
+        # call then replays its pane-command argument through a real sh —
+        # parse 2.
         write_stub(self.stubs, "tmux",
                    'for argument in "$@"; do\n'
-                   '  case "$argument" in (has-session) exit 1;; esac\n'
+                   '  case "$argument" in (has-session) [ -e "$LCU_TEST_DIR/tmux-session-created" ]; exit $?;; esac\n'
                    'done\n'
-                   'printf \'%s\\n\' "$@" > "$LCU_TEST_DIR/tmux-argv.txt"\n'
+                   'printf \'%s\\n\' "$@" >> "$LCU_TEST_DIR/tmux-argv.txt"\n'
                    'previous=""; pane_command=""; pane_directory=""\n'
                    'for argument in "$@"; do\n'
                    '  [ "$previous" = "-c" ] && pane_directory=$argument\n'
                    '  case "$argument" in (*handoff-supervisor.py*) '
-                   'pane_command=$argument;; esac\n'
+                   'pane_command=$argument;; (new-session) '
+                   ': > "$LCU_TEST_DIR/tmux-session-created";; esac\n'
                    '  previous=$argument\n'
                    'done\n'
-                   'printf \'%s\' "$pane_directory" '
+                   '[ -z "$pane_directory" ] || printf \'%s\' "$pane_directory" '
                    '> "$LCU_TEST_DIR/tmux-pane-directory.txt"\n'
                    'if [ -n "$pane_command" ]; then sh -c "$pane_command"; fi\n'
                    'exit 0\n')
@@ -241,7 +245,7 @@ class LaunchHarness:
         after_polls *= 2
         tmux = self.stubs / "tmux"
         tmux.write_text(tmux.read_text(encoding="utf-8").replace(
-            '  case "$argument" in (has-session) exit 1;; esac\n',
+            '  case "$argument" in (has-session) [ -e "$LCU_TEST_DIR/tmux-session-created" ]; exit $?;; esac\n',
             '  case "$argument" in (has-session) '
             'echo x >> "$LCU_TEST_DIR/has-session-calls.txt"; '
             f'[ "$(wc -l < "$LCU_TEST_DIR/has-session-calls.txt")" -gt {after_polls} ] '
@@ -1176,6 +1180,85 @@ def main() -> int:
               (result["replay"].stdout[:200], result["replay"].stderr[:400]))
         check("detached, prepare fails: no tmux session is started",
               result["tmux_argv"] == "", result["tmux_argv"][:200])
+
+        # A detached launch sets each tmux option with its own command, so a
+        # failed option leaves the started seat running and the launch
+        # exiting 0, and is not read as a failed launch.
+        harness = LaunchHarness(root / "detached-tmux-option-fails")
+        created = harness.captures / "session-created"
+        write_stub(harness.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; exit 0;; '
+                   '*" mouse "*) echo "unknown option: mouse" >&2; exit 1;; '
+                   'esac\n'
+                   'printf \'%s\\n\' "$@" >> "$LCU_TEST_DIR/tmux-argv.txt"\n')
+        result = harness.run(["seat-o1", "--no-attach"])
+        check("detached, a tmux option fails: exit 0, the failed option named, "
+              "the other options still set",
+              result["replay"].returncode == 0
+              and "unknown option: mouse" in result["replay"].stderr
+              and "seat-o1 is running, but tmux could not set these options of its session, "
+              "for the reason tmux printed above: mouse. The launch exits 0."
+              in result["replay"].stderr
+              and "preparing or starting seat-o1 on the box failed" not in result["replay"].stderr
+              and "set-titles-string" in result["tmux_argv"],
+              (result["replay"].returncode, result["replay"].stderr[-800:],
+               result["tmux_argv"][-300:]))
+        harness = LaunchHarness(root / "detached-session-gone-before-its-options")
+        write_stub(harness.stubs, "tmux",
+                   'case " $* " in *" has-session "*) exit 1;; '
+                   '*" new-session "*) exit 0;; '
+                   '*" set-option "*) echo "no server running on /tmp/tmux-1000/seat-o2" >&2; exit 1;; '
+                   'esac\n')
+        result = harness.run(["seat-o2", "--no-attach"])
+        check("detached, the session closes before its options are set: exit 1, "
+              "and the seat is said to be not running, not that an option failed",
+              result["replay"].returncode == 1
+              and "no server running" in result["replay"].stderr
+              and "seat-o2 is not running: its tmux session closed right after it started"
+              in result["replay"].stderr
+              and "is running, but" not in result["replay"].stderr,
+              (result["replay"].returncode, result["replay"].stderr[-800:]))
+
+        # The options are global, so on a tmux server another session keeps
+        # alive they all succeed after the seat's session has closed.
+        harness = LaunchHarness(root / "detached-session-gone-every-option-set")
+        # Only the seat's own target answers "no session": a probe that lost
+        # its target would find the other session and pass.
+        write_stub(harness.stubs, "tmux",
+                   'case " $* " in *" has-session -t =seat-o3 "*) exit 1;; '
+                   '*" has-session "*) exit 0;; esac\n'
+                   'printf \'%s\\n\' "$@" >> "$LCU_TEST_DIR/tmux-argv.txt"\n')
+        result = harness.run(["seat-o3", "--no-attach"])
+        check("detached, the session closes while every option is set: exit 1, "
+              "and the seat is said to be not running",
+              result["replay"].returncode == 1
+              and "seat-o3 is not running: its tmux session closed right after it started"
+              in result["replay"].stderr
+              and "mouse" in result["tmux_argv"],
+              (result["replay"].returncode, result["replay"].stderr[-800:],
+               result["tmux_argv"][-300:]))
+
+        # A launcher that stopped at the first failed option would pass the
+        # case "detached-tmux-option-fails", whose failed option is the last one.
+        harness = LaunchHarness(root / "detached-first-tmux-option-fails")
+        created = harness.captures / "session-created"
+        write_stub(harness.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; exit 0;; '
+                   '*" set-titles "*) echo "unknown option: set-titles" >&2; exit 1;; '
+                   'esac\n'
+                   'printf \'%s\\n\' "$@" >> "$LCU_TEST_DIR/tmux-argv.txt"\n')
+        result = harness.run(["seat-o4", "--no-attach"])
+        check("detached, the first tmux option fails: exit 0, it alone is named, "
+              "and the later options are still set",
+              result["replay"].returncode == 0
+              and "for the reason tmux printed above: set-titles. The launch exits 0."
+              in result["replay"].stderr
+              and "set-titles-string" in result["tmux_argv"]
+              and "mouse" in result["tmux_argv"],
+              (result["replay"].returncode, result["replay"].stderr[-800:],
+               result["tmux_argv"][-300:]))
 
         harness = LaunchHarness(root / "detached-seat-exists")
         harness.seat_exists_on_the_box()
