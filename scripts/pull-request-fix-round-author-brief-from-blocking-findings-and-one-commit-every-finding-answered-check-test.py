@@ -1560,6 +1560,16 @@ def check_cases(root, repository, base, frozen_head):
           code == 2 and "the new shared names the round's commit adds could not be listed: git rev-parse exited 128"
           in err and "Not pushed yet" not in out, out + err)
     git(repository, "update-ref", "refs/remotes/origin/main", "main-line")
+    good_round = git(repository, "rev-parse", "HEAD")
+    (repository / "broken.py").write_text("def incomplete(")
+    git(repository, "add", "broken.py")
+    git(repository, "commit", "-q", "--amend", "--no-edit")
+    code, out, err = run(root, repository, routes_for(unignored_head, unignored_reviews), "--check")
+    check("check: a round's commit holding a file that could not be searched for new shared names fails with exit 2, "
+          "naming it",
+          code == 2 and "the new shared names the round's commit adds could not be listed: Could not search broken.py:"
+          in err and "Traceback" not in err and "Not pushed yet" not in out, out + err)
+    git(repository, "reset", "-q", "--hard", good_round)
     code, out, err = run(root, repository, routes_for(unignored_head, unignored_reviews), "--check",
                          CONFIRMED)
     check("check: the same fix without the answers file passes", code == 0 and "Not pushed yet" in out,
