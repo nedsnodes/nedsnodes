@@ -1233,8 +1233,9 @@ def merges_from_main(checkout: Path, git_dir: Path):
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges, or when the frozen-heads record in git_dir exists but
-    cannot be read, which is reported to the user. Raises GitCommandFailed when
+    branch's merges, or when the branch has at least one merge and the
+    frozen-heads record in git_dir exists but cannot be read, which is reported
+    to the user; a branch with no merges never reads the record. Raises GitCommandFailed when
     git cannot read a merge's second parent, or cannot say whether that parent
     is on origin/main.
 
