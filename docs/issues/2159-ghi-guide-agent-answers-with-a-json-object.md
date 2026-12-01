@@ -1,5 +1,5 @@
 ---
-issue: "[ghi-guide answers with a JSON object checked against a schema, so its callers stop sorting its prose replies](https://github.com/nedsnodes/nedsnodes/issues/2159)"
+issue: "[ghi-guide-agent answers with a JSON object checked against a schema, so its callers stop sorting its prose replies](https://github.com/nedsnodes/nedsnodes/issues/2159)"
 ---
 
 # ghi-guide answers with a JSON object checked against a schema, so its callers stop sorting its prose replies
