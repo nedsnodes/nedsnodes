@@ -808,6 +808,30 @@ def test_headings_inside_a_numbered_pair_are_the_pair_s_text_and_no_item():
           described(result))
 
 
+def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
+    pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
+    tail = "\n#case_against none.\n\nRecommendation: approve.\n"
+    read_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                     "## Item 2 of 2: two\n\nAdd this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2 of 2", document=read_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step leaves a `###` heading inside a pair unnumbered and reads item 2 whole",
+          walk_document(case) == read_document and marker(case) == "#next_to_present item 2 of 2", described(result))
+    close_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                      "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\n"
+                      "Add this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2.2 of 2", document=close_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", reply="A")
+    closed = case.run("close")
+    check("close on sub-step 2.2 writes no `Item 2.3 of 2: ` into the `###` heading of the pair's proposed text",
+          checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == close_document,
+          described(checked) + described(closed) + walk_document(case))
+
+
 def test_a_numbered_pair_marks_every_line_between_its_marks_as_one_text_kept_as_written():
     body = "#new_start_3\n```\nif a:\n    b\n\nelse:\n    c\n```\n#new_end_3\n\nThe end.\n"
     case = Case(document=marks_document(body))
