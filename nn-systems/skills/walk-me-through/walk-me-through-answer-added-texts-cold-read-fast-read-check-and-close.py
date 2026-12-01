@@ -298,8 +298,9 @@ the next running count, a bold paragraph's or a superseded heading's included, t
 heading above `###` or the next deeper Withdrawn heading, passing over a `###` Withdrawn
 heading's section, so that a sub-step added after the item was first shown is not passed
 over; it refuses, writing nothing, when another heading already holds one of those
-counts or the walk-minutes record an answer to one, and puts the headings back when a
-later check refuses before the walk-minutes take the answer. It then writes a `#next_to_present` line as the
+counts or the walk-minutes record an answer to one, a held answer included. When a
+later check refuses before the walk-minutes take the answer, the numbered headings stay
+as a successful close writes them, and the walk-minutes are unchanged. It then writes a `#next_to_present` line as the
 minutes' last line, naming the next item: walking the walk-document's items in
 order, unnumbered items included, a once-deferred item placed just before the
 summary item, from the item after the answered one, and round again from the
@@ -4048,7 +4049,10 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
             following.append((line, parts))
     if not following:
         return None
-    answered_in_minutes = set().union(*minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser))
+    minutes_text = minutes.read_text(encoding="utf-8")
+    # An answer held for a later item is in no deciding line, yet that item's close records it under this number.
+    answered_in_minutes = (set().union(*minutes_record(walk_finder, minutes_text, parser))
+                           | held_answers_unresolved(walk_finder, minutes_text, parser))
     item, _, last = answered_numbers[0].rpartition(".")
     for position, (line, parts) in enumerate(following, start=int(last) + 1):
         number = f"{item}.{position}"

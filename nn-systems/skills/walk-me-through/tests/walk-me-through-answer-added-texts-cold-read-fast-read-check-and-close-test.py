@@ -1820,6 +1820,33 @@ def test_close_refuses_to_give_an_added_sub_step_a_count_the_walk_minutes_record
           again.returncode == 0 and marker(case) == "#next_to_present item 2.4 of 3", described(again))
 
 
+def test_close_refuses_to_give_an_added_sub_step_a_count_whose_answer_is_held_for_a_later_item():
+    document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    minutes = sub_step_2_2_moved_on_minutes().replace(
+        "#next_to_present", "item 2.3 of 3: answer held: item 3 of 3, raised by a fast-read finding, waits for the "
+        "user's answer. <open>\n#next_to_present")
+    case, before, closed = sub_step_2_2_closed(document, minutes)
+    check("close on sub-step 2.2 refuses to number `### Added` Item 2.3, whose answer the walk-minutes hold for item 3, "
+          "and writes nothing",
+          closed.returncode == 1 and "already records an answer to Item 2.3" in closed.stderr
+          and walk_document(case) == document and case.minutes.read_text() == before, described(closed))
+
+
+def test_close_of_a_sub_step_without_its_walk_document_fails():
+    case = Case(next_to_present="item 2.2 of 3", document=ITEMS_1_AND_2_WITH_TWO_SUB_STEPS
+                + "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case.minutes.write_text(sub_step_2_2_moved_on_minutes())
+    case.run("check", "--moved-on-no-decision", reply="N")
+    (case.checkout / "docs" / "walk" / f"{WALK_NAME}.md").unlink()
+    before = case.minutes.read_text()
+    closed = case.run("close")
+    check("close on sub-step 2.2 fails on stderr, writing nothing, when the walk-document is gone",
+          closed.returncode == 1 and closed.stderr.startswith(FAILURE_PREFIX + "close: ")
+          and "does not exist" in closed.stderr and "Traceback" not in closed.stderr
+          and case.minutes.read_text() == before, described(closed))
+
+
 def test_close_numbers_a_live_sub_step_after_a_hand_written_withdrawn_sub_step_heading():
     document = (ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Withdrawn: Item 2.3 of 3: an older third\n\nOld.\n\n"
                 "### Live next\n\nMore.\n\n"
