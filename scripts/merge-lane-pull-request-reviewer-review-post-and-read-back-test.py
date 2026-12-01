@@ -19,8 +19,9 @@ The reads scripts/merge-gate.sh makes when the program asks it to count new acti
 are answered with FAKE_GH_GATE_REVIEWS, FAKE_GH_GATE_INLINE and FAKE_GH_GATE_ISSUE, each
 an empty page unless given, and are named gate-reviews, gate-inline and gate-issue for
 FAKE_GH_FAILS. The read of the pull request's reviews for earlier Codex grades,
-named earlier-reviews, is answered with FAKE_GH_EARLIER_REVIEWS, one empty page
-unless given.
+named earlier-reviews, and its read for reviews a rerun need not post again are answered
+with FAKE_GH_EARLIER_REVIEWS, one empty page unless given. A run's second post gets review
+id 43; it and its read-back are named second-post and second-read-back.
 
 The round-trip cases load the fix-round program, which reads blocking findings,
 and hand its blocking_findings the posted body and comments in place of what
@@ -71,6 +72,11 @@ call = ("post" if "POST" in arguments else "earlier-reviews" if "/reviews?" in p
         else "files" if "/files" in path else "gate-reviews" if path.endswith("/reviews")
         else "gate-issue" if path.endswith("/comments") and "/issues/" in path
         else "gate-inline" if path.endswith("/comments") else "author")
+earlier_posts = [entry for entry in map(json.loads, (state / "calls.jsonl").read_text().splitlines()[:-1])
+                 if "POST" in entry["arguments"]]
+second = call == "post" and earlier_posts or call == "read-back" and len(earlier_posts) > 1
+if second:
+    call = "second-" + call
 if os.environ.get("FAKE_GH_HANGS") == call:
     (state / "gh-hanging").write_text(str(os.getpid()))
     time.sleep(60)
@@ -86,15 +92,15 @@ elif call == "author":
 elif call == "files":
     print(os.environ.get("FAKE_GH_FILES", json.dumps(
         [[{"filename": "scripts/thing.py", "patch": "@@ -1,2 +1,4 @@\\n a\\n+b\\n+c\\n d"}]])))
-elif call == "post":
+elif call.endswith("post"):
     (state / "posted.json").write_text(stdin)
-    print(os.environ.get("FAKE_GH_POST_REPLY", json.dumps({"id": 42})))
+    print(os.environ.get("FAKE_GH_POST_REPLY", json.dumps({"id": 43 if second else 42})))
 elif "FAKE_GH_READ_BACK_REPLY" in os.environ:
     print(os.environ["FAKE_GH_READ_BACK_REPLY"])
 else:
     posted = json.loads((state / "posted.json").read_text())
     states = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}
-    print(json.dumps({"id": 42,
+    print(json.dumps({"id": 43 if second else 42,
                       "state": os.environ.get("FAKE_GH_READ_BACK_STATE", states[posted["event"]]),
                       "commit_id": os.environ.get("FAKE_GH_READ_BACK_COMMIT", posted["commit_id"])}))
 if os.environ.get("FAKE_GH_KILLED") == call:
@@ -118,6 +124,8 @@ class Run:
         self.code = completed.returncode
         self.stdout, self.stderr = completed.stdout, completed.stderr
         self.calls, self.posted = calls, posted
+        # What each post sent, and the token it was sent with.
+        self.posts = [(call["token"], json.loads(call["stdin"])) for call in calls if "POST" in call["arguments"]]
         self.detail = (f"exit {self.code}\nstdout: {self.stdout}\nstderr: {self.stderr}"
                        f"\ncalls: {calls}")
 
@@ -133,13 +141,14 @@ def running(pid):
 
 def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", "7", "--head-commit", HEAD),
                 interrupt=None, merge_token=MERGE_TOKEN, codex_runs=None, review_plan=None, findings_record_match=None,
-                **fake_gh_environment):
+                review_text_written_by_review_plan=None, **fake_gh_environment):
     """Run the program; with interrupt, a signal, send it once the stand-in gh is hanging. For merge-lane-2's
     review, codex_runs lists the (head, exit code, report text or None) Codex run records it finds, by
     default one clean run on HEAD, and review_plan is the (exit code, stdout, stderr) of a stand-in review
     plan program, which by default fails, so that a case that should not read the plan shows it;
     findings_record_match maps the subcommands match and add of a stand-in findings record program to the
-    (exit code, stdout, stderr) each gives, and each one not given fails; run.match_calls lists the
+    (exit code, stdout, stderr) each gives, and each one not given fails; review_text_written_by_review_plan
+    replaces the review file's text while the stand-in review plan program runs; run.match_calls lists the
     (arguments, standard input as JSON) of each of its runs."""
     case = Path(tempfile.mkdtemp(dir=scratch))
     home, state, fake_gh_directory = case / "home", case / "state", case / "fake-gh"
@@ -159,7 +168,12 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     if "ned-review-merge" in arguments:
         plan_program = case / "stand-in-review-plan.py"
         plan_exit, plan_stdout, plan_stderr = review_plan or (9, "", "the stand-in plan was not expected to run")
-        plan_program.write_text(f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
+        plan_program.write_text(("" if review_text_written_by_review_plan is None else
+                                 f"from pathlib import Path\n"
+                                 f"Path({str(review_file)!r}).write_text({review_text_written_by_review_plan!r})\n")
+                                + f"import os\nfrom pathlib import Path\n"
+                                f"Path({str(case / 'plan-gh-token')!r}).write_text(os.environ.get('GH_TOKEN', ''))\n"
+                                + f"import sys\nsys.stdout.write({plan_stdout!r})\nsys.stderr.write({plan_stderr!r})\n"
                                 f"sys.exit({plan_exit})\n")
         match_program = case / "stand-in-findings-record-match.py"
         replies = {"match": (9, "", "the stand-in findings record program's match was not expected to run"),
@@ -210,6 +224,8 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
     match_calls_file = case / "match-calls.jsonl"
     run.match_calls = ([json.loads(line) for line in match_calls_file.read_text().splitlines()]
                        if match_calls_file.exists() else [])
+    plan_token_file = case / "plan-gh-token"
+    run.plan_gh_token = plan_token_file.read_text() if plan_token_file.exists() else None
     time.sleep(0.2 if interrupt is not None else 0)
     run.gh_left_running = hanging.exists() and running(int(hanging.read_text()))
     return run
@@ -226,6 +242,10 @@ def finding(line, category, body=None):
 
 def nit(line, body=None, value=True, category="fix-in-maintenance"):
     return {**finding(line, category, body), "nit": value}
+
+
+def dropped(line, body=None, value=True, category="fix-in-maintenance"):
+    return {**finding(line, category, body), "dropped": value}
 
 
 MERGE_LANE_ARGUMENTS = ("--pull-request", "7", "--head-commit", HEAD,
@@ -385,6 +405,14 @@ def finding_fact_line_count_cases(scratch):
     check("two Codex entries with the same priority and heading are counted apart, though they share an id",
           result.code == 0 and "; 1 of 2 Codex finding(s) lack an answered fact line" in result.stdout,
           result.detail)
+    result = run_program(scratch, json.dumps({"verdict": "APPROVE", "body": "The review body.", "comments": [
+        finding(2, "fix-next", "merge-lane-2's own restatement, without fact lines.")],
+        "merge_lane_codex_review_finding_grades": grades[:1]}),
+        arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 75, report),))
+    check("a Codex run whose review is valid but after which a process Codex left survived, exit 75, has its "
+          "findings read as a run that exited 0",
+          result.code == 0 and "; 1 of 2 Codex finding(s) lack an answered fact line" in result.stdout,
+          result.detail)
     earlier = f"<!-- provenance -->\n\n- [Codex priority P2 (P0 highest)] {first}\n  The earlier run, without lines.\n"
     later = f"<!-- provenance -->\n\n- [Codex priority P2 (P0 highest)] {first}\n  Body.\n{indented}\n"
     result = run_program(scratch, json.dumps({"verdict": "APPROVE", "body": "The review body.", "comments": [
@@ -457,6 +485,20 @@ def findings_record_cases(scratch):
     check("graded, such a finding posts with its own grade and is not added again",
           result.code == 0 and f"- {main_id} (P1): file-for-later" in (result.posted or {}).get("body", "")
           and [call[0][0] for call in result.match_calls] == ["match"], result.detail)
+    fixed_same = (0, json.dumps({main_id: {"answer": "SAME", "record": {**row, "state": "fixed"},
+                                           "possible_regression": True}}), "")
+    row_line = (f"- {main_id}: the same defect as findings record row 17, state fixed, decision: the captures "
+                f"directory holds only captures; a possible regression, since the row is fixed")
+    for answered, answered_report in (("yes", both_report),
+                                      ("not checked", both_report.replace(
+                                          "`#pull_request_triggers_the_defect` `yes`",
+                                          "`#pull_request_triggers_the_defect` `not checked`"))):
+        result = run_program(scratch, file([main_grade], [main_comment]), arguments=MERGE_LANE_ARGUMENTS,
+                             codex_runs=((HEAD, 0, answered_report),), findings_record_match={"match": fixed_same})
+        check(f"the body of a graded finding the findings record holds, which answers {answered} that this pull "
+              f"request makes it happen, quotes the row's decision and possible-regression mark, not its grade",
+              result.code == 0 and (result.posted or {}).get("body", "").endswith(row_line)
+              and "grade fix-in-maintenance" not in (result.posted or {}).get("body", ""), result.detail)
 
     unchecked_lines = main_lines.replace("`#pull_request_triggers_the_defect` `no`",
                                          "`#pull_request_triggers_the_defect` `not checked`")
@@ -710,8 +752,8 @@ def earlier_review_grade_cases(scratch):
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=runs,
                          FAKE_GH_EARLIER_REVIEWS=json.dumps([round_one]))
     check("a settled answer for a finding a must-fix-now comment in the same file names is refused",
-          result.code == 2 and result.posted is None and "is named by a must-fix-now comment in it" in result.stderr,
-          result.detail)
+          result.code == 2 and result.posted is None and f"- {finding_id}: named by the comment(s) on "
+          f"{blocking['path']}:{blocking['line']}\n" in result.stderr, result.detail)
     quoting_title = [earlier_review(5, round_one_body.replace(
         f": must-fix-now: {text}", f": must-fix-now: {text}\n- 0123456789ab (P2): fix-next: Quote "
                                    f"**Codex findings graded:** here"))]
@@ -853,6 +895,30 @@ def codex_finding_grade_cases(scratch):
                          codex_runs=((HEAD, 1, None), (HEAD, 0, report)))
     check("a failed run does not excuse the findings of another run on the same commit",
           result.code == 2 and "2 Codex finding(s)" in result.stderr, result.detail)
+    happened = "Write reports success \u2014 scripts/thing.py:2-2"
+    for hashtag_line in ("#false_report_of_success_on_failure yes",
+                         "#defect_evidence `record`, transcript abc.jsonl line 40"):
+        dropped_report = f"<!-- provenance -->\n- [P2] {happened}\n  The write fails.\n  {hashtag_line}\n"
+        happened_id = codex_finding_id("P2", happened)
+        result = run_program(scratch, graded(
+            comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")],
+            merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}]),
+            arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, dropped_report),))
+        check(f"a dropped comment naming a Codex finding whose report says {hashtag_line.split()[0]} "
+              f"{hashtag_line.split()[1].strip('`,')} is refused before GitHub, naming the finding",
+              result.code == 2 and not result.calls and "cannot be dropped" in result.stderr
+              and f"- {happened_id}: {hashtag_line.split()[0]}" in result.stderr, result.detail)
+    judged_report = (f"<!-- provenance -->\n- [P2] {happened}\n  The write fails.\n"
+                     f"  #false_report_of_success_on_failure no\n  #defect_evidence judged from the code only\n")
+    happened_id = codex_finding_id("P2", happened)
+    result = run_program(scratch, graded(
+        comments=[dropped(2, f"The write fails (Codex finding {happened_id}).")],
+        merge_lane_codex_review_finding_grades=[{"finding": happened_id, "grade": "fix-in-maintenance"}]),
+        arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, judged_report),))
+    check("a dropped comment naming a Codex finding judged from the code only, with no false report of success, "
+          "posts with the dropped mark",
+          result.code == 0 and result.posted["comments"][0]["body"].startswith("**fix-in-maintenance, dropped** "),
+          result.detail)
     merge_base, earlier_head = "a" * 40, "b" * 40
 
     def plan(tier="claude-and-codex-review-and-head-tests-tier", head=HEAD, delta_only=None, delta_tier=None,
@@ -878,6 +944,14 @@ def codex_finding_grade_cases(scratch):
                          review_plan=plan("no-reviewer-tier"))
     check("no run record at no-reviewer-tier posts the review, its body unchanged",
           result.code == 0 and result.posted["body"] == "APPROVE\n\nThe review body.", result.detail)
+    check("the review plan reads GitHub with the merge account's token, not the session's gh login",
+          result.plan_gh_token == MERGE_TOKEN, (result.plan_gh_token, result.detail))
+    result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), merge_token=None,
+                         review_plan=plan("no-reviewer-tier"))
+    check("an unreadable merge account token stops the post before the plan runs, and says why",
+          result.code == 2 and not result.calls and result.plan_gh_token is None
+          and "the review tier of commit" in result.stderr and "merge account's token" in result.stderr,
+          result.detail)
     result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(),
                          review_plan=(3, plan("no-reviewer-tier")[1], "a message has no fast-read command"))
     check("a plan that exits 3 has still printed its tier", result.code == 0, result.detail)
@@ -921,7 +995,7 @@ def codex_finding_grade_cases(scratch):
              "its output is not a plan")):
         result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), review_plan=reply)
         check(f"a review plan that {name} stops the post before GitHub and says why",
-              result.code == 2 and not result.calls and "its review tier could not be read" in result.stderr
+              result.code == 2 and not result.calls and "the review tier of commit" in result.stderr
               and words in result.stderr, result.detail)
     case = Path(tempfile.mkdtemp(dir=scratch))
     review_file = case / "review.json"
@@ -931,7 +1005,7 @@ def codex_finding_grade_cases(scratch):
          str(case), "--pull-request-review-plan-program", str(case / "no-such-plan.py"), str(review_file)],
         capture_output=True, text=True)
     check("a review plan program that cannot be run stops the post",
-          completed.returncode == 2 and "its review tier could not be read" in completed.stderr, completed.stderr)
+          completed.returncode == 2 and "the review tier of commit" in completed.stderr, completed.stderr)
     result = run_program(scratch, graded(merge_lane_codex_review_finding_grades=all_grades),
                          arguments=MERGE_LANE_ARGUMENTS, codex_runs=(), review_plan=plan("no-reviewer-tier"))
     check("grades with no run record at no-reviewer-tier are refused, saying to remove them",
@@ -1042,12 +1116,217 @@ def codex_finding_grade_cases(scratch):
           result.code == 2 and "exactly" in result.stderr, result.detail)
 
 
+def review_plan_reply(tier, delta_tier=None):
+    return 0, json.dumps({"head": HEAD, "tier": tier, "delta_only_review_applies": delta_tier is not None,
+                          "delta_tier": delta_tier, "merge_base": "b" * 40, "earlier_reviewed_head": "c" * 40}), ""
+
+
+NO_REVIEWER_PLAN = review_plan_reply("no-reviewer-tier")
+CODEX_ONLY_PLAN = review_plan_reply("codex-review-and-head-tests-tier")
+CLAUDE_AND_CODEX_PLAN = review_plan_reply("claude-and-codex-review-and-head-tests-tier")
+
+
+def review_as_github_holds_it(review_id, posted, login, state):
+    return {"id": review_id, "body": posted["body"], "commit_id": posted["commit_id"], "state": state,
+            "user": {"login": login}}
+
+
+def mac_claude_verdict_review_cases(scratch):
+    """The verdict the program also posts as mac-claude, on a pull request ned-review-merge opened whose review
+    tier runs no Claude reviewer."""
+    def post(review_text, earlier=(), author="ned-review-merge", review_plan=CODEX_ONLY_PLAN, **replies):
+        return run_program(scratch, review_text, arguments=MERGE_LANE_ARGUMENTS, review_plan=review_plan,
+                           FAKE_GH_AUTHOR=author, FAKE_GH_EARLIER_REVIEWS=json.dumps([list(earlier)]), **replies)
+
+    def line(review_id=42, tier="codex-review-and-head-tests-tier", lane="merge-lane-2"):
+        return (f"{lane} gave this verdict in ned-review-merge's review {review_id}; no Claude reviewer ran, "
+                f"because the review tier, {tier}, calls for none.")
+
+    def second(verdict, **fields):
+        return TOKEN, {"commit_id": HEAD, "event": verdict, "body": f"{verdict}\n\n{line(**fields)}", "comments": []}
+
+    def sha256_line(review_text):
+        return f"<!-- review file SHA-256: {hashlib.sha256(review_text.encode()).hexdigest()} -->"
+
+    approve = review("APPROVE", comments=[finding(2, "fix-next")])
+    approved = post(approve)
+    check("an approval on a pull request ned-review-merge opened, at a tier with no Claude reviewer, is posted as "
+          "ned-review-merge and then as mac-claude, whose review names the merge-lane and says no Claude reviewer ran",
+          approved.code == 0 and approved.posts == [
+              (MERGE_TOKEN, {"commit_id": HEAD, "event": "COMMENT",
+                             "body": f"APPROVE\n\nThe review body.\n\n{sha256_line(approve)}",
+                             "comments": [{"path": "scripts/thing.py", "line": 2,
+                                           "body": "**fix-next** Finding on line 2."}]}),
+              second("APPROVE")]
+          and "review 42 posted on pull request 7 by ned-review-merge as COMMENT, verdict APPROVE" in approved.stdout
+          and "review 43 posted on pull request 7 by mac-claude as APPROVE, verdict APPROVE" in approved.stdout
+          and "reads back as APPROVED" in approved.stdout
+          and TOKEN not in approved.stdout + approved.stderr, approved.detail)
+
+    request = review("REQUEST_CHANGES", comments=[
+        finding(2, "must-fix-now"),
+        {"path": "scripts/other.py", "line": 9, "body": "Outside.", "finding_category": "must-fix-now"}])
+    requested = post(request, GIT_AUTHOR_NAME="merge-lane-3")
+    check("a request for changes there is posted as ned-review-merge and then as mac-claude, naming the merge-lane "
+          "that runs the program",
+          requested.code == 0 and len(requested.posts) == 2
+          and requested.posts[0][1]["event"] == "COMMENT" and requested.posts[1] == second(
+              "REQUEST_CHANGES", lane="merge-lane-3")
+          and "review 43 posted on pull request 7 by mac-claude as REQUEST_CHANGES" in requested.stdout,
+          requested.detail)
+    if len(requested.posts) == 2:
+        found = fix_round_blocking_findings(load_fix_round_program(), [posted for _, posted in requested.posts],
+                                            ["ned-review-merge", "mac-claude"])
+        check("the fix-round program reads each blocking finding of the two reviews once, one moved into the body "
+              "before the review file's SHA-256 included",
+              isinstance(found, list) and [(comment["path"], comment["body"]) for comment in found] == [
+                  ("scripts/thing.py", "**Blocks** Finding on line 2."), ("scripts/other.py", "**Blocks** Outside.")],
+              found)
+    overruled = post(review("APPROVE", comments=[finding(2, "must-fix-now")]))
+    check("an APPROVE file with a must-fix-now comment is posted as a request for changes by both accounts",
+          overruled.code == 0 and [posted["body"].split("\n")[0] for _, posted in overruled.posts]
+          == ["REQUEST_CHANGES"] * 2 and overruled.posts[1][1]["event"] == "REQUEST_CHANGES", overruled.detail)
+
+    for name, plan, tier, runs in (
+            ("no-reviewer-tier with no Codex run", NO_REVIEWER_PLAN, "no-reviewer-tier", ()),
+            ("a delta tier that runs no Claude reviewer", review_plan_reply(
+                "claude-and-codex-review-and-head-tests-tier", "no-reviewer-tier"), "no-reviewer-tier", None)):
+        result = post(approve, review_plan=plan, codex_runs=runs)
+        check(f"{name} posts the verdict as mac-claude too",
+              result.code == 0 and result.posts[1:] == [second("APPROVE", tier=tier)], result.detail)
+
+    for name, replies in (
+            ("the tier runs a Claude reviewer", {"review_plan": CLAUDE_AND_CODEX_PLAN}),
+            ("the delta tier runs a Claude reviewer", {"review_plan": review_plan_reply(
+                "codex-review-and-head-tests-tier", "claude-and-codex-review-and-head-tests-tier")}),
+            ("an account sorting before ned-review-merge opened the pull request",
+             {"author": "an author", "review_plan": None}),
+            ("an account sorting after ned-review-merge opened the pull request",
+             {"author": "ubuntu-claude", "review_plan": None})):
+        result = post(approve, **replies)
+        check(f"when {name}, only ned-review-merge's review is posted, without the review file's SHA-256",
+              result.code == 0 and [posted["body"] for _, posted in result.posts] == ["APPROVE\n\nThe review body."],
+              result.detail)
+    result = post(json.dumps({"body": "Read it."}), FAKE_GH_GATE_ISSUE=json.dumps(
+        [{"created_at": "2026-11-20T11:00:00Z", "updated_at": "2026-11-20T11:00:00Z"}]))
+    check("a review with no verdict is not posted as mac-claude",
+          result.code == 0 and [posted["body"] for _, posted in result.posts] == ["Read it."], result.detail)
+
+    result = post(approve, review_text_written_by_review_plan=request)
+    check("a review file edited while the checks run is posted, by its SHA-256 too, as it was first read",
+          result.code == 0 and [posted["body"].split("\n")[0] for _, posted in result.posts] == ["APPROVE"] * 2
+          and result.posts[0][1]["body"].endswith(sha256_line(approve)), result.detail)
+
+    result = post(approve, codex_runs=((HEAD, 0, "- [P1] A finding — scripts/thing.py:2\n"),))
+    check("when a Codex finding has no grade, nothing is posted as either account",
+          result.code == 2 and not result.posts and "have no grade" in result.stderr, result.detail)
+    result = post(approve, codex_runs=())
+    check("when the tier runs Codex and no Codex run names the commit, nothing is posted as either account",
+          result.code == 2 and not result.posts and "no Codex run record" in result.stderr, result.detail)
+    for name, replies, words in (
+            ("the review plan fails", {"review_plan": (1, "", "plan broke")},
+             "the review tier of commit " + HEAD + " could not be read"),
+            ("mac-claude's token is missing", {"token": None}, "could not read mac-claude's token"),
+            ("the reviews already posted cannot be read", {"FAKE_GH_FAILS": "earlier-reviews"},
+             "reading the reviews already posted failed: gh exited 1"),
+            ("GIT_AUTHOR_NAME is no merge-lane's name", {"GIT_AUTHOR_NAME": "cold-read-research"},
+             "GIT_AUTHOR_NAME is 'cold-read-research', not a merge-lane's name")):
+        result = post(approve, **replies)
+        check(f"when {name}, the program exits 2 with nothing posted as either account",
+              result.code == 2 and not result.posts and "review not posted: " in result.stderr
+              and words in result.stderr, result.detail)
+
+    stands = "review 42 by ned-review-merge stands on pull request 7"
+    result = post(approve, FAKE_GH_FAILS="second-post")
+    check("when posting as mac-claude fails, the program says ned-review-merge's review stands and that a rerun "
+          "posts only what is missing, and exits 2",
+          result.code == 2 and len(result.posts) == 2 and stands in result.stderr
+          and "posting the review as mac-claude failed: gh exited 1" in result.stderr
+          and "posts only what is missing" in result.stderr and "by mac-claude as" not in result.stdout, result.detail)
+    result = post(approve, FAKE_GH_FAILS="second-read-back")
+    check("when reading mac-claude's review back fails, the program says both reviews were posted and exits 2",
+          result.code == 2 and stands in result.stderr
+          and "review 43 was posted, but reading it back failed" in result.stderr
+          and "that run posts only it" not in result.stderr, result.detail)
+    result = post(approve, FAKE_GH_HANGS="second-post", interrupt=signal.SIGTERM)
+    check("a SIGTERM while posting as mac-claude kills gh, says ned-review-merge's review stands and exits 2",
+          result.code == 2 and stands in result.stderr and not result.gh_left_running
+          and "posting the review as mac-claude failed: this command was interrupted" in result.stderr, result.detail)
+    result = post(approve, FAKE_GH_FAILS="post")
+    check("when posting as ned-review-merge fails, nothing is posted as mac-claude and the message says a rerun "
+          "posts only what is missing",
+          result.code == 2 and len(result.posts) == 1
+          and "posting the review as ned-review-merge failed" in result.stderr
+          and "posts only what is missing" in result.stderr and "stands" not in result.stderr, result.detail)
+    result = post(approve, FAKE_GH_FAILS="read-back")
+    check("when reading ned-review-merge's review back fails, the message says a rerun posts mac-claude's",
+          result.code == 2 and len(result.posts) == 1 and "review 42 was posted, but reading it back failed"
+          in result.stderr and "that run posts only it" in result.stderr, result.detail)
+    result = post(approve, FAKE_GH_READ_BACK_STATE="PENDING")
+    check("when GitHub's copy of ned-review-merge's review differs, nothing is posted as mac-claude",
+          result.code == 2 and len(result.posts) == 1 and "differs from what was asked for" in result.stderr,
+          result.detail)
+
+    if len(approved.posts) != 2 or len(requested.posts) != 2:
+        return
+    first = review_as_github_holds_it(42, approved.posts[0][1], "ned-review-merge", "COMMENTED")
+    mac_claude = review_as_github_holds_it(43, approved.posts[1][1], "mac-claude", "APPROVED")
+    no_verdict = {**first, "id": 44, "body": "Read it."}
+    for name, earlier in (
+            ("no mac-claude review", [first]),
+            ("a later review with no verdict, and a Claude reviewer's", [first, no_verdict, {
+                **mac_claude, "body": "APPROVE\n\nLooks right."}]),
+            ("a mac-claude review with no body", [first, {**mac_claude, "body": None}]),
+            ("a mac-claude review that names it and gives the other verdict",
+             [first, {**mac_claude, "state": "CHANGES_REQUESTED"}]),
+            ("a dismissed mac-claude review", [first, {**mac_claude, "state": "DISMISSED"}]),
+            ("a mac-claude review of a ned-review-merge review whose id begins with the same digits",
+             [first, {**mac_claude, "body": f"APPROVE\n\n{line(review_id=421)}"}]),
+            ("the same line by another account", [first, {**mac_claude, "user": {"login": "ubuntu-claude"}}]),
+            ("a mac-claude review on another commit", [first, {**mac_claude, "commit_id": "e" * 40}])):
+        result = post(approve, earlier)
+        check(f"a rerun that finds its ned-review-merge review and {name} posts only as mac-claude",
+              result.code == 0 and result.posts == [second("APPROVE")]
+              and "review 42, which an earlier run posted on pull request 7 by ned-review-merge" in result.stdout,
+              result.detail)
+    request_first = review_as_github_holds_it(42, requested.posts[0][1], "ned-review-merge", "COMMENTED")
+    result = post(request, [request_first])
+    check("a rerun of a request for changes posts only its mac-claude review",
+          result.code == 0 and result.posts == [second("REQUEST_CHANGES")], result.detail)
+    result = post(approve, [first], FAKE_GH_FAILS="post")
+    check("a rerun whose post as mac-claude fails says ned-review-merge's review stands and exits 2",
+          result.code == 2 and len(result.posts) == 1 and stands in result.stderr, result.detail)
+    for name, earlier in (
+            ("both reviews", [first, mac_claude]),
+            ("both reviews of a request for changes", [request_first, {
+                **review_as_github_holds_it(43, requested.posts[1][1], "mac-claude", "CHANGES_REQUESTED")}])):
+        result = post(request if "request" in name else approve, earlier)
+        check(f"a rerun that finds {name} posts nothing, names both and exits 0",
+              result.code == 0 and not result.posts and "review 42, " in result.stdout
+              and "review 43, mac-claude's with the same verdict, stands" in result.stdout, result.detail)
+    for name, earlier in (
+            ("on another commit", [{**first, "commit_id": "e" * 40}, {**mac_claude, "commit_id": "e" * 40}]),
+            ("by another account", [{**first, "user": {"login": "ubuntu-claude"}}]),
+            ("by an account GitHub no longer names", [{**first, "user": None}]),
+            ("followed by a ned-review-merge verdict from another file", [first, {**request_first, "id": 45}]),
+            ("from another file with the same verdict and body text", [
+                {**first, "body": first["body"].replace(sha256_line(approve), sha256_line(request))}])):
+        result = post(approve, earlier)
+        check(f"a review {name} does not stand for this file's, so both accounts post",
+              result.code == 0 and [token for token, _ in result.posts] == [MERGE_TOKEN, TOKEN], result.detail)
+    result = post(approve, [{key: value for key, value in first.items() if key != "state"}])
+    check("a review GitHub returned without a state stops the post before anything is posted",
+          result.code == 2 and not result.posts and "reading the reviews already posted failed" in result.stderr,
+          result.detail)
+
+
 def merge_account_comment_review_cases(scratch):
     """The reviews ned-review-merge posts as COMMENT: its verdict on a pull request it opened, and
     the review with no verdict that answers the gate's refusal for new activity."""
     fix_round = load_fix_round_program()
     result = run_program(scratch, review("REQUEST_CHANGES", comments=[finding(2, "must-fix-now")]),
-                         arguments=MERGE_LANE_ARGUMENTS, FAKE_GH_AUTHOR="ned-review-merge")
+                         arguments=MERGE_LANE_ARGUMENTS, FAKE_GH_AUTHOR="ned-review-merge",
+                         review_plan=CLAUDE_AND_CODEX_PLAN)
     check("merge-lane-2's request for changes on a pull request ned-review-merge opened is posted as "
           "COMMENT, keeping the verdict line, the blocking count and the blocking mark",
           result.code == 0 and result.posted == {
@@ -1066,7 +1345,8 @@ def merge_account_comment_review_cases(scratch):
                                                                  "ned-review-merge", "ned-review-merge"), result.posted)
 
     result = run_program(scratch, review("APPROVE", comments=[finding(2, "fix-next")]),
-                         arguments=MERGE_LANE_ARGUMENTS, FAKE_GH_AUTHOR="ned-review-merge")
+                         arguments=MERGE_LANE_ARGUMENTS, FAKE_GH_AUTHOR="ned-review-merge",
+                         review_plan=CLAUDE_AND_CODEX_PLAN)
     check("merge-lane-2's approval on a pull request ned-review-merge opened is posted as COMMENT "
           "opening with APPROVE, its finding opened with its category mark",
           result.code == 0 and result.posted is not None and result.posted["event"] == "COMMENT"
@@ -1202,8 +1482,8 @@ def merge_lane_cases(scratch):
              [finding(3, "fix-next", "**file-for-later** b")], "APPROVE",
              "comment on scripts/thing.py:3 whose body already opens with the category mark "
              "**file-for-later**, the bold opening that names the finding's category; this program writes that "
-             "mark from the comment's \"finding_category\" and \"nit\", so remove the mark from the start of "
-             "its \"body\""),
+             "mark from the comment's \"finding_category\", \"nit\" and \"dropped\", so remove the mark from the "
+             "start of its \"body\""),
             ("a REQUEST_CHANGES verdict with nothing must-fix-now", [finding(2, "fix-next")],
              "REQUEST_CHANGES", "has the verdict 'REQUEST_CHANGES' but no comment whose "
                                 "\"finding_category\" is must-fix-now; this program posts "
@@ -1229,6 +1509,28 @@ def merge_lane_cases(scratch):
             ("a nit opening with a hand-written nit mark", [nit(2, "**fix-in-maintenance, nit** b")], "APPROVE",
              "comment on scripts/thing.py:2 whose body already opens with the category mark "
              "**fix-in-maintenance, nit**"),
+            ("a \"dropped\" of false", [dropped(2, value=False)], "APPROVE",
+             "comment on scripts/thing.py:2 whose \"dropped\" is False; give \"dropped\" only as the JSON value "
+             "true, on a finding your seat-brief drops, and omit the \"dropped\" key from any other comment"),
+            ("a \"dropped\" of the text true", [dropped(2, value="true")], "APPROVE",
+             "whose \"dropped\" is 'true'; give \"dropped\" only as the JSON value true"),
+            ("a dropped finding whose category is fix-next", [dropped(2, category="fix-next")], "APPROVE",
+             "comment on scripts/thing.py:2 with \"dropped\": true whose \"finding_category\" is 'fix-next'; "
+             "only a fix-in-maintenance finding can be dropped, so make its category fix-in-maintenance or omit "
+             "the \"dropped\" key"),
+            ("a dropped finding whose category is file-for-later, which sorts before fix-in-maintenance",
+             [dropped(2, category="file-for-later")], "APPROVE",
+             "whose \"finding_category\" is 'file-for-later'; only a fix-in-maintenance finding can be dropped"),
+            ("a dropped finding whose category is must-fix-now", [dropped(2, category="must-fix-now")],
+             "REQUEST_CHANGES",
+             "whose \"finding_category\" is 'must-fix-now'; only a fix-in-maintenance finding can be dropped"),
+            ("a comment both a nit and dropped", [{**nit(2), "dropped": True}], "APPROVE",
+             "comment on scripts/thing.py:2 with both \"nit\": true and \"dropped\": true; a nit is carried by "
+             "the fix-round and a dropped finding by no one"),
+            ("a finding opening with a hand-written dropped mark",
+             [finding(2, "fix-in-maintenance", "**fix-in-maintenance, dropped** b")], "APPROVE",
+             "comment on scripts/thing.py:2 whose body already opens with the category mark "
+             "**fix-in-maintenance, dropped**"),
             ("a comment with a key other than \"nit\" beside its category", [{**finding(2, "fix-next"), "note": "x"}],
              "APPROVE", "and a \"finding_category\", with no other keys but an optional \"nit\": true")):
         result = run_program(scratch, review(verdict, comments=comments),
@@ -1385,9 +1687,36 @@ def merge_lane_cases(scratch):
     read_back = [posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
                  for comment in with_nit.posted["comments"]]
     check("the read-back reads the nit mark as fix-in-maintenance with nit set, and every other mark with nit unset",
-          read_back == [("must-fix-now", "Finding on line 2.", False),
-                        ("fix-in-maintenance", "A misspelt name.", True),
-                        ("fix-in-maintenance", "Finding on line 4.", False)], str(read_back))
+          read_back == [("must-fix-now", "Finding on line 2.", False, False),
+                        ("fix-in-maintenance", "A misspelt name.", True, False),
+                        ("fix-in-maintenance", "Finding on line 4.", False, False)], str(read_back))
+    with_dropped = run_program(scratch, review("APPROVE", comments=[
+        dropped(3, "A failure that never happens."), finding(4, "fix-in-maintenance"), finding(5, "fix-next")]),
+        arguments=MERGE_LANE_ARGUMENTS)
+    check("a dropped finding is posted opening with the dropped mark and no dropped key, beside a "
+          "fix-in-maintenance finding with its plain mark",
+          with_dropped.code == 0 and with_dropped.posted is not None
+          and with_dropped.posted["comments"][:2] == [
+              {"path": "scripts/thing.py", "line": 3,
+               "body": "**fix-in-maintenance, dropped** A failure that never happens."},
+              {"path": "scripts/thing.py", "line": 4, "body": "**fix-in-maintenance** Finding on line 4."}],
+          with_dropped.detail)
+    dropped_read_back = ([posting.finding_category_and_text_read_from_review_comment_opening_mark(comment["body"])
+                          for comment in with_dropped.posted["comments"]] if with_dropped.posted else None)
+    check("the read-back reads the dropped mark as fix-in-maintenance with dropped set, and the plain mark with "
+          "dropped unset",
+          dropped_read_back is not None and dropped_read_back[:2] == [
+              ("fix-in-maintenance", "A failure that never happens.", False, True),
+              ("fix-in-maintenance", "Finding on line 4.", False, False)], str(dropped_read_back))
+    if with_dropped.posted:
+        code, out, err = follow_up_block_from_posted_reviews([with_dropped.posted])
+    else:
+        code, out, err = None, "", "not posted"
+    check("round trip: the follow-up program leaves a dropped finding out of the block and keeps the "
+          "fix-in-maintenance and fix-next findings beside it",
+          code == 0 and "A failure that never happens" not in out
+          and "1. fix-in-maintenance: `scripts/thing.py:4`: Finding on line 4." in out
+          and "2. fix-next: `scripts/thing.py:5`: Finding on line 5." in out, f"{code}\n{out}\n{err}")
     found = fix_round_blocking_findings(fix_round, [with_nit.posted])
     reviews = [{"id": 1, "user": {"login": "ned-review-merge"}, "body": with_nit.posted["body"]},
                {"id": 2, "user": {"login": "mac-claude"}, "body": "COMMENT"}]
@@ -1536,8 +1865,22 @@ def check_prints_a_failing_case_detail_that_is_not_a_string():
           "(1, 'out', 'err')" in printed.getvalue(), printed.getvalue())
 
 
+def program_mode_and_quoted_decision_cases():
+    check("the program can be run by its bare path, as the merge-lane seat-briefs give it",
+          os.access(PROGRAM, os.X_OK), oct(PROGRAM.stat().st_mode))
+    posting = load_posting_program()
+    decision = "Left out.\n**Codex findings graded:**\n- 0123456789ab (P2): fix-next, a quoted grade"
+    row = {"record_id": 17, "state": "decided-not-worth-fixing", "grade": "fix-next", "decision": decision}
+    body = posting.findings_record_rows_already_holding_lines(
+        {"aaaaaaaaaaaa": {"answer": "SAME", "record": row, "possible_regression": False}}, "Heading:")
+    check("a quoted decision's continuation lines are indented, so a grades heading inside it is not read as one",
+          posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
+          and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
+
+
 def main():
     check_prints_a_failing_case_detail_that_is_not_a_string()
+    program_mode_and_quoted_decision_cases()
     scratch = Path(tempfile.mkdtemp(prefix="reviewer-review-post-test-")).resolve()
     try:
         merge_lane_cases(scratch)
@@ -1546,6 +1889,7 @@ def main():
         findings_record_cases(scratch)
         finding_fact_line_count_cases(scratch)
         merge_account_comment_review_cases(scratch)
+        mac_claude_verdict_review_cases(scratch)
         verdict_review_marks_cases(scratch)
         comment = {"path": "scripts/thing.py", "line": 3, "body": "A finding."}
         result = run_program(scratch, review("APPROVE", comments=[comment]),

@@ -26,6 +26,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 GENERAL_TOOLS = Path(__file__).resolve().parent.parent
 REPOSITORY_ROOT = GENERAL_TOOLS.parent.parent
@@ -1702,6 +1703,40 @@ with tempfile.TemporaryDirectory() as temporary:
                   (code, output, errors))
     finally:
         LAUNCH_AGENTS = saved_launch_agents
+
+    blocked_dir = root / "unlistable-LaunchAgents"
+    blocked_dir.mkdir()
+    original_iterdir = Path.iterdir
+
+    def iterdir_with_unlistable_launch_agents(path):
+        if path == blocked_dir:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_iterdir(path)
+
+    LAUNCH_AGENTS = blocked_dir
+    try:
+        with patch.object(Path, "iterdir", iterdir_with_unlistable_launch_agents):
+            for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+                code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+                check(f"{mode} reports that LaunchAgents could not be listed",
+                      code == expected_code and str(blocked_dir) in errors
+                      and "Permission denied" in errors and "absent: no crontab line" not in output,
+                      (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
+
+    file_in_place_of_launch_agents = root / "file-in-place-of-LaunchAgents"
+    file_in_place_of_launch_agents.touch()
+    for path, description in ((root / "missing-LaunchAgents", "a missing LaunchAgents directory"),
+                              (file_in_place_of_launch_agents, "a file in place of LaunchAgents")):
+        LAUNCH_AGENTS = path
+        try:
+            code, output, errors = run_main(["--remove-not-in-table"], MAC, stub, no_launchd_table_path)
+            check(f"{description} has no plists to remove",
+                  code == 0 and "absent: no crontab line" in output and not errors,
+                  (code, output, errors))
+        finally:
+            LAUNCH_AGENTS = saved_launch_agents
 
     plist_path.write_bytes(plistlib.dumps(expected_plist, sort_keys=False))
     stub.loaded.add(TARGET)

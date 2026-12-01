@@ -128,7 +128,8 @@ def commit_file(repository, path, text, message):
     return git(repository, "rev-parse", "HEAD")
 
 
-def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None):
+def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None,
+                environment_changes=None):
     specs_file = scratch / "brief-specs.json"
     specs_file.write_text(json.dumps(specs))
     stand_in_directory = scratch / "gh-stand-in"
@@ -158,7 +159,8 @@ def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKE
              "BRIEF_COMPOSE_TEST_GH_ROUTES": str(scratch / "gh-routes.json"),
              "BRIEF_COMPOSE_TEST_GH_CALL_LOG": str(scratch / "gh-calls.jsonl"),
              "BRIEF_COMPOSE_TEST_FOLLOW_UP_ROUTES": str(scratch / "follow-up-routes.json"),
-             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl")})
+             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl"),
+             **(environment_changes or {})})
 
 
 def gh_calls(scratch):
@@ -550,10 +552,52 @@ def main():
             check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
                   "field, writing no brief",
                   completed.returncode == 1
-                  and "brief not composed: StepFailed: field `reviewed_before` of entry `7r6`" in completed.stderr
+                  and ("brief not composed: StepFailed: field `reviewed_before` (the nn-head-commit reviewed in the earlier "
+                       "round) of entry `7r6`") in completed.stderr
                   and said in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        unreadable_head = git(repository, "commit-tree", "-m", "a commit whose object file is emptied",
+                              f"{fix_round['head']}^{{tree}}")
+        object_file = Path(git(repository, "rev-parse", "--path-format=absolute", "--git-path",
+                               f"objects/{unreadable_head[:2]}/{unreadable_head[2:]}"))
+        object_file.chmod(0o644)
+        object_file.write_bytes(b"")
+        for described, reviewed_before, git_error in (
+                ("a commit whose object file cannot be read", unreadable_head, "is empty"),
+                ("a tree", git(repository, "rev-parse", f"{fix_round['head']}^{{tree}}"), "expected commit type")):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": reviewed_before}])
+            check(f"a fix-round whose reviewed_before is {described} exits 1 with git's error and the entry's field, "
+                  "not as a reviewed_before that names no commit, writing no brief",
+                  completed.returncode == 1 and git_error in completed.stderr
+                  and "of entry `7r6`" in completed.stderr and "names no commit" not in completed.stderr
+                  and "If git's error says the value is not a commit, set the field" in completed.stderr
+                  and "If it says anything else, leave the field as it is and tell the user" in completed.stderr
+                  and "If the error names an entry of the specifications file" not in completed.stderr
+                  and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+        object_file.unlink()
+
+        for trace_variable in ("GIT_TRACE", "GIT_TRACE2_EVENT"):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                    environment_changes={trace_variable: "2"})
+            check(f"with {trace_variable} set, a reviewed_before that names no commit is still reported as naming "
+                  "no commit, not as a commit git could not check",
+                  completed.returncode == 1 and "which names no commit" in completed.stderr
+                  and "git could not check it" not in completed.stderr,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        trace2_global_config = scratch / "trace2-global-config"
+        trace2_global_config.write_text("[trace2]\n\teventTarget = 2\n\tnormalTarget = 2\n\tperfTarget = 2\n")
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                environment_changes={"GIT_CONFIG_GLOBAL": str(trace2_global_config),
+                                                     "GIT_TRACE2_EVENT": "0"})
+        check("with trace2 targets in git's global config and GIT_TRACE2_EVENT=0, a reviewed_before that names no "
+              "commit is still reported as naming no commit, not as a commit git could not check",
+              completed.returncode == 1 and "which names no commit" in completed.stderr
+              and "git could not check it" not in completed.stderr,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         git_stand_in = scratch / "gh-stand-in" / "git"
         git_stand_in.write_text("#!/bin/sh\n"
@@ -564,7 +608,7 @@ def main():
         git_stand_in.unlink()
         check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
               "reviewed_before that names no commit, writing no brief",
-              completed.returncode == 1 and "exited -9" in completed.stderr
+              completed.returncode == 1 and "exit -9" in completed.stderr
               and "names no commit" not in completed.stderr
               and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")

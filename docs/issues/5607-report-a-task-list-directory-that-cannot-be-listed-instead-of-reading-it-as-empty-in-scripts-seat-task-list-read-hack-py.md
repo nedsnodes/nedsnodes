@@ -87,3 +87,13 @@ In `unpack_task_store_members()`, for a member one level down, inside a task lis
 - Report any other member that is not a plain file and whose `Path(name).suffix` is `.json`, as the function already reports a top-level link: add a notice that names it to the list the function returns. Make that test of the name one function, which `read_tasks()` calls too. Report no other name: leaving out a file `read_tasks()` does not read loses no task.
 
 Test each inside a copied task list, beside a readable task. With a hard link to that task, the output shows 2 tasks and the program exits with `EXIT_EVERYTHING_ASKED_FOR_WAS_READ`. With a symlink named `2.json`, the output shows the readable task and names the symlink, and the program exits with `EXIT_SOMETHING_COULD_NOT_BE_READ`. With a symlink whose name does not end in `.json`, the output names nothing as unread and the program exits with `EXIT_EVERYTHING_ASKED_FOR_WAS_READ`.
+
+## Outcome
+
+All three defects are fixed on main, and the issue is closed as completed.
+
+- Defect 1 and defect 2: pull request [Seat task list reader: report an unlistable task list, and keep readable lists beside a child that cannot be stat'd](https://github.com/nedsnodes/nedsnodes/pull/5686). Its commit db326e489 drops the claim that a Mac that warned was read in full.
+- The `--seat list-a --task 1` test that defect 1's section asks for: pull request [Seat task list reader: a case for --task on an unlistable list, and the docstring names any hard-linked file and what an OSError ends](https://github.com/nedsnodes/nedsnodes/pull/5816).
+- Defect 3: pull request [Seat task list reader: a copied hard link reads only a plain file's data, and the docstring names each task file it does not read](https://github.com/nedsnodes/nedsnodes/pull/5899).
+
+The open question under defect 2, whether a refusal also prints the warning under the heading, was not ruled on. No defect waits on its answer.

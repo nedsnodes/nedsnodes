@@ -64,19 +64,12 @@ LOG_STORE_WRITER_MODULE_RELATIVE = Path(
 NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE = Path(
     "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
 # The cleaner reads the review checkouts directory from the merge-lane helpers' common module,
-# which loads the repository-name module and the test runner, which loads the git-redirecting
-# variables module, the attendance check and the project-rename path names.
+# which loads the repository-name module and the test runner, whose own files are listed below.
 MERGE_LANE_COMMON_MODULE_RELATIVE = Path(
     "scripts/merge-lane-pull-request-helpers-common-options-paths-and-token.py")
 REPOSITORY_NAME_MODULE_RELATIVE = Path(
     "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
 TEST_RUNNER_RELATIVE = Path("scripts/run-all-test-suites.py")
-GIT_REDIRECTING_REMOVAL_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py")
-ATTENDANCE_CHECK_MODULE_RELATIVE = Path(
-    "nn-systems/general-tools/agent-session-unattended-by-user-check-common.py")
-PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE = Path(
-    "scripts/project-rename-path-names-before-and-after-common.py")
 # The cleaner handles a repeated --remove-worktree-and-force-delete-its-branch through this module,
 # which loads the stop-signal module.
 REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE = Path(
@@ -96,6 +89,15 @@ def load(path, name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+_files_read_at_load_lister = load(
+    REPOSITORY_ROOT / "scripts" / "python-program-repository-files-loaded-at-import-lister-test-fixture.py",
+    "python_program_repository_files_loaded_at_import_lister_test_fixture")
+TEST_RUNNER_FILES_READ_AT_LOAD = [
+    Path(relative) for relative in
+    _files_read_at_load_lister.list_python_program_repository_files_loaded_at_import(
+        REPOSITORY_ROOT, TEST_RUNNER_RELATIVE)]
 
 
 snapshots = load(REPOSITORY_ROOT / MODULE_RELATIVE, "uncommitted_work_snapshots")
@@ -176,10 +178,9 @@ def new_clone():
                      GIT_OUTPUT_MODULE_RELATIVE, TASK_WRITE_MODULE_RELATIVE, TASK_FILE_REWRITE_MODULE_RELATIVE,
                      NEXT_STEP_LINES_MODULE_RELATIVE,
                      LOG_STORE_WRITER_MODULE_RELATIVE, NED_BOX_HOME_CONSTANTS_MODULE_RELATIVE,
-                     MERGE_LANE_COMMON_MODULE_RELATIVE, REPOSITORY_NAME_MODULE_RELATIVE, TEST_RUNNER_RELATIVE,
-                     GIT_REDIRECTING_REMOVAL_MODULE_RELATIVE, ATTENDANCE_CHECK_MODULE_RELATIVE,
-                     PROJECT_RENAME_PATH_NAMES_MODULE_RELATIVE, REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE,
-                     STOP_SIGNAL_MODULE_RELATIVE):
+                     MERGE_LANE_COMMON_MODULE_RELATIVE, REPOSITORY_NAME_MODULE_RELATIVE,
+                     REPEATABLE_COMMAND_LINE_OPTION_MODULE_RELATIVE, STOP_SIGNAL_MODULE_RELATIVE,
+                     *TEST_RUNNER_FILES_READ_AT_LOAD):
         (main / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPOSITORY_ROOT / relative, main / relative)
     (main / "tracked.txt").write_text("one\n")

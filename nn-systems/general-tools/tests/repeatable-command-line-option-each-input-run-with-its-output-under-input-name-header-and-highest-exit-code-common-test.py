@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -225,8 +226,32 @@ with tempfile.TemporaryDirectory() as scratch_name:
     check("at once, a child that cannot start counts as exit_code_when_input_did_not_finish, with the cause "
           "on stderr under its header",
           f"{header('missing')}\n--item missing: did not finish, because its process could not be started "
-          f"(FileNotFoundError" in failing.stderr and f"{header('missing')}\n{header('fine')}" in failing.stdout,
+          f"or read (FileNotFoundError" in failing.stderr and f"{header('missing')}\n{header('fine')}" in failing.stdout,
           failing)
+
+    # a's read raises while a still runs, and a never ends by itself.
+    read_fails_program = scratch / "read-fails-parent.py"
+    read_fails_program.write_text(PARENT.replace("plan = json.loads", """
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if "a" in self.args:
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+plan = json.loads""", 1), encoding="utf-8")
+    try:
+        read_failed = subprocess.run(
+            [sys.executable, str(read_fails_program), str(MODULE_PATH), json.dumps({"commands": {
+                "a": child("a", 0, wait_for=scratch / "never"), "b": child("b", 0)}, "at_most_at_once": 2})],
+            capture_output=True, text=True, env=environment, timeout=CHILD_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        read_failed = error
+    check("at once, a child whose output cannot be read counts as exit_code_when_input_did_not_finish, with the "
+          "cause on stderr under its header, and the run ends rather than waiting for it",
+          getattr(read_failed, "returncode", None) == 7
+          and f"{header('a')}\n--item a: did not finish, because its process could not be started or read "
+              f"(OSError: the read failed)" in read_failed.stderr
+          and f"{header('b')}\nb first\nb second\n" in read_failed.stdout, read_failed)
 
     try:
         many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
@@ -318,6 +343,230 @@ with tempfile.TemporaryDirectory() as scratch_name:
           err.startswith(f"{header('b')}\nb err\n{header('a')}\n{header('c')}\nThis run was stopped (SystemExit: 143)")
           and "Did not finish: --item a, --item c. " in err and "Never started: --item d.\n" in err
           and "--item b" not in err.split("This run was stopped", 1)[1] and "are not affected" not in err, err)
+
+    # early has ended by the code a child gives a stop signal, and its result is printed, before the group
+    # gets SIGTERM, as when the signal reaches a child well before this process.
+    late_started, early_err = scratch / "late.pid", scratch / "early-stderr"
+    with open(early_err, "w", encoding="utf-8") as early_err_file:
+        parent = subprocess.Popen(
+            [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({"commands": {
+                "early": child("early", 128 + signal.SIGTERM),
+                "late": [sys.executable, "-c", sleeper, str(late_started)]}, "at_most_at_once": 2})],
+            stdout=subprocess.PIPE, stderr=early_err_file, text=True, env=environment, start_new_session=True)
+        try:
+            early_lines = []
+            reader = threading.Thread(target=lambda: early_lines.extend(
+                parent.stdout.readline() for _ in range(3)), daemon=True)
+            reader.start()
+            reader.join(CHILD_WAIT_SECONDS)
+            # Only the lines read before the stop show that early had ended before the signal reached it.
+            early_lines_before_stop = list(early_lines)
+            deadline = time.monotonic() + CHILD_WAIT_SECONDS
+            while not late_started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            os.killpg(parent.pid, signal.SIGTERM)
+            try:
+                parent.wait(timeout=CHILD_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        finally:
+            # The parent has a session of its own, so killing this suite's group would leave it running.
+            if parent.poll() is None:
+                os.killpg(parent.pid, signal.SIGKILL)
+                parent.wait()
+        parent.stdout.close()
+    err = early_err.read_text(encoding="utf-8")
+    check("at once, a stopped parent's stderr names as not finished an input whose child had already ended with "
+          "128 plus the stop signal, when the signal goes to the whole process group",
+          parent.returncode == 128 + signal.SIGTERM
+          and early_lines_before_stop == [f"{header('early')}\n", "early first\n", "early second\n"]
+          and "Did not finish: --item early, --item late. " in err, (parent.returncode, early_lines_before_stop, err))
+
+    # The stop comes just after a worker thread was started and its input a has begun, before the runner
+    # has recorded the thread: a ran, so what it printed is shown, and only b, never begun, is named as
+    # never started. a either ignores SIGTERM and ends by itself once the runner has begun to stop, when
+    # the first threading.Event is set after the stop signal, or is still running and is stopped.
+    def stopped_just_after_thread_start(name, a_command, a_started, released_once_stopping=""):
+        program = scratch / f"stopped-after-thread-start-{name}-parent.py"
+        program.write_text(PARENT.replace("plan = json.loads", f"""
+import os, signal, time
+real_start = many_inputs.threading.Thread.start
+def start(self):
+    real_start(self)
+    deadline = time.monotonic() + {CHILD_WAIT_SECONDS}
+    while not os.path.exists({str(a_started)!r}) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    global stop_sent
+    stop_sent = True
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep({CHILD_WAIT_SECONDS})
+many_inputs.threading.Thread.start = start
+stop_sent = False
+real_set = many_inputs.threading.Event.set
+def event_set(self):
+    real_set(self)
+    if stop_sent and {str(released_once_stopping)!r}:
+        open({str(released_once_stopping)!r}, "a").close()
+many_inputs.threading.Event.set = event_set
+plan = json.loads""", 1), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(program), str(MODULE_PATH), json.dumps({"commands": {
+                "a": a_command, "b": child("b", 0)}, "at_most_at_once": 1})],
+            capture_output=True, text=True, env=environment, timeout=120)
+
+    a_ended_started, a_released = scratch / "a-ended-started", scratch / "a-released"
+    ends_by_itself = stopped_just_after_thread_start("ended", [sys.executable, "-c", (
+        "import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('a first', flush=True)\n"
+        f"open(sys.argv[1], 'w').close()\ndeadline = time.monotonic() + {CHILD_WAIT_SECONDS}\n"
+        "while not os.path.exists(sys.argv[2]) and time.monotonic() < deadline:\n    time.sleep(0.05)\n"
+        "print('a second')\n"), str(a_ended_started), str(a_released)],
+        a_ended_started, a_released)
+    check("at once, a stop that comes just after a worker thread started, with its input ended, still prints "
+          "that input's result, and names as never started only the input not yet begun",
+          ends_by_itself.returncode == 128 + signal.SIGTERM
+          and ends_by_itself.stdout == f"{header('a')}\na first\na second\n"
+          and "Never started: --item b.\n" in ends_by_itself.stderr
+          and "--item a" not in ends_by_itself.stderr.split("This run was stopped", 1)[1], ends_by_itself)
+
+    a_running_started = scratch / "a-running-started"
+    still_running = stopped_just_after_thread_start(
+        "running", child("a", 0, own_file=a_running_started, wait_for=scratch / "never"), a_running_started)
+    check("at once, a stop that comes just after a worker thread started, with its input's child still running, "
+          "waits for that child, prints what it printed, and names it as not finished",
+          still_running.returncode == 128 + signal.SIGTERM
+          and still_running.stdout == f"{header('a')}\na first\n"
+          and "Did not finish: --item a. " in still_running.stderr
+          and "Never started: --item b.\n" in still_running.stderr, still_running)
+
+    # a's read fails once a has started a process in a session of its own, which a stops on SIGTERM.
+    grandchild_pid_file = scratch / "grandchild.pid"
+    starts_a_grandchild = (
+        "import os, signal, subprocess, sys, time\n"
+        "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True)\n"
+        "def stop(*_):\n    grandchild.kill()\n    grandchild.wait()\n    sys.exit(143)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "open(sys.argv[1] + '.tmp', 'w').write(str(grandchild.pid))\n"
+        "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n")
+    read_fails_after_grandchild_program = scratch / "read-fails-after-grandchild-parent.py"
+    read_fails_after_grandchild_program.write_text(PARENT.replace("plan = json.loads", f"""
+import os, time
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if {str(grandchild_pid_file)!r} in self.args:
+        deadline = time.monotonic() + {CHILD_WAIT_SECONDS}
+        while not os.path.exists({str(grandchild_pid_file)!r}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+plan = json.loads""", 1), encoding="utf-8")
+    read_failed = subprocess.run(
+        [sys.executable, str(read_fails_after_grandchild_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": [sys.executable, "-c", starts_a_grandchild, str(grandchild_pid_file)], "b": child("b", 0)},
+            "at_most_at_once": 2})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    grandchild_pid = int(grandchild_pid_file.read_text()) if grandchild_pid_file.exists() else None
+    grandchild_left_running = grandchild_pid is not None and alive(grandchild_pid)
+    if grandchild_left_running:
+        os.kill(grandchild_pid, signal.SIGKILL)
+    check("at once, a child whose output cannot be read is sent SIGTERM first, so it stops what it started in a "
+          "session of its own",
+          read_failed.returncode == 7 and grandchild_pid is not None and not grandchild_left_running,
+          (read_failed.returncode, grandchild_pid, grandchild_left_running, read_failed.stderr))
+
+    # Both children ignore SIGTERM; the parent is sent SIGTERM, then again while it waits for them.
+    ignores_stop = ("import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                    "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
+                    "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n")
+    ignoring_pid_files = [scratch / "ignores-1.pid", scratch / "ignores-2.pid"]
+    parent = subprocess.Popen(
+        [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({
+            "commands": {str(path): [sys.executable, "-c", ignores_stop, str(path)] for path in ignoring_pid_files},
+            "at_most_at_once": 2})],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+    deadline = time.monotonic() + CHILD_WAIT_SECONDS
+    while not all(path.exists() for path in ignoring_pid_files) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    parent.send_signal(signal.SIGTERM)
+    time.sleep(1)
+    parent.send_signal(signal.SIGTERM)
+    try:
+        parent.communicate(timeout=10)
+        ended_on_second_stop = True
+    except subprocess.TimeoutExpired:
+        parent.kill()
+        parent.communicate()
+        ended_on_second_stop = False
+    for path in ignoring_pid_files:
+        if path.exists() and alive(int(path.read_text())):
+            os.kill(int(path.read_text()), signal.SIGKILL)
+    check("at once, a second stop signal ends the parent without waiting for children that ignore the first",
+          ended_on_second_stop and parent.returncode == 128 + signal.SIGTERM, (ended_on_second_stop, parent.returncode))
+
+    # The stop comes while worker 1 holds the launch lock, building a's command, and worker 2 waits for the
+    # lock; the stop path's first wait for the lock is made a second long, so worker 2 gets it first:
+    # b's command is never built, so b's child never starts.
+    stopped_while_launching_program = scratch / "stopped-while-launching-parent.py"
+    stopped_while_launching_program.write_text(PARENT.replace("lambda value: commands[value]", "build").replace(
+        "plan = json.loads", """
+import atexit, os, signal, threading, time
+built = []
+atexit.register(lambda: print(f"commands built: {built}", file=sys.stderr, flush=True))
+stop_sent = [False]
+real_lock = threading.Lock
+class LaunchLockSlowForTheStopPath:
+    def __init__(self):
+        self.lock = real_lock()
+    def acquire(self, *arguments, **keywords):
+        if stop_sent[0] and threading.current_thread() is threading.main_thread():
+            stop_sent[0] = False
+            time.sleep(1)
+        return self.lock.acquire(*arguments, **keywords)
+    def release(self):
+        self.lock.release()
+    def __enter__(self):
+        self.acquire()
+        return self
+    def __exit__(self, *error):
+        self.release()
+def launch_lock():
+    threading.Lock = real_lock
+    return LaunchLockSlowForTheStopPath()
+threading.Lock = launch_lock
+def build(value):
+    built.append(value)
+    if value == "a":
+        deadline = time.monotonic() + 20
+        while threading.active_count() < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.3)
+        stop_sent[0] = True
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.3)
+    return commands[value]
+plan = json.loads""", 1), encoding="utf-8")
+    stopped_while_launching = subprocess.run(
+        [sys.executable, str(stopped_while_launching_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": child("a", 0, wait_for=scratch / "never"), "b": child("b", 0)}, "at_most_at_once": 2})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    check("at once, a stop that comes while one worker starts a child and another waits to start one starts no "
+          "further child",
+          stopped_while_launching.returncode == 128 + signal.SIGTERM
+          and "commands built: ['a']" in stopped_while_launching.stderr
+          and "Never started: --item b.\n" in stopped_while_launching.stderr, stopped_while_launching)
+
+    for at_most_at_once in (0, -1):
+        # In a process of its own, because a runner that starts no worker waits for ever.
+        try:
+            no_slot = subprocess.run(
+                [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({"commands": {
+                    "a": child("a", 0), "b": child("b", 0)}, "at_most_at_once": at_most_at_once})],
+                capture_output=True, text=True, env=environment, timeout=CHILD_WAIT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            no_slot = error
+        check(f"at once, at_most_at_once of {at_most_at_once} is a caller's error, refused before any input starts",
+              getattr(no_slot, "returncode", None) == 1 and "ValueError: at_most_at_once is" in no_slot.stderr
+              and no_slot.stdout == "", no_slot)
 
     no_newline = run_parent({"a": [sys.executable, "-c", "import sys; sys.stdout.write('a'); sys.stderr.write('e')"],
                              "b": child("b", 0)}, 2)

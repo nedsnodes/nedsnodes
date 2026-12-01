@@ -29,7 +29,9 @@ Each invocation, under a lock that keeps two from overlapping:
    handoff text; rule 4 ends a wait no rule 2 message was sent on; rule 5 has the judge
    decide whether to message it, and write the message, except that an open
    pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
-   task; after that wake, the judge decides as for any other open task. The judge is not told of a background
+   task, except while a running subagent's or background command's description opening, as
+   nn-systems/general-tools/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py
+   reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
    command whose verdict gives a `timeout_ends_at` not yet reached, since such work ends by itself, nor of a background command, subagent or workflow a rule 5 message
    has already named, since the sweep asks once about each; when something runs and all of it is
    such work, the judge is not asked. Code adds to a rule 5 message a list of the open tasks
@@ -44,8 +46,9 @@ Each invocation, under a lock that keeps two from overlapping:
    message, one task per sentence it and the later messages named, each with a TaskCreate or TaskUpdate call whose result
    succeeded and that sets `metadata.prerequisites` or `addBlockedBy`. Every rule 2 and rule 5
    message and every escalation offers, before its do-not-reply sentence, the command
-   `python3 scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
-   <message_id>` with the message's own id filled in; any wait ends once the agent-seat has run
+   `python3 <path>/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py
+   <message_id>` with the absolute path of `scripts/` in the checkout the sweep runs from and the
+   message's own id filled in; any wait ends once the agent-seat has run
    that command with the id of a message sent on the wait. A message starts a wait, unless a wait is
    already open: 15 minutes later, if the agent-seat is idle, code sends the escalation, but a
    wait no rule 2 message was sent on, whose nudge reached the agent-seat, and named the task
@@ -76,8 +79,8 @@ directory. A sender is allowed only SendMessage, ListAgents and ToolSearch; the 
 judges get no tool and send nothing. Code finds the ListAgents ref of the agent-session each
 agent-seat's handoff-supervisor launched last, from Claude Code's session records, and tells
 the sender to write only to the entry with that ref, whatever its name or tmux session; an
-agent-seat with no running agent-session of that id is sent nothing, and is a failure only when
-its handoff-supervisor runs: an agent-seat that is down is the agent-crash-watcher's. Each
+agent-seat with no running agent-session of that id is sent nothing, and is a failure unless its
+handoff-supervisor is known not to run: an agent-seat that is down is the agent-crash-watcher's. Each
 answers JSON through --json-schema, and code reads a sender's SendMessage calls from its
 stream-json output and checks each against that ref and the text code wrote. Each is stopped after
 5 minutes.
@@ -100,13 +103,18 @@ nobody until the agent-seat or the user looks. One that answers a rule 2 message
 with a tool call and a fresh promise is escalated, unless the re-check finds every sentence
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
-and never escalated.
+and never escalated. An agent-seat whose agent-session runs on after its handoff-supervisor ended,
+with no session record or with one that names no socket, is taken for down when the
+handoff-supervisor is known not to run, so the missed send is only logged. A run that tries to reach
+an agent-seat while its handoff-supervisor is between two launches, and finds no entry, opens a task,
+though the next agent-session is about to start.
 
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat
 tells the user only when the fix needs a change to a guarded system or it cannot find the cause.
-The user gets a user-alert when that task cannot be written. The failures are: an agent-seat whose
-handoff-supervisor runs but that has no running agent-session of the id it launched last; a sender
+The user gets a user-alert when that task cannot be written. The failures are: an agent-seat
+that has no running agent-session of the id its handoff-supervisor launched last, unless that
+handoff-supervisor is known not to run; a sender
 that sends a text other than the one code wrote, whose text is logged as a
 sent_text_differs_from_code_text event, and which step 4's delivery check then looks for; a
 headless agent-session that fails, is stopped, answers JSON code cannot use, or sends to the
@@ -166,6 +174,10 @@ headless_command_line = _load(
     "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
     / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+description_opening = _load(
+    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse_common",
+    _SCRIPTS.parent / "nn-systems" / "general-tools"
+    / "claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py")
 
 LOG_FILE = (Path.home() / "nedsnodes-logs" / "agent-seat-idle-sweep"
             / "agent-seat-idle-sweep-messages-sent-and-verdicts.jsonl")
@@ -273,7 +285,7 @@ MARK_IRRELEVANT_TEXT = (
     "already tracks it, or you will get a message when it ends, run `python3 "
     + str(_SCRIPTS / Path(
         verdicts_print.AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH).name)
-    + " {message_id}`; the idle sweep then stops this reminder.")
+    + " {message_id}`; the idle sweep then sends no repeat or escalation about this reminder.")
 # Added after a rule 5 message that names running work.
 RUNNING_WORK_TRACKED_AUTOMATICALLY_TEXT = (
     "A background command or subagent you started tells you itself when it ends. If you are "
@@ -338,6 +350,9 @@ MESSAGE_IDS = "message_ids"
 SEND_ANSWER_SCHEMA = {"type": "object", "required": ["sent", "reason"],
                       "properties": {"sent": {"type": "boolean"}, "reason": {"type": "string"}}}
 OPEN_TASK_IDS_RAISED = "open_task_ids_raised"
+# On a rule 5 nudge's wait_step event and its open wait: the listing sentence code added.
+NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE = "nudge_open_tasks_raised_listing_sentence"
+OPEN_TASKS_LISTING_OPENING = " Open tasks nothing holds: "
 OPEN_TASK_IDS_OFFERED_NOT_RAISED = "open_task_ids_offered_not_raised"
 IDLE_JUDGE_ANSWER_SCHEMA = {
     "type": "object", "required": ["send", "message", "reason", OPEN_TASK_IDS_RAISED],
@@ -508,8 +523,11 @@ class SweepLog:
         # the read, so that an append need not read the log again.
         self.truncate_to = None
         self.add_newline = False
-        if path.exists():
+        try:
             data = path.read_bytes()
+        except FileNotFoundError:
+            data = None
+        if data is not None:
             lines = data.split(b"\n")
             for number, raw in enumerate(lines, start=1):
                 if not raw.strip():
@@ -601,6 +619,7 @@ class SweepLog:
                             # A wait opened before nudges logged their raised ids escalates
                             # recording no task as reminded: at most one extra reminder each.
                             OPEN_TASK_IDS_RAISED: event.get(OPEN_TASK_IDS_RAISED, []),
+                            NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE: event.get(NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE),
                             PULL_REQUEST_EVENTS_TASK_ID: event.get(PULL_REQUEST_EVENTS_TASK_ID),
                             PROMISE_MESSAGES: [],
                             SENTENCES_WITH_NO_MESSAGE_EVENT: [], MESSAGE_IDS: []}
@@ -938,14 +957,17 @@ def entry_seat(to, refs):
     return next((seat for seat, ref in refs.items() if match and ref.startswith(match["ref"])), None)
 
 
+def send_to_seat_succeeded(outcome, refs, seat):
+    return any(send["succeeded"] and entry_seat(send["to"], refs) == seat for send in outcome.sends)
+
+
 def send_problems(outcome, refs):
     """What is wrong with where a sender sent: each send must go to one of the agent-seats in
     refs, and a send to each must succeed."""
     problems = [f"sent to {send['to']!r}, which is not {', '.join(refs)}"
                 for send in outcome.sends if entry_seat(send["to"], refs) is None]
     for seat in refs:
-        if not any(send["succeeded"] and entry_seat(send["to"], refs) == seat
-                   for send in outcome.sends):
+        if not send_to_seat_succeeded(outcome, refs, seat):
             problems.append(f"no SendMessage to {seat} succeeded")
     return problems
 
@@ -959,14 +981,14 @@ def sent_texts_other_than_code_wrote(outcome, refs, text):
             and " ".join(send["message"].split()) != " ".join(text.split())]
 
 
-def texts_sent_to(outcome, refs, seat, text):
-    """The message of each send to the agent-seat that succeeded, in order; when none did, of each
-    tried; when none was, [code's text]. A blank message is left out, since the delivery check,
-    which looks for the last, would find it in any record."""
+def last_text_sent_to(outcome, refs, seat, text):
+    """The message of the last send to the agent-seat that succeeded; when none did, of the last
+    tried; when none was, code's text. A blank message is left out, since the delivery check, which
+    looks for the returned text, would find it in any record."""
     tried = [send for send in outcome.sends
              if entry_seat(send["to"], refs) == seat and send["message"].strip()]
     sent = [send for send in tried if send["succeeded"]]
-    return [send["message"] for send in sent or tried] or [text]
+    return (sent or tried)[-1]["message"] if tried else text
 
 
 def open_pull_request_events_task(seat, tasks_root):
@@ -989,18 +1011,10 @@ def open_pull_request_events_task(seat, tasks_root):
 def owning_agent_seat_task_opened_unless_open(tasks_root, subject, description):
     """Open a task on OWNING_AGENT_SEAT's task list unless one with the subject that is not marked
     completed is there; return the new task's id, or None. Raises OSError."""
-    list_directory = tasks_root / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks"
-    if list_directory.is_dir():
-        for path in list_directory.glob("*.json"):
-            try:
-                task = json.loads(path.read_text(encoding="utf-8"))
-            except ValueError:
-                continue
-            if (task.get("status") != "completed"  # pragma: no mutate, Claude Code writes pending, in_progress or completed, and both others sort after completed, so > says the same
-                    and task.get("subject") == subject):
-                return None
-    return agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
-        list_directory, subject, description)
+    task_id, opened = (
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+            tasks_root / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks", subject, description))
+    return task_id if opened else None
 
 
 # --- One invocation ---
@@ -1077,9 +1091,9 @@ class Sweep:
 
     def entry_not_found(self, seat, purpose, session_id):
         """No running agent-session has the id seat's handoff-supervisor launched last, so no
-        sender is started: the agent-seat's entry cannot be told from any other. With no
-        handoff-supervisor running, the agent-seat is down, which the agent-crash-watcher handles,
-        so it is only logged."""
+        sender is started: the agent-seat's entry cannot be told from any other. When the
+        handoff-supervisor is known not to run, the agent-seat is taken for down, which the
+        agent-crash-watcher handles, so it is only logged."""
         state_path = verdicts_print.supervisor.supervisor_state_path(self.paths.handoff_directory,
                                                                      seat)
         liveness, explanation = verdicts_print.supervisor.supervisor_liveness_or_cannot_tell(state_path)
@@ -1186,20 +1200,20 @@ class Sweep:
                                  outcome if outcome.error else None)
         if not outcome.sends:
             return False
-        sent_texts = texts_sent_to(outcome, refs, seat, text)
+        sent_text = last_text_sent_to(outcome, refs, seat, text)
         # The records code's text names: a sender told to send it as written that sends another
         # text is this program's defect, which sent_texts_differ has already reported.
         # A send reported failed names none, so that their own message follows.
         named = ({} if sentences_on_wait is None or problem
                  else {ESCALATION_NAMED_RECORDS: [list(entry["record"])
                                                   for entry in sentences_on_wait]})
-        return self.message_sent(seat, verdict, sent_texts, step, started_at, message_id, **named)
+        return self.message_sent(seat, verdict, sent_text, step, started_at, message_id, **named)
 
-    def message_sent(self, seat, verdict, texts, step, started_at, message_id, **details):
+    def message_sent(self, seat, verdict, text, step, started_at, message_id, **details):
         # The delivery check compares transcript times with the send's start: a sender may run on
         # for minutes after its SendMessage, and the record is written when it ends.
         return self.record({"event": "message_sent", "agent_seat": seat, "step": step,
-                            "text": texts[-1],
+                            "text": text,
                             "send_started_at": iso(started_at), "message_id": message_id,
                             "session_id": verdict.get(fields.SESSION_ID),
                             "transcript_path": verdict.get(fields.TRANSCRIPT_PATH), **details})
@@ -1259,11 +1273,14 @@ class Sweep:
         # The delivery check looks in the transcripts of every agent-seat the notice was for, whether
         # its send succeeded or not.
         for seat in refs:
-            self.message_sent(seat, verdicts[seat], texts_sent_to(outcome, refs, seat, text),
+            self.message_sent(seat, verdicts[seat], last_text_sent_to(outcome, refs, seat, text),
                               ACCOUNT_NOTICE, started_at, uuid.uuid4().hex)
             limit = verdicts[seat].get(fields.USAGE_LIMIT)
-            # A notice that may not have arrived is no wake: the limit wake itself follows.
-            if verdicts[seat].get(fields.RULE) == 1 and limit and not outcome.error:
+            # A notice with no successful send to the agent-seat is no wake: the limit wake itself
+            # follows in this run when the limit's account was recorded before the change; a limit
+            # first seen in this run or later has the new account and waits for its reset time.
+            if (verdicts[seat].get(fields.RULE) == 1 and limit
+                    and send_to_seat_succeeded(outcome, refs, seat)):
                 self.record({"event": "limit_wake", "agent_seat": seat,
                              "record_uuid": limit["record_uuid"],
                              "why": "the account-change notice is its wake"})
@@ -1516,10 +1533,11 @@ class Sweep:
         self.record({"event": "wait_ended", "agent_seat": seat, "why": why, **details})
 
     def start_wait(self, seat, verdict, stretch, step_text, rule, events_task_id=None,
-                   promise_message=None, open_task_ids_raised=()):
+                   promise_message=None, open_task_ids_raised=(), open_tasks_listing=""):
         self.record({"event": "wait_step", "agent_seat": seat, "step": NUDGE, "rule": rule,
                      "session_id": verdict[fields.SESSION_ID], "first_idle_at": stretch,
                      "text": step_text, OPEN_TASK_IDS_RAISED: list(open_task_ids_raised),
+                     **({NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE: open_tasks_listing} if open_tasks_listing else {}),
                      **({PULL_REQUEST_EVENTS_TASK_ID: events_task_id} if events_task_id else {}),
                      **({PROMISE_MESSAGE: promise_message} if promise_message else {})})
 
@@ -1656,9 +1674,13 @@ class Sweep:
             # A send reported failed leaves a rule 2 message due in this step to be sent: one
             # stopped at a usage limit holds it back until the reset.
             sent = self.send(seat, verdict, text, ESCALATE, unsent, mark_irrelevant_offered=True)
-            # The escalation quotes the nudge's listing, so it reminds of a task the nudge's sender
-            # dropped, or of every listed task when the nudge did not arrive.
-            self.open_tasks_reminder_sent(seat, verdict, sent, wait[OPEN_TASK_IDS_RAISED])
+            # The escalation quotes the nudge, listing included, so it reminds of every listed task
+            # when the nudge did not arrive or its sender dropped the listing. A wait opened before
+            # nudges logged their listing finds the entries in the nudge's stored text.
+            self.open_tasks_reminder_sent(
+                seat, verdict, sent,
+                wait[NUDGE_OPEN_TASKS_RAISED_LISTING_SENTENCE] or wait["nudge_text"],
+                wait[OPEN_TASK_IDS_RAISED])
         return None
 
     def nudge(self, seat, verdict, rule, text, stretch):
@@ -1688,7 +1710,8 @@ class Sweep:
         the task must be among them; while something runs the verdict asks GitHub nothing, so only
         the task's blockers are checked."""
         task = open_pull_request_events_task(seat, self.paths.tasks_root)
-        if not task or self.woken_for_pull_request_events_task(seat, task):
+        if (not task or self.woken_for_pull_request_events_task(seat, task)
+                or task["id"] in tasks_named_by_running_work(verdict)):
             return None
         free = verdict.get(fields.OPEN_TASKS_NOTHING_HOLDS)
         if free is not None and task["id"] not in {entry["id"] for entry in free}:
@@ -1789,11 +1812,19 @@ class Sweep:
                      and event["message_id"] not in not_found
                      and named.search(" ".join(event["text"].split()))), None)
 
-    def open_tasks_reminder_sent(self, seat, verdict, sent, task_ids):
-        # The listing, not the judge's own words, says which tasks the message covers, and a task
-        # the sender left out of the last text sent is not known to have been reminded of.
-        self.reminder_sent(seat, verdict, sent, [open_task_subject(task_id) for task_id in
-                                                 open_tasks_listed_in(sent, task_ids)] if sent else [])
+    def open_tasks_reminder_sent(self, seat, verdict, sent, listed_in, task_ids):
+        """Count as reminded of each task whose listing entry, as listed_in holds it, is in the text
+        the delivery check looks for, compared as that check compares. Only the entries are
+        compared, not the rest of the text: a sender that rewords the judge's words, or drops the
+        closing sentence, still counts for every entry it keeps, and one that drops or changes an
+        entry counts for that task alone, so a later rule 5 message may name it again."""
+        if not sent:
+            return
+        sent_text = " ".join(sent["text"].split())
+        entries = open_tasks_listing_entries(listed_in, task_ids)
+        self.reminder_sent(seat, verdict, sent,
+                           [open_task_subject(task_id) for task_id in task_ids
+                            if task_id in entries and " ".join(entries[task_id].split()) in sent_text])
 
     def reminder_sent(self, seat, verdict, sent, subjects):
         if sent and subjects:
@@ -1884,19 +1915,23 @@ class Sweep:
         if send:
             raised = [task for task in facts["open_tasks_nothing_holds"]
                       if task["id"] in answer[OPEN_TASK_IDS_RAISED]]
-            message = answer["message"] + open_tasks_raised_listing(raised)
+            listing = open_tasks_raised_listing(raised)
+            message = answer["message"] + listing
             if running_work_named_in(facts, answer["message"]):
                 message = f"{message}\n\n{RUNNING_WORK_TRACKED_AUTOMATICALLY_TEXT}"
             self.start_wait(seat, verdict, stretch, message, 5,
-                            open_task_ids_raised=[task["id"] for task in raised])
+                            open_task_ids_raised=[task["id"] for task in raised],
+                            open_tasks_listing=listing)
             sent = self.send(seat, verdict, message, NUDGE, mark_irrelevant_offered=True)
-            self.open_tasks_reminder_sent(seat, verdict, sent, [task["id"] for task in raised])
-        # Work counts as asked about only by a message sent: one no send was made for
-        # leaves it for a later sweep to hand to the judge again.
+            self.open_tasks_reminder_sent(seat, verdict, sent, listing,
+                                          [task["id"] for task in raised])
+        # Work counts as asked about only by the text the delivery check looks for, which a sender
+        # can have reworded: work it leaves out, and work no send was made for, is handed to the
+        # judge again at a later sweep.
         self.record({"event": "judge_answer", "agent_seat": seat, "rule": 5,
                      "session_id": verdict[fields.SESSION_ID], "last_activity": stretch,
                      "send": send, "reason": answer.get("reason"), "failed": bool(problem),
-                     RUNNING_WORK_ASKED_ABOUT: running_work_named_in(facts, answer["message"])
+                     RUNNING_WORK_ASKED_ABOUT: running_work_named_in(facts, sent["text"])
                      if sent else [], **({"message_id": sent["message_id"]} if sent else {}),
                      # An offered task left out comes back to the judge at the next sweep, which can
                      # wake the agent-seat again with no typing: this shows which.
@@ -2020,6 +2055,18 @@ def sentence_answer_problem(answer, count):
     return None
 
 
+def tasks_named_by_running_work(verdict):
+    """The task ids the description openings of the verdict's running subagents and background
+    commands name, those a stopped subagent's commands name included: the work holds them."""
+    own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
+    running = verdict.get(fields.RUNNING) or {}
+    entries = [*running.get("subagents", []), *running.get("background_commands", [])]
+    entries += [command for entry in running.get("subagents", []) for command in entry.get(own, [])]
+    return {task for entry in entries for task in (
+        description_opening.claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
+            entry.get("description")) or ([], []))[0]}
+
+
 def running_work_named_in(facts, message):
     """The ids of the running work handed to the judge that its message names: the prompt asks it
     to name each by id, and one it left out is asked about at the next rule 5 nudge instead of
@@ -2036,34 +2083,45 @@ def open_task_subject(task_id):
     return f"open task: {task_id}"
 
 
+def open_task_listing_entry(task):
+    """A task's entry in the listing. Its subject goes on one line, since the escalation's quote of
+    the nudge marks the start of each line, which would split the entry."""
+    return f'#{task["id"]} "{" ".join((task.get("subject") or "").split())}"'
+
+
 def open_tasks_raised_listing(tasks):
     """The sentence code adds to a rule 5 message naming every open task the judge raised, or ""."""
     if not tasks:
         return ""
-    # A subject's own double quote becomes a single one, so that a quote ends only an entry.
-    return f" {OPEN_TASKS_LISTING_HEADING} " + "; ".join(
-        f'#{task["id"]} "{(task.get("subject") or "").replace(chr(34), chr(39))}"'
-        for task in tasks) + "."
+    return (OPEN_TASKS_LISTING_OPENING + "; ".join(open_task_listing_entry(task) for task in tasks)
+            + ".")
 
 
-OPEN_TASKS_LISTING_HEADING = "Open tasks nothing holds:"
-
-
-def open_tasks_listed_in(sent, task_ids):
-    """The ids among task_ids that an entry of open_tasks_raised_listing names in the last text of
-    the message_sent event sent: the delivery check looks for that text alone, so only its entries
-    are known to have arrived. The entries are read in order from the listing's heading, with runs
-    of whitespace made one space, as the delivery check compares."""
-    text = " ".join(sent["text"].split())
-    start = text.find(OPEN_TASKS_LISTING_HEADING)
+def open_tasks_listing_entries(text, task_ids):
+    """Each listed task's entry as text holds it, by task id: the listing is found by its opening
+    and its first task's entry, each entry runs to the next task's, and the last to its closing
+    quote and full stop. An entry text does not hold is left out. A subject that holds the next
+    task's entry opening, or a quote and full stop, cuts an entry short, which still matches a
+    send that kept it."""
+    if not task_ids:
+        return {}
+    start = text.find(f'{OPEN_TASKS_LISTING_OPENING}#{task_ids[0]} "')
     if start < 0:
-        return []
-    listed, position = set(), start + len(OPEN_TASKS_LISTING_HEADING)
-    entry = re.compile(r' ?#(\S+) "([^"]*)"(?:;|\.)')
-    while match := entry.match(text, position):
-        listed.add(match.group(1))
-        position = match.end()
-    return [task_id for task_id in task_ids if task_id in listed]
+        return {}
+    position = start + len(OPEN_TASKS_LISTING_OPENING)
+    entries = {}
+    for index, task_id in enumerate(task_ids):
+        if index + 1 < len(task_ids):
+            end = text.find(f'"; #{task_ids[index + 1]} "', position)
+            if end < 0:
+                break
+            entries[task_id] = text[position:end + 1]
+            position = end + 3
+        else:
+            end = text.find('".', position)
+            if end >= 0:
+                entries[task_id] = text[position:end + 1]
+    return entries
 
 
 def idle_judge_answer_problem(answer, open_task_ids):

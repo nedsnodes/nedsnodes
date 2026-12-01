@@ -113,7 +113,7 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with; then print the request line and one numbered line for each fix-next,
 fix-in-maintenance or file-for-later finding, "<n>. <category>: `<path>:<line>`: <text>", its text joined onto one
-line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+line; a nit is a fix-in-maintenance finding, so it is printed as one, whether or not a fix-round fixed it. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -673,9 +673,8 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     try:
         record = read_json(answers_file, {})
         request_now = saved_follow_up_request(states, number)
-    except StepFailed as failure:
-        raise StepFailed(f"{opened} {link}, but its link was not recorded and {description_file} is kept, because "
-                         f"{failure}") from None
+    except (StepFailed, Refused) as failure:
+        raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
     if request_now.text != request.text:
         retry = "open-pull-request --handled-finding-numbers <n>[,<n>...]"
         if confirm_dispatching_agent_checked_new_shared_names:
@@ -687,12 +686,14 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
                       f"for may be other findings now. {description_file} is kept.\n"
                       "Read the new request's findings in "
                       f"{state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, number)}.\n"
-                      "If the pull request handles some of them and has not merged, run this, which opens no second "
-                      "pull request but records this one's link, as a background command and with "
-                      f"{branch} checked out: {command(number, retry)}\n"
-                      f"If it handles some of them and has merged, remove {description_file}, and run this for each "
-                      f"finding it handles: {command(number, record_merged)}\n"
-                      f"If it handles none of them, leave it as it is and remove {description_file}.")
+                      f"If {link} handles some of them and is still open, run this, which opens no second "
+                      f"pull request but records {link} and removes {description_file}, as a background command and "
+                      f"with {branch} checked out: {command(number, retry)}\n"
+                      f"If {link} handles some of them and has merged, run this for each finding it handles: "
+                      f"{command(number, record_merged)}\n"
+                      f"If {link} handles none of them, or was closed without merging, leave it as it is.\n"
+                      f"If {link} has merged, was closed without merging or handles none of them, remove "
+                      f"{description_file}, unless it now holds the next topic branch's title and description.")
     answers = record.get("answers", {})
     answer = {"link": link, "branch": branch}
     answered_meanwhile = [finding for finding in findings if answers.get(str(finding), answer) != answer]
@@ -700,7 +701,10 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     if to_record:
         answers.update({str(finding): answer for finding in to_record})
         record["answers"] = answers
-        write_json(answers_file, record)
+        try:
+            write_json(answers_file, record)
+        except StepFailed as failure:
+            raise opened_pull_request_link_not_recorded(number, opened, link, description_file, failure) from None
         print(f"{opened} {link} for {findings_text(to_record)} of pull request {number}'s follow-up "
               "request, and recorded it.")
     if answered_meanwhile:
@@ -717,11 +721,24 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
         print(f"{description_file} changed while open-pull-request ran, so it was left in place; {link} has the title "
               "and description the file held when open-pull-request started.\n"
               "If it now holds the next topic branch's title and description, leave it.\n"
-              f"If it holds a correction for {link}, make the correction with gh pr edit, adding at the end of the "
-              f"description the line \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\", unless the file holds it, "
-              "then remove the file.")
+              f"If it holds a correction for {link}, make the correction with gh pr edit, and once that succeeds remove "
+              "the file. A corrected description ends with the line "
+              f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\": add that line when the file lacks it.")
     print(still_unanswered_text(number, request, answers))
     return 1 if answered_meanwhile else 0
+
+
+def opened_pull_request_link_not_recorded(number, opened, link, description_file, failure):
+    """The StepFailed for a pull request that is open when a record open-pull-request needs cannot be read or written."""
+    # A Refused's other lines say what to do when the file was never there.
+    stopped = StepFailed(f"{opened} {link}, but its link was not recorded and {description_file} is kept, because "
+                         f"{str(failure).splitlines()[0]}")
+    stopped.instructions = (
+        pass_on_to_the_user(fails_sentence("open-pull-request", number, stopped))
+        + f"\n{SUBAGENT_LINE}\n"
+        "Once the cause is fixed, run the same open-pull-request command again, which finds the pull request open, "
+        f"records its link and removes {description_file}.")
+    return stopped
 
 
 def refuse_new_shared_names_the_dispatching_agent_has_not_checked(number, worktree):
@@ -801,19 +818,23 @@ def mark_ready_for_review_after_its_test_suites_pass(number, branch, worktree, l
         raise stopped from None
     printed = (completed.stdout + completed.stderr).strip()
     if completed.returncode != 0:
+        tell = ("tell the user, quoting what this message says{}; if you are a subagent, tell the agent that "
+                "dispatched you instead.")
         raise StepFailed(
             f"{ready_for_review_program} {pull_request_number} exited {completed.returncode}, so it did not confirm "
             f"that pull request {link} is ready for review. "
             f"{description_file} is kept and no link was recorded. "
             + (f"Its output, which says what it changed:\n{printed}" if printed else "It printed nothing."),
-            "Do what that output says, such as fixing a failing test suite and committing the fix on "
-            f"{branch}, then, with {branch} checked out and its title and description in {description_file}, run the "
-            "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
-            "program again.\n"
-            f"If it printed nothing, run the same open-pull-request command again once, with {branch} checked out and "
-            f"{description_file} unchanged.\n"
-            "If it prints nothing that time too, or the output names a cause you cannot fix, tell the user, quoting "
-            "what this message says; if you are a subagent, tell the agent that dispatched you instead.") from None
+            ("Do what that output says, such as fixing a failing test suite and committing the fix on "
+             f"{branch}, then, with {branch} checked out and its title and description in {description_file}, run the "
+             "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
+             "program again.\n"
+             "If the output names a cause you cannot fix, "
+             + tell.format(" up to that output and the output's lines that name the cause"))
+            if printed else
+            (f"Run the same open-pull-request command again once, with {branch} checked out and "
+             f"{description_file} unchanged.\n"
+             "If it prints nothing that time too, " + tell.format(""))) from None
     shown = []
     in_test_runner_output = False
     for line in printed.splitlines():
@@ -1182,7 +1203,10 @@ def print_follow_up_request_block_from_merge_lane_2_reviews(number):
                     f"with a category mark, such as **fix-next**, so its category cannot be read and no "
                     f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                     f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
-            category, text, _nit = marked
+            category, text, _nit, dropped = marked
+            # A dropped finding is asked of no one.
+            if dropped:
+                continue
             parsed.append({
                 "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
                 "compared": (category, comment["path"],

@@ -621,19 +621,143 @@ with tempfile.TemporaryDirectory() as directory:
           and case.entries() == [] and case.query("SELECT count(*) FROM source_files_read") == [(0,)],
           f"exit {exit_code}: {stderr} {calls}")
 
-# The index file cannot be written.
+# The index file cannot be written, after an earlier run wrote both files.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("earlier, about CLAUDE.md", "2026-10-21T00:00:00Z")])
+    earlier_run = case.run()
+    index_path = case.store_directory / program.INDEX_FILE_NAME
+    anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
+    earlier_index, earlier_anchors = index_path.read_bytes(), anchor_path.read_bytes()
+    case.transcript("ned-box", [human("kept, about AGENTS.md", "2026-10-22T00:00:00Z")])
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
+    result = case.run()
+    check("an index file that cannot be written is reported FAILED, exit 1, the store keeps the entries, the "
+          "anchor list holds the anchors of the index file on disk, and the summary gives no count for the index",
+          earlier_run.returncode == 0 and result.returncode == 1
+          and f"FAILED: the index file {index_path}:" in result.stderr
+          and "FAILED: the anchor list" not in result.stderr
+          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
+          and f"index file {index_path} not written;" in result.stdout
+          and sorted(entry[1] for entry in case.entries()) == ["earlier, about CLAUDE.md", "kept, about AGENTS.md"]
+          and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors
+          and earlier_anchors == b"/CLAUDE.md\n", described(result))
+
+# The index file cannot be replaced, and the one on disk ends early, between complete records.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("earlier, about CLAUDE.md", "2026-10-21T00:00:00Z"),
+                                human("later, about .claude/skills/find-info/SKILL.md", "2026-10-22T00:00:00Z")])
+    earlier_run = case.run()
+    index_path = case.store_directory / program.INDEX_FILE_NAME
+    anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
+    earlier_anchors = anchor_path.read_bytes()
+    header_and_first_row = index_path.read_text(encoding="utf-8").splitlines(keepends=True)[:2]
+    index_path.write_text("".join(header_and_first_row), encoding="utf-8")
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir()
+    result = case.run()
+    check("an index file on disk with fewer entries than its header's standing_entry_count is reported FAILED, "
+          "naming the index file, and the anchor list is left as it was and reported not written",
+          earlier_run.returncode == 0
+          and earlier_anchors == b"/.claude/skills/find-info/SKILL.md\n/CLAUDE.md\n/nn-systems/skills/\n"
+          and result.returncode == 1
+          and f"FAILED: the anchor list {anchor_path}: the index file {index_path} holds 1 entries, but its "
+              f"header's standing_entry_count is 2" in result.stderr
+          and anchor_path.read_bytes() == earlier_anchors
+          and f"anchor list {anchor_path} not written" in result.stdout, described(result))
+
+# One run replaces the index file and cannot write the anchor list; the next cannot replace the index file.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("first, about CLAUDE.md", "2026-10-21T00:00:00Z")])
+    case.run()
+    anchor_partial = case.store_directory / (program.ANCHOR_LIST_FILE_NAME + ".partial")
+    case.transcript("ned-box", [human("second, about .claude/skills/find-info/SKILL.md", "2026-10-22T00:00:00Z")],
+                    append=True)
+    anchor_partial.mkdir()
+    split_run = case.run()
+    stale_anchors = case.anchors()
+    anchor_partial.rmdir()
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir()
+    result = case.run()
+    check("after a run that left the anchor list behind the index file, a run that cannot replace the index file "
+          "writes the anchor list from the index file on disk, so the two agree again",
+          split_run.returncode == 1 and stale_anchors == ["/CLAUDE.md"] and result.returncode == 1
+          and case.anchors() == ["/.claude/skills/find-info/SKILL.md", "/CLAUDE.md", "/nn-systems/skills/"]
+          and f"anchor list {case.store_directory / program.ANCHOR_LIST_FILE_NAME} holds 3 anchors" in result.stdout,
+          described(result) + f" stale {stale_anchors}, now {case.anchors()}")
+
+
+class StderrNotWritable(io.StringIO):
+    """A stderr that cannot be written, as on a full disk."""
+
+    def write(self, text):
+        raise OSError(28, "No space left on device")
+
+
+# An output write fails, and stderr cannot be written either.
 with tempfile.TemporaryDirectory() as directory:
     case = Case(directory)
     case.transcript("ned-box", [human("kept", "2026-10-22T00:00:00Z")])
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(StderrNotWritable()):
+            program.run(case.log_store, case.agents, case.checkout)
+        raised = None
+    except OSError as error:
+        raised = error
+    rows = case.query("SELECT failures FROM index_program_runs")
+    check("when stderr cannot be written after an output write failed, the run-history row with its FAILED line is "
+          "still written",
+          raised is not None and raised.errno == 28 and len(rows) == 1
+          and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in rows[0][0],
+          f"raised {raised!r}, rows {rows}")
+
+# A metadata read failing after the rename cannot make write_whole report a file it replaced as not written.
+with tempfile.TemporaryDirectory() as directory:
+    target = Path(directory) / "file.jsonl"
+    real_stat = Path.stat
+
+    def stat_failing_on_target(self, *args, **kwargs):
+        if self == target:
+            raise OSError("injected stat failure")
+        return real_stat(self, *args, **kwargs)
+
+    Path.stat = stat_failing_on_target
+    try:
+        written = program.write_whole(target, ["one", "two"])
+        error = None
+    except OSError as raised:
+        written, error = None, raised
+    finally:
+        Path.stat = real_stat
+    check("write_whole counts the bytes before the rename, so no stat after it can fail the write",
+          error is None and written == len("one\ntwo\n") and target.read_text() == "one\ntwo\n",
+          f"written {written}, error {error}")
+
+
+# The index file and then the run-history line both fail, as on a full disk.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("earlier", "2026-10-21T00:00:00Z")])
+    earlier_run = case.run()
+    connection = sqlite3.connect(str(case.store_directory / program.STORE_FILE_NAME))
+    connection.execute("CREATE TRIGGER run_history_insert_failing BEFORE INSERT ON index_program_runs "
+                       "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+    connection.commit()
+    connection.close()
+    case.transcript("ned-box", [human("kept", "2026-10-22T00:00:00Z")])
+    (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
     result = case.run()
-    check("an index file that cannot be written is reported FAILED, exit 1, and the store keeps the entries",
-          result.returncode == 1
-          and f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:" in result.stderr
-          and "FAILED: the anchor list" not in result.stderr
-          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr and "not written" in result.stdout
-          and [entry[1] for entry in case.entries()] == ["kept"]
-          and not (case.store_directory / program.INDEX_FILE_NAME).exists(), described(result))
+    failed_line = f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:"
+    check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
+          "text are printed before the run-history error, and the run exits 1",
+          earlier_run.returncode == 0 and result.returncode == 1 and failed_line in result.stderr
+          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
+          and "database or disk is full" in result.stderr and "Traceback" in result.stderr
+          and result.stderr.index(failed_line) < result.stderr.index("Traceback")
+          and result.stderr.index(f"`python3 {PROGRAM.resolve()}` once more") < result.stderr.index("Traceback"),
+          described(result))
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.
 with tempfile.TemporaryDirectory() as directory:

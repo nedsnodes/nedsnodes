@@ -61,6 +61,8 @@ if os.environ.get("MERGE_LANE_CODEX_TEST_CELL_BREAKS_HEAD"):
     os.rename(os.path.join(repo, ".git"), os.path.join(repo, ".git-away"))
 print("cell stdout")
 print("cell stderr", file=sys.stderr)
+if os.environ.get("MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE"):
+    print(os.environ["MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE"], file=sys.stderr)
 sys.exit(int(os.environ.get("MERGE_LANE_CODEX_TEST_CELL_EXIT", "0")))
 '''
 
@@ -176,6 +178,18 @@ def main():
               f"exit {completed.returncode}\n{completed.stdout}")
         check("a failed run's record holds its exit code", json.loads(record.read_text())["exit_code"] == 3,
               record.read_text())
+
+        # The Codex cell's exit when its review is valid and a process Codex left survived the kill.
+        survivor_line = ("code-review-codex-cell: process 4321, which Codex left running when it ended, "
+                         "could not be killed: it still runs")
+        completed, _, _ = run_program(scratch, helpers, {
+            "MERGE_LANE_CODEX_TEST_CELL_EXIT": "75", "MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE": survivor_line})
+        check("a valid review after which a process Codex left survived exits 0 and prints the cell's line",
+              completed.returncode == 0
+              and f"PR 7: the review is valid and kept, but: {survivor_line}\n" in completed.stdout,
+              f"exit {completed.returncode}\n{completed.stdout}")
+        check("its record keeps the cell's exit code, which the posting program reads as a valid review",
+              json.loads(record.read_text())["exit_code"] == 75, record.read_text())
 
         completed, _, cell_calls = run_program(scratch, helpers,
                                                {"MERGE_LANE_CODEX_TEST_GH_FAILS": "1"})

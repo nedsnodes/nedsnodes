@@ -79,9 +79,10 @@ each type parameter's bound and default, are read with the type parameters' name
 function's locals of the same names.
 
 A message built any other way is not found. Nor is a local in a + chain without a literal, as in
-cmd + END, when one of the chain's operands is a list or tuple display or a list comprehension, even
-where collections.UserString turns that list into text. A list the chain does not itself show, as in
-cmd + args or cmd + list(args), is not told from a string.
+cmd + END, when the return expression, or the hook output key's value, is itself the chain and one of its operands is
+a list or tuple display or a list comprehension, even where collections.UserString turns that list into
+text. A list the chain does not itself show, as in cmd + args or cmd + list(args), is not told from a
+string.
 
 An entry's kind is "prompt", text a program hands an agent as its instructions, when it was
 found by following local names and reached the form through a local name containing

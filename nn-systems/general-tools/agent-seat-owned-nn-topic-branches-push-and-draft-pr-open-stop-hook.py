@@ -73,6 +73,9 @@ HOOK_NAME = "agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook
 MAIN_BRANCH = "main"
 # Ten seconds under the 180-second timeout .claude/settings.json gives this hook, to print.
 PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS = 170
+# Not loaded from a program of the pre-push hook, so that a missing or broken one, which lets a push
+# go on, does not stop this hook.
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 DRAFT_PULL_REQUEST_DESCRIPTION = (
     "Draft opened by the turn-end hook, "
     "nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py, "
@@ -120,9 +123,6 @@ git_redirecting_environment = load_module(
 emergency_stop = load_module(
     "emergency_stop_file_in_force_read_common",
     REPO_ROOT / "nn-systems" / "skills" / "emergency-stop" / "emergency-stop-file-in-force-read-common.py")
-pre_push_hook_program = load_module(
-    "git_client_side_hooks_pre_push_mutation_testing_worktree_push_refusal",
-    REPO_ROOT / "scripts" / "git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py")
 
 
 class HookFailure(Exception):
@@ -139,12 +139,13 @@ def seconds_left(deadline):
     return deadline - time.monotonic()
 
 
-def run_command(arguments, directory, deadline):
+def run_command(arguments, directory, deadline, environment=None):
     left = seconds_left(deadline)
     if left <= 0:
         raise OutOfTime(shlex.join(arguments))
     try:
-        return subprocess.run(arguments, cwd=directory, capture_output=True, text=True, timeout=left)
+        return subprocess.run(arguments, cwd=directory, capture_output=True, text=True, timeout=left,
+                              env=environment)
     except subprocess.TimeoutExpired:
         raise OutOfTime(shlex.join(arguments)) from None
 
@@ -166,7 +167,7 @@ def pre_push_hook_words(push_stderr):
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
-    if not any(line.startswith(pre_push_hook_program.MESSAGE_PREFIX)
+    if not any(line.startswith(PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX)
                or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
         return ""
     return single_line("\n".join(words))
@@ -263,8 +264,18 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat)
             title = run_command(["git", "log", "-1", "--format=%s", f"refs/heads/{branch}"], worktree,
                                 deadline).stdout.strip() or branch
         stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat)
-        pushed = run_command(["git", "push", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
-                             worktree, deadline)
+        if seconds_left(deadline) <= 0:
+            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state in "
+                            f"{emergency_stop.emergency_stop_folder()} used up the last of this turn-end push "
+                            f"hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; the hook tries "
+                            f"again at this agent-seat's next turn end.")
+            error = OutOfTime("reading the emergency-stop state")
+            error.reported = True
+            raise error
+        # pre_push_hook_words matches git's own words, which the user's locale and colors change.
+        pushed = run_command(["git", "-c", "color.advice=false", "push", "origin",
+                              f"refs/heads/{branch}:refs/heads/{branch}"],
+                             worktree, deadline, {**os.environ, "LC_ALL": "C"})
     if pushed.returncode != 0:
         failures.append(f"branch {branch}: `git push origin {branch}` from {worktree} failed, so it was "
                         f"not pushed: {command_error(pushed)}")
@@ -318,7 +329,7 @@ def run(stdin_text, environment, default_directory, started=None):
             clone_directory, agent_seat, failures, deadline)
     except OutOfTime as error:
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                        f"seconds, so no branch was pushed; the next turn end tries again.")
+                        f"seconds, so no branch was pushed; the hook tries again at this agent-seat's next turn end.")
         to_push = []
     for index, (worktree, branch) in enumerate(to_push):
         try:
@@ -328,11 +339,11 @@ def run(stdin_text, environment, default_directory, started=None):
             if not error.reported:
                 failures.append(
                     f"branch {branch}: `{error}` did not finish before the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                    f"seconds ran out, so the hook stopped there. The next turn end tries again each "
-                    f"branch that still has commits origin lacks.")
+                    f"seconds ran out, so the hook stopped there. At this agent-seat's next turn end the hook "
+                    f"tries again each branch that still has commits origin lacks.")
             if not_tried:
                 failures.append(f"not tried this turn end, because the hook's time ran out: "
-                                f"{', '.join(not_tried)}; the next turn end tries them.")
+                                f"{', '.join(not_tried)}; the hook tries them at this agent-seat's next turn end.")
             break
     if not failures:
         return ""

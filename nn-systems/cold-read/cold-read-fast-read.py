@@ -47,10 +47,8 @@ when the read itself failed there is no suggestions file, so that line says so
 and the numbers are listed on stderr instead, each with its line
 (user-ruled 2026-09-17, item 5 of nedschorus#418: the walk-me-through skill
 forbids bare numbers, and walk files had carried 33 and 35 of them
-unchecked). Bare file names are deliberately not checked, by the same rulings;
-the walk's word limit for an item is checked by the walk check program,
-nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py,
-before it reads an item. Every cold-read-cell's own progress -- the
+unchecked). Bare file names are deliberately not checked, by the same rulings.
+Every cold-read-cell's own progress -- the
 launcher's stderr, the agent-binary's stderr, the stray-write and recovery lines --
 is re-emitted on this program's stderr, so a caller watching stdout gets the
 one line and a caller reading stderr gets the whole account.
@@ -377,7 +375,8 @@ _many_inputs_spec = importlib.util.spec_from_file_location(
     / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
 many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
 _many_inputs_spec.loader.exec_module(many_inputs)
-# Each read runs two or three model cells at once, so a long list of targets waits for a free slot.
+# A read whose report lists many new words runs up to nine model cells at once, the Question 4 cell and
+# new_words.NEW_WORDS_CHECKED_AT_ONCE word checks, so four reads run 36 at most.
 COLD_READ_FAST_READS_AT_ONCE_AT_MOST = 4
 WALK_DIRECTORY_RELATIVE = pathlib.Path("docs") / "walk"
 RECORDS_DIR = record_names.RECORDS_DIR
@@ -586,8 +585,8 @@ _claude_cell_spec = importlib.util.spec_from_file_location(
 claude_cell = importlib.util.module_from_spec(_claude_cell_spec)
 _claude_cell_spec.loader.exec_module(claude_cell)
 SONNET_BACKUP_MODEL = claude_cell.TIER_TO_CLAUDE_MODEL_CHAIN[FAST_READ_TIER][0]
-# Loaded only for stop_process_tree, which stops the Question 4 cell's
-# process group, the model it started included, at its time limit.
+# Loaded for stop_process_tree, which stops a cell's process group, the model
+# it started included, and for exit_on_sigterm.
 _cell_common_spec = importlib.util.spec_from_file_location(
     "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
@@ -1560,15 +1559,22 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
-    completed = subprocess.run(
+    process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, check=False,
+        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
     )
-    if completed.stderr:
-        print(completed.stderr, file=sys.stderr, end="")
-    if completed.stdout:
-        print(completed.stdout, file=sys.stderr, end="")
-    return completed.returncode, completed.stderr + completed.stdout
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
+        # chance to stop its reviewer, which runs in a session of its own.
+        cell_common.stop_process_tree(process)
+        raise
+    if stderr:
+        print(stderr, file=sys.stderr, end="")
+    if stdout:
+        print(stdout, file=sys.stderr, end="")
+    return process.returncode, stderr + stdout
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:
