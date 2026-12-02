@@ -937,8 +937,10 @@ def stopping_cases(scratch):
     case.outputs.write_text("a file, not a directory\n")
     exit_code, output = case.run("merge-batch-run-in-queue-order")
     stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
-    check("a stop file that cannot be written is said in the notice and the log, with what to do",
-          stopped and "could not be written" in stopped[0] and "append a HOLD- line" in output,
+    check("a stop file that cannot be written is said in the notice and the log, with what to "
+          "do, and the notice does not send merge-lane-2 to read it",
+          stopped and "could not be written" in stopped[0] and "append a HOLD- line" in output
+          and "Read the stop file" not in stopped[0],
           f"{stopped}\n{output}")
 
     case = Case(scratch, "stop-file-unwritable-in-progress-kept", [approved(10, A)], {"10": pr(A)})
@@ -1375,9 +1377,7 @@ def starting_cases(scratch):
     real_fdopen = program.os.fdopen
 
     def the_merge_program_writes_once_the_stop_file_is_created(fd, *rest, **options):
-        opened = os.fstat(fd)
-        if stop_file.exists() and (opened.st_dev, opened.st_ino) == (
-                stop_file.stat().st_dev, stop_file.stat().st_ino):
+        if stop_file.exists() and os.path.samestat(os.fstat(fd), stop_file.stat()):
             program.merge_program.merge_queue_stopped(stop_file, 9, 3)
         return real_fdopen(fd, *rest, **options)
     program.os.fdopen = the_merge_program_writes_once_the_stop_file_is_created
@@ -1385,10 +1385,28 @@ def starting_cases(scratch):
         exit_code, output = case.run("merge-batch-start")
     finally:
         program.os.fdopen = real_fdopen
+    stopped = [text for name, text in case.notices().items() if name.startswith("stopped-")]
     check("dead-batch recovery and the merge program writing the stop file at the same moment "
-          "keep both reasons in it",
+          "keep both reasons in it, and the stopped notice sends merge-lane-2 to read it",
           "pull request 9's merge program exited 3" in (case.stop_text() or "")
-          and "main is untested" in (case.stop_text() or ""), f"{output}\n{case.stop_text()}")
+          and "main is untested" in (case.stop_text() or "") and len(stopped) == 1
+          and f"Read the stop file {stop_file} before you resume" in stopped[0],
+          f"{output}\n{case.stop_text()}\n{stopped}")
+
+    case = Case(scratch, "merge-program-writes-after-dead-batch-recovery",
+                [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    exit_code, output = case.run("merge-batch-start")
+    recovery_reason = case.stop_text() or ""
+    program.merge_program.merge_queue_stopped(case.outputs / STOP_FILE_NAME, 9, 3)
+    check("the merge program writing its reason after dead-batch recovery has written its own "
+          "keeps both reasons in the stop file",
+          "main is untested" in recovery_reason
+          and (case.stop_text() or "").startswith(recovery_reason)
+          and "pull request 9's merge program exited 3" in (case.stop_text() or ""),
+          f"{output}\n{recovery_reason!r}\n{case.stop_text()!r}")
 
     case = Case(scratch, "merge-only-batch-finds-the-lock-held", [approved(10, A)],
                 {"10": pr(A)})
