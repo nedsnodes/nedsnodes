@@ -713,13 +713,18 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
             [SSH_PROGRAM, *SSH_OPTIONS, NED_BOX_SSH_TARGET, remote_command],
             capture_output=True, stdin=subprocess.DEVNULL, text=True, check=False,
             timeout=COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout:
+        # run() hands ssh's stderr read so far to the exception as undecoded bytes.
+        captured_stderr = timeout.stderr or b""
+        if isinstance(captured_stderr, bytes):
+            captured_stderr = captured_stderr.decode("utf-8", errors="replace")
+        sys.stderr.write(text_with_ned_box_paths_rewritten_as_mac_mount_paths(captured_stderr))
         minutes = f"{COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS / 60:g}"
         report_place = cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(ned_box_target)
         print(f"{PROGRAM}: no cold-read-fast-read result: the cold-read-fast-read on "
               f"ned-box did not finish within {minutes} minutes, so this program "
-              f"stopped waiting and ended ssh, and the read's own lines were not "
-              f"relayed. The read on ned-box may still be running and may still "
+              f"stopped waiting and ended ssh, and the read's own lines up to then, "
+              f"if any, are above. The read on ned-box may still be running and may still "
               f"write its report, which this Mac sees at {report_place}.\n"
               f"Relay the message for the user printed at the end of this output, as "
               f"its introducing line says; then, subagent or not, take whichever one "

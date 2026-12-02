@@ -119,7 +119,8 @@ def report_from_question_2(report_text: str) -> str:
 
 
 def run_fast_read(draft_path: pathlib.Path):
-    """Return (exit code or None on timeout, stdout, stderr)."""
+    """Return (exit code or None on timeout, stdout, stderr, the stderr printed
+    before the timeout's SIGTERM, or None when there was no timeout)."""
     program = os.environ.get(FAST_READ_PROGRAM_OVERRIDE_VARIABLE) or str(FAST_READ_PROGRAM)
     try:
         process = subprocess.Popen(
@@ -127,10 +128,12 @@ def run_fast_read(draft_path: pathlib.Path):
             cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as error:
-        return EXIT_FAST_READ_FAILED, "", f"could not start {program}: {error.strerror}"
+        return EXIT_FAST_READ_FAILED, "", f"could not start {program}: {error.strerror}", None
     try:
         stdout, stderr = process.communicate(timeout=FAST_READ_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout:
+        # communicate() hands the text read so far to the exception as undecoded bytes.
+        stderr_before_stop = (timeout.stderr or b"").decode("utf-8", errors="replace")
         try:
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -143,8 +146,8 @@ def run_fast_read(draft_path: pathlib.Path):
             except ProcessLookupError:
                 pass
             stdout, stderr = process.communicate()
-        return None, stdout, stderr
-    return process.returncode, stdout, stderr
+        return None, stdout, stderr, stderr_before_stop
+    return process.returncode, stdout, stderr, None
 
 
 def record_ship_lines(stderr: str) -> list:
@@ -198,14 +201,15 @@ def main() -> int:
         draft_path = directory / draft_file_name(
             seat_name_from_environment(), datetime.datetime.now())
         draft_path.write_text(text if text.endswith("\n") else text + "\n")
-        exit_code, stdout, stderr = run_fast_read(draft_path)
+        exit_code, stdout, stderr, stderr_before_stop = run_fast_read(draft_path)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
     if exit_code is None:
         return print_failure(
             f"none; stopped after {FAST_READ_TIMEOUT_SECONDS} seconds", stderr,
-            stopped_while_printing=last_nonempty_line(stderr))
+            # Not the whole stderr: the read's cleanup after SIGTERM prints its own last line.
+            stopped_while_printing=last_nonempty_line(stderr_before_stop))
     report_line = last_nonempty_line(stdout)
     # Exit 1 means other failures too, so only the record line says the record was all that failed.
     only_the_record_not_shipped = exit_code == 1 and any(

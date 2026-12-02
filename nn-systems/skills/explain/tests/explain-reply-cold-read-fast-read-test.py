@@ -121,6 +121,13 @@ if plan.get("start_session_child_stopped_on_sigterm_then_hang"):
         sys.exit(143)
     signal.signal(signal.SIGTERM, stop_child)
     time.sleep(plan["hang_seconds"])
+if plan.get("cleanup_line_on_sigterm_then_hang"):
+    # As the real fast read's cleanup does: a line of its own on the way out.
+    def print_cleanup_line(_signal_number, _frame):
+        print(plan["cleanup_line_on_sigterm_then_hang"], file=sys.stderr, flush=True)
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, print_cleanup_line)
+    time.sleep(plan["hang_seconds"])
 if plan.get("ignore_sigterm_then_hang"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     pathlib.Path(plan["stand_in_pid_file"]).write_text(str(os.getpid()))
@@ -233,7 +240,7 @@ def run_fast_read_past_timeout(module, scratch: pathlib.Path, draft: pathlib.Pat
     os.environ["STAND_IN_LOG"] = str(scratch / "timeout-log.json")
     try:
         started = time.monotonic()
-        exit_code, _, _ = module.run_fast_read(draft)
+        exit_code, _, _, _ = module.run_fast_read(draft)
         return exit_code, time.monotonic() - started
     finally:
         os.environ.clear()
@@ -666,7 +673,7 @@ def main() -> int:
         os.environ["STAND_IN_LOG"] = str(scratch / "timeout-log.json")
         try:
             started = time.monotonic()
-            exit_code, _, _ = module.run_fast_read(draft)
+            exit_code, _, _, _ = module.run_fast_read(draft)
             elapsed = time.monotonic() - started
         finally:
             os.environ.clear()
@@ -693,6 +700,29 @@ def main() -> int:
               and "stopped after 2 seconds" in stopped_message
               and "The last line it had printed on standard error: cold-read-agy-cell: 12 agy runs; "
                   "waiting for one to end" in stopped_message, stopped_message)
+        # Red: the cleanup line printed after SIGTERM is given as the line the read stopped at.
+        saved_environment = dict(os.environ)
+        saved_streams = sys.stdin, sys.stdout, sys.argv
+        os.environ[OVERRIDE_VARIABLE] = str(stand_in)
+        os.environ["STAND_IN_PLAN"] = json.dumps(
+            {"cleanup_line_on_sigterm_then_hang": "cold-read-fast-read: stopped; rerun the read",
+             "hang_seconds": 30,
+             "stderr_before_hang": "cold-read-agy-cell: 12 agy runs; waiting for one to end"})
+        os.environ["STAND_IN_LOG"] = str(scratch / "timeout-cleanup-log.json")
+        sys.stdin, sys.stdout, sys.argv = io.StringIO(GOOD_INPUT), io.StringIO(), [str(PROGRAM)]
+        try:
+            cleanup_exit_code = module.main()
+            cleanup_message = sys.stdout.getvalue()
+        finally:
+            sys.stdin, sys.stdout, sys.argv = saved_streams
+            os.environ.clear()
+            os.environ.update(saved_environment)
+        check("a fast read stopped at the limit gives the line it printed before SIGTERM, "
+              "not its cleanup line after it",
+              cleanup_exit_code == module.EXIT_FAST_READ_FAILED
+              and "The last line it had printed on standard error: cold-read-agy-cell: 12 agy runs; "
+                  "waiting for one to end" in cleanup_message
+              and "rerun the read" not in cleanup_message, cleanup_message)
         check("a fast read past the timeout is reported as a timeout",
               exit_code is None, f"exit code {exit_code}")
         check("the timeout returns within seconds of the limit",
