@@ -78,8 +78,8 @@ Exit codes, and where each comes from:
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
   make, and a code of sandbox-exec's own choosing on macOS.
 The same code can come from more than one place: a 1 can mean a program
-missing from PATH, an agy run slot that could not be taken, a bwrap failure or a
-failure inside agy, a 2 can come from
+missing from PATH, an agy run slot that could not be taken, agy exiting 0 with
+no SUCCESS result line, a bwrap failure or a failure inside agy, a 2 can come from
 agy as well as from argument parsing, and no code from bwrap or sandbox-exec
 can be told from the same code from agy. Only stderr tells them apart.
 Nothing is retried.
