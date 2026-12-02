@@ -4,6 +4,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 
 `scripts/nedsnodes-hashtag-glossary-lists-every-hashtag-in-use-and-no-other-test.py` fails when a hashtag is used but not listed here, when one is listed here but used nowhere else, or when a one-word hashtag not listed today is added; a pull request that adds a hashtag adds its bullet in the same commit.
 
+- `#approval_walk_item_blocks_work` — the walk-document line under an approval-walk item, `#approval_walk_item_blocks_work [<agent-seat>: ]<what is stopped>`, saying that the item's question stops work until the user answers it, and naming the agent-seat whose work it is when that agent-seat is not the one whose approval-walk holds the item; the walk check program shows such an item next, or right after an item the user put next.
 - `#approval_walk_item_first_entered` — the walk-document line under an approval-walk item that gives the date the item was first written, which the walk check program uses to order items not yet shown.
 - `#approval_walk_item_in_category_file_an_improvement_feature_or_change` — the walk-document line that puts an approval-walk item in the category of an improvement, feature or change to file for later.
 - `#approval_walk_item_in_category_fix_during_maintenance` — the walk-document line that puts an approval-walk item in the category of a fix to make during maintenance.

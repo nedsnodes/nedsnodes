@@ -7764,7 +7764,7 @@ def test_every_answer_flag_is_covered_by_the_rerun_command_cases():
     flags = set(re.findall(r"--[\w-]+", group[1])) if group else set()
     check("the rerun command cases cover every answer flag of check's --help",
           usage.returncode == 0 and flags == {*ANSWER_FLAGS_TAKING_A_REPLY, "--not-asked", "--already-decided", NOW_OVER_LATER,
-                                                         "--moved-on", "--bump"},
+                                                         "--moved-on", "--bump", BLOCKING_BUMP},
           f"--help answer flags {sorted(flags)}, {described(usage)}")
 
 
@@ -9449,6 +9449,234 @@ def test_bump_shows_the_named_unshown_item_next_and_the_waiting_item_after_it():
     check("check --bump refuses an item the minutes decide",
           again.returncode == 1 and "has already been shown, and the minutes record it as decided" in again.stderr,
           described(again))
+
+
+BLOCKING_BUMP = "--bump-oldest-unshown-item-blocking-work"
+BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
+
+
+def blocking_walk():
+    """Item 1 shown; then a must-fix item, two blocking fix-next items entered on different days, and a summary."""
+    return ordered_walk(unshown_item("urgent", f"{CATEGORY_TAG}must_fix_now"),
+                        unshown_item("blocks later", f"{CATEGORY_TAG}fix_next",
+                                     "#approval_walk_item_first_entered 2026-11-20",
+                                     f"{BLOCKS_WORK_TAG} the poem page's merge"),
+                        unshown_item("blocks first", f"{CATEGORY_TAG}fix_during_maintenance",
+                                     "#approval_walk_item_first_entered 2026-11-10",
+                                     f"{BLOCKS_WORK_TAG} merge-lane-2: about 90 merges on main."))
+
+
+def agent_home(case, name):
+    """Give the case an agent-home for agent-seat name, as ~/agents/<name>/ is on ned-box."""
+    (case.agent_homes / name / ".git").mkdir(parents=True)
+    return case
+
+
+def test_the_blocking_bump_shows_the_oldest_unshown_item_blocking_work_next_whatever_its_category():
+    case = agent_home(Case(next_to_present="item 1 of 9", document=blocking_walk()), "merge-lane-2")
+    bumped = case.run("check", BLOCKING_BUMP, reply=None)
+    check("the blocking bump prints BUMPED first, then what --bump prints, and bumps the item entered first, though "
+          "its category comes last",
+          bumped.returncode == 0 and bumped.stdout.split("\n")[0] == "BUMPED item 2 of 5"
+          and "item 2 of 5 is now the waiting item, and item 1 of 9 comes right after it." in bumped.stdout
+          and marker(case) == "#next_to_present item 2 of 5"
+          and re.search(r"^## Item 2 of 5: blocks first$", walk_document(case), re.M)
+          and walk_document(case).index("## Item 2 of 5: blocks first") < walk_document(case).index("## Item 1 of 9"),
+          described(bumped) + walk_document(case))
+    check("its minutes line says the item blocks work and what it stops, and holds no user's words",
+          "Bumped because it blocks work: item 2 of 5 is shown next, before item 1 of 9, which waits again after it. "
+          "It stops merge-lane-2's work: about 90 merges on main." in case.minutes.read_text()
+          and "his words" not in case.minutes.read_text(), case.minutes.read_text())
+    again = case.run("check", BLOCKING_BUMP, reply=None)
+    check("while the bumped item is on screen, the blocking bump holds", again.returncode == 0
+          and again.stdout == "HELD item 2 of 5, the waiting item, blocks work itself\n", described(again))
+    shown = titles_shown_in_turn(case)
+    check("once the blocking item is answered, the item that waited comes back, as after the user's bump",
+          shown[:1] == ["one"], f"{shown}\n{walk_document(case)}")
+
+
+def test_the_blocking_bump_takes_walk_document_order_between_items_entered_the_same_day():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("first in the document", f"{CATEGORY_TAG}fix_next",
+                     "#approval_walk_item_first_entered 2026-11-10", f"{BLOCKS_WORK_TAG} a"),
+        unshown_item("second in the document", f"{CATEGORY_TAG}must_fix_now",
+                     "#approval_walk_item_first_entered 2026-11-10", f"{BLOCKS_WORK_TAG} b")))
+    bumped = case.run("check", BLOCKING_BUMP, reply=None)
+    check("of two blocking items entered the same day, the blocking bump takes the one earlier in the walk-document",
+          bumped.returncode == 0 and re.search(r"^## Item 2 of \d+: first in the document$", walk_document(case), re.M),
+          described(bumped) + walk_document(case))
+
+
+def test_the_blocking_bump_bumps_nothing_when_no_unshown_item_blocks_work():
+    case = Case(next_to_present="item 1 of 9", document=bump_walk())
+    before = walk_document(case), case.minutes.read_text()
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("with no unshown item blocking work, the blocking bump prints NOTHING_TO_BUMP and writes nothing",
+          result.returncode == 0 and result.stdout == "NOTHING_TO_BUMP\n"
+          and (walk_document(case), case.minutes.read_text()) == before, described(result))
+
+
+def test_the_blocking_bump_holds_while_close_has_not_recorded_the_last_answer():
+    case = Case(next_to_present="item 1 of 9", document=blocking_walk())
+    case.run("check")
+    before = walk_document(case), case.minutes.read_text()
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("while check has written an answer close has not recorded, the blocking bump prints HELD and writes nothing",
+          result.returncode == 0 and result.stdout.startswith("HELD the walk-minutes ")
+          and "hold the user's answer to item 1 of 9, which check wrote and close has not yet recorded" in result.stdout
+          and (walk_document(case), case.minutes.read_text()) == before, described(result))
+
+
+def test_the_blocking_bump_holds_while_a_waiting_sub_step_belongs_to_an_item_that_blocks_work():
+    document = ordered_walk(
+        f"## Item 2 of 9: parent\n\n{BLOCKS_WORK_TAG} the parent's work\n\n"
+        "### Item 2.1 of 9: first step\n\n#case_against none.\n\nRecommendation: approve.\n\n",
+        unshown_item("blocks too", f"{CATEGORY_TAG}fix_next", f"{BLOCKS_WORK_TAG} other work"))
+    case = Case(next_to_present="item 2.1 of 9", document=document)
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("while a waiting sub-step's item blocks work, the blocking bump holds",
+          result.returncode == 0 and result.stdout == "HELD item 2.1 of 9, the waiting item, blocks work itself\n",
+          described(result) + walk_document(case))
+
+
+def test_the_blocking_bump_never_bumps_an_item_the_user_deferred():
+    document = ordered_walk(unshown_item("blocks", f"{CATEGORY_TAG}fix_next", f"{BLOCKS_WORK_TAG} some work"),
+                            unshown_item("plain", f"{CATEGORY_TAG}fix_next"))
+    case = Case(next_to_present="item 1 of 9", document=document)
+    case.run("check", BLOCKING_BUMP, reply=None)
+    deferred = case.run("check", "--deferred", reply="z")
+    closed = case.run("close")
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("once the user defers the blocking item, the blocking bump bumps it no more",
+          deferred.returncode == 0 and closed.returncode == 0 and "item 2 of" not in marker(case)
+          and result.returncode == 0 and result.stdout == "NOTHING_TO_BUMP\n",
+          described(deferred) + described(closed) + described(result) + case.minutes.read_text())
+
+
+def put_next_walk():
+    """Item 1 shown; then an unshown item the user will put next, and an unshown item blocking work."""
+    return ordered_walk(unshown_item("asked next", f"{CATEGORY_TAG}fix_next"),
+                        unshown_item("blocks merging", f"{CATEGORY_TAG}fix_next",
+                                     "#approval_walk_item_first_entered 2026-11-10",
+                                     f"{BLOCKS_WORK_TAG} the poem page's merge"))
+
+
+def test_the_blocking_bump_holds_behind_an_item_the_user_put_next_and_tells_him_once():
+    case = Case(next_to_present="item 1 of 9", document=put_next_walk())
+    put = case.run("check", "--bump", "asked next", reply="bump asked next")
+    waiting = re.search(r"#next_to_present (item \S+ of \d+)", marker(case))[1]
+    before = walk_document(case)
+    told = case.run("check", BLOCKING_BUMP, reply=None)
+    line = (f"blocks merging, which stops the poem page's merge, waits until you have answered {waiting}, which you "
+            f"put next; it is shown right after that.")
+    check("while the waiting item is one the user put next, the blocking bump bumps nothing, prints the new state "
+          "and the line for the user, and writes the held line to the minutes",
+          put.returncode == 0 and told.returncode == 0
+          and told.stdout == f"HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER\n{line}\n"
+          and walk_document(case) == before
+          and re.findall(r"^#next_to_present .*$", case.minutes.read_text(), re.M)[-1] == f"#next_to_present {waiting}"
+          and f"Held behind the item the user put next: blocks merging, which stops the poem page's merge, waits "
+              f"until {waiting} is answered; the agent was told to tell the user." in case.minutes.read_text(),
+          described(told) + case.minutes.read_text())
+    again = case.run("check", BLOCKING_BUMP, reply=None)
+    check("a later turn finds the held line and prints plain HELD, writing nothing", again.returncode == 0
+          and again.stdout == f"HELD {waiting}, the waiting item, is one the user put next\n"
+          and case.minutes.read_text().count("Held behind the item the user put next:") == 1, described(again))
+    case.run("check")
+    case.run("close")
+    after = case.run("check", BLOCKING_BUMP, reply=None)
+    check("once the user answers the item he put next, the blocking bump shows the blocking item",
+          after.returncode == 0 and after.stdout.startswith("BUMPED ")
+          and re.search(r"^## Item \S+ of \d+: blocks merging$", walk_document(case), re.M),
+          described(after) + walk_document(case))
+
+
+def test_the_blocking_bump_still_bumps_when_the_last_bump_line_put_another_item_next():
+    case = Case(next_to_present="item 1 of 9", document=put_next_walk())
+    case.minutes.write_text(case.minutes.read_text() + "\nBumped by the user: item 7 of 9 is shown next, before "
+                            "item 6 of 9, which waits again after it.\n", encoding="utf-8")
+    bumped = case.run("check", BLOCKING_BUMP, reply=None)
+    check("a user bump line naming another item does not hold the blocking item back",
+          bumped.returncode == 0 and bumped.stdout.startswith("BUMPED "), described(bumped))
+
+
+def test_bump_that_sets_aside_a_blocking_waiting_item_gives_the_user_line():
+    case = agent_home(Case(next_to_present="item 1 of 9", document=blocking_walk()), "merge-lane-2")
+    case.run("check", BLOCKING_BUMP, reply=None)
+    put = case.run("check", "--bump", "urgent", reply="bump urgent")
+    bumped = re.search(r"#next_to_present (item \S+ of \d+)", marker(case))[1]
+    check("check --bump that sets aside a waiting item blocking work prints the line the agent gives the user",
+          put.returncode == 0
+          and f"item 2 of 5, which stops merge-lane-2's work: about 90 merges on main, waits until you have "
+              f"answered {bumped}, which you put next; it is shown right after that." in put.stdout,
+          described(put))
+    plain = Case(next_to_present="item 1 of 9", document=bump_walk())
+    quiet = plain.run("check", "--bump", "three", reply="bump three")
+    check("check --bump that sets aside an item blocking nothing prints no such line",
+          quiet.returncode == 0 and "which you put next" not in quiet.stdout, described(quiet))
+
+
+def test_the_blocking_bump_refuses_the_users_words():
+    case = Case(next_to_present="item 1 of 9", document=blocking_walk())
+    before = walk_document(case), case.minutes.read_text()
+    result = case.run("check", BLOCKING_BUMP, reply="bump it")
+    check("the blocking bump refuses --user-reply-as-typed, writing nothing",
+          result.returncode == 1 and "takes no --user-reply-as-typed" in result.stderr
+          and (walk_document(case), case.minutes.read_text()) == before, described(result))
+
+
+def test_the_blocking_bump_refuses_an_unshown_item_it_cannot_place():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(unshown_item("no category",
+                                                                                  f"{BLOCKS_WORK_TAG} work")))
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("the blocking bump refuses, as close does, an unshown item with no category line",
+          result.returncode == 1 and "has no `#approval_walk_item_in_category_<category>` line" in result.stderr
+          and BLOCKING_BUMP in result.stderr, described(result))
+
+
+def test_close_prints_the_message_for_the_agent_seat_a_blocking_item_names():
+    case = agent_home(Case(next_to_present="item 1 of 9", document=blocking_walk()), "merge-lane-2")
+    case.run("check", BLOCKING_BUMP, reply=None)
+    case.run("check", reply="A")
+    closed = case.run("close")
+    message = [line for line in closed.stdout.split("\n") if line.startswith(f"{WALK_NAME}, item 2 of 5")]
+    check("close tells the agent to send merge-lane-2 the user's answer, quoting the answer line with his words",
+          closed.returncode == 0
+          and "merge-lane-2's work waits on item 2 of 5" in closed.stdout
+          and "Send merge-lane-2 this message with the SendMessage tool" in closed.stdout
+          and len(message) == 1 and ", which stops about 90 merges on main: item 2 of 5: the user answered approved"
+          in message[0] and 'in his words "`A`".' in message[0]
+          and message[0].endswith(f"The walk-minutes {case.minutes} record it."), described(closed))
+    case.run("check", reply="A")
+    later = case.run("close")
+    check("close prints no such message for an item whose blocks-work line names no agent-seat, or none at all",
+          later.returncode == 0 and "SendMessage" not in later.stdout, described(later))
+    bumped = case.run("check", BLOCKING_BUMP, reply=None)
+    case.run("check", reply="A")
+    unnamed = case.run("close")
+    check("an item blocking work whose line names no agent-seat gets no message",
+          bumped.stdout.startswith("BUMPED") and unnamed.returncode == 0 and "SendMessage" not in unnamed.stdout,
+          described(bumped) + described(unnamed))
+
+
+def test_the_blocking_bump_reads_a_prefix_as_an_agent_seat_only_when_it_has_an_agent_home():
+    for line, home, stops, names_seat in (
+            ("merges: 90 waiting", None, "It stops merges: 90 waiting.", False),
+            ("merge-lane-2: about 90 merges on main.", None, "It stops merge-lane-2: about 90 merges on main.", False),
+            ("merge-lane-2: about 90 merges on main.", "merge-lane-2",
+             "It stops merge-lane-2's work: about 90 merges on main.", True)):
+        case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+            unshown_item("blocks", f"{CATEGORY_TAG}fix_next", f"{BLOCKS_WORK_TAG} {line}")))
+        if home:
+            agent_home(case, home)
+        bumped = case.run("check", BLOCKING_BUMP, reply=None)
+        case.run("check", reply="A")
+        closed = case.run("close")
+        check(f"with {line!r} and {'an' if home else 'no'} agent-home for its prefix, the minutes line says "
+              f"{stops!r} and close {'tells' if names_seat else 'does not tell'} the agent to send a message",
+              bumped.stdout.startswith("BUMPED") and stops in case.minutes.read_text()
+              and closed.returncode == 0 and ("SendMessage" in closed.stdout) == names_seat,
+              described(bumped) + described(closed) + case.minutes.read_text())
 
 
 def test_a_bumped_item_answered_gives_way_to_the_once_deferred_item_it_suspended_not_to_another_unshown_item():
