@@ -41,8 +41,8 @@ The seat-branch, any other branch the agent-home was on, and every untracked or 
 stay, except an untracked symlink put in place of a tracked directory in which origin/main
 changed, added or deleted a file: depending on what origin/main changes there and whether the
 files behind the link match git's index, git may replace the symlink with a real directory
-holding origin/main's files there, keep it, or refuse the move and leave it in place, which is
-a failed detach. It prints one line per
+holding only the files origin/main changed there, keep it, or refuse the move and leave it in
+place, which is a failed detach. It prints one line per
 agent-home. The line names the branch step 2 pushed, if any, and a branch other than the
 seat-branch that the agent-home was on, when that branch holds commits origin/main lacks and no
 branch on origin holds.
