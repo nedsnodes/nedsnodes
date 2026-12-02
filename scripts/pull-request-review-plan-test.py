@@ -708,7 +708,9 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
     def dispatcher_base(guard_list):
         fixture.reset_fixture_to_base()
         fixture.write_fixture_file(".claude/settings.json", dispatcher_settings)
-        if guard_list is not None:
+        if isinstance(guard_list, bytes):
+            (fixture.repository / list_path).write_bytes(guard_list)
+        elif guard_list is not None:
             fixture.write_fixture_file(list_path, guard_list)
         head = fixture.commit_fixture_changes("main runs the dispatcher")
         fixture.git_command("update-ref", "refs/remotes/origin/main", head)
@@ -733,14 +735,136 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
         fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
         fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
         result = fixture.run_review_plan()
-        check(f"settings run the dispatcher and its guard list is {name}: a refusal names the list and the revision",
+        check(f"main's guard list is {name}: a refusal names the list and the revision, and sends it to "
+              "agent-controls-master only",
               result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
               and expected in result.stderr and "Traceback" not in result.stderr
-              and f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, "
-                  "which owns the Bash guards, because then no Bash guard runs." in result.stderr.splitlines()
-              and "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull "
-                  "request's branch; then run this again." in result.stderr.splitlines(),
+              and "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole "
+                  "message." in result.stderr.splitlines()
+              and "author" not in result.stderr and "run `" in result.stderr,
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    main_head = dispatcher_base(json.dumps(
+        {"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n")
+    fixture.write_fixture_file(list_path, '{"guards": [{"path": "scripts/sibling-program.py"}]}\n')
+    head = fixture.commit_fixture_changes("branch drops a guard's timeout")
+    fixture.configure_github_answers(head, live_base=main_head)
+    result = fixture.run_review_plan()
+    check("only the head's guard list is unreadable: the refusal names the head and sends it to the pull request's "
+          "author only",
+          result.returncode == 1 and head in result.stderr and "holds the entry" in result.stderr
+          and "Send the pull request's author an agent message holding this whole message; the author fixes that "
+              "file, or merges main on the pull request's branch." in result.stderr.splitlines()
+          and "agent-controls-master" not in result.stderr and "Traceback" not in result.stderr,
+          (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    main_head = dispatcher_base(b'{"guards": [{"path": "scripts/sib\xffling.py", "timeout_seconds": 30}]}\n')
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    fixture.configure_github_answers(fixture.commit_fixture_changes("branch"), live_base=main_head)
+    result = fixture.run_review_plan()
+    check("a guard list holding a byte that is not UTF-8 is refused, as the dispatcher refuses the file on disk",
+          result.returncode == 1 and list_path in result.stderr and "cannot be read" in result.stderr
+          and "Traceback" not in result.stderr, (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
+
+    readable_guard_list = json.dumps({"guards": [{"path": "scripts/sibling-program.py", "timeout_seconds": 30}]}) + "\n"
+    main_head = dispatcher_base(readable_guard_list)
+    fixture.write_fixture_file(list_path, '{"guards": [{"path": "scripts/sibling-program.py"}]}\n')
+    earlier = fixture.commit_fixture_changes("branch drops a guard's timeout, and that head is reviewed")
+    fixture.write_fixture_file(list_path, readable_guard_list)
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("branch message")\n')
+    head = fixture.commit_fixture_changes("branch restores the timeout")
+    fixture.configure_github_answers(head, reviews=[[fixture_review(101, earlier)]], live_base=main_head)
+    result = fixture.run_review_plan()
+    plan = fixture.read_review_plan() if result.returncode == 0 else None
+    check("only the earlier reviewed head's guard list is unreadable: the whole pull request is planned for review, "
+          "and the reason names the list's problem and that head",
+          plan is not None and plan["delta_only_review_applies"] is False and plan["delta_files"] == []
+          and plan["delta_tier"] is None and len(plan["delta_only_review_reasons"]) == 1
+          and earlier in plan["delta_only_review_reasons"][0]
+          and "holds the entry" in plan["delta_only_review_reasons"][0],
+          plan or (result.returncode, result.stderr[-1500:]))
+
+    unreadable_guard_list = '{"guards": [{"path": "scripts/sibling-program.py"}]}\n'
+    main_head = dispatcher_base(readable_guard_list)
+    fixture.write_fixture_file(list_path, unreadable_guard_list)
+    earlier = fixture.commit_fixture_changes("branch drops a guard's timeout, and that head is reviewed")
+    fixture.git_command("checkout", "-q", "--detach", main_head)
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("rewritten branch message")\n')
+    head = fixture.commit_fixture_changes("branch rewritten from main")
+    fixture.configure_github_answers(head, reviews=[[fixture_review(101, earlier)]], live_base=main_head)
+    result = fixture.run_review_plan()
+    plan = fixture.read_review_plan() if result.returncode == 0 else None
+    check("a rewritten history and an unreadable earlier reviewed head's guard list: every reason is listed",
+          plan is not None and plan["delta_only_review_applies"] is False
+          and "the branch's history was rewritten" in plan["delta_only_review_reasons"]
+          and any(earlier in reason and "holds the entry" in reason for reason in plan["delta_only_review_reasons"]),
+          plan or (result.returncode, result.stderr[-1500:]))
+
+    broken_base = dispatcher_base(unreadable_guard_list)
+    fixture.write_fixture_file(list_path, readable_guard_list)
+    earlier = fixture.commit_fixture_changes("branch fixes the guard list, and that head is reviewed")
+    fixture.git_command("checkout", "-q", "--detach", broken_base)
+    fixture.write_fixture_file(list_path, readable_guard_list)
+    main_head = fixture.commit_fixture_changes("main fixes the guard list")
+    fixture.git_command("update-ref", "refs/remotes/origin/main", main_head)
+    fixture.write_fixture_file("scripts/sibling-program.py", 'print("rewritten branch message")\n')
+    head = fixture.commit_fixture_changes("branch rewritten from main")
+    fixture.configure_github_answers(head, reviews=[[fixture_review(101, earlier)]], live_base=main_head)
+    result = fixture.run_review_plan()
+    plan = fixture.read_review_plan() if result.returncode == 0 else None
+    guard_reasons = [reason for reason in (plan or {}).get("delta_only_review_reasons", []) if "guard list" in reason]
+    check("only the earlier merge base's guard list is unreadable: the reason names that revision, not the earlier "
+          "reviewed head",
+          len(guard_reasons) == 1 and broken_base in guard_reasons[0] and earlier not in guard_reasons[0],
+          plan or (result.returncode, result.stderr[-1500:]))
+
+    real_reader = review_plan_module.bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision
+
+    def reader_failing_on_origin_main(repository, revision):
+        if revision == "refs/remotes/origin/main":
+            raise review_plan_module.ReviewPlanRefusal("injected git failure reading origin/main's guard-list blob")
+        return None, "injected unreadable list"
+
+    review_plan_module.bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision = reader_failing_on_origin_main
+    try:
+        try:
+            review_plan_module.bash_guard_hooks_dispatcher_guard_paths_at_revision(fixture.repository, "f" * 40)
+            raised = None
+        except review_plan_module.ReviewPlanRefusal as error:
+            raised = error
+        message = (review_plan_module.pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(
+            raised, "python3 scripts/pull-request-review-plan.py --pull-request 1")
+            if isinstance(raised, review_plan_module.BashGuardHooksDispatcherGuardListUnreadableAtRevision) else "")
+    finally:
+        review_plan_module.bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision = real_reader
+    check("an unreadable guard list raises its typed refusal without reading origin/main, so a failing read there "
+          "cannot stop the whole-pull-request fallback; the planner's refusal then names that failure",
+          isinstance(raised, review_plan_module.BashGuardHooksDispatcherGuardListUnreadableAtRevision)
+          and "injected git failure" in message and "agent-controls-master" in message,
+          (type(raised).__name__, str(raised), message))
+
+    merge_queue_program = REVIEW_PLAN_SCRIPT.with_name(
+        "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
+    main_head = dispatcher_base(unreadable_guard_list)
+    importer = subprocess.run(
+        [sys.executable, "-B", "-c", (
+            "import importlib.util, sys\n"
+            "sys.argv = [sys.argv[1], 'merge-batch-run-in-queue-order']\n"
+            "spec = importlib.util.spec_from_file_location('merge_queue', sys.argv[0])\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(module)\n"
+            "try:\n"
+            "    module.review_plan.bash_guard_hooks_dispatcher_guard_paths_at_revision(sys.argv_repository, sys.argv_revision)\n"
+            "except module.review_plan.ReviewPlanRefusal as error:\n"
+            "    print(error)\n").replace("sys.argv_repository", repr(str(fixture.repository)))
+         .replace("sys.argv_revision", repr(main_head)), str(merge_queue_program)],
+        capture_output=True, text=True, timeout=FIXTURE_SUBPROCESS_TIMEOUT_SECONDS)
+    rerun_lines = [line for line in importer.stdout.splitlines() if "run `" in line]
+    check("the refusal raised through the merge queue program's import names the planner, not the merge batch, "
+          "as the command to run",
+          importer.returncode == 0 and len(rerun_lines) == 1 and str(REVIEW_PLAN_SCRIPT) in rerun_lines[0]
+          and "merge-batch" not in importer.stdout and main_head in importer.stdout,
+          (importer.returncode, importer.stdout[-1500:], importer.stderr[-1500:]))
 
 
 def run_hook_registration_and_delta_boundary_cases(fixture):
