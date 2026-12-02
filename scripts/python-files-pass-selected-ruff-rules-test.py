@@ -16,6 +16,8 @@ pinned file per user, as the hooks do. When that install fails, the suite
 prints what the install printed and the command that installs it by hand,
 and fails.
 
+Ruff also checks that the files parse on the project's minimum Python version.
+
 Run: python3 scripts/python-files-pass-selected-ruff-rules-test.py
 """
 
@@ -46,6 +48,7 @@ _pinned_libraries_install_spec.loader.exec_module(pinned_libraries_install)
 INSTALL_TIMEOUT_SECONDS = 600
 RUFF_TIMEOUT_SECONDS = 300
 RUFF = [sys.executable, "-m", "ruff"]
+RUFF_TARGET_VERSION = "py" + "".join(map(str, pinned_libraries_install.MINIMUM_PYTHON_VERSION))
 
 # Each rule's fix, printed after the hits when that rule has one.
 FIX_INSTRUCTIONS = {
@@ -68,8 +71,10 @@ FIX_INSTRUCTIONS = {
         "Where you have read the code and the name is always bound when the line runs, such as a "
         "lambda called inside the `except` that binds its name, end the line with "
         "`# noqa: F821` and the reason."),
+    "invalid-syntax": "Rewrite each invalid-syntax line above so it parses on the project's minimum Python.",
 }
-RULES = tuple(FIX_INSTRUCTIONS)
+# Ruff reports syntax errors automatically, without a rule selector.
+RULES = tuple(rule for rule in FIX_INSTRUCTIONS if rule != "invalid-syntax")
 
 failures = []
 
@@ -127,7 +132,7 @@ def ruff_report(checkout, files, runner):
     # --isolated reads no Ruff settings file, so only RULES run, with Ruff's own settings for them.
     # --no-cache keeps Ruff from writing a cache directory into the checkout.
     completed = runner([*RUFF, "check", "--isolated", "--no-cache", "--select", ",".join(RULES),
-                        "--output-format", "concise", "--", *files],
+                        "--target-version", RUFF_TARGET_VERSION, "--output-format", "concise", "--", *files],
                        cwd=checkout, capture_output=True, text=True,
                        timeout=RUFF_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL)
     return completed.returncode, (completed.stdout + completed.stderr).strip()
@@ -176,6 +181,10 @@ def run_failure_cases():
           and FIX_INSTRUCTIONS["S110"].split("\n")[0] in verdict[2]
           and FIX_INSTRUCTIONS["F401"] not in verdict[2],
           repr(verdict))
+    verdict = repository_verdict(1, "a.py:1:11: invalid-syntax: Cannot use an escape sequence", 1)
+    check("a syntax hit includes the minimum-version repair instruction",
+          verdict[1] is False and FIX_INSTRUCTIONS["invalid-syntax"] in verdict[2],
+          repr(verdict))
 
 
 # Each fixture file, and the one hit Ruff, as this suite runs it, must report in it; None for none.
@@ -192,6 +201,7 @@ FIXTURES = {
     "placeholderless.py": ('print(f"text")\n', "placeholderless.py:1:7: F541"),
     "undefined.py": ("print(missing)\n", "undefined.py:1:7: F821"),
     "undefined_marked.py": ("print(missing)  # noqa: F821 bound by the program that runs it\n", None),
+    "newer_python.py": ('print(f"{\'\\n\'}")\n', "newer_python.py:1:11: invalid-syntax"),
 }
 
 
@@ -219,7 +229,8 @@ def repository_verdict(status, output, file_count):
     if status == 0:
         return f"the checkout's {file_count} Python files pass Ruff's rules {rules}", True, ""
     if status == 1:
-        fixes = "\n".join(fix for rule, fix in FIX_INSTRUCTIONS.items() if f": {rule} " in output)
+        fixes = "\n".join(fix for rule, fix in FIX_INSTRUCTIONS.items()
+                          if f": {rule} " in output or f": {rule}:" in output)
         return (f"the checkout's Python files pass Ruff's rules {rules}", False,
                 f"{output}\n{fixes}".replace("\n", "\n    "))
     return ("Ruff checks the checkout's Python files", False,
