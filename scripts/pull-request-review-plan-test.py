@@ -1891,6 +1891,32 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
     fixture.git_command("update-ref", "-d", "refs/remotes/origin/topic-base")
 
     fixture.reset_fixture_to_base()
+    fixture.git_command("update-ref", "refs/remotes/origin/topic-base", fixture.base_head)
+    for mergeable in ("CONFLICTING", "UNKNOWN", "MERGEABLE"):
+        fixture.configure_github_answers(fixture.base_head, base_branch="topic-base", mergeable=mergeable)
+        result = fixture.run_review_plan_with_git_failing_on("merge-tree")
+        plan = json.loads(result.stdout) if result.returncode == 0 else {}
+        check(f"a pull request into another base branch whose git merge-tree fails gets UNREADABLE, not CLEAN, "
+              f"with GitHub answering {mergeable} about that branch",
+              plan.get("merged_tree", {}).get(result_field) == "UNREADABLE",
+              f"exit {result.returncode}\n{result.stdout}\n{result.stderr}")
+    fixture.git_command("update-ref", "-d", "refs/remotes/origin/topic-base")
+
+    tree_only_output = fixture.git_command("rev-parse", fixture.base_head + "^{tree}").strip() + "\0"
+    for base_branch in ("main", "topic-base"):
+        with unittest.mock.patch.object(
+                review_plan_module, "run_git_in_repository",
+                return_value=subprocess.CompletedProcess([], 1, stdout=tree_only_output, stderr="")):
+            merged_tree = review_plan_module.merged_tree_against_origin_main(
+                fixture.repository, fixture_pull_request(fixture.base_head, base_branch=base_branch, mergeable="MERGEABLE"),
+                lambda: (0, "MERGEABLE"), sleep=lambda _seconds: None)
+        check(f"git merge-tree exiting 1 with no conflicted path named gets CONFLICT into {base_branch}, "
+              "since exit 1 is git's conflict answer",
+              merged_tree[result_field] == "CONFLICT" and merged_tree["conflicting_paths"] == []
+              and review_plan_module.merged_tree_summary(merged_tree, base_branch)
+              == "CONFLICT with origin/main: git merge-tree exits 1 but names no conflicted path", merged_tree)
+
+    fixture.reset_fixture_to_base()
     fixture.configure_github_answers(fixture.base_head, mergeable="CONFLICTING")
     result = fixture.run_review_plan_with_git_failing_on("merge-tree")
     plan = json.loads(result.stdout) if result.returncode == 0 else {}
@@ -1928,11 +1954,17 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
                  fixture_pull_request(moved_head, mergeable="MERGEABLE"), (1, ""))):
             fixture.set_github_response("pull-request.json", response)
             answer = review_plan_module.pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
-                FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head)
+                FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head, "main")
             check("a read of the pull request again " + case, answer == expected, answer)
+        fixture.set_github_response("pull-request.json",
+                                    fixture_pull_request(fixture.base_head, base_branch="topic-base", mergeable="CONFLICTING"))
+        answer = review_plan_module.pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
+            FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head, "main")
+        check("a read of the pull request again fails when the pull request was retargeted to another base, "
+              "so GitHub's answer about that base is not taken as main's", answer == (1, ""), answer)
         fixture.set_github_response("pull-request.json", stdout="", exit_code=1, stderr="HTTP 502\n")
         answer = review_plan_module.pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
-            FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head)
+            FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head, "main")
         check("a read of the pull request again fails when gh fails", answer == (1, ""), answer)
 
 
