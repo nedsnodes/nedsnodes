@@ -283,6 +283,14 @@ class ReviewPlanRefusal(Exception):
     """An unavailable input or invalid request prevents a review plan."""
 
 
+class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
+    """A revision that runs the Bash guard hooks dispatcher has a guard list the dispatcher cannot read."""
+
+    def __init__(self, message, problem):
+        super().__init__(message)
+        self.problem = problem
+
+
 class RefusingArgumentParser(argparse.ArgumentParser):
     """Reserve exit 2 for program defects rather than malformed arguments."""
 
@@ -296,26 +304,27 @@ def first_output_line(text):
     return next(iter(text.splitlines()), "no diagnostic was given")
 
 
-def run_git_in_repository(repository, *arguments):
+def run_git_in_repository(repository, *arguments, text=True):
     # -C must select the stated repository even in a seat with ambient GIT_DIR.
     environment = git_redirecting_removal.environment_without_git_redirecting_variables()
     environment["GIT_OPTIONAL_LOCKS"] = "0"
+    decoding = {"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}
     try:
         return subprocess.run(["git", "-C", str(repository), *arguments],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=environment, timeout=60)
+                              capture_output=True, env=environment, timeout=60, **decoding)
     except (OSError, subprocess.TimeoutExpired) as failure:
         raise ReviewPlanRefusal(
             f"git could not read the repository, so no plan was computed: {failure}.\n"
             "If git is unavailable or timed out: fix the cause, then run this again.") from failure
 
 
-def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,)):
-    result = run_git_in_repository(repository, *arguments)
+def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,), text=True):
+    result = run_git_in_repository(repository, *arguments, text=text)
     if result.returncode not in accepted_exit_codes:
+        stderr = result.stderr if text else result.stderr.decode("utf-8", errors="replace")
         raise ReviewPlanRefusal(
             f"`{shlex.join(['git', '-C', str(repository), *arguments])}` failed, "
-            f"so no plan was computed: {first_output_line(result.stderr)}.\n"
+            f"so no plan was computed: {first_output_line(stderr)}.\n"
             "If git says it cannot find a revision: run "
             f"`{shlex.join(['git', '-C', str(repository), 'fetch', 'origin'])}`, then run this again.\n"
             "Otherwise: tell the user what git said.")
@@ -353,10 +362,10 @@ def paths_present_at_revision(repository, revision, paths):
     return set(listed.split("\0")) - {""}
 
 
-def read_revision_blob_or_none(repository, revision, path):
+def read_revision_blob_or_none(repository, revision, path, text=True):
     if path not in paths_present_at_revision(repository, revision, [path]):
         return None
-    return git_result_or_refuse(repository, "show", f"{revision}:{path}").stdout
+    return git_result_or_refuse(repository, "show", f"{revision}:{path}", text=text).stdout
 
 
 def read_github_json_or_refuse(arguments, expected_shape):
@@ -632,28 +641,47 @@ def registered_hook_paths_at_revision(repository, revision):
     return registered_paths
 
 
-def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+def bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision):
+    """Return (guard paths, None) when the dispatcher reads the revision's guard list, else (None, why not)."""
     list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
-    listed = read_revision_blob_or_none(repository, revision, list_path)
-    problem = "that revision has no such file"
-    if listed is not None:
-        with tempfile.TemporaryDirectory() as directory:
-            # The dispatcher's reader reads a file, and a revision's list is not one.
-            list_file = Path(directory) / Path(list_path).name
-            list_file.write_text(listed, encoding="utf-8")
-            try:
-                return [path for path, _ in
-                        bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)]
-            except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
-                problem = f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
-    raise ReviewPlanRefusal(
+    # Bytes, so the dispatcher's reader decodes the list as it decodes the file on disk.
+    listed = read_revision_blob_or_none(repository, revision, list_path, text=False)
+    if listed is None:
+        return None, "that revision has no such file"
+    with tempfile.TemporaryDirectory() as directory:
+        # The dispatcher's reader reads a file, and a revision's list is not one.
+        list_file = Path(directory) / Path(list_path).name
+        list_file.write_bytes(listed)
+        try:
+            return [path for path, _ in
+                    bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)], None
+        except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+            return None, f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
+
+
+def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+    guard_paths, problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision)
+    if guard_paths is not None:
+        return guard_paths
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    rerun = shlex.join([sys.executable, *sys.argv])
+    _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
+        repository, "refs/remotes/origin/main")
+    if main_problem is not None:
+        next_step = (
+            f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so no Bash guard runs.\n"
+            "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole message.\n"
+            f"Once its fix is on origin/main and in the pull request's branch: run `{rerun}` again.")
+    else:
+        next_step = (
+            f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds this list.\n"
+            "Send the pull request's author an agent message holding this whole message; the author fixes that file, "
+            "or merges main on the pull request's branch.\n"
+            f"Once the author has pushed the new head: run `{rerun}` again.")
+    raise BashGuardHooksDispatcherGuardListUnreadableAtRevision(
         f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
         "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
-        "computed.\n"
-        f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, which owns "
-        "the Bash guards, because then no Bash guard runs.\n"
-        "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull request's branch; "
-        "then run this again.")
+        f"computed.\n{next_step}", problem)
 
 
 def hook_path_rule_reason(path, registered_paths):
@@ -1399,13 +1427,23 @@ def compute_pull_request_review_plan(arguments):
         else:
             merge_commits = required_git_output(repository, "rev-list", "--merges", "--first-parent", f"{earlier}..{head}").splitlines()
             rewritten = not commit_is_ancestor_of(repository, earlier, head)
-            delta_files = changed_files_with_classes_and_tiers(
-                repository, earlier, head, hook_registration_old_revision=diff_base,
-                code_review_markdown_paths=code_review_markdown_paths)
-            if merge_commits or rewritten:
-                earlier_merge_base = required_git_output(repository, "merge-base", diff_base, earlier)
-                earlier_files = changed_files_with_classes_and_tiers(
+            earlier_merge_base = (required_git_output(repository, "merge-base", diff_base, earlier)
+                                  if merge_commits or rewritten else None)
+            try:
+                delta_files = changed_files_with_classes_and_tiers(
+                    repository, earlier, head, hook_registration_old_revision=diff_base,
+                    code_review_markdown_paths=code_review_markdown_paths)
+                earlier_files = (changed_files_with_classes_and_tiers(
                     repository, earlier_merge_base, earlier, code_review_markdown_paths=code_review_markdown_paths)
+                                 if earlier_merge_base else [])
+            # The head and the base were read above, so only the earlier head's side can be unreadable here, and
+            # no fix on the branch changes a commit already reviewed; the whole pull request is reviewed instead.
+            except BashGuardHooksDispatcherGuardListUnreadableAtRevision as error:
+                plan["delta_only_review_reasons"] = [
+                    f"the Bash guard hooks dispatcher's guard list on the earlier reviewed head's side ({earlier}) "
+                    f"could not be read ({error.problem}), so which files were registered hooks there is not known"]
+                return plan
+            if merge_commits or rewritten:
                 own_paths = {entry["path"] for entry in changed_files + earlier_files}
                 delta_files = [entry for entry in delta_files if entry["path"] in own_paths]
                 plan["delta_files_restricted_to_pull_request_files"] = True
