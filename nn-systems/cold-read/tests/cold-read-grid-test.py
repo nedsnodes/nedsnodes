@@ -1990,10 +1990,6 @@ try:
           len(printed_lines) == 2 and printed_lines[0].startswith("WRITE CHECK DID NOT RUN:")
           and "'/x/a\\u2028b\\u2029c\\x85d' To add an exception, run:" in printed_lines[0],
           repr(printed_lines))
-    check("the FELL BACK instruction is the text item 24 of the approval-walk approved",
-          grid_module.cell_common.COLD_READ_CELL_FELL_BACK_TO_ANOTHER_MODEL_STATUS_LINE_NEXT_STEP_INSTRUCTION
-          == "If this report drives a change, name the model that wrote it in cold-read-triage.md.",
-          grid_module.cell_common.COLD_READ_CELL_FELL_BACK_TO_ANOTHER_MODEL_STATUS_LINE_NEXT_STEP_INSTRUCTION)
 
     real_working_tree_state = grid_module.cell_common.working_tree_state
     grid_module.cell_common.working_tree_state = failing_working_tree_state

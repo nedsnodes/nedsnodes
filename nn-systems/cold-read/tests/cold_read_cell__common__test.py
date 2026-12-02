@@ -2382,6 +2382,15 @@ for launcher_file in ("cold-read-agy-cell.py", "cold-read-claude-cell.py",
               f"{tier}runsat{effort}" in launcher_help_unspaced, launcher_help_words[-600:])
 help_sandbox_scratch.cleanup()
 
+_instruction_common_spec = importlib.util.spec_from_file_location(
+    "cold_read_cell_common_instruction_texts_under_test", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
+_instruction_common = importlib.util.module_from_spec(_instruction_common_spec)
+_instruction_common_spec.loader.exec_module(_instruction_common)
+check("the FELL BACK instruction is the text item 24 of the approval-walk approved",
+      _instruction_common.COLD_READ_CELL_FELL_BACK_TO_ANOTHER_MODEL_STATUS_LINE_NEXT_STEP_INSTRUCTION
+      == "If this report drives a change, name the model that wrote it in cold-read-triage.md.",
+      _instruction_common.COLD_READ_CELL_FELL_BACK_TO_ANOTHER_MODEL_STATUS_LINE_NEXT_STEP_INSTRUCTION)
+
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
