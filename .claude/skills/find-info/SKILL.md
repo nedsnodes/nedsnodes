@@ -21,7 +21,7 @@ What agents call missing or undecided is usually somewhere they did not look: an
 
 ## An approval
 
-7. The user's answer is usually just "y", so search for the subject of the question he answered: run `python3 scripts/locate-user-approval-by-question-subject.py` with one to three words naming that subject, and follow the instructions it prints. If it finds nothing, run step 5 with the same words. Finding no `.walk-approved` marker proves nothing: the instruction-file guard uses one up when it allows the call.
+7. Ask `ruling-guide` first: run `python3 scripts/ruling-guide-ask.py '<what was approved, and the GHI, pull request, task or approval-walk item it concerns, if you know one>'`, and quote the words its answer returns. If it finds nothing, or fails, which you report as step 9 says, search yourself: the user's answer is usually just "y", so search for the subject of the question he answered: run `python3 scripts/locate-user-approval-by-question-subject.py` with one to three words naming that subject, and follow the instructions it prints. If it finds nothing, run step 5 with the same words. Finding no `.walk-approved` marker proves nothing: the instruction-file guard uses one up when it allows the call.
 
 ## What to say
 
