@@ -27,9 +27,11 @@ message yet counts 0. Never shown: SHOWN. Shown, and the agent replied since: HE
 tokens used since the showing are fewer than the reminder-cooldown: HELD_BACK_BY_REMINDER_COOLDOWN. Otherwise SHOWN.
 Each SHOWN records the tokens used, from which the next reminder-cooldown counts.
 
-THE STATE is one JSON file per reminder and agent-session key, {"shown_at_tokens": <int>, "reply": null, "knew" or
-"useless"}, under ~/.local/state/claude/reminder-cooldown/<hook rule ID>/, or the directory
-NEDSNODES_REMINDER_COOLDOWN_STATE_DIRECTORY names. It is replaced by a rename, so no reader sees half a file.
+THE STATE is two JSON files per reminder and agent-session key, under
+~/.local/state/claude/reminder-cooldown/<hook rule ID>/, or the directory NEDSNODES_REMINDER_COOLDOWN_STATE_DIRECTORY
+names: <key>.json, {"shown_at_tokens": <int>}, which only the decision writes, and <key>.reply.json,
+{"reply": "knew" or "useless"}, which only the reply writes. Each file has one writer, so a reply saved while a
+decision runs is never written over. Each is replaced by a rename, so no reader sees half a file.
 
 THE EVENTS. Each showing, each trigger held back and each reply is one JSON line, whose `event` is "shown",
 "held_back" or "reply", in this machine's reminder-cooldown-showings-held-back-triggers-and-replies.jsonl. On
@@ -130,11 +132,15 @@ def reminder_cooldown_events_file(environment=None, home=None):
             / REMINDER_COOLDOWN_SHOWINGS_HELD_BACK_TRIGGERS_AND_REPLIES_FILE_NAME)
 
 
-def _state_file(rule_id, agent_session_key, environment, home):
+def _state_file(rule_id, agent_session_key, environment, home, suffix=".json"):
     override = environment.get(STATE_DIRECTORY_ENVIRONMENT_VARIABLE)
     directory = Path(override) if override else (home or Path.home()) / STATE_DIRECTORY_UNDER_HOME
     safe_key = re.sub(r"[^A-Za-z0-9_.-]", "_", agent_session_key)[:200] or "unknown-session"
-    return directory / rule_id / f"{safe_key}.json"
+    return directory / rule_id / f"{safe_key}{suffix}"
+
+
+def _reply_file(rule_id, agent_session_key, environment, home):
+    return _state_file(rule_id, agent_session_key, environment, home, suffix=".reply.json")
 
 
 def _state_read(path):
@@ -176,15 +182,16 @@ def reminder_cooldown_show_or_hold_back(rule_id, agent_session_key, transcript_p
     tokens_used = context_used_plus_compaction_dropped_tokens_from_transcript(transcript_path)
     state_file = _state_file(rule_id, agent_session_key, environment, home)
     state = _state_read(state_file)
+    replied = state is not None and _state_read(_reply_file(rule_id, agent_session_key, environment, home))
     entry = {"time": now.isoformat(), "rule_id": rule_id, "agent_session_key": agent_session_key,
              "tokens_used": tokens_used, "reminder_cooldown_tokens": cooldown}
-    if state is None or (not state.get("reply") and tokens_used - state["shown_at_tokens"] >= cooldown):
-        _state_write(state_file, {"shown_at_tokens": tokens_used, "reply": None})
+    if state is None or (not replied and tokens_used - state["shown_at_tokens"] >= cooldown):
+        _state_write(state_file, {"shown_at_tokens": tokens_used})
         outcome = SHOWN
         entry["event"] = "shown"
     else:
-        outcome = HELD_BACK_BY_REPLY if state.get("reply") else HELD_BACK_BY_REMINDER_COOLDOWN
-        entry.update({"event": "held_back", "held_back_by": "reply" if state.get("reply") else "reminder_cooldown",
+        outcome = HELD_BACK_BY_REPLY if replied else HELD_BACK_BY_REMINDER_COOLDOWN
+        entry.update({"event": "held_back", "held_back_by": "reply" if replied else "reminder_cooldown",
                       "tokens_since_shown": tokens_used - state["shown_at_tokens"]})
     return ReminderCooldownDecision(outcome, _event_append(environment, home, entry))
 
@@ -192,10 +199,11 @@ def reminder_cooldown_show_or_hold_back(rule_id, agent_session_key, transcript_p
 def reminder_cooldown_knew_or_useless_reply_command_lines_build(rule_id, agent_session_key, for_subagent):
     """The lines a shown reminder ends with: the reply command, and what it and the reminder-cooldown do."""
     holder = "subagent" if for_subagent else "agent-session"
-    command = (f"python3 {shlex.quote(str(REPLY_PROGRAM))} knew --rule-id {rule_id} "
-               f"--agent-session {shlex.quote(agent_session_key)}")
-    lines = (f"\nIf you already knew this, run: {command}\n"
-             f"If this reminder did not help, run the same command with useless in place of knew.\n"
+    def command(answer):
+        return (f"python3 {shlex.quote(str(REPLY_PROGRAM))} {answer} --rule-id {rule_id} "
+                f"--agent-session {shlex.quote(agent_session_key)}")
+    lines = (f"\nIf you already knew this, run: {command('knew')}\n"
+             f"If this reminder did not help, run: {command('useless')}\n"
              f"Either answer stops this reminder for the rest of this {holder}. Without one, it can come again once "
              f"this {holder} has used {reminder_cooldown_tokens(rule_id):,} more tokens.")
     if for_subagent:
@@ -211,14 +219,11 @@ def reminder_cooldown_knew_or_useless_reply_save_for_agent_session_and_log(rule_
     reminder_cooldown_tokens(rule_id)
     if answer not in REPLY_ANSWERS:
         raise ValueError(f"the answer {answer!r} is neither of {' nor '.join(REPLY_ANSWERS)}")
-    state_file = _state_file(rule_id, agent_session_key, environment, home)
-    state = _state_read(state_file)
-    if state is None:
+    if _state_read(_state_file(rule_id, agent_session_key, environment, home)) is None:
         raise ValueError(
             f"the reminder {rule_id} was never shown to the agent-session key {agent_session_key!r}, so there is "
             f"nothing to answer; copy the command from the reminder's last lines exactly")
-    state["reply"] = answer
-    _state_write(state_file, state)
+    _state_write(_reply_file(rule_id, agent_session_key, environment, home), {"reply": answer})
     now = now or datetime.now(timezone.utc)
     return _event_append(environment, home, {
         "time": now.isoformat(), "rule_id": rule_id, "agent_session_key": agent_session_key,

@@ -71,7 +71,8 @@ REPLY_PROGRAM = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-t
 def reply_lines(agent_session_key, holder="agent-session"):
     lines = (f"\nIf you already knew this, run: python3 {REPLY_PROGRAM} knew --rule-id "
              f"absence-claim-run-locator-before-saying-missing --agent-session {agent_session_key}\n"
-             "If this reminder did not help, run the same command with useless in place of knew.\n"
+             f"If this reminder did not help, run: python3 {REPLY_PROGRAM} useless --rule-id "
+             f"absence-claim-run-locator-before-saying-missing --agent-session {agent_session_key}\n"
              f"Either answer stops this reminder for the rest of this {holder}. Without one, it can "
              f"come again once this {holder} has used 100,000 more tokens.")
     if holder == "subagent":
