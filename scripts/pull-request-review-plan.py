@@ -170,6 +170,7 @@ Usage:
 import argparse
 import ast
 import difflib
+import functools
 import html
 import importlib.util
 import json
@@ -1081,16 +1082,21 @@ def missing_fast_read_commands_message(missing, json_rerun_command=None):
             + listing)
 
 
-def suites_split_from_a_program_test_at_revision(repository, revision, sibling_test_path, program_stem):
-    """The files at revision in sibling_test_path's directory named
-    <program_stem>-<anything>-test.py, sibling_test_path among them when it
-    exists: a program whose suite is split by topic keeps the program's name
-    in front of each part's."""
-    directory = os.path.dirname(sibling_test_path)
+@functools.lru_cache(maxsize=None)
+def directory_file_names_at_revision(repository, revision, directory):
+    # Each changed program asks for the same directories once per test name ending.
     listed = required_git_output(repository, "ls-tree", "-z", "--name-only", revision, "--",
                                  directory + "/" if directory else ".")
-    return {path for path in listed.split("\0")
-            if os.path.basename(path).startswith(program_stem + "-") and path.endswith("-test.py")}
+    return tuple(path for path in listed.split("\0") if path)
+
+
+def program_suites_in_directory_at_revision(repository, revision, directory, program_stem):
+    """The files at revision in directory named <program_stem>-test.py or <program_stem>__test.py, or, for a
+    program whose suite is split by topic and keeps the program's name in front of each part's,
+    <program_stem>-<anything>-test.py or <program_stem>_<anything>__test.py."""
+    return {path for path in directory_file_names_at_revision(repository, revision, directory)
+            if (os.path.basename(path).startswith(program_stem + "-") and path.endswith("-test.py"))
+            or (os.path.basename(path).startswith(program_stem + "_") and path.endswith("__test.py"))}
 
 
 # A test of x.py is x-test.py, or x__test.py once its kind is set off with a double underscore.
@@ -1104,15 +1110,12 @@ def test_files_to_run_for_changed_files(repository, head, changed_files):
         if path.name.endswith(PYTHON_NN_TEST_SUITE_FILE_NAME_ENDINGS):
             candidate_paths.add(path.as_posix())
         elif path.suffix == ".py" and not path_is_test_file(path.as_posix()):
-            for test_name in (path.stem + ending for ending in PYTHON_NN_TEST_SUITE_FILE_NAME_ENDINGS):
-                for candidate in (path.parent / test_name, path.parent / "tests" / test_name,
-                                  path.parent / ".." / "tests" / test_name):
-                    # posix normpath collapses '..' before asking git for a blob.
-                    normalized = os.path.normpath(candidate.as_posix())
-                    if not normalized.startswith("../"):
-                        candidate_paths.add(normalized)
-                        candidate_paths.update(suites_split_from_a_program_test_at_revision(
-                            repository, head, normalized, path.stem))
+            for directory in (path.parent, path.parent / "tests", path.parent / ".." / "tests"):
+                # posix normpath collapses '..' before asking git for a listing.
+                normalized = os.path.normpath(directory.as_posix())
+                if normalized != ".." and not normalized.startswith("../"):
+                    candidate_paths.update(program_suites_in_directory_at_revision(
+                        repository, head, "" if normalized == "." else normalized, path.stem))
     return sorted(paths_present_at_revision(repository, head, sorted(candidate_paths)))
 
 

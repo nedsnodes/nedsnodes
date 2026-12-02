@@ -533,6 +533,11 @@ echo hello
     code, out, err = run_check(root, base)
     check("a -test.py name the replaced list never held is exempt forward too",
           "absent-under-another-test-name" not in out, f"{code} {out!r} {err!r}")
+    commit_change(root, "scripts/some_other_program__common__test.py",
+                  'FIXTURE = "scripts/absent-under-a-double-underscore-test-name.py"\n')
+    code, out, err = run_check(root, base)
+    check("a __test.py name, outside a tests directory, is exempt forward",
+          "absent-under-a-double-underscore-test-name" not in out, f"{code} {out!r} {err!r}")
     commit_change(root, "scripts/subsystem/tests/subsystem-test-fixture.py",
                   'FIXTURE = "scripts/absent-under-a-tests-directory.py"\n')
     code, out, err = run_check(root, base)
