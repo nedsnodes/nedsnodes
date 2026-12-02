@@ -2594,21 +2594,24 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           and f"--merge-queue-file {machine.merge_queue_file}" in calls[0] and silent(machine, code),
           f"{code} {calls} {machine.tasks_read()} {machine.event_lines()} {machine.output!r} {machine.errors!r}")
 
-    machine = machine_for("merge-batch-then-conflict-check", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine = machine_for("merge-batch-then-conflict-check",
+                          WAITING_MERGE_QUEUE_LINE + "\nHELD 9 conflicts with main (mergeStateStatus DIRTY): x\n")
     seen = []
     original_sent = watcher_module.waiting_pull_request_conflict_messages_sent
     watcher_module.waiting_pull_request_conflict_messages_sent = (
-        lambda checkout, repo, token, pull_requests, state: seen.append(
-            (checkout, [pull_request["number"] for pull_request in pull_requests],
-             len(machine.merge_queue_program_call_lines()))) or [])
+        lambda checkout, repo, token, pull_requests, state, held_for_conflict_with_main_pull_request_numbers:
+        seen.append((checkout, [pull_request["number"] for pull_request in pull_requests],
+                     len(machine.merge_queue_program_call_lines()),
+                     held_for_conflict_with_main_pull_request_numbers)) or [])
     try:
         code = machine.run(assignment_options=["--merge-lane-pr-review-assignments-file", str(machine.assignments),
                                                "--waiting-pull-request-conflict-messages"])
     finally:
         watcher_module.waiting_pull_request_conflict_messages_sent = original_sent
     check("--poll-once with --waiting-pull-request-conflict-messages runs the conflict check once, in the "
-          "checkout it runs from, on the polled pull requests, after the merge batch start",
-          code == 0 and seen == [(watcher_module.WATCHER_CHECKOUT, [1], 1)], f"{code} {seen}")
+          "checkout it runs from, on the polled pull requests and the merge queue's holds for a conflict "
+          "with main, after the merge batch start",
+          code == 0 and seen == [(watcher_module.WATCHER_CHECKOUT, [1], 1, frozenset({9}))], f"{code} {seen}")
 
     machine = machine_for("merge-batch-nothing-waiting",
                           f"MERGED 7 {'b' * 40}\n{'HOLD-why ' + WAITING_MERGE_QUEUE_LINE}\n# a comment\n")
@@ -3068,9 +3071,10 @@ def seat_tasks(scratch, seat):
     return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.glob("*.json"))]
 
 
-def conflicts_sent(world, pull_requests, state):
+def conflicts_sent(world, pull_requests, state, held_for_conflict_with_main_pull_request_numbers=frozenset()):
     return watcher_module.waiting_pull_request_conflict_messages_sent(
-        world["repositories"].checkout, watcher_module.DEFAULT_REPO, FIXTURE_TOKEN, pull_requests, state)
+        world["repositories"].checkout, watcher_module.DEFAULT_REPO, FIXTURE_TOKEN, pull_requests, state,
+        held_for_conflict_with_main_pull_request_numbers=held_for_conflict_with_main_pull_request_numbers)
 
 
 def run_waiting_pull_request_conflict_message_cases():
@@ -3197,6 +3201,47 @@ def run_waiting_pull_request_conflict_message_cases():
     with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
         scratch, repositories = Path(directory), world["repositories"]
         base = repositories.main()
+        held_head = repositories.commit_on("held", base, "g.txt", "g\n")
+        mac_head = repositories.commit_on("mac", base, "h.txt", "h\n")
+        newer_head = repositories.commit_on("newer", base, "i.txt", "i\n")
+        draft_head = repositories.commit_on("draft", base, "j.txt", "j\n")
+
+        def approved(number, head, seat, author="nedlern"):
+            return conflict_pull_request(number, head, seat, author=author,
+                                         reviews=[{"state": "APPROVED", "body": "", "commit": {"oid": head}}])
+        draft = {**approved(53, draft_head, "seat-a"), "is_draft": True}
+        reviewed_earlier = conflict_pull_request(
+            52, newer_head, "seat-a", reviews=[{"state": "APPROVED", "body": "", "commit": {"oid": held_head}}])
+        pull_requests = [approved(50, held_head, "seat-a"), approved(51, mac_head, None, author="mac-seat-login"),
+                         reviewed_earlier, draft, approved(54, held_head, "seat-b")]
+        state = {}
+        failures = conflicts_sent(world, pull_requests, state, frozenset({50, 51, 52, 53, 55}))
+        tasks_a = seat_tasks(scratch, "seat-a")
+        comments = world["comments"]
+        check("an approved pull request the merge queue holds for a conflict with main gets the "
+              "held-for-conflict-with-main message on its author's task list, saying to run "
+              "scripts/branch-conflict-check.py and do what "
+              "it prints; one by an author with no agent-seat here gets it as a comment; one whose new "
+              "nn-head-commit waits for review, a draft, one not held and one not open get none",
+              failures == [] and len(tasks_a) == 1 and seat_tasks(scratch, "seat-b") == []
+              and tasks_a[0]["subject"] == (f"Pull request #50 (nn-head-commit {held_head[:8]}) is held in the "
+                                            f"merge queue for a conflict with main: run "
+                                            f"scripts/branch-conflict-check.py")
+              and "python3 scripts/branch-conflict-check.py --pull-request 50" in tasks_a[0]["description"]
+              and "If it prints REFUSED or FAILED" in tasks_a[0]["description"]
+              and "tell merge-lane-2 that #50 no longer conflicts" in tasks_a[0]["description"]
+              and "#replaces" not in tasks_a[0]["description"]
+              and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "51"]
+              and "--pull-request 51" in comments[0][comments[0].index("--body") + 1],
+              f"{failures} {tasks_a} {comments}")
+        conflicts_sent(world, pull_requests, state, frozenset({50, 51}))
+        check("a second run with the same holds sends nothing again",
+              len(seat_tasks(scratch, "seat-a")) == 1 and len(world["comments"]) == 1,
+              f"{seat_tasks(scratch, 'seat-a')} {world['comments']}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
         mine = repositories.commit_on("pr-5", base, "shared.txt", "one\nTWO\nthree\nfour\nfive\n")
         repositories.git(repositories.origin, "checkout", "-q", "main")
         (repositories.origin / "shared.txt").write_text("one\nzwei\nthree\nfour\nfive\n", encoding="utf-8")
@@ -3314,6 +3359,37 @@ def run_waiting_pull_request_conflict_message_cases():
               and "no route" in tasks[0]["description"] and "could not be written" in tasks[0]["description"]
               and "Repair the cause each line names, on ned-box" in tasks[0]["description"]
               and "If you cannot make the repair" in tasks[0]["description"], f"{code} {tasks}")
+        queue_file = scratch / "merge-queue.txt"
+        queue_file.write_text(f"60 {'a' * 40} 2026-12-02T00:00:00Z seat-a (round 1)\n"
+                              f"HELD 60 conflicts with main (mergeStateStatus DIRTY): its author merges main in\n"
+                              f"61 {'b' * 40} 2026-12-02T00:00:00Z seat-b (round 1)\n", encoding="utf-8")
+        arguments.merge_queue_file = queue_file
+        held_task_list = scratch / "held-merge-lane-2-tasks"
+        held_task_list.mkdir()
+        held_given = []
+        watcher_module.waiting_pull_request_conflict_messages_sent = (
+            lambda *_arguments, held_for_conflict_with_main_pull_request_numbers:
+            held_given.append(held_for_conflict_with_main_pull_request_numbers) or [])
+        try:
+            code = watcher_module.waiting_pull_request_conflict_messages_reported(
+                arguments, held_task_list, {}, scratch / "poll-state.json", [], FIXTURE_TOKEN, True)
+            without_queue = watcher_module.waiting_pull_request_conflict_messages_reported(
+                arguments, held_task_list, {}, scratch / "poll-state.json", [], FIXTURE_TOKEN, False)
+            arguments.merge_queue_file = scratch / "no-such-queue.txt"
+            unreadable = watcher_module.waiting_pull_request_conflict_messages_reported(
+                arguments, held_task_list, {}, scratch / "poll-state.json", [], FIXTURE_TOKEN, True)
+        finally:
+            watcher_module.waiting_pull_request_conflict_messages_sent = original_sent
+        tasks = [json.loads(path.read_text(encoding="utf-8")) for path in held_task_list.glob("*.json")]
+        check("with the merge queue in use, the check is given the pull requests the merge queue file holds "
+              "for a conflict with main; without it, none; a queue file that cannot be read is a failure "
+              "naming it, and the check still runs",
+              code == 0 and without_queue == 0 and unreadable == 1
+              and held_given == [frozenset({60}), frozenset(), frozenset()]
+              and len(tasks) == 1 and "holds for a conflict with main could not be read" in tasks[0]["description"]
+              and "no-such-queue.txt" in tasks[0]["description"],
+              f"{code} {without_queue} {unreadable} {held_given} {tasks}")
+
         arguments.waiting_pull_request_conflict_messages = False
         check("without --waiting-pull-request-conflict-messages no check runs",
               watcher_module.waiting_pull_request_conflict_messages_reported(

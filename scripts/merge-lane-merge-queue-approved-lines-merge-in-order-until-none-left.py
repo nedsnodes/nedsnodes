@@ -107,7 +107,8 @@ background.
 Each outcome writes one notice file for merge-lane-2 in the notice directory, whose first
 line opens with its outcome state: MERGED <pr> <merge commit> <author>, with what the follow-up
 program's TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND printed after ticking the fix-later findings issue boxes the merge
-answers: the follow-up request and its fix-later findings issue's link; HELD <pr> <author>, with the queue line written;
+answers: the follow-up request and its fix-later findings issue's link; HELD <pr> <author>, with the queue line written
+and who tells the author: the open-pull-request watcher for a conflict with main, else merge-lane-2;
 STOPPED, with the reason and the merge program's STOP, FAIL and SUMMARY lines, and, when
 GitHub shows the pull request merged, its merge commit, author and follow-up request. A
 stop file written outside the merge batch ends it with a STOPPED notice quoting that file;
@@ -213,6 +214,8 @@ APPROVED_LINE = re.compile(r"^(?P<hold>HOLD-\S+ )?(?P<pr>[0-9]+) (?P<head>[0-9a-
                            r"(?P<since>\S+) (?P<author>\S+)")
 DONE_LINE = re.compile(r"^(MERGED|DROPPED-\S+) (?P<pr>[0-9]+)\b")
 HELD_LINE = re.compile(r"^HELD (?P<pr>[0-9]+)\b")
+# The open-pull-request watcher finds the holds it tells authors of by this text after "HELD <pr> ".
+HELD_FOR_CONFLICT_WITH_MAIN_REASON = "conflicts with main (mergeStateStatus DIRTY)"
 SKIPPED_LINE = re.compile(r"^(NOTE\b|#|\s*$)")
 MERGE_PROGRAM_REPORT_LINE = re.compile(r"^(STOP|FAIL|SUMMARY)\b")
 
@@ -360,6 +363,17 @@ class MergeQueuePullRequestMergeBatchRunner:
             if match and int(match["pr"]) == number:
                 last = place, line
         return last
+
+    def held_for_conflict_with_main_pull_request_numbers(self, lines):
+        """Return the numbers of the pull requests whose last line is a HELD line for a conflict
+        with main."""
+        last = {}
+        for line in lines:
+            match = APPROVED_LINE.match(line) or DONE_LINE.match(line) or HELD_LINE.match(line)
+            if match:
+                last[int(match["pr"])] = line
+        return {number for number, line in last.items()
+                if line.startswith(f"HELD {number} {HELD_FOR_CONFLICT_WITH_MAIN_REASON}")}
 
     def waiting(self, lines):
         """Return the waiting pull requests' approved lines, in the order of their last lines."""
@@ -890,11 +904,18 @@ class MergeQueuePullRequestMergeBatchRunner:
             self.outcome = READ_AGAIN_OUTCOME
             return False
         self.outcome = held_line
+        if why.startswith(HELD_FOR_CONFLICT_WITH_MAIN_REASON):
+            telling = ("The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-"
+                       "assign.py, tells its author, by a task or a pull request comment, to run "
+                       "scripts/branch-conflict-check.py and do what it prints; send the author "
+                       "nothing")
+        else:
+            telling = ("Tell its author agent-seat, with Claude Code's SendMessage tool, what the "
+                       "line above says it must do")
         self.notice(f"held-{number}.txt",
                     f"HELD {number} author {author}\n{held_line}\n"
-                    f"The merge batch went on without it. Tell its author agent-seat, with Claude "
-                    f"Code's SendMessage tool, what the line above says it must do; it merges once "
-                    f"its lane appends a new approved line for it.\n")
+                    f"The merge batch went on without it. {telling}; it merges once its lane "
+                    f"appends a new approved line for it.\n")
         return True
 
     def merged(self, number, head, author, checked_line, in_background):
@@ -956,7 +977,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         if exit_code == 1 and not on_github:
             self.in_progress_file_names_the_runs_not_yet_handled()
             if "mergeStateStatus is DIRTY" in text:
-                why = ("conflicts with main (mergeStateStatus DIRTY): its author merges main "
+                why = (f"{HELD_FOR_CONFLICT_WITH_MAIN_REASON}: its author merges main "
                        "in, then the new nn-head-commit needs a new review")
             else:
                 first = next((line for line in text.splitlines()
