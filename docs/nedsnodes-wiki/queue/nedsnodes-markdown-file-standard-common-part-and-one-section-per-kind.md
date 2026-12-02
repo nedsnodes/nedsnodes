@@ -89,7 +89,7 @@ It contains, in this order:
 
 1. For a `SKILL.md`, the front matter Claude Code reads: `name`, the skill's directory name, and `description`: the situations and the user's words that call for the skill, then, in one sentence, what it does.
 2. A level-1 heading naming the skill, or, in another file of the skill, naming that file's subject.
-3. The steps that need judgment, each an action with what the agent judges by. Where the skill's steps run in a fixed order, a program holds that order and the record of which steps are done, as the code-prompt-code rule in `CLAUDE.md` says, and the skill gives the command the agent runs to ask it for its next step.
+3. The steps that need judgment, each an action with what the agent judges by. Where a step's next step depends on a result, a count or a limit, or a step fetches exact files or log lines, a program holds those steps and the record of which are done, as the code-prompt-code rule in `CLAUDE.md` says, and the skill gives the command the agent runs to ask that program for its next step.
 
 A skill leaves out:
 
