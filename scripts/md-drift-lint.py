@@ -91,20 +91,22 @@ def _load_architecture_overview_path_reader():
     return module
 
 
-BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
-_bash_guard_hooks_dispatcher = None
+_registered_hook_rule_ids = None
 
 
-def bash_guard_hooks_dispatcher():
-    """The dispatcher module, loaded on first use: a copy of scripts/ that tests build may have no dispatcher."""
-    global _bash_guard_hooks_dispatcher
-    if _bash_guard_hooks_dispatcher is None:
+def registered_hook_rule_ids():
+    """The shared rule-ID module, loaded on first use: programs that copy this lint into a test checkout may copy
+    nothing else from nn-systems/."""
+    global _registered_hook_rule_ids
+    if _registered_hook_rule_ids is None:
         specification = importlib.util.spec_from_file_location(
-            "bash_guard_hooks_dispatcher", REPO_ROOT / BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+            "claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan__common",
+            REPO_ROOT / "nn-systems" / "general-tools"
+            / "claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan__common.py")
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
-        _bash_guard_hooks_dispatcher = module
-    return _bash_guard_hooks_dispatcher
+        _registered_hook_rule_ids = module
+    return _registered_hook_rule_ids
 
 ARCHITECTURE_OVERVIEW_PATH = re.compile(
     re.escape(_load_architecture_overview_path_reader().PATH_TEMPLATE).replace(
@@ -430,37 +432,26 @@ HOOK_COMPONENT = re.compile(
     r"`(?P<path>[^`\s]+)`(?:, the [^,`]+)?, an? `(?P<event>[A-Za-z]+)` hook\b")
 
 
-CLAUDE_PROJECT_DIRECTORY_HOOK_PATH = re.compile(r'"\$CLAUDE_PROJECT_DIR"/([^\s"\']+)')
-
-
 def settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root: Path, unchecked):
-    """Map each hook event in .claude/settings.json to the repository-relative paths its hooks run: each command's
-    path after "$CLAUDE_PROJECT_DIR"/, and, beside the Bash guard hooks dispatcher's, each guard its guard list
-    names."""
+    """Map each hook event in .claude/settings.json to the repository-relative paths its hooks run, as the shared
+    rule-ID module reads them: each command's Python file, and, beside the Bash guard hooks dispatcher's, each
+    guard its guard list names."""
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
         return {}
     text = read_text_or_record_file_as_could_not_be_checked(settings, unchecked)
     if text is None:
         return None
-    paths = {
-        event: {path for group in groups for hook in group.get("hooks", [])
-                for path in CLAUDE_PROJECT_DIRECTORY_HOOK_PATH.findall(hook.get("command", ""))}
-        for event, groups in json.loads(text).get("hooks", {}).items()
-    }
-    for event_paths in paths.values():
-        if BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in event_paths:
-            dispatcher = bash_guard_hooks_dispatcher()
-            list_path = repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
-            try:
-                guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)
-            except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
-                if unchecked is None:
-                    raise
-                unchecked[list_path] = str(error)
-                return None
-            event_paths.update(path for path, _ in guards)
-    return paths
+    rule_ids = registered_hook_rule_ids()
+    try:
+        paths = rule_ids.registered_hook_paths_by_hook_event(json.loads(text), repo_root)
+    except rule_ids.bash_guard_hooks_dispatcher().BashGuardHooksDispatcherGuardListUnreadable as error:
+        if unchecked is None:
+            raise
+        dispatcher = rule_ids.bash_guard_hooks_dispatcher()
+        unchecked[repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH] = str(error)
+        return None
+    return {event: set(event_paths) for event, event_paths in paths.items()}
 
 
 def check_overview_hooks(line: str, repo_root: Path, unchecked):

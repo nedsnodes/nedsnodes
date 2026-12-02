@@ -18,14 +18,29 @@ cannot import a hyphenated file name by name.
 
 import importlib.util
 import json
+import os
+import posixpath
 import re
 from pathlib import Path
 
-_dispatcher_spec = importlib.util.spec_from_file_location(
-    "bash_guard_hooks_dispatcher",
-    Path(__file__).resolve().parents[2] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
-bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
-_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
+# The dispatcher's own constant, which this module cannot read before deciding whether to load it.
+_BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
+_bash_guard_hooks_dispatcher = None
+
+
+def bash_guard_hooks_dispatcher():
+    """The Bash guard hooks dispatcher module, loaded on first use: a test's copy of a program that imports this
+    module may have no dispatcher beside it."""
+    global _bash_guard_hooks_dispatcher
+    if _bash_guard_hooks_dispatcher is None:
+        specification = importlib.util.spec_from_file_location(
+            "bash_guard_hooks_dispatcher",
+            Path(__file__).resolve().parents[2] / _BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        _bash_guard_hooks_dispatcher = module
+    return _bash_guard_hooks_dispatcher
+
 
 RULE_ID_WORDS = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 RULE_ID_PATTERN = re.compile(r"\[rule (" + RULE_ID_WORDS + r")\]")
@@ -33,34 +48,81 @@ RULE_ID_OPENING_PATTERN = re.compile(r"\[rule (" + RULE_ID_WORDS + r")\] ")
 # A `\[rule` is a regular expression that matches an ID, not an ID.
 RULE_ID_LIKE_PATTERN = re.compile(r"(?<!\\)\[rule\b[^\]\n]*\]?")
 CLAUDE_PROJECT_DIRECTORY_PREFIXES = ('"$CLAUDE_PROJECT_DIR"/', "$CLAUDE_PROJECT_DIR/")
-CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS = (
-    ".claude/settings.json", bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
+
+
+def __getattr__(name):
+    # Computed on first use, so that importing this module does not load the dispatcher.
+    if name == "CLAUDE_CODE_HOOK_REGISTERING_CONFIG_FILE_PATHS":
+        return (".claude/settings.json",
+                bash_guard_hooks_dispatcher().BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _hook_command_repository_paths(command):
+    paths = []
+    for word in command.split():
+        for prefix in CLAUDE_PROJECT_DIRECTORY_PREFIXES:
+            word = word.replace(prefix, "")
+        word = word.strip("\"'")
+        if word.endswith(".py") and word not in paths:
+            paths.append(word)
+    return paths
+
+
+def _guard_path_repository_relative(path, repository_root):
+    # The dispatcher runs a relative path from the repository root and an absolute one as it is.
+    if os.path.isabs(path):
+        try:
+            return Path(path).resolve().relative_to(Path(repository_root).resolve()).as_posix()
+        except ValueError:
+            return path
+    return posixpath.normpath(path)
+
+
+def registered_hook_paths_by_hook_event(settings, repository_root):
+    """{hook event: [path, ...]} for the parsed settings file of the checkout at repository_root: each event's
+    Python hook files, each once, in order, with the Bash guard hooks dispatcher's guards added to each event that
+    runs the dispatcher. Every path is repository-relative, except a guard path outside the checkout.
+
+    Raises BashGuardHooksDispatcherGuardListUnreadable when the dispatcher is registered and its guard list is one
+    the dispatcher refuses.
+    """
+    paths = {}
+    for event, event_matchers in settings.get("hooks", {}).items():
+        event_paths = paths.setdefault(event, [])
+        for matcher in event_matchers:
+            for hook in matcher.get("hooks", []):
+                for path in _hook_command_repository_paths(hook.get("command", "")):
+                    if path not in event_paths:
+                        event_paths.append(path)
+    if not any(_BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in event_paths for event_paths in paths.values()):
+        return paths
+    dispatcher = bash_guard_hooks_dispatcher()
+    list_path = Path(repository_root) / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    guards = []
+    for guard_path, _ in dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path):
+        guard_path = _guard_path_repository_relative(guard_path, repository_root)
+        if guard_path not in guards:
+            guards.append(guard_path)
+    for event_paths in paths.values():
+        if _BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in event_paths:
+            event_paths.extend(path for path in guards if path not in event_paths)
+    return paths
 
 
 def registered_hook_paths(settings_path):
-    """The repository-relative paths of the Python hook files the settings file registers, each once, in order.
+    """The paths of the Python hook files the settings file registers, each once, in the order of
+    registered_hook_paths_by_hook_event's events.
 
     Raises BashGuardHooksDispatcherGuardListUnreadable when the Bash guard hooks dispatcher is registered and its
     guard list is one the dispatcher refuses.
     """
     settings = json.loads(Path(settings_path).read_text(encoding="utf-8"))
+    by_event = registered_hook_paths_by_hook_event(settings, Path(settings_path).resolve().parents[1])
     paths = []
-    for event_matchers in settings.get("hooks", {}).values():
-        for matcher in event_matchers:
-            for hook in matcher.get("hooks", []):
-                for word in hook.get("command", "").split():
-                    for prefix in CLAUDE_PROJECT_DIRECTORY_PREFIXES:
-                        word = word.replace(prefix, "")
-                    word = word.strip("\"'")
-                    if word.endswith(".py") and word not in paths:
-                        paths.append(word)
-    if bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in paths:
-        # The dispatcher runs the guards its guard list names, and their messages carry the rule IDs.
-        list_path = (Path(settings_path).resolve().parents[1]
-                     / bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH)
-        for guard_path, _ in bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path):
-            if guard_path not in paths:
-                paths.append(guard_path)
+    for path in (path for event_paths in by_event.values() for path in event_paths):
+        if path not in paths:
+            paths.append(path)
     return paths
 
 
