@@ -404,7 +404,7 @@ def head_test_runs_while_the_after_merge_test_run_runs():
         selection = runner.suites_selected_since(
             a_checkout, [SUITE], {SUITE: store_suite_recordings}, m1,
             runner.files_that_differ_since(a_checkout, m1), {},
-            {SUITE: read_only_suite_recordings}, where)
+            [(where, {SUITE: read_only_suite_recordings}, "which this run only reads")])
     finally:
         runner.blob_hashes = real_blob_hashes
         pathlib.Path.read_bytes = real_read_bytes
@@ -594,9 +594,69 @@ def read_only_directory_overlap_is_judged_by_the_directory_and_by_what_this_run_
           refused)
 
 
+def head_test_run_leaves_out_what_an_earlier_head_test_run_of_the_pull_request_passed():
+    """Main moves from M0 to M1, which changes a file the suite reads, so the store holds only
+    the outdated recording made on M0. Pull request A, on M1, changes a file the suite does not
+    read; its first head test run runs the suite and saves the passing recording apart."""
+    scratch = Scratch()
+    main_checkout, _ = scratch.worktree("main-at-m0", scratch.m0)
+    scratch.run(main_checkout)
+    m1 = commit(scratch.repo, {"first.txt": "1\n"}, "M1")
+    a_checkout, _ = scratch.worktree("pr-a", m1, {"unread.txt": "a\n"})
+    flag = "--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout"
+    store_reason = (f"SELECTED {SUITE}: none of its 1 recordings matches the checkout; the "
+                    f"newest: it read another copy of first.txt than the checkout holds")
+    first = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings")
+    check("the pull request's first head test run runs the suite and saves its recording apart",
+          selection_line(first) == store_reason and first.returncode == 0
+          and scratch.recording("pr-a-recordings") is not None,
+          selection_line(first) + first.stderr)
+
+    again_without = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings")
+    check("reproduced: without the flag, a second head test run of the pull request runs the "
+          "suite its first one passed on the same files",
+          selection_line(again_without) == store_reason, selection_line(again_without))
+
+    saved_where = runner.recordings_directory_for(scratch.root / "pr-a-recordings",
+                                                  scratch.repo)
+    again = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings", extra=(flag,))
+    check("with the flag, a second head test run of the pull request leaves out the suite its "
+          "first one passed on the same files, and names the save directory",
+          selection_line(again).startswith(
+              f"NOT SELECTED {SUITE}: its recordings in {saved_where}, saved there before "
+              f"this run started, leave it out: a passing recording of ") and again.returncode == 0,
+          selection_line(again) + again.stderr)
+
+    (scratch.root / "pr-a-empty").mkdir()
+    for name, save_to in (("missing", "pr-a-missing"), ("empty", "pr-a-empty")):
+        result = scratch.run(a_checkout, since=m1, save_to=save_to, extra=(flag,))
+        check(f"with the flag, a save directory that is {name} leaves the selection as the "
+              f"store makes it, and the run passes",
+              selection_line(result) == store_reason and result.returncode == 0,
+              selection_line(result) + result.stderr)
+
+    no_save = scratch.run(a_checkout, since=m1, extra=(flag,))
+    check("the flag without --save-recorded-inputs-to-directory is refused, exit 2",
+          no_save.returncode == 2 and "--save-recorded-inputs-to-directory" in no_save.stderr,
+          (no_save.returncode, no_save.stderr))
+
+    merge_commit_checkout, _ = scratch.worktree("merge-commit", m1)
+    scratch.run(merge_commit_checkout, since=scratch.m0, store="after-merge")
+    after_merge_where = runner.recordings_directory_for(scratch.root / "after-merge",
+                                                        scratch.repo)
+    both = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
+                       read_only="after-merge", extra=(flag,))
+    check("when both the read-only directory and the save directory would leave the suite "
+          "out, the line names the read-only directory, which is judged first",
+          selection_line(both).startswith(
+              f"NOT SELECTED {SUITE}: its recordings in {after_merge_where}, which this run "
+              f"only reads, leave it out: "), selection_line(both))
+
+
 def main():
     head_test_runs_while_the_after_merge_test_run_runs()
     read_only_directory_overlap_is_judged_by_the_directory_and_by_what_this_run_writes()
+    head_test_run_leaves_out_what_an_earlier_head_test_run_of_the_pull_request_passed()
 
     result, scratch, _ = x_merges_then_z_and_a_are_tested(save_apart=False)
     check("when every head test run saves into the store, a pull request built on the older "
