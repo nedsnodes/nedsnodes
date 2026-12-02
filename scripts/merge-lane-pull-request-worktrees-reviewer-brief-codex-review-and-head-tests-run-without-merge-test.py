@@ -107,7 +107,8 @@ REVIEW_PLAN = "pull-request-review-plan.py"
 # Appends its argv to MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_ARGV_LOG when set, then prints
 # MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN, or a whole round at the Claude tier, with "head"
 # set to the pull request head the program under test fetched last unless the plan names
-# one, and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
+# one, and "merged_tree" set to a CLEAN merge_into_main_conflict_check_result unless the plan
+# has a "merged_tree", and exits MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_EXIT; when that is 1, it prints
 # nothing and writes to stderr a refusal shaped like the real plan's, its cause on the first
 # line and instructions for someone else after it, unless MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_SILENT;
 # with MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN_CRASH it instead crashes with a traceback.
@@ -136,6 +137,10 @@ if isinstance(plan, dict) and "head" not in plan:
     plan["head"] = subprocess.run(
         ["git", "-C", repository, "rev-parse", "FETCH_HEAD"], capture_output=True,
         text=True, check=True).stdout.strip()
+    text = json.dumps(plan)
+if isinstance(plan, dict) and "merged_tree" not in plan:
+    plan["merged_tree"] = {"tree": "1" * 40, "conflicting_paths": [], "error": None,
+                           "merge_into_main_conflict_check_result": "CLEAN"}
     text = json.dumps(plan)
 print(text)
 sys.exit(exit_code)
@@ -495,6 +500,64 @@ def main():
                   completed.returncode == 2 and calls == []
                   and completed.stdout.startswith("PR 7: no step run: ")
                   and says in completed.stdout,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
+
+        whole_round_plan = {"tier": "claude-and-codex-review-and-head-tests-tier", "delta_tier": None,
+                            "delta_only_review_applies": None}
+        clean_git_merged_tree = {"tree": "1" * 40, "conflicting_paths": [], "error": None}
+        def run_again_lines(result):
+            return ("so it is not known whether pull request 7's head " + head_commit
+                    + " merges into main.\nRun this program again in a minute with the "
+                    "same arguments; it fetches the head again itself, and this cause usually "
+                    "passes.\nIf this was the third run in a row refused this way, stop running "
+                    "it and tell the user this text: \"On "
+                    + socket.gethostname() + ", the review of pull request 7 cannot "
+                    "start: three tries a minute apart could not learn from GitHub "
+                    "whether its head merges into main (" + result + ").\"\nIf you are a "
+                    "subagent, pass that text to the agent that dispatched you instead of "
+                    "telling the user.\n")
+        for case, merged_tree, says in (
+                ("CONFLICT, as when GitHub reports CONFLICTING for a head git merges cleanly",
+                 {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "CONFLICT"},
+                 "PR 7: no step run: the review plan's "
+                 "merged_tree.merge_into_main_conflict_check_result is CONFLICT: pull request 7's "
+                 "head " + head_commit + " conflicts with main, by git merge-tree or by GitHub, "
+                 "as the plan's merged tree line says, and GitHub refuses to merge it, so a "
+                 "review of this head could never merge.\n"
+                 "Send the pull request's author agent-seat, with Claude Code's SendMessage "
+                 "tool, this text: \"Pull request 7 conflicts with main at " + head_commit
+                 + ", so GitHub will not merge it and its review did not start. Merge main into "
+                 "its branch and push; the merge-lane then reviews the new nn-head-commit.\"\n"
+                 "If the user opened the pull request, or no live agent-seat did, tell the user "
+                 "that text instead.\nIf you are a subagent, pass that text to the agent that "
+                 "dispatched you instead.\nThen leave the pull request until its author pushes a "
+                 "new nn-head-commit.\n"),
+                ("UNKNOWN, as when GitHub still answers UNKNOWN after the plan's reads",
+                 {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "UNKNOWN"},
+                 "PR 7: no step run: the review plan's "
+                 "merged_tree.merge_into_main_conflict_check_result is UNKNOWN: GitHub had not "
+                 "yet worked out whether the head merges into main, after the plan read its "
+                 "answer several times, " + run_again_lines("UNKNOWN")),
+                ("UNREADABLE, as when gh fails on a read again",
+                 {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "UNREADABLE"},
+                 "PR 7: no step run: the review plan's "
+                 "merged_tree.merge_into_main_conflict_check_result is UNREADABLE: gh failed "
+                 "when the plan read GitHub's answer a second or later time, or the pull "
+                 "request's head moved between those reads, "
+                 + run_again_lines("UNREADABLE")),
+                ("absent", clean_git_merged_tree,
+                 "the review plan's merged_tree.merge_into_main_conflict_check_result holds "
+                 "None, not one of CLEAN, CONFLICT, UNKNOWN or UNREADABLE"),
+                ("a value outside the list", {**clean_git_merged_tree,
+                                              "merge_into_main_conflict_check_result": "MERGEABLE"},
+                 "holds 'MERGEABLE', not one of CLEAN, CONFLICT, UNKNOWN or UNREADABLE")):
+            completed, calls, _ = run_program(
+                scratch, checkout, helpers, [first_round],
+                environment_changes={"MERGE_LANE_RUN_WITHOUT_MERGE_TEST_PLAN": json.dumps(
+                    {**whole_round_plan, "merged_tree": merged_tree})})
+            check(f"a review plan whose merge_into_main_conflict_check_result is {case} exits 2 "
+                  f"and starts no step, saying why",
+                  completed.returncode == 2 and calls == [] and says in completed.stdout,
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n{calls}")
 
         completed, calls, _ = run_program(

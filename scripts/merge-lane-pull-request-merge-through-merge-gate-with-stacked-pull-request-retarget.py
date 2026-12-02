@@ -72,7 +72,12 @@ selects more suites, never fewer, takes its place as the first commit; so with
 neither known, the program compares with the nn-head-commit alone, and with no
 head test run's commit, with the first commit alone; the program prints which.
 When the test runner at the merge commit predates comparing with several
-commits, the program compares with the first commit alone and says so. The page
+commits, the program compares with the first commit alone and says so. It also
+gives the runner --every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since
+with the merge commit's first parent, so every suite runs only when the merged
+pull request's own change adds, changes, renames or deletes a file the
+runner's EVERY_SUITE_RUNS_WHEN_THESE_CHANGE names; when the runner at the
+merge commit predates that option, it leaves it out and says so. The page
 docs/nedsnodes-wiki/nedsnodes-how-the-test-runner-selects-which-nn-test-suites-a-test-run-runs.md
 says why both comparisons are made. The run's suite logs and test-run-report.txt go in
 <merge-lane-worktrees-and-outputs-directory>/pr<n>-after-merge-test-run-logs-<the
@@ -663,7 +668,7 @@ def repair_task_opened(arguments, merge_commit, seat, failed_tests):
     try:
         task_id = task_write.agent_seat_task_list_new_pending_task_write(
             task_list, subject, description)
-    except task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as error:
+    except task_write.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError as error:
         # The task stands on the list, so the record names it.
         return seat, error.task_id, None, (task_list, error)
     except OSError as error:
@@ -1357,6 +1362,11 @@ def after_merge_test_run_suite_selection_main_commit_written(merge_commit, git):
 # the last --only-suites-whose-recorded-inputs-changed-since alone.
 TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVERY_COMMIT_GIVEN = (
     "def suites_selected_since_every_commit(")
+EVERY_SUITE_RUNS_ONLY_WHEN_OPTION = (
+    "--every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since")
+# A test runner without the option, such as one on a branch cut before it, refuses it with exit 2.
+TEST_RUNNER_SOURCE_TEXT_WHOSE_PRESENCE_SHOWS_THE_RUNNER_ACCEPTS_THE_EVERY_SUITE_RUNS_ONLY_WHEN_OPTION = (
+    f'"{EVERY_SUITE_RUNS_ONLY_WHEN_OPTION}"')
 
 
 def after_merge_test_run_suite_selection_commits_choose(suite_selection_main_commit, head_tested,
@@ -1369,18 +1379,27 @@ def after_merge_test_run_suite_selection_commits_choose(suite_selection_main_com
     return [first] if head_tested is None else [first, head_tested]
 
 
-def after_merge_test_run_command_build(compared_with):
+def after_merge_test_run_command_build(compared_with, merge_commit_first_parent):
+    """The test run's command; merge_commit_first_parent, when not None, is given to
+    EVERY_SUITE_RUNS_ONLY_WHEN_OPTION, so only the merged pull request's own change can run every
+    suite."""
     return "python3 scripts/run-all-test-suites.py " + " ".join(
-        f"--only-suites-whose-recorded-inputs-changed-since {commit}" for commit in compared_with)
+        [f"--only-suites-whose-recorded-inputs-changed-since {commit}" for commit in compared_with]
+        + ([] if merge_commit_first_parent is None
+           else [f"{EVERY_SUITE_RUNS_ONLY_WHEN_OPTION} {merge_commit_first_parent}"]))
 
 
-def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_text):
+def after_merge_test_run_by_hand_command(head_commit, merge_commit_text):
     """Return the command that tests main by hand as the after-merge test run would, before the
     program could check whether the recorded suite selection main commit is an ancestor of the merge
     commit: the command makes that check,
-    because a recovery printed before the merge commit is fetched cannot."""
+    because a recovery printed before the merge commit is fetched cannot. It never adds the
+    commit a head test run passed on, since only the merge-commit worktree shows whether git
+    can still read that commit and whether its test runner compares with several commits."""
+    first_parent = f"{merge_commit_text}^1"
     without_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(None, head_tested, head_commit))
+        after_merge_test_run_suite_selection_commits_choose(None, None, head_commit),
+        first_parent)
     path = after_merge_test_run_suite_selection_main_commit_file()
     try:
         commit = path.read_text(encoding="utf-8").strip()
@@ -1389,22 +1408,21 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
     if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
         return without_it
     with_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(commit, head_tested, head_commit))
+        after_merge_test_run_suite_selection_commits_choose(commit, None, head_commit),
+        first_parent)
     return (f"if git merge-base --is-ancestor {commit} {merge_commit_text}; then "
             f"{with_it}; else {without_it}; fi")
 
 
-def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_text):
     """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
     runner predates it.
 
     A merge into a base branch other than main can carry a runner older than the flag, which
-    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    would refuse it. runner_text is None for a runner that was not a regular file or could not
+    be read; it gets nothing, and its run reports why."""
     flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
-    try:
-        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
-    except OSError:
-        return ()
+    return (flag,) if runner_text is not None and flag in runner_text else ()
 
 
 def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
@@ -1415,7 +1433,7 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
     after_merge_test_run_suite_selection_main_commit_former_file_renamed()
     checkout = arguments.review_tools_worktree_at_main
     head_tested, why_no_head_test_run = head_test_run_passed_merged_commit(arguments)
-    by_hand = after_merge_test_run_by_hand_command(head_tested, arguments.head_commit,
+    by_hand = after_merge_test_run_by_hand_command(arguments.head_commit,
                                                    merge_commit or "<the merge commit>")
     if not merge_commit:
         print(f"STOP: merged, but the merge commit could not be read, so main was not "
@@ -1493,11 +1511,20 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
               f"{head_tested[:12]}, the commit the head test "
               f"run passed on, so a suite runs only when both comparisons select it")
     worktree_runner = worktree / "scripts" / "run-all-test-suites.py"
-    # A runner that is missing or cannot be read is left to the run below, which reports it.
-    try:
-        worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        worktree_runner_text = None
+    # Only a regular file is read: reading a pipe or a device can block the merge program before
+    # the run. A runner that is missing, or not a regular file, is left to the run below, which
+    # reports it.
+    worktree_runner_text = None
+    if worktree_runner.is_file():
+        try:
+            worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            if len(compared_with) > 1:
+                print(f"comparing with {compared_with[0][:12]} alone after all: the test runner "
+                      f"at the merge commit, {worktree_runner}, could not be read to see whether "
+                      f"it compares with several commits ({error}), and an older one would keep "
+                      f"only the last one given, {compared_with[-1][:12]}")
+                compared_with = compared_with[:1]
     if (len(compared_with) > 1 and worktree_runner_text is not None
             and TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVERY_COMMIT_GIVEN
             not in worktree_runner_text):
@@ -1505,7 +1532,31 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
               f"merge commit predates comparing with several commits, and would keep only the "
               f"last one given, {compared_with[-1][:12]}")
         compared_with = compared_with[:1]
-    by_hand = after_merge_test_run_command_build(compared_with)
+    # The merge is made with gh pr merge --merge, so the first parent is the branch before it.
+    first_parent = f"{merge_commit}^1"
+    *others, last = [f"a file under {path}" if path.endswith("/") else path
+                     for path in common.run_all_test_suites.EVERY_SUITE_RUNS_WHEN_THESE_CHANGE]
+    files_that_run_every_suite = f"{', '.join(others)} or {last}" if others else last
+    if (worktree_runner_text is not None
+            and TEST_RUNNER_SOURCE_TEXT_WHOSE_PRESENCE_SHOWS_THE_RUNNER_ACCEPTS_THE_EVERY_SUITE_RUNS_ONLY_WHEN_OPTION
+            not in worktree_runner_text):
+        print(f"not giving {EVERY_SUITE_RUNS_ONLY_WHEN_OPTION}: the test runner at the merge "
+              f"commit {merge_commit[:12]} predates it, so a change since {compared_with[0][:12]} "
+              f"to {files_that_run_every_suite}, another pull request's included, runs every "
+              f"nn-test-suite. Nothing to do: this run tests more suites than it needs, never "
+              f"fewer")
+        first_parent = None
+    else:
+        print(f"the after-merge test run of the merge commit {merge_commit[:12]} runs every "
+              f"nn-test-suite only when this pull request's own change, the merge commit "
+              f"against its first parent, adds, changes, renames or deletes "
+              f"{files_that_run_every_suite}; otherwise it runs only the suites the test runner "
+              f"selects by their recorded inputs against "
+              f"{' and '.join(commit[:12] for commit in compared_with)}, a suite with no "
+              f"recording included, even where another pull request merged before this one "
+              f"changed one of those files. Nothing to do: this line says how the run below selects its "
+              f"suites")
+    by_hand = after_merge_test_run_command_build(compared_with, first_parent)
 
     runner = common.run_all_test_suites
     store = common.merge_lane_head_test_run_recorded_inputs_store_directory(arguments)
@@ -1544,12 +1595,12 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
-    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(runner_at_the_merge_commit),
+        [sys.executable, str(worktree_runner),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
-         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(worktree_runner_text),
+         *(() if first_parent is None else (EVERY_SUITE_RUNS_ONLY_WHEN_OPTION, first_parent)),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env=environment, stdin=subprocess.DEVNULL)
@@ -1674,7 +1725,10 @@ def main(argv=None, wait=time.sleep):
             if merge_queue_stop_printed(outputs, arguments.pull_request):
                 return EXIT_COULD_NOT_RUN
             if not_passed:
-                print("STOP: not merged: " + "\n".join(not_passed) + "\n"
+                # On the STOP line itself, since the merge queue keeps only its STOP, FAIL and
+                # SUMMARY lines for the STOPPED notice.
+                print("STOP: not merged: these after-merge test runs of earlier merges, run in "
+                      "the background, ended without passing: " + "; ".join(not_passed) + "\n"
                       + merge_lane_2_next_step(outputs, arguments.pull_request))
                 return EXIT_COULD_NOT_RUN
         exit_code = merged_and_main_tested(arguments, wait, lock)
@@ -1695,7 +1749,8 @@ def merge_lane_2_next_step(outputs, pull_request):
                  f"two directories that started the merge batch: its "
                  f"--merge-batches-directory, and --merge-program-outputs-directory "
                  f"{shlex.quote(str(outputs))};\n")
-    return (f"No merge may start until main is handled. If you are merge-lane-2, {start}"
+    return (f"No merge may start until merge-lane-2 resumes the merge queue. If you are "
+            f"merge-lane-2, {start}"
             f"and do what its STOPPED line says, which covers a stop with or without a "
             f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
             f"SendMessage tool, naming pull request {pull_request}.")
@@ -1756,11 +1811,13 @@ def background_after_merge_test_runs_waited_for(records_directory, lock_path):
 
 
 def merge_queue_stopped(stop_file, pull_request, exit_code):
-    """Write the stop file, which the merge queue program reads before each merge."""
+    """Append the reason to the stop file, which the merge queue program reads before each
+    merge; appended, since the merge queue program may be writing its own reason to it."""
     reason = (f"pull request {pull_request}'s merge program exited {exit_code}, "
               f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
     try:
-        stop_file.write_text(reason + "\n")
+        with open(stop_file, "a") as stop:
+            stop.write(reason + "\n")
     except OSError as error:
         print(f"could not write {stop_file}, so the merge queue does not stop for this outcome: "
               f"{error}\n"
@@ -1813,9 +1870,10 @@ def after_merge_test_run_started_in_background(record_file, pull_request, merge_
               f"background: {what_failed}: {error}\n"
               f"This program runs it itself instead, below, and exits 3 even when it passes, so "
               f"that the merge queue stops and the error is seen. If the error names a cause "
-              f"you can fix, fix it; the merge and its test run need nothing more. Otherwise, "
-              f"tell the user this message as printed, from its STOP line, which quotes the "
-              f"error, through this line.", flush=True)
+              f"you can fix, fix it. If it does not, tell the user this whole message as "
+              f"printed, which quotes the error. Either way, the "
+              f"merge needs nothing more, and if the test run below fails, its own lines say "
+              f"so and what to do.", flush=True)
         exit_code = steps_from_the_test_run_on()
         return (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE if exit_code == EXIT_MERGED
                 else exit_code)

@@ -1566,21 +1566,25 @@ def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=Fa
         return wanted, None
     toplevel = os.path.realpath(toplevel)
     if spelling_as_written:
-        # The outermost ancestor that leads to the top level, so that a directory inside the repository that
-        # is now a symlink to the top level, such as <repo>/a, stays in the spelling as a/b.md.
-        ancestor = os.path.dirname(wanted)
-        outermost = None
-        while ancestor != os.path.dirname(ancestor):
-            if os.path.realpath(ancestor) == toplevel:
-                outermost = ancestor
-            ancestor = os.path.dirname(ancestor)
-        if outermost is not None:
-            return os.path.relpath(wanted, outermost), toplevel
-        return wanted, toplevel
+        return _spelling_as_written_below_top_level(wanted, toplevel), toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
         return real[len(toplevel) + 1:], toplevel
     return wanted, toplevel
+
+
+def _spelling_as_written_below_top_level(full_path, toplevel):
+    """Return full_path relative to its outermost ancestor that leads to toplevel, every symlink below that
+    ancestor unread, or full_path unchanged when no ancestor leads there."""
+    # The outermost, so that a directory inside the repository that is now a symlink to the top level, such as
+    # <repo>/a, stays in the spelling as a/b.md.
+    ancestor = os.path.dirname(full_path)
+    outermost = None
+    while ancestor != os.path.dirname(ancestor):
+        if os.path.realpath(ancestor) == toplevel:
+            outermost = ancestor
+        ancestor = os.path.dirname(ancestor)
+    return os.path.relpath(full_path, outermost) if outermost is not None else full_path
 
 
 def _repo_full_path_of_relative(named, repo, runner=run_command):
@@ -2604,12 +2608,16 @@ def _time_machine_snapshots(device, runner):
 
 
 def _time_machine_candidates(snapshots, newest_date_held):
-    """Prefer snapshots near the last date git held the file."""
+    """Order snapshots by the last date git held the file: those at or before it newest first, then the newer
+    ones oldest first."""
+    # The newer ones stay candidates: the file can change after its last commit, and only they hold that copy.
+    # Kept in the list, a newer snapshot the limit cuts is reported as unsearched, never as a miss.
     if newest_date_held:
         compact = newest_date_held.replace("-", "")
         before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
         if before:
-            return before, True
+            newer = [s for s in snapshots if _snapshot_datestamp(s) > compact]
+            return before + newer[::-1], True
     return snapshots, False
 
 
@@ -2786,11 +2794,15 @@ def _combine(statuses):
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, file_name_list_directory, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
                  on_surface_done=None, on_ned_box=None, time_machine_snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
-                 timeshift_wanted=None, timeshift_exact_path=None):
+                 timeshift_wanted=None, timeshift_exact_path=None, git_wanted=None, git_date_is_for_wanted=True):
     """timeshift_wanted is what Timeshift is searched for, when it is not wanted: the spellings of a full path, as
     _timeshift_spellings_of_full_path gives them.
+    git_wanted is what git and the git reflog are searched for, when it is not wanted: the repo-relative spelling
+    as written of a path in --repo whose symlink leads outside it, the only spelling git can hold it under.
     timeshift_exact_path is the full path in --repo that a repo-relative wanted names, which Timeshift ranks
-    first among the paths its file-name list matches."""
+    first among the paths its file-name list matches.
+    git_date_is_for_wanted is False when git_wanted names another file than wanted, as when wanted is where a
+    symlink leads now: git's date then says nothing of wanted, so Time Machine searches newest first."""
     if on_ned_box is None:
         on_ned_box = running_on_ned_box()
     reports = []
@@ -2807,10 +2819,10 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
         # Local snapshots are cheap, unprivileged and can hold files deleted minutes ago.
         finished(search_local_snapshots(wanted, repo, runner))
     if "git" not in skip:
-        git_report = finished(search_git(wanted, repo, runner))
+        git_report = finished(search_git(git_wanted or wanted, repo, runner))
         newest_date_held = getattr(git_report, "newest_date_held", None)
     if "reflog" not in skip:
-        finished(search_git_reflog(wanted, repo, runner))
+        finished(search_git_reflog(git_wanted or wanted, repo, runner))
     if "box" in skip:
         # --skip box must also avoid transcript ssh waits when the box is asleep.
         box_ssh_host = ""
@@ -2825,7 +2837,8 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
         finished(search_timeshift(timeshift_wanted or wanted, box_ssh_host, snapshot_root, file_name_list_directory,
                                   runner, on_ned_box=on_ned_box, exact_path=timeshift_exact_path))
     if "timemachine" not in skip:
-        finished(search_time_machine(wanted, newest_date_held, snapshot_limit=time_machine_snapshot_limit, runner=runner,
+        finished(search_time_machine(wanted, newest_date_held if git_date_is_for_wanted else None,
+                                     snapshot_limit=time_machine_snapshot_limit, runner=runner,
                                      prompt_for_root=prompt_for_root))
     return reports
 
@@ -3028,23 +3041,42 @@ def main(argv=None, runner=run_command):
     as_written_surfaces = [(name, label, search) for name, label, search in (
         ("git", "git", search_git), ("reflog", "the git reflog", search_git_reflog)) if name not in args.skip]
     as_written_in_repo = spellings_differ and not written_wanted.startswith("/")
-    as_written_searched = as_written_in_repo and bool(as_written_surfaces)
+    # A path spelled inside --repo whose symlink leads outside it: git can hold it only as written, so git and
+    # the git reflog search that spelling in place of wanted, and no second pass runs.
+    leaves_repo = as_written_in_repo and wanted.startswith("/")
+    as_written_searched = as_written_in_repo and not leaves_repo and bool(as_written_surfaces)
     timeshift_tests_as_written = (not {"box", "timeshift"} & set(args.skip)
                                   and _ned_box_spelling(as_written) in (timeshift_wanted or ()))
-    if as_written_searched:
+    # A full wanted can be the path as typed, its symlinks unread, as for /abs/path or ~/path; a repo-relative
+    # wanted is always where they lead.
+    where = ("where the symlink leads now"
+             if not wanted.startswith("/") or os.path.dirname(wanted) == os.path.realpath(os.path.dirname(wanted))
+             else "as typed")
+    if leaves_repo and as_written_surfaces:
+        labels = " and ".join(label for _, label, _ in as_written_surfaces)
+        print("%s runs through a symlink that leads outside --repo %s, so %s %s %s, the path as typed with its symlinks unread, "
+              "under which a commit made before the symlink holds the file, and every other history this run "
+              "searches looks for %s, %s. A copy "
+              "saved before the symlink was made is searched only by %s%s.\n"
+              % (args.path, args.repo, labels, "search" if " and " in labels else "searches", written_wanted, wanted,
+                 where, labels,
+                 ", and by Timeshift, which reads the path as typed inside each snapshot" if timeshift_tests_as_written else ""),
+              flush=True)
+    elif as_written_searched:
         labels = [label for _, label, _ in as_written_surfaces]
-        print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and %s "
-              "then also %s %s, the spelling as written, under which a commit made before the symlink holds "
-              "the file%s. A copy that another surface saved before the symlink was made is not searched.\n"
+        print("%s runs through a symlink, so every history this run searches looks for %s, where the symlink leads "
+              "now, and %s then also %s %s, the path as typed with its symlinks unread, under which a commit made "
+              "before the symlink holds the file%s. A copy that another history saved before the symlink was made "
+              "is not searched.\n"
               % (args.path, wanted, " and ".join(labels), "search" if len(labels) > 1 else "searches",
                  written_wanted,
                  ". Timeshift tests both spellings in every snapshot" if timeshift_tests_as_written else ""),
               flush=True)
     elif spellings_differ:
-        print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
-              "before the symlink was made, under %s, is %s: git and the git reflog search the spelling as "
-              "written%s.\n"
-              % (args.path, wanted, written_wanted,
+        print("%s runs through a symlink, so this run searches %s, %s. A copy saved "
+              "before the symlink was made, under %s, is %s: git and the git reflog search the path as "
+              "typed with its symlinks unread%s.\n"
+              % (args.path, wanted, where, written_wanted,
                  "searched only by Timeshift" if timeshift_tests_as_written else "not searched",
                  ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo),
               flush=True)
@@ -3063,6 +3095,11 @@ def main(argv=None, runner=run_command):
         time_machine_snapshot_limit=args.time_machine_snapshot_limit,
         timeshift_wanted=timeshift_wanted,
         timeshift_exact_path=_ned_box_spelling(_repo_full_path_of_relative(named, args.repo, runner)),
+        git_wanted=written_wanted if leaves_repo else None,
+        # git dates its spelling as written; Time Machine searches wanted, the same file only when wanted spells
+        # the same path below the top level, as a full path typed through the symlink does.
+        git_date_is_for_wanted=not leaves_repo or (
+            top_level is not None and _spelling_as_written_below_top_level(wanted, top_level) == written_wanted),
     )
     if as_written_searched:
         print(render_header("%s (given as %s)" % (written_wanted, args.path)) + "\n", flush=True)

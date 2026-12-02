@@ -144,7 +144,10 @@ def main(argv=None):
                 prompt + f"\n\nWrite the task's report to this exact file: {report}\n",
                 prompt_source=f"the --brief file {brief} and one line naming the report",
                 instead="run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o, giving it a "
-                        "codex model with -m in place of any Gemini one.")
+                        "codex model with -m in place of any Gemini one"
+                        + ("" if subprocess.run(["git", "-C", str(checkout), "rev-parse", "--is-inside-work-tree"],
+                                                capture_output=True, check=False).returncode == 0 else
+                           ", and --outside-git-checkout, because -C is not a git checkout") + ".")
         except agy_cell.AgyPromptOverUserMessageLimitRefusal as refusal:
             print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
             return refusal.exit_code

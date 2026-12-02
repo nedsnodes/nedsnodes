@@ -133,10 +133,12 @@ sys.stderr.write(route.get("stderr", ""))
 sys.exit(route.get("exit", 0))
 '''
 
+EVERY_SUITE_RUNS_ONLY_WHEN = "--every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since"
 FAKE_RUNNER = r'''#!/usr/bin/env python3
 import json, os, sys
 # The merge program reads this line to tell that the runner compares with every commit given:
 # def suites_selected_since_every_commit(
+# and that it accepts "--every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since"
 import time
 directory = os.environ["MERGE_LANE_MERGE_TEST_DIRECTORY"]
 with open(os.path.join(directory, "runner-calls.log"), "a") as log:
@@ -759,6 +761,46 @@ def suite_selection_main_commit_cases(scratch):
               f"one given, {merged[:12]}" in output,
           f"exit {exit_code}\n{output}\n{calls}")
 
+    exit_code, output, calls, parent, merge_commit, recorded = case(
+        "no-test-failing-at-parent-and-runner-takes-the-merge-commits-first-parent", "PARENT\n",
+        head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))])
+    check("the after-merge test run gives the merge commit's first parent to "
+          f"{EVERY_SUITE_RUNS_ONLY_WHEN}, so only the merged pull request's own change to the "
+          "test runner, a guard hook or the settings runs every suite, and says so",
+          exit_code == 0 and len(calls) == 1
+          and calls[0]["argv"][4:6] == [EVERY_SUITE_RUNS_ONLY_WHEN, f"{merge_commit}^1"]
+          and f"the after-merge test run of the merge commit {merge_commit[:12]} runs every "
+              f"nn-test-suite only when this pull request's own change, the merge commit against "
+              f"its first parent, adds, changes, renames or deletes "
+              f"scripts/run-all-test-suites.py, a file under .claude/guard-hooks/ or "
+              f".claude/settings.json; otherwise it runs only the suites the test runner selects "
+              f"by their recorded inputs against {parent[:12]} and "
+              f"{merged_commit(scratch, 'no-test-failing-at-parent-and-runner-takes-the-merge-commits-first-parent')[:12]}, "
+              f"a suite with no recording included, even where another pull request merged "
+              f"before this one changed one of those files. Nothing to do: " in output,
+          f"exit {exit_code}\n{output}\n{calls}")
+
+    name = "no-test-failing-at-parent-and-runner-predates-the-every-suite-option"
+    exit_code, output, calls, parent, merge_commit, recorded = case(
+        name, "PARENT\n",
+        head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))],
+        origin_files={"scripts/run-all-test-suites.py": FAKE_RUNNER.replace(
+            f'# and that it accepts "{EVERY_SUITE_RUNS_ONLY_WHEN}"\n', "")})
+    check(f"when the test runner at the merge commit predates {EVERY_SUITE_RUNS_ONLY_WHEN}, "
+          "the after-merge test run leaves the option out, which that runner would refuse, and "
+          "says that such a change since the first commit runs every suite",
+          exit_code == 0 and len(calls) == 1
+          and EVERY_SUITE_RUNS_ONLY_WHEN not in calls[0]["argv"]
+          and calls[0]["argv"][:4] == ["--only-suites-whose-recorded-inputs-changed-since", parent,
+                                       "--only-suites-whose-recorded-inputs-changed-since",
+                                       merged_commit(scratch, name)]
+          and f"not giving {EVERY_SUITE_RUNS_ONLY_WHEN}: the test runner at the merge commit "
+              f"{merge_commit[:12]} predates it, so a change since {parent[:12]} to "
+              f"scripts/run-all-test-suites.py, a file under .claude/guard-hooks/ or "
+              f".claude/settings.json, another pull request's included, runs every "
+              f"nn-test-suite. Nothing to do: " in output,
+          f"exit {exit_code}\n{output}\n{calls}")
+
     # The merge commit's runner exists but cannot be read, as when its permissions deny reading.
     real_read_text = Path.read_text
 
@@ -776,12 +818,65 @@ def suite_selection_main_commit_cases(scratch):
         Path.read_text = real_read_text
     merged = merged_commit(scratch, "no-test-failing-at-parent-and-runner-unreadable")
     check("when the test runner at the merge commit cannot be read, the after-merge test run "
-          "leaves it to the run, comparing with both commits, instead of stopping in a traceback",
+          "compares with the first commit alone and says why, since an older runner would keep "
+          "only the last commit given, instead of stopping in a traceback",
           exit_code == 0 and len(calls) == 1
-          and calls[0]["argv"][:4] == ["--only-suites-whose-recorded-inputs-changed-since", parent,
-                                       "--only-suites-whose-recorded-inputs-changed-since", merged]
+          and calls[0]["argv"][:2] == ["--only-suites-whose-recorded-inputs-changed-since", parent]
+          and calls[0]["argv"].count("--only-suites-whose-recorded-inputs-changed-since") == 1
+          and f"comparing with {parent[:12]} alone after all: the test runner at the merge "
+              f"commit, " in output
+          and "could not be read to see whether it compares with several commits" in output
+          and "Permission denied" in output
+          and f"keep only the last one given, {merged[:12]}" in output,
+          f"exit {exit_code}\n{output}\n{calls}")
+
+    Path.read_text = runner_unreadable
+    try:
+        exit_code, output, calls, parent, merge_commit, recorded = case(
+            "no-test-failing-at-parent-and-one-comparison-commit-runner-unreadable", "PARENT\n",
+            head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 1))])
+    finally:
+        Path.read_text = real_read_text
+    check("with one comparison commit, a test runner at the merge commit that cannot be read is "
+          "left to the run, with no fallback to the first commit, which is already the only one",
+          exit_code == 0 and len(calls) == 1
+          and calls[0]["argv"][:2] == ["--only-suites-whose-recorded-inputs-changed-since", parent]
+          and calls[0]["argv"].count("--only-suites-whose-recorded-inputs-changed-since") == 1
           and "alone after all" not in output,
           f"exit {exit_code}\n{output}\n{calls}")
+
+    # The merge commit's runner is not a regular file, such as a path resolving to a pipe, whose
+    # read would block; is_file is the check, so the injection makes it say no and records any
+    # read.
+    real_is_file = Path.is_file
+    runner_reads = []
+
+    def runner_not_a_regular_file(path):
+        if path.name == "run-all-test-suites.py" and "merge-commit-on-main-worktree" in str(path):
+            return False
+        return real_is_file(path)
+
+    def runner_read_recorded(path, *args, **kwargs):
+        if path.name == "run-all-test-suites.py" and "merge-commit-on-main-worktree" in str(path):
+            runner_reads.append(str(path))
+        return real_read_text(path, *args, **kwargs)
+
+    Path.is_file = runner_not_a_regular_file
+    Path.read_text = runner_read_recorded
+    try:
+        exit_code, output, calls, parent, merge_commit, recorded = case(
+            "no-test-failing-at-parent-and-runner-not-a-regular-file", "PARENT\n",
+            head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))])
+    finally:
+        Path.is_file = real_is_file
+        Path.read_text = real_read_text
+    check("when the test runner at the merge commit is not a regular file, the after-merge test "
+          "run never reads it, not even to see whether it takes the CPU-priority flag, so a pipe "
+          "cannot block the merge program, and leaves it to the run without that flag",
+          exit_code == 0 and len(calls) == 1 and runner_reads == []
+          and "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
+              not in calls[0]["argv"],
+          f"exit {exit_code}\n{output}\n{calls}\n{runner_reads}")
 
     exit_code, output, calls, parent, merge_commit, recorded = case(
         "no-test-failing-at-parent-and-head-test-run-failed", "PARENT\n",
@@ -1221,7 +1316,8 @@ def suite_selection_main_commit_cases(scratch):
           "the recovery command with the baseline the run used, not a check of the record again",
           exit_code == 3 and calls
           and f"run: python3 scripts/run-all-test-suites.py "
-              f"--only-suites-whose-recorded-inputs-changed-since {calls[0]['argv'][1]}\n" in output
+              f"--only-suites-whose-recorded-inputs-changed-since {calls[0]['argv'][1]} "
+              f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit}^1\n" in output
           and "if git merge-base --is-ancestor" not in output,
           f"exit {exit_code}\n{output}")
 
@@ -1603,8 +1699,10 @@ def background_runs_waited_for_without_the_option_cases(scratch):
             check(f"{name}: run without the option, the merge program waits, holding "
                   f"merge-program.lock, for the run in the background, then merges nothing "
                   f"and exits 2, saying why",
-                  waited and exit_code == 2 and says in output and "STOP: not merged: " in output
-                  and ("its record is " not in says or "1-pr9.out" in output)
+                  waited and exit_code == 2 and any(
+                      line.startswith("STOP: not merged: ") and says in line
+                      and ("its record is " not in says or "1-pr9.out" in line)
+                      for line in output.splitlines())
                   and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
                   f"exit {exit_code} {seen}\n{output}")
 
@@ -2120,7 +2218,7 @@ def failed_suites_kept_in_view_cases(scratch):
               f"exit {exit_code}\n{output}\n{record}")
 
         def task_write_reports_a_linked_task_then_fails(*_):
-            raise program.task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+            raise program.task_write.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError(
                 7, OSError("disk full"))
 
         program.task_write.agent_seat_task_list_new_pending_task_write = (
@@ -3268,6 +3366,7 @@ def main():
               f"readable head test run record under" in output
               and len(calls) == 1 and calls[0]["cwd"] == str(merge_commit_worktree)
               and calls[0]["argv"] == ["--only-suites-whose-recorded-inputs-changed-since", HEAD,
+                                       EVERY_SUITE_RUNS_ONLY_WHEN, f"{merge_commit}^1",
                                        "--log-dir", str(log_dir)], json.dumps(calls))
         check("a passing after-merge test run prints its SUMMARY and log directory, removes "
               "its worktree and exits 0",
@@ -3293,12 +3392,10 @@ def main():
               and calls[0]["argv"][:3] == ["--only-suites-whose-recorded-inputs-changed-since",
                                            HEAD, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"],
               f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
-        check("a runner that cannot be read is given no --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, so the "
+        check("a runner that was not a regular file or could not be read is given no --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, so the "
               "test run that starts it reports why",
               program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
-                  scratch / name / "no-such-runner.py") == ()
-              and program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
-                  scratch / name) == ())
+                  None) == ())
 
         def head_test_run_recordings(directory):
             saved = directory / "outputs" / "hr" / "pr10" / "recorded-inputs"
@@ -3900,15 +3997,19 @@ def main():
         exit_code_recorded, output_recorded, _, _, _ = run_case(
             scratch, "fetch-fails-after-merge-with-a-record", [(GATE_PASSED, 0)], routes,
             before_the_program_runs=record_written)
+        # The merge commit the recovery command's ancestor check names.
+        merge_commit_text = output_recorded.partition(f"--is-ancestor {recorded_commit} ")[2].partition(";")[0]
         check("a fetch that fails after the merge, with a recorded commit: the recovery command "
               "compares with the recorded commit when it is an ancestor of the merge commit, as "
               "the after-merge test run would, and with the head commit otherwise",
               exit_code_recorded == 3
               and f"run: if git merge-base --is-ancestor {recorded_commit} " in output_recorded
               and f"; then python3 scripts/run-all-test-suites.py "
-                  f"--only-suites-whose-recorded-inputs-changed-since {recorded_commit}; else "
+                  f"--only-suites-whose-recorded-inputs-changed-since {recorded_commit} "
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; else "
                   f"python3 scripts/run-all-test-suites.py "
-                  f"--only-suites-whose-recorded-inputs-changed-since {HEAD}; fi\n"
+                  f"--only-suites-whose-recorded-inputs-changed-since {HEAD} "
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi\n"
                   in output_recorded,
               f"exit {exit_code_recorded}\n{output_recorded}")
 
@@ -3917,18 +4018,23 @@ def main():
             scratch, name, [(GATE_PASSED, 0)], routes, before_the_program_runs=record_written,
             head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))])
         merged = merged_commit(scratch, name)
+        # The merge commit the recovery command's ancestor check names.
+        merge_commit_text = output_both.partition(f"--is-ancestor {recorded_commit} ")[2].partition(";")[0]
         check("a fetch that fails after the merge, with a recorded commit and a passing head "
-              "test run: the recovery command compares with the same commits the after-merge "
-              "test run would, the head test run's commit second in either case",
+              "test run: the recovery command compares with the first commit alone, since "
+              "before the merge commit is fetched the program cannot tell whether git can read "
+              "the head test run's commit or whether the runner there compares with several "
+              "commits",
               exit_code_both == 3
               and f"run: if git merge-base --is-ancestor {recorded_commit} " in output_both
               and f"; then python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {recorded_commit} "
-                  f"--only-suites-whose-recorded-inputs-changed-since {merged}; else "
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; else "
                   f"python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {HEAD} "
-                  f"--only-suites-whose-recorded-inputs-changed-since {merged}; fi\n"
-                  in output_both,
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi\n"
+                  in output_both
+              and merged not in output_both,
               f"exit {exit_code_both}\n{output_both}")
         check("a fetch that fails after the merge exits 3 without a test run",
               exit_code == 3 and runner_calls(scratch, "fetch-fails-after-merge") == []

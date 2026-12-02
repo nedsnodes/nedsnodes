@@ -5,6 +5,7 @@ Run: python3 scripts/md-drift-lint-test.py
 """
 
 import importlib.util
+import json
 import subprocess
 import sys
 import tempfile
@@ -650,6 +651,8 @@ OVERVIEW_PATH_MODULE = LINT_SCRIPT.with_name(
     "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT = (
     "nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py")
+REGISTERED_HOOK_RULE_IDS_MODULE_PATH_IN_CHECKOUT = (
+    "nn-systems/general-tools/claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan__common.py")
 
 
 def overview_settings_restored(root):
@@ -665,7 +668,7 @@ def overview_repository(root: Path):
     (root / "nn-systems" / "demo").mkdir(parents=True)
     (root / ".claude").mkdir()
     overview_settings_restored(root)
-    for name in ("registered-hook.py", "unregistered-hook.py"):
+    for name in ("registered-hook.py", "unregistered-hook.py", "registered-hook.sh"):
         (root / "scripts" / name).write_text("print()\n", encoding="utf-8")
     (root / "scripts" / "lock-holder.py").write_text(
         'LOCK = "demo-update.lock"\nSUFFIX = "-seat-demo.lock"\n'
@@ -695,13 +698,56 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     check("a hook registered under no event is reported",
           findings == ["hook scripts/unregistered-hook.py is not registered under "
                        "Stop in .claude/settings.json"], str(findings))
-    dispatcher = lint.bash_guard_hooks_dispatcher()
-    check("the lint names the dispatcher by the path the dispatcher gives itself",
-          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH == dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
-          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+    findings = problems_for(
+        "- `registered-hook.py`, a `Stop` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a command whose path only ends with the claimed path does not register it",
+          findings == ["hook registered-hook.py is not registered under Stop in .claude/settings.json"], str(findings))
+    for spelling, command in (
+            ("unquoted", "python3 $CLAUDE_PROJECT_DIR/scripts/registered-hook.py"),
+            ("with the whole path in quotes", 'python3 "$CLAUDE_PROJECT_DIR/scripts/registered-hook.py"')):
+        (root / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}),
+            encoding="utf-8")
+        findings = problems_for(
+            "- `scripts/registered-hook.py`, a `Stop` hook: does a thing.\n", root, OVERVIEW_NAME)
+        check(f"a hook registered {spelling} is registered", findings == [], str(findings))
+    for spelling, command, claimed, expected in (
+            ("a bash hook", 'bash "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.sh', "scripts/registered-hook.sh", []),
+            ("a Python file passed to a hook as an argument",
+             'python3 "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.py scripts/unregistered-hook.py',
+             "scripts/unregistered-hook.py",
+             ["hook scripts/unregistered-hook.py is not registered under Stop in .claude/settings.json"])):
+        (root / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}),
+            encoding="utf-8")
+        findings = problems_for(f"- `{claimed}`, a `Stop` hook: does a thing.\n", root, OVERVIEW_NAME)
+        check(f"{spelling} is read as the settings register it", findings == expected, str(findings))
+    rule_ids = lint.registered_hook_rule_ids()
+    (root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
+    real_dispatcher_path, rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = (
+        rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH, ".claude/guard-hooks/no-such-dispatcher.py")
+    loaded_dispatcher, rule_ids._bash_guard_hooks_dispatcher = rule_ids._bash_guard_hooks_dispatcher, None
+    try:
+        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, {})
+        raised = None
+    except Exception as error:
+        raised = error
+    finally:
+        rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = real_dispatcher_path
+        rule_ids._bash_guard_hooks_dispatcher = loaded_dispatcher
+    check("malformed settings in a checkout with no dispatcher: the parse error is raised, not a missing dispatcher",
+          isinstance(raised, json.JSONDecodeError), repr(raised))
+    overview_settings_restored(root)
+    rule_ids._bash_guard_hooks_dispatcher = None
+    check("the rule-ID module names the dispatcher by the path the dispatcher gives itself",
+          rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH
+          == rule_ids.bash_guard_hooks_dispatcher().BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+          rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+    overview_settings_restored(root)
+    dispatcher = lint.registered_hook_rule_ids().bash_guard_hooks_dispatcher()
     (root / ".claude" / "settings.json").write_text(
         '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": '
-        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
         encoding="utf-8")
     guard_list = root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
     guard_list.parent.mkdir(parents=True, exist_ok=True)
@@ -714,13 +760,33 @@ with tempfile.TemporaryDirectory() as overview_workspace:
           "is not",
           findings == ["hook scripts/unregistered-hook.py is not registered under PreToolUse in .claude/settings.json"],
           str(findings))
+    for spelling, guard_path in (("with ./ before it", "./scripts/registered-hook.py"),
+                                 ("as an absolute path in the checkout", str(root / "scripts" / "registered-hook.py"))):
+        guard_list.write_text(json.dumps({"guards": [{"path": guard_path, "timeout_seconds": 30}]}),
+                              encoding="utf-8")
+        findings = problems_for(
+            "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+        check(f"a guard the guard list names {spelling} is registered", findings == [], str(findings))
+    guard_list.write_text(json.dumps({"guards": [{"path": "scripts/unregistered-hook.py/../registered-hook.py",
+                                                  "timeout_seconds": 30}]}), encoding="utf-8")
+    findings = problems_for(
+        "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a guard path with .. after a file, which the dispatcher cannot open, does not register its normal form",
+          findings == ["hook scripts/registered-hook.py is not registered under PreToolUse in .claude/settings.json"],
+          str(findings))
+    guard_list.write_text('{"guards": [{"path": "fixtures/scripts/unregistered-hook.py", "timeout_seconds": 30}]}',
+                          encoding="utf-8")
+    findings = problems_for("- `scripts/unregistered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a guard path that only ends with the claimed path does not register it",
+          findings == ["hook scripts/unregistered-hook.py is not registered under PreToolUse in .claude/settings.json"],
+          str(findings))
     guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py"}]}', encoding="utf-8")
     unchecked = {}
     check("a guard list the dispatcher refuses: the hook's registration is unchecked, with the dispatcher's refusal",
-          lint.registered_hook_commands(root, unchecked) is None
+          lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, unchecked) is None
           and "holds the entry" in unchecked.get(guard_list, ""), str(unchecked))
     try:
-        lint.registered_hook_commands(root, None)
+        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, None)
         raised = None
     except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
         raised = error
@@ -871,18 +937,20 @@ def run_lint_with_fake_gh(gh_source):
         for script in (LINT_SCRIPT, OVERVIEW_PATH_MODULE):
             (root / "scripts" / script.name).write_text(
                 script.read_text(encoding="utf-8"), encoding="utf-8")
+        (root / REGISTERED_HOOK_RULE_IDS_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True)
+        (root / REGISTERED_HOOK_RULE_IDS_MODULE_PATH_IN_CHECKOUT).write_text(
+            (LINT_SCRIPT.resolve().parents[1] / REGISTERED_HOOK_RULE_IDS_MODULE_PATH_IN_CHECKOUT).read_text(
+                encoding="utf-8"), encoding="utf-8")
         (root / "nn-systems" / "demo" / "unnamed-program.py").write_text("", encoding="utf-8")
-        guard_hooks = LINT_SCRIPT.resolve().parents[1] / ".claude" / "guard-hooks"
-        (root / ".claude" / "guard-hooks").mkdir()
-        for name in ("bash-guard-hooks-dispatcher.py", "guard_hook_crash_fail_open_with_notice__common.py"):
-            (root / ".claude" / "guard-hooks" / name).write_text(
-                (guard_hooks / name).read_text(encoding="utf-8"), encoding="utf-8")
-        (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True)
+        (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True, exist_ok=True)
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).write_text(
             (LINT_SCRIPT.resolve().parents[1] / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).read_text(encoding="utf-8"), encoding="utf-8")
         (root / OVERVIEW_NAME).write_text(
             "## Planned work\n\n"
-            "- GHI [Open one](https://github.com/nedsnodes/nedsnodes/issues/1)\n",
+            "- GHI [Open one](https://github.com/nedsnodes/nedsnodes/issues/1)\n\n"
+            # A checkout with only direct hooks: the lint must check this claim without the dispatcher.
+            "## Components\n\n"
+            "- `scripts/registered-hook.py`, a `Stop` hook: does a thing.\n",
             encoding="utf-8")
         fake_bin = root / "fake-bin"
         fake_bin.mkdir()

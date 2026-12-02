@@ -450,15 +450,16 @@ def main():
               and len(timeouts) == 2, repr(messages))
 
         settings = json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text())
-        dispatcher_spec = importlib.util.spec_from_file_location(
-            "bash_guard_hooks_dispatcher",
-            REPOSITORY_ROOT / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
-        dispatcher = importlib.util.module_from_spec(dispatcher_spec)
-        dispatcher_spec.loader.exec_module(dispatcher)
+        effective_timeouts_spec = importlib.util.spec_from_file_location(
+            "bash_pre_tool_use_hook_effective_timeouts__common",
+            REPOSITORY_ROOT / "nn-systems" / "general-tools" / "bash_pre_tool_use_hook_effective_timeouts__common.py")
+        effective_timeouts = importlib.util.module_from_spec(effective_timeouts_spec)
+        effective_timeouts_spec.loader.exec_module(effective_timeouts)
         registered = [timeout for path, timeout in
-                      dispatcher.bash_pre_tool_use_hook_path_and_timeout_pairs_read_from_settings_with_each_dispatcher_guard_listed_in_its_place(
+                      effective_timeouts.bash_pre_tool_use_hook_effective_timeouts_read_from_settings_returning_path_and_timeout_pairs(
                           settings, REPOSITORY_ROOT) if Path(path).name == HOOK_SCRIPT.name]
-        check("the registered hook timeout exceeds the git budget, so the hook ends before it is killed",
+        check("the hook's timeout, capped at the Bash guard hooks dispatcher's, exceeds the git budget, so the "
+              "hook ends before it is killed",
               len(registered) == 1 and isinstance(registered[0], (int, float))
               and registered[0] > hook.GIT_BUDGET_SECONDS, repr(registered))
 

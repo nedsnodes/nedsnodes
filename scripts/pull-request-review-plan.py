@@ -132,8 +132,26 @@ so a rename is a deletion and an addition. Markdown anywhere is
 no-reviewer-tier, unless the description names it for a review of its code,
 because the review scope leaves it out otherwise.
 
+The merged tree is the head merged into origin/main by git merge-tree. Its
+merge_into_main_conflict_check_result says whether the head merges into main:
+CONFLICT when git merge-tree exits 1 or GitHub's mergeable reports a conflict;
+otherwise CLEAN when GitHub reports MERGEABLE, UNKNOWN when GitHub still
+answers UNKNOWN after scripts/branch-conflict-check.py's github_mergeable has
+read it again, and UNREADABLE when gh fails on one of those later reads or the
+head or base branch changed between reads; a failure of the first read refuses
+the whole plan.
+GitHub decides the merge, and git merge-tree follows a rename that GitHub does
+not, so a head git merges cleanly can still conflict on GitHub. GitHub's
+mergeable is read in the call that reads the head, and read again only for an
+open pull request in which git merge-tree finds no conflict; for a closed or
+merged pull request GitHub is not read again. When git merge-tree cannot compute
+the merged tree, the result is GitHub's alone. For a pull request whose base
+branch is not main, GitHub's mergeable is about that branch, so the result is
+git merge-tree's alone, and UNREADABLE when git merge-tree cannot compute it.
+
 Reads the pull request, reviews, inline comments and live base tip through
-four read-only gh calls, and each replaced pull request and its reviews through
+four read-only gh calls, the pull request again while GitHub's mergeable
+answers UNKNOWN, and each replaced pull request and its reviews through
 two more. Reads commits, refs and diffs from the local repository,
 the cold-read-records the description names, and, under rule 4, the
 claim-check reports.
@@ -182,6 +200,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import quote
@@ -255,9 +274,16 @@ _overview_path_reader_spec = importlib.util.spec_from_file_location(
     Path(__file__).resolve().parent / "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 overview_path_reader = importlib.util.module_from_spec(_overview_path_reader_spec)
 _overview_path_reader_spec.loader.exec_module(overview_path_reader)
+_branch_conflict_check_spec = importlib.util.spec_from_file_location(
+    "branch_conflict_check", Path(__file__).resolve().with_name("branch-conflict-check.py"))
+branch_conflict_check = importlib.util.module_from_spec(_branch_conflict_check_spec)
+_branch_conflict_check_spec.loader.exec_module(branch_conflict_check)
 
 REVIEW_TIER_ORDER = {"no-reviewer-tier": 0, "codex-review-and-head-tests-tier": 1, "claude-and-codex-review-and-head-tests-tier": 2}
-GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body"
+GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body,mergeable"
+GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT = {"MERGEABLE": "CLEAN", "CONFLICTING": "CONFLICT", "UNKNOWN": "UNKNOWN"}
+MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD = "merge_into_main_conflict_check_result"
+GIT_MERGE_TREE_FOUND_CONFLICT_FIELD = "git_merge_tree_found_conflict"
 GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
@@ -283,6 +309,24 @@ class ReviewPlanRefusal(Exception):
     """An unavailable input or invalid request prevents a review plan."""
 
 
+class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
+    """A revision that runs the Bash guard hooks dispatcher has a guard list the dispatcher cannot read."""
+
+    def __init__(self, repository, revision, problem):
+        self.repository, self.revision, self.problem = repository, revision, problem
+        list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+        self.reason = (
+            f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
+            "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
+            "computed.")
+        # A program that imports the planner shows this text, so its next step names the planner, never
+        # the importing program's own command line.
+        super().__init__(
+            f"{self.reason}\nTo learn who fixes it, and to try again once it is fixed: run "
+            f"`{shlex.join(['python3', str(Path(__file__).resolve()), '--pull-request'])} <the pull request's number> "
+            f"--repository {shlex.quote(str(Path(repository).resolve()))}`.")
+
+
 class RefusingArgumentParser(argparse.ArgumentParser):
     """Reserve exit 2 for program defects rather than malformed arguments."""
 
@@ -296,26 +340,27 @@ def first_output_line(text):
     return next(iter(text.splitlines()), "no diagnostic was given")
 
 
-def run_git_in_repository(repository, *arguments):
+def run_git_in_repository(repository, *arguments, text=True):
     # -C must select the stated repository even in a seat with ambient GIT_DIR.
     environment = git_redirecting_removal.environment_without_git_redirecting_variables()
     environment["GIT_OPTIONAL_LOCKS"] = "0"
+    decoding = {"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}
     try:
         return subprocess.run(["git", "-C", str(repository), *arguments],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=environment, timeout=60)
+                              capture_output=True, env=environment, timeout=60, **decoding)
     except (OSError, subprocess.TimeoutExpired) as failure:
         raise ReviewPlanRefusal(
             f"git could not read the repository, so no plan was computed: {failure}.\n"
             "If git is unavailable or timed out: fix the cause, then run this again.") from failure
 
 
-def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,)):
-    result = run_git_in_repository(repository, *arguments)
+def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,), text=True):
+    result = run_git_in_repository(repository, *arguments, text=text)
     if result.returncode not in accepted_exit_codes:
+        stderr = result.stderr if text else result.stderr.decode("utf-8", errors="replace")
         raise ReviewPlanRefusal(
             f"`{shlex.join(['git', '-C', str(repository), *arguments])}` failed, "
-            f"so no plan was computed: {first_output_line(result.stderr)}.\n"
+            f"so no plan was computed: {first_output_line(stderr)}.\n"
             "If git says it cannot find a revision: run "
             f"`{shlex.join(['git', '-C', str(repository), 'fetch', 'origin'])}`, then run this again.\n"
             "Otherwise: tell the user what git said.")
@@ -353,10 +398,10 @@ def paths_present_at_revision(repository, revision, paths):
     return set(listed.split("\0")) - {""}
 
 
-def read_revision_blob_or_none(repository, revision, path):
+def read_revision_blob_or_none(repository, revision, path, text=True):
     if path not in paths_present_at_revision(repository, revision, [path]):
         return None
-    return git_result_or_refuse(repository, "show", f"{revision}:{path}").stdout
+    return git_result_or_refuse(repository, "show", f"{revision}:{path}", text=text).stdout
 
 
 def read_github_json_or_refuse(arguments, expected_shape):
@@ -404,6 +449,7 @@ def github_pull_request_has_expected_shape(payload):
             and is_nonempty_string(payload["author"].get("login"))
             and is_full_commit_hash(payload.get("headRefOid"))
             and is_nonempty_string(payload.get("baseRefName"))
+            and payload.get("mergeable") in GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT
             and "mergeCommit" in payload
             and (payload["mergeCommit"] is None
                  or (isinstance(payload["mergeCommit"], dict)
@@ -632,28 +678,51 @@ def registered_hook_paths_at_revision(repository, revision):
     return registered_paths
 
 
-def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+def bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision):
+    """Return (guard paths, None) when the dispatcher reads the revision's guard list, else (None, why not)."""
     list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
-    listed = read_revision_blob_or_none(repository, revision, list_path)
-    problem = "that revision has no such file"
-    if listed is not None:
-        with tempfile.TemporaryDirectory() as directory:
-            # The dispatcher's reader reads a file, and a revision's list is not one.
-            list_file = Path(directory) / Path(list_path).name
-            list_file.write_text(listed, encoding="utf-8")
-            try:
-                return [path for path, _ in
-                        bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)]
-            except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
-                problem = f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
-    raise ReviewPlanRefusal(
-        f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
-        "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
-        "computed.\n"
-        f"If origin/main's copy of {list_path} is missing or unreadable too: tell agent-controls-master, which owns "
-        "the Bash guards, because then no Bash guard runs.\n"
-        "Otherwise: tell the pull request's author, who fixes that file or merges main on the pull request's branch; "
-        "then run this again.")
+    # Bytes, so the dispatcher's reader decodes the list as it decodes the file on disk.
+    listed = read_revision_blob_or_none(repository, revision, list_path, text=False)
+    if listed is None:
+        return None, "that revision has no such file"
+    with tempfile.TemporaryDirectory() as directory:
+        # The dispatcher's reader reads a file, and a revision's list is not one.
+        list_file = Path(directory) / Path(list_path).name
+        list_file.write_bytes(listed)
+        try:
+            return [path for path, _ in
+                    bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)], None
+        except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+            return None, f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
+
+
+def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+    guard_paths, problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision)
+    if guard_paths is not None:
+        return guard_paths
+    raise BashGuardHooksDispatcherGuardListUnreadableAtRevision(repository, revision, problem)
+
+
+def pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(error, rerun):
+    """The planner's refusal for `error`: its reason, then who fixes the list, by whether origin/main's copy reads."""
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    try:
+        _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
+            error.repository, "refs/remotes/origin/main")
+    except ReviewPlanRefusal as main_read_failure:
+        main_problem = str(main_read_failure)
+    if main_problem is not None:
+        next_step = (
+            f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so no Bash guard runs.\n"
+            "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole message.\n"
+            f"Once its fix is on origin/main and in the pull request's branch: run `{rerun}` again.")
+    else:
+        next_step = (
+            f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds this list.\n"
+            "Send the pull request's author an agent message holding this whole message; the author fixes that file, "
+            "or merges main on the pull request's branch.\n"
+            f"Once the author has pushed the new head: run `{rerun}` again.")
+    return f"{error.reason}\n{next_step}"
 
 
 def hook_path_rule_reason(path, registered_paths):
@@ -1034,6 +1103,12 @@ def plan_entries_missing_fast_read_command(plan):
     return missing
 
 
+def review_plan_rerun_command_line(arguments):
+    """This run's command line for its one pull request, as json_rerun_command_line's docstring says, keeping --json."""
+    words = shlex.split(json_rerun_command_line(arguments))
+    return shlex.join(words if arguments.json else [word for word in words if word != "--json"])
+
+
 def json_rerun_command_line(arguments):
     """This run's command line with --json and without --brief-skeleton: a
     skeleton file this run wrote already exists, and a run naming it is refused.
@@ -1129,15 +1204,52 @@ def posting_rule_and_reason_for_author(author):
     return "a normal review", None
 
 
-def merged_tree_against_origin_main(repository, head):
+def github_mergeable_reread_runner_bound_to_repository_factory(github_repository):
+    """Return a runner for branch_conflict_check.github_mergeable that runs its gh read in `github_repository`."""
+    def runner(command):
+        try:
+            result = subprocess.run([*command, "--repo", github_repository], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ""
+        return result.returncode, result.stdout.strip()
+    return runner
+
+
+def merged_tree_against_origin_main(repository, pull_request, read_mergeable_again, sleep=time.sleep):
+    """`read_mergeable_again` is the runner branch_conflict_check.github_mergeable calls for each read after the first."""
+    head = pull_request["headRefOid"]
     result = run_git_in_repository(repository, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "origin/main", head)
     if result.returncode in (0, 1):
         tree = result.stdout.split("\0", 1)[0]
         if not is_full_commit_hash(tree):
             raise ValueError("git merge-tree did not return a tree hash")
         conflicting_paths = git_output.merge_tree_conflicted_names(result.stdout) if result.returncode == 1 else []
-        return {"tree": tree, "conflicting_paths": conflicting_paths, "error": None}
-    return {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr)}
+        # Exit 1 is git's conflict answer; some directory-rename conflicts name no conflicted path.
+        merged_tree = {"tree": tree, "conflicting_paths": conflicting_paths, "error": None,
+                       GIT_MERGE_TREE_FOUND_CONFLICT_FIELD: result.returncode == 1}
+    else:
+        merged_tree = {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr),
+                       GIT_MERGE_TREE_FOUND_CONFLICT_FIELD: False}
+    # GitHub's mergeable is about merging into the base branch, so it says nothing about main
+    # when the pull request targets another branch; then git's answer is the only one.
+    if pull_request["baseRefName"] == "main":
+        mergeable = pull_request["mergeable"]
+    else:
+        mergeable = "MERGEABLE" if merged_tree["error"] is None else None
+    if mergeable == "UNKNOWN" and pull_request["state"] == "OPEN" and not merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]:
+        first_read_answers = [(0, json.dumps({field: pull_request[field]
+                                              for field in branch_conflict_check.GITHUB_MERGEABLE_READ_FIELDS.split(",")}))]
+
+        def first_read_then_read_again(command):
+            return first_read_answers.pop() if first_read_answers else read_mergeable_again(command)
+        mergeable, _reads = branch_conflict_check.github_mergeable(
+            pull_request["number"], head, pull_request["baseRefName"], runner=first_read_then_read_again, sleep=sleep)
+    merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD] = (
+        "CONFLICT" if merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]
+        else "UNREADABLE" if mergeable in (None, branch_conflict_check.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS)
+        else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
+    return merged_tree
 
 
 def changed_architecture_overview_paths_and_systems(repository, head, changed_files):
@@ -1375,7 +1487,9 @@ def compute_pull_request_review_plan(arguments):
         "pull_request": number, "title": pull_request["title"], "url": pull_request["url"], "state": pull_request["state"],
         "head": head, "base_branch": base_branch, "diff_base": diff_base, "diff_base_reason": diff_base_reason,
         "merge_base": merge_base, "origin_main": origin_main, "base_branch_behind_github_warning": warning,
-        "merged_tree": merged_tree_against_origin_main(repository, head), "author": pull_request["author"]["login"],
+        "merged_tree": merged_tree_against_origin_main(
+            repository, pull_request, github_mergeable_reread_runner_bound_to_repository_factory(github_repository)),
+        "author": pull_request["author"]["login"],
         "posting_rule": posting_rule, "posting_rule_reason": posting_reason, "tier": tier, "tier_decided_by": tier_reason,
         "round": len(earlier_heads) + 1 + sum(replaced["reviewed_heads"] for replaced in replaced_pull_requests),
         "replaced_pull_requests": replaced_pull_requests, "fix_round": bool(earlier_heads), "earlier_reviewed_head": earlier,
@@ -1399,13 +1513,28 @@ def compute_pull_request_review_plan(arguments):
         else:
             merge_commits = required_git_output(repository, "rev-list", "--merges", "--first-parent", f"{earlier}..{head}").splitlines()
             rewritten = not commit_is_ancestor_of(repository, earlier, head)
-            delta_files = changed_files_with_classes_and_tiers(
-                repository, earlier, head, hook_registration_old_revision=diff_base,
-                code_review_markdown_paths=code_review_markdown_paths)
-            if merge_commits or rewritten:
-                earlier_merge_base = required_git_output(repository, "merge-base", diff_base, earlier)
-                earlier_files = changed_files_with_classes_and_tiers(
+            earlier_merge_base = (required_git_output(repository, "merge-base", diff_base, earlier)
+                                  if merge_commits or rewritten else None)
+            reasons = plan["delta_only_review_reasons"]
+            if merge_commits:
+                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
+            if rewritten:
+                reasons.append("the branch's history was rewritten")
+            try:
+                delta_files = changed_files_with_classes_and_tiers(
+                    repository, earlier, head, hook_registration_old_revision=diff_base,
+                    code_review_markdown_paths=code_review_markdown_paths)
+                earlier_files = (changed_files_with_classes_and_tiers(
                     repository, earlier_merge_base, earlier, code_review_markdown_paths=code_review_markdown_paths)
+                                 if earlier_merge_base else [])
+            # The head and the base were read above, so only the earlier head's side can be unreadable here, and
+            # no fix on the branch changes a commit already reviewed; the whole pull request is reviewed instead.
+            except BashGuardHooksDispatcherGuardListUnreadableAtRevision as error:
+                reasons.append(
+                    f"the Bash guard hooks dispatcher's guard list at {error.revision}, on the earlier reviewed head's "
+                    f"side, could not be read ({error.problem}), so which files were registered hooks there is not known")
+                return plan
+            if merge_commits or rewritten:
                 own_paths = {entry["path"] for entry in changed_files + earlier_files}
                 delta_files = [entry for entry in delta_files if entry["path"] in own_paths]
                 plan["delta_files_restricted_to_pull_request_files"] = True
@@ -1413,21 +1542,26 @@ def compute_pull_request_review_plan(arguments):
             plan["tool_message_to_agent_text_delta"] = entries_with_fast_read_commands(
                 changed_tool_message_to_agent_text_entries(repository, earlier, head, delta_files), named_records)
             plan["delta_tier"], plan["delta_tier_decided_by"] = review_tier_and_deciding_reason(delta_files)
-            reasons = plan["delta_only_review_reasons"]
-            if merge_commits:
-                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
-            if rewritten:
-                reasons.append("the branch's history was rewritten")
             plan["delta_only_review_applies"] = not reasons
     return plan
 
 
-def merged_tree_summary(merged_tree):
+def merged_tree_summary(merged_tree, base_branch):
+    verdict = merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD]
     if merged_tree["error"]:
-        return "could not be computed: " + merged_tree["error"]
-    if merged_tree["conflicting_paths"]:
-        return "conflict with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
-    return merged_tree["tree"]
+        git_answer = "git merge-tree could not compute the merged tree: " + merged_tree["error"]
+    elif merged_tree["conflicting_paths"]:
+        return f"{verdict} with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
+    elif merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]:
+        return f"{verdict} with origin/main: git merge-tree exits 1 but names no conflicted path"
+    else:
+        git_answer = "git merge-tree merges cleanly into tree " + merged_tree["tree"]
+    github_answer = (f"GitHub not asked, since its mergeable is about merging into {base_branch}, not main"
+                     if base_branch != "main" else
+                     {"CLEAN": "GitHub reports MERGEABLE", "CONFLICT": "GitHub reports CONFLICTING",
+                      "UNKNOWN": "GitHub reports UNKNOWN",
+                      "UNREADABLE": "gh could not read GitHub's mergeable again"}[verdict])
+    return f"{verdict}: {github_answer}; {git_answer}"
 
 
 def review_summary_line(review):
@@ -1439,7 +1573,7 @@ def plan_fact_lines(plan):
     lines = [f"head: {plan['head']}", f"base branch: {plan['base_branch']}",
              f"diff base: {plan['diff_base']} ({plan['diff_base_reason']})", f"merge base: {plan['merge_base']}",
              f"origin/main: {plan['origin_main']}" + (f"; WARNING: {plan['base_branch_behind_github_warning']}" if plan['base_branch_behind_github_warning'] else ""),
-             f"merged tree: {merged_tree_summary(plan['merged_tree'])}", f"author: {plan['author']}",
+             f"merged tree: {merged_tree_summary(plan['merged_tree'], plan['base_branch'])}", f"author: {plan['author']}",
              f"posting rule: {plan['posting_rule']}" + (f" ({plan['posting_rule_reason']})" if plan['posting_rule_reason'] else ""),
              f"tier: {plan['tier']}", f"  decided by: {plan['tier_decided_by']}",
              f"round: {plan['round']}" + (" (a fix round)" if plan['fix_round'] else "")]
@@ -1608,6 +1742,10 @@ def review_plan_of_one_pull_request_print(arguments, number):
                 missing, None if arguments.json else json_rerun_command_line(arguments)), file=sys.stderr)
             return PLAN_PRINTED_WITH_MESSAGES_MISSING_FAST_READ_COMMAND_EXIT_STATUS
         return 0
+    except BashGuardHooksDispatcherGuardListUnreadableAtRevision as refusal:
+        print("pull-request-review-plan: " + pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(
+            refusal, review_plan_rerun_command_line(arguments)), file=sys.stderr)
+        return 1
     except ReviewPlanRefusal as refusal:
         print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
         return 1

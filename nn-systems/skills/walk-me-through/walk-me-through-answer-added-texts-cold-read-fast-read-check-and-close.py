@@ -295,7 +295,7 @@ leaves the heading as it is when it holds the note already, or when it names mor
 than the deferred ones, such as `Items 3 to 5 of 9`; for the second, CLOSE
 prints that it gave the heading no note. When the answer is to one sub-step, such as 3.2,
 CLOSE first writes `Item 3.3 of M: `, `Item 3.4 of M: ` and so on, M the sub-step's
-heading's, into each titled `###` heading with no running count that follows it, up to
+heading's, starting after the last count that heading names, as `Items 3.2 and 3.3 of M` does, into each titled `###` heading with no running count that follows it, up to
 the next running count, a bold paragraph's or a superseded heading's included, the next
 heading above `###` other than one whose label names only the sub-step's item, such as
 `## Item 3, amended: ...`, passing over the section of a `###` Withdrawn heading, which ends at
@@ -1864,9 +1864,16 @@ ITEM_READ_NOT_RUN = ("{item}: no new cold-read-fast-read: your changes since its
                      "number, path, file or program name, link, or line holding \"Recommendation:\", "
                      "\"The alternative:\" or `#case_against`.")
 RULING_DAYS_APPLIED = 90
+REUSABLE_PROMPT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                        / "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common.py")
+# The reusable-prompt endings come from the recognizer, so a renamed prompt file stays a standing document.
 STANDING_DOCUMENT_PLACE_CITED = re.compile(
     r"(?:GHI-MD\s*\d+|[\w./-]*(?:CLAUDE|AGENTS|SKILL)\.md|docs/nedsnodes-wiki/[\w./&-]+|docs/issues/[\w./-]+"
-    r"|[\w./-]*design\.md|[\w./-]+-instructions\.md)`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
+    r"|[\w./-]*design\.md|[\w./-]+(?:"
+    + "|".join(re.escape(suffix) for suffix in load_module(
+        "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common",
+        REUSABLE_PROMPT_FILE).REUSABLE_PROMPT_SUFFIXES)
+    + r"))`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
 # A standing document named inside the user's quoted words is not what the citation cites.
 QUOTATION = re.compile(r'"[^"]*"|“[^”]*”')
 # A date glued to a hyphen, a letter or a slash is part of a name, such as a walk-minutes file's.
@@ -4166,7 +4173,8 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
 def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
                                                                                     answered_numbers, total, parser):
     """Return (the walk-document, its text with `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on written into
-    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, M its heading's, the numbered
+    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, n the last count of K its
+    heading names, M its heading's, the numbered
     headings), or None when there is no such heading, so that a sub-step added under item K after the read step
     numbered K's sub-steps is not passed over. The scan stops at the next running count
     the walk finder starts a unit on, a bold paragraph's and a superseded heading's included, at a heading above
@@ -4220,7 +4228,9 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
                 continue
             withdrawn_level = 3
             continue
-        under_item = False
+        # A deeper heading such as `#### Background` stays under the item; only a `###` heading starts a sub-step.
+        if level == 3:
+            under_item = False
         parts = SUB_STEP_HEADING_PARTS.match(lines[line])
         if markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP and parts and parts[2]:
             following.append((line, parts))
@@ -4228,7 +4238,10 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
         return None
     answered_in_minutes = set().union(*minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser))
     item, _, last = answered_numbers[0].rpartition(".")
-    for position, (line, parts) in enumerate(following, start=int(last) + 1):
+    # A heading such as `### Items 2.2 and 2.3 of 4` holds counts after the answered one; numbering starts after them.
+    last = max([int(number.rpartition(".")[2]) for number in unit[0] if number.rpartition(".")[0] == item]
+               + [int(last)])
+    for position, (line, parts) in enumerate(following, start=last + 1):
         number = f"{item}.{position}"
         held = [each[3] for each in all_units if number in each[0]]
         if held:

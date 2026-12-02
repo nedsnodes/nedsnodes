@@ -455,7 +455,7 @@ something, by a text message in the same turn or a later one that tells it; and 
 agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the \
 action waits on.
 - A promise to act after an event, such as "I'll report when PR 927 merges", is backed by a task \
-whose prerequisites or blockedBy name the event, so the idle check raises it.
+whose prerequisites or blockedBy name the event, so the due-task Stop hook raises it.
 - A standing rule, such as "from now on" or "Noted", is backed by the hook or test that enforces \
 it, or by a task to build one together with a proposal to the user; a memory never backs it.
 - A hold, such as "I'll hold", is backed by a task whose prerequisites name what releases the hold.
@@ -1708,7 +1708,8 @@ class Sweep:
         """The open events task no agent-session of the agent-seat was woken for, or None. When
         nothing runs, the verdict lists the open tasks nothing holds, prerequisites included, and
         the task must be among them; while something runs the verdict asks GitHub nothing, so only
-        the task's blockers are checked."""
+        the task's blockers are checked. Running work whose description opening names the task
+        holds it too, whether or not anything else runs."""
         task = open_pull_request_events_task(seat, self.paths.tasks_root)
         if (not task or self.woken_for_pull_request_events_task(seat, task)
                 or task["id"] in tasks_named_by_running_work(verdict)):
@@ -1840,7 +1841,9 @@ class Sweep:
         running = verdict.get(fields.RUNNING) or {}
         def with_minutes(items):
             own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
-            return [{**item, "minutes_running": int(seconds_between(item["started"], self.now) // 60)
+            running_own = fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS
+            return [{**{key: value for key, value in item.items() if key != running_own},
+                     "minutes_running": int(seconds_between(item["started"], self.now) // 60)
                      if item.get("started") else None,
                      **({own: with_minutes(item[own])} if own in item else {})} for item in items]
         last_message = dict(verdict.get(fields.LAST_TURN_ENDING_MESSAGE) or {})
@@ -2056,15 +2059,23 @@ def sentence_answer_problem(answer, count):
 
 
 def tasks_named_by_running_work(verdict):
-    """The task ids the description openings of the verdict's running subagents and background
-    commands name, those a stopped subagent's commands name included: the work holds them."""
+    """The task ids the description openings of the verdict's running work name: each running
+    background command, each subagent still running and the commands it launched that still run,
+    and the commands a stopped subagent launched that still run, but not that stopped subagent's
+    own description, since nothing of it runs but those commands. The work holds them."""
     own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
+    running_own = fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS
     running = verdict.get(fields.RUNNING) or {}
-    entries = [*running.get("subagents", []), *running.get("background_commands", [])]
-    entries += [command for entry in running.get("subagents", []) for command in entry.get(own, [])]
-    return {task for entry in entries for task in (
+    subagents = running.get("subagents", [])
+    descriptions = [entry.get(fields.BACKGROUND_COMMAND_DESCRIPTION)
+                    for entry in running.get("background_commands", [])]
+    descriptions += [entry.get(fields.SUBAGENT_DESCRIPTION) for entry in subagents if own not in entry]
+    descriptions += [description for entry in subagents for description in entry.get(running_own, [])]
+    descriptions += [command.get(fields.BACKGROUND_COMMAND_DESCRIPTION)
+                     for entry in subagents for command in entry.get(own, [])]
+    return {task for description in descriptions for task in (
         description_opening.claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
-            entry.get("description")) or ([], []))[0]}
+            description) or ([], []))[0]}
 
 
 def running_work_named_in(facts, message):

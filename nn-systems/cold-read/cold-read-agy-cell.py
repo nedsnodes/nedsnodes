@@ -11,7 +11,7 @@ file rather than answering in chat.
 
 Usage:
   nn-systems/cold-read/cold-read-agy-cell.py --cell fast-clarify --tier fast \\
-      --target docs/walk/foo-draft.md \\
+      --target docs/walk/foo__draft.md \\
       --report cold-read-records/foo-2026-01-01/cold-read-fast-read.md
 
 The reviewer writes its findings to --report. This program prints progress
@@ -359,14 +359,18 @@ def agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_
         prompt_bytes: int, prompt_source: str, instead: str) -> str:
     """Return the refusal's text, naming the size, the limit and the installed agy's version.
 
-    prompt_source says which input of the launcher the prompt came from; instead says what to run in its place."""
+    prompt_source says which input of the launcher the prompt came from; instead says what to run in its place.
+    `agy --version` runs inside this cell's own sandbox, credential_sandbox_prefix(), whichever launcher refuses,
+    with the network and the home this cell's agy runs have: it is a fixed query that takes no prompt."""
     try:
         completed = subprocess.run([*credential_sandbox_prefix(), "agy", "--version"], capture_output=True,
-                                   stdin=subprocess.DEVNULL,
-                                   text=True, timeout=AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
+                                   stdin=subprocess.DEVNULL, text=True, errors="replace",
+                                   timeout=AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
                                    env=agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
-        version = (completed.stdout.strip() if completed.returncode == 0 and completed.stdout.strip()
-                   else f"unknown: agy --version exited {completed.returncode}")
+        printed = completed.stdout.strip()
+        version = (f"unknown: agy --version exited {completed.returncode}" if completed.returncode != 0 or not printed
+                   else f"unknown: agy --version printed bytes that are not text: {printed!r}" if "\ufffd" in printed
+                   else printed)
     except (OSError, subprocess.TimeoutExpired) as error:
         version = f"unknown: agy --version could not be run: {error}"
     return (f"refused before agy started (marker for calling programs: "
@@ -407,9 +411,16 @@ AGY_CELL_PROMPT_SOURCE = ("the --prompt-file template, or else the --cell prompt
                           "--target document, which the prompt names but does not hold")
 AGY_CELL_INSTEAD = (
     "if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but "
-    "--tier deep in place of --tier fast, a --report path for codex's report, and no --model or --effort. If a "
+    "--tier deep in place of --tier fast, a --report path for codex's report, and no --model, --effort or "
+    "--per-model-run-timeout-seconds. If a "
     "program such as nn-systems/cold-read/cold-read-grid.py ran it, that program reports this cell as failed: do not "
     "run it on agy again.")
+
+
+def agy_cell_prompt_refusal_check(prompt: str) -> None:
+    """Raise AgyPromptOverUserMessageLimitRefusal for a prompt agy would cut; run_cell calls it before any run."""
+    agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+        prompt, prompt_source=AGY_CELL_PROMPT_SOURCE, instead=AGY_CELL_INSTEAD)
 
 
 def invocation_builder(effort: str, parsed_arguments):
@@ -458,6 +469,7 @@ def main() -> int:
         parse_agent_binary_final_result_from_stdout_line=agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
         report_wait_after_result_line_seconds=COLD_READ_AGY_CELL_WAIT_FOR_REPORT_FILE_AFTER_AGY_STDOUT_RESULT_LINE_BEFORE_PROCESS_GROUP_KILL_SECONDS,
         model_run_slot=agy_run_slot.AgyRunSlotOnNedBox(PROGRAM),
+        prompt_refusal_check=agy_cell_prompt_refusal_check,
     )
 
 

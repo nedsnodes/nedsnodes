@@ -87,8 +87,9 @@ cause the user can clear (cell_common.USER_CLEARABLE_CAUSE_CLASSES), which a
 retry would only meet again, and an attempt stopped at the time limit.
 One failure is neither retried nor absent: when Gemini refuses the Gemini
 Neon defect-hunt cell because its quota is used up, which a retry would only
-meet again, on its first attempt or its retry, the cell is skipped, its log is kept, the run counts as complete
-without its report, and the closing text says the cell was skipped because
+meet again, on its first attempt or its retry, the cell is skipped, its log is kept, its
+report is not counted as absent, so it alone puts no INCOMPLETE SET marker on
+the run, and the closing text says the cell was skipped because
 Gemini's quota was used up. The grid knows that refusal by agy's own error
 line, which cell_common.gemini_ultra_quota_error_line finds in
 the attempt's log. The
@@ -280,8 +281,6 @@ GEMINI_NEON_DEFECT_HUNT_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 40 * 60
 GEMINI_NEON_DEFECT_HUNT_CELL = GridCell(
     "agy", "defect-hunt", "fast", "gemini-4-neon-high", "high",
     GEMINI_NEON_DEFECT_HUNT_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS)
-GEMINI_NEON_DEFECT_HUNT_CELL_NAME = (f"{GEMINI_NEON_DEFECT_HUNT_CELL.runtime}-hunt-"
-                                     f"{GEMINI_NEON_DEFECT_HUNT_CELL.model}")
 GRID_CELLS = tuple(
     GridCell(runtime, cell_pass, tier, None, effort)
     for runtime in ("claude", "codex")
@@ -920,6 +919,11 @@ def cell_name_of(report_path: pathlib.Path) -> str:
     return report_path.stem
 
 
+GEMINI_NEON_DEFECT_HUNT_CELL_NAME = cell_name_of(cell_report_path(
+    pathlib.Path(), GEMINI_NEON_DEFECT_HUNT_CELL.runtime,
+    GEMINI_NEON_DEFECT_HUNT_CELL.cell_pass, GEMINI_NEON_DEFECT_HUNT_CELL.model))
+
+
 def runtime_of(cell_name: str) -> str:
     return cell_name.split("-", 1)[0]
 
@@ -1261,8 +1265,7 @@ def wait_for_cells(running: dict,
                                        else cause_of_failed_attempt(attempt, code, log_lines))
                 cause = f"{cause_class}{cell_common.CAUSE_SEPARATOR}{detail}"
                 if (name == GEMINI_NEON_DEFECT_HUNT_CELL_NAME and not timed_out
-                        and cell_common.gemini_ultra_quota_error_line(
-                            "\n".join(log_lines))):
+                        and cell_common.gemini_ultra_quota_error_line(log_lines)):
                     outcome = outcome._replace(gemini_quota_skipped_log=attempt.stderr_path)
                 elif (attempt.attempt == 1 and not timed_out
                         and cause_class not in cell_common.USER_CLEARABLE_CAUSE_CLASSES):

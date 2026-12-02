@@ -21,6 +21,13 @@ import time
 import unittest
 from unittest.mock import patch
 
+_git_environment_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    Path(__file__).resolve().with_name("git-redirecting-environment-removal-test-fixture.py"))
+_git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
+_git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
+_git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+
 PROGRAM = Path(__file__).with_name("run-gemini-task-from-brief.py")
 spec = importlib.util.spec_from_file_location("gemini_task", PROGRAM)
 runner = importlib.util.module_from_spec(spec)
@@ -190,6 +197,15 @@ class GeminiTaskTests(unittest.TestCase):
         calls = [json.loads(line)[1] for line in self.calls.read_text().splitlines()]
         self.assertEqual(calls, [["--version"]])
         self.assertFalse(self.log.exists())
+        self.assertIn("and --outside-git-checkout, because -C is not a git checkout.", result.stderr)
+
+    def test_oversize_refusal_in_a_git_checkout_names_no_outside_git_checkout_flag(self):
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        self.brief_making_the_task_this_many_bytes(runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES + 1)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertIn("giving it a codex model with -m in place of any Gemini one.", result.stderr)
+        self.assertNotIn("--outside-git-checkout", result.stderr)
 
     def test_defaults(self):
         self.args = self.args[:-2]

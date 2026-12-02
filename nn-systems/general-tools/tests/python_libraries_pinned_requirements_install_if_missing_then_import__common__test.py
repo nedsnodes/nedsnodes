@@ -356,6 +356,11 @@ check("the module parses as Python 3.9, so an older Python reaches the version c
 # both must finish inside the hook's registered timeout, or Claude Code kills the hook
 # before it reports the failure or records it.
 settings = json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+_effective_timeouts_spec = importlib.util.spec_from_file_location(
+    "bash_pre_tool_use_hook_effective_timeouts__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "bash_pre_tool_use_hook_effective_timeouts__common.py")
+effective_timeouts = importlib.util.module_from_spec(_effective_timeouts_spec)
+_effective_timeouts_spec.loader.exec_module(effective_timeouts)
 _dispatcher_spec = importlib.util.spec_from_file_location(
     "bash_guard_hooks_dispatcher", REPOSITORY_ROOT / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
 dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
@@ -372,9 +377,12 @@ for groups in settings["hooks"].values():
             script = re.search(r'"\$CLAUDE_PROJECT_DIR"/(\S+\.py)', registered.get("command", ""))
             if script and script.group(1) != dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
                 registered_scripts.append((script.group(1), registered.get("timeout")))
-# The dispatcher stands for each guard in its guard list, with that guard's timeout.
-bash_guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read()
-registered_scripts += bash_guards
+# The dispatcher stands for each guard in its guard list, with the timeout the shared reader gives it.
+bash_guards = dict(dispatcher.bash_guard_hooks_dispatcher_guard_list_read())
+registered_scripts += [
+    (path, timeout) for path, timeout in
+    effective_timeouts.bash_pre_tool_use_hook_effective_timeouts_read_from_settings_returning_path_and_timeout_pairs(
+        settings, REPOSITORY_ROOT) if path in bash_guards]
 installing_hooks = []
 for script_path, registered_timeout in registered_scripts:
     if not (REPOSITORY_ROOT / script_path).is_file():
@@ -395,12 +403,10 @@ too_short = [entry for entry in installing_hooks
 check("every registered hook that may install the pinned libraries has a timeout longer than "
       "two installs",
       not too_short, (too_short, installing_hooks))
-# Each way a hook reaches the install must be found, or the case above checks nothing for it.
-check("the timeout case finds the hard-wrap reminder, which loads the Markdown parser, and a guard of the "
-      "Bash guard hooks dispatcher that loads the shell reader",
-      ("scripts/markdown-edit-hard-wrapped-paragraph-reminder-hook-hack.py", "the Markdown parser")
-      in [(entry[0], entry[3]) for entry in installing_hooks]
-      and any(entry[3] == "the shell reader" and entry[0] in dict(bash_guards) for entry in installing_hooks),
+# The guards' way to the install must be found, or the case above checks nothing for them. The
+# hard-wrap reminder's own test checks that it is registered with a long enough timeout.
+check("the timeout case finds a guard of the Bash guard hooks dispatcher that loads the shell reader",
+      any(entry[3] == "the shell reader" and entry[0] in bash_guards for entry in installing_hooks),
       installing_hooks)
 
 print("all cases passed" if not failures else f"{failures} case(s) failed")

@@ -173,7 +173,8 @@ plan = json.loads(sys.argv[2])
 commands = plan["commands"]
 sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
     "--item", list(commands), lambda value: print(f"in process {value}") or 4,
-    lambda value: commands[value], plan["at_most_at_once"], exit_code_when_input_did_not_finish=7))
+    lambda value: commands[value], plan["at_most_at_once"],
+    child_cleanup_seconds_after_sigterm=plan.get("cleanup_seconds", 10), exit_code_when_input_did_not_finish=7))
 '''
 
 with tempfile.TemporaryDirectory() as scratch_name:
@@ -255,7 +256,7 @@ plan = json.loads""", 1), encoding="utf-8")
 
     try:
         many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
-            "--item", [], None, None, 1)
+            "--item", [], None, None, 1, child_cleanup_seconds_after_sigterm=10)
         empty_refused = False
     except ValueError:
         empty_refused = True
@@ -474,6 +475,39 @@ plan = json.loads""", 1), encoding="utf-8")
           read_failed.returncode == 7 and grandchild_pid is not None and not grandchild_left_running,
           (read_failed.returncode, grandchild_pid, grandchild_left_running, read_failed.stderr))
 
+    # a's read fails once a ignores SIGTERM, so only SIGKILL ends it; the cleanup wait is made one second.
+    ignoring_pid_file = scratch / "ignores-and-unreadable.pid"
+    ignores_stop_then_unreadable_program = scratch / "ignores-stop-then-unreadable-parent.py"
+    ignores_stop_then_unreadable_program.write_text(PARENT.replace("plan = json.loads", f"""
+import os, time
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if {str(ignoring_pid_file)!r} in self.args:
+        deadline = time.monotonic() + {CHILD_WAIT_SECONDS}
+        while not os.path.exists({str(ignoring_pid_file)!r}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+plan = json.loads""", 1), encoding="utf-8")
+    ignores_then_unreadable = subprocess.run(
+        [sys.executable, str(ignores_stop_then_unreadable_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": [sys.executable, "-c", ("import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                                         "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
+                                         "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n"),
+                  str(ignoring_pid_file)], "b": child("b", 0)}, "at_most_at_once": 2, "cleanup_seconds": 1})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    ignoring_pid = int(ignoring_pid_file.read_text()) if ignoring_pid_file.exists() else None
+    ignoring_left_running = ignoring_pid is not None and alive(ignoring_pid)
+    if ignoring_left_running:
+        os.kill(ignoring_pid, signal.SIGKILL)
+    check("at once, a child whose output cannot be read and that ignores SIGTERM is killed with SIGKILL after the "
+          "cleanup wait and reaped, and its line gives the read error and says it was killed",
+          ignores_then_unreadable.returncode == 7 and ignoring_pid is not None and not ignoring_left_running
+          and "(OSError: the read failed), and it did not end within 1 seconds of SIGTERM, so it was killed with "
+              "SIGKILL" in ignores_then_unreadable.stderr
+          and f"{header('b')}\nb first\nb second\n" in ignores_then_unreadable.stdout,
+          (ignores_then_unreadable.returncode, ignoring_pid, ignoring_left_running, ignores_then_unreadable.stderr))
     # Both children ignore SIGTERM; the parent is sent SIGTERM, then again while it waits for them.
     ignores_stop = ("import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
                     "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
@@ -487,9 +521,11 @@ plan = json.loads""", 1), encoding="utf-8")
     deadline = time.monotonic() + CHILD_WAIT_SECONDS
     while not all(path.exists() for path in ignoring_pid_files) and time.monotonic() < deadline:
         time.sleep(0.05)
+    both_ignore_stop = all(path.exists() for path in ignoring_pid_files)
     parent.send_signal(signal.SIGTERM)
     time.sleep(1)
-    parent.send_signal(signal.SIGTERM)
+    waiting_after_first_stop = parent.poll() is None
+    parent.send_signal(signal.SIGHUP)
     try:
         parent.communicate(timeout=10)
         ended_on_second_stop = True
@@ -500,19 +536,32 @@ plan = json.loads""", 1), encoding="utf-8")
     for path in ignoring_pid_files:
         if path.exists() and alive(int(path.read_text())):
             os.kill(int(path.read_text()), signal.SIGKILL)
-    check("at once, a second stop signal ends the parent without waiting for children that ignore the first",
-          ended_on_second_stop and parent.returncode == 128 + signal.SIGTERM, (ended_on_second_stop, parent.returncode))
+    check("at once, a second stop signal ends the parent without waiting for children that ignore the first, "
+          "with the second signal's own exit code",
+          both_ignore_stop and waiting_after_first_stop and ended_on_second_stop
+          and parent.returncode == 128 + signal.SIGHUP,
+          (both_ignore_stop, waiting_after_first_stop, ended_on_second_stop, parent.returncode))
 
     # The stop comes while worker 1 holds the launch lock, building a's command, and worker 2 waits for the
-    # lock; the stop path's first wait for the lock is made a second long, so worker 2 gets it first:
-    # b's command is never built, so b's child never starts.
+    # lock; a's command is built only once the runner has begun to stop, when the first threading.Event is
+    # set after the stop signal, so a's child must not start; the stop path's first wait for the lock is
+    # made a second long, so worker 2 gets the lock first: b's command is never built, so b's child never starts.
     stopped_while_launching_program = scratch / "stopped-while-launching-parent.py"
+    a_launched = scratch / "a-launched"
     stopped_while_launching_program.write_text(PARENT.replace("lambda value: commands[value]", "build").replace(
         "plan = json.loads", """
 import atexit, os, signal, threading, time
 built = []
 atexit.register(lambda: print(f"commands built: {built}", file=sys.stderr, flush=True))
 stop_sent = [False]
+stop_signalled = [False]
+stopping_seen = [False]
+real_set = threading.Event.set
+def event_set(self):
+    real_set(self)
+    if stop_signalled[0]:
+        stopping_seen[0] = True
+threading.Event.set = event_set
 real_lock = threading.Lock
 class LaunchLockSlowForTheStopPath:
     def __init__(self):
@@ -541,19 +590,97 @@ def build(value):
             time.sleep(0.01)
         time.sleep(0.3)
         stop_sent[0] = True
+        stop_signalled[0] = True
         os.kill(os.getpid(), signal.SIGTERM)
-        time.sleep(0.3)
+        deadline = time.monotonic() + 20
+        while not stopping_seen[0] and time.monotonic() < deadline:
+            time.sleep(0.01)
     return commands[value]
 plan = json.loads""", 1), encoding="utf-8")
     stopped_while_launching = subprocess.run(
         [sys.executable, str(stopped_while_launching_program), str(MODULE_PATH), json.dumps({"commands": {
-            "a": child("a", 0, wait_for=scratch / "never"), "b": child("b", 0)}, "at_most_at_once": 2})],
+            "a": child("a", 0, own_file=a_launched, wait_for=scratch / "never"), "b": child("b", 0)},
+            "at_most_at_once": 2})],
         capture_output=True, text=True, env=environment, timeout=120)
-    check("at once, a stop that comes while one worker starts a child and another waits to start one starts no "
-          "further child",
+    check("at once, a stop that comes while one worker builds its input's command and another waits to start "
+          "one starts no child at all: neither the one whose command was being built nor the waiting one",
           stopped_while_launching.returncode == 128 + signal.SIGTERM
-          and "commands built: ['a']" in stopped_while_launching.stderr
-          and "Never started: --item b.\n" in stopped_while_launching.stderr, stopped_while_launching)
+          and "commands built: ['a']" in stopped_while_launching.stderr and not a_launched.exists()
+          and "Never started: --item a, --item b.\n" in stopped_while_launching.stderr, stopped_while_launching)
+
+    # a's read fails; a ends on its own from SIGTERM only once the cleanup wait has timed out, before kill().
+    ended_after_timeout_program = scratch / "ended-after-timeout-parent.py"
+    ended_after_timeout_pid_file = scratch / "ended-after-timeout.pid"
+    ended_after_timeout_program.write_text(PARENT.replace("plan = json.loads", f"""
+import os, time
+real_communicate = many_inputs.subprocess.Popen.communicate
+real_wait = many_inputs.subprocess.Popen.wait
+def communicate(self, *arguments, **keywords):
+    if {str(ended_after_timeout_pid_file)!r} in self.args:
+        deadline = time.monotonic() + {CHILD_WAIT_SECONDS}
+        while not os.path.exists({str(ended_after_timeout_pid_file)!r}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+def wait(self, timeout=None):
+    if timeout is not None and {str(ended_after_timeout_pid_file)!r} in self.args:
+        real_wait(self)
+        raise many_inputs.subprocess.TimeoutExpired(self.args, timeout)
+    return real_wait(self, timeout)
+many_inputs.subprocess.Popen.communicate = communicate
+many_inputs.subprocess.Popen.wait = wait
+plan = json.loads""", 1), encoding="utf-8")
+    ended_after_timeout = subprocess.run(
+        [sys.executable, str(ended_after_timeout_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": [sys.executable, "-c", ("import os, sys, time\n"
+                                         "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
+                                         "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\ntime.sleep(120)\n"),
+                  str(ended_after_timeout_pid_file)], "b": child("b", 0)}, "at_most_at_once": 2,
+            "cleanup_seconds": 1})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    check("at once, a child whose output cannot be read and that ends from SIGTERM just after the cleanup wait "
+          "times out is not said to have been killed with SIGKILL",
+          ended_after_timeout.returncode == 7
+          and "(OSError: the read failed)" in ended_after_timeout.stderr
+          and "SIGKILL" not in ended_after_timeout.stderr
+          and f"{header('b')}\nb first\nb second\n" in ended_after_timeout.stdout, ended_after_timeout)
+
+    # The stop comes after a's worker has made its last check for a stop but before it calls Popen; the
+    # Popen wrapper sends the stop and waits up to two seconds for the runner to set it before going on.
+    stop_before_popen_program = scratch / "stop-before-popen-parent.py"
+    stop_before_popen_launched = scratch / "stop-before-popen-a-launched"
+    stop_before_popen_program.write_text(PARENT.replace("plan = json.loads", """
+import atexit, os, signal, threading, time
+stop_set_before_popen = []
+atexit.register(lambda: print(f"stop set before a's Popen: {stop_set_before_popen}", file=sys.stderr, flush=True))
+stop_signalled = [False]
+stopping_seen = threading.Event()
+real_set = threading.Event.set
+def event_set(self):
+    real_set(self)
+    if stop_signalled[0] and self is not stopping_seen:
+        real_set(stopping_seen)
+threading.Event.set = event_set
+real_popen = many_inputs.subprocess.Popen
+class StopBeforePopen(real_popen):
+    def __init__(self, command, *arguments, **keywords):
+        if command[-1] == "a":
+            stop_signalled[0] = True
+            os.kill(os.getpid(), signal.SIGTERM)
+            stopping_seen.wait(2)
+            stop_set_before_popen.append(stopping_seen.is_set())
+        super().__init__(command, *arguments, **keywords)
+many_inputs.subprocess.Popen = StopBeforePopen
+plan = json.loads""", 1), encoding="utf-8")
+    stop_before_popen = subprocess.run(
+        [sys.executable, str(stop_before_popen_program), str(MODULE_PATH), json.dumps({"commands": {
+            "a": child("a", 0, own_file=stop_before_popen_launched, wait_for=scratch / "never") + ["a"],
+            "b": child("b", 0)}, "at_most_at_once": 1})],
+        capture_output=True, text=True, env=environment, timeout=120)
+    check("at once, a stop that comes after a worker's last check for a stop and before its Popen is set only "
+          "once that child has started and can be stopped, so no child starts once the stop is set",
+          stop_before_popen.returncode == 128 + signal.SIGTERM
+          and "stop set before a's Popen: [False]" in stop_before_popen.stderr, stop_before_popen)
 
     for at_most_at_once in (0, -1):
         # In a process of its own, because a runner that starts no worker waits for ever.

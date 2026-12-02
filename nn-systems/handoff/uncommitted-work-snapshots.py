@@ -87,7 +87,9 @@ MODULE_PATH = Path(__file__).resolve()
 
 RESTORED_BRANCH_NAME_PREFIX = "restored-"
 RESTORE_COMMIT_MESSAGE_TEMPLATE = "Restore work from {ref}"
-# scripts/clean-worktrees.py finds the tasks restore opens by these two.
+# scripts/clean-worktrees.py finds the tasks restore opens by these two, and
+# nn-systems/handoff/handoff-task-list-close-keep-or-move-answers-check-and-apply.py refuses to
+# move such a task into a GHI by the first.
 RESTORED_BRANCH_TASK_SUBJECT_PREFIX = "Restored branch "
 RESTORED_BRANCH_TASK_DESCRIPTION_RESTORE_COMMIT_LINE_PREFIX = "Restore commit: "
 # The key the first prompt's list reads, TASK_HELD_BRANCHES_METADATA_KEY of

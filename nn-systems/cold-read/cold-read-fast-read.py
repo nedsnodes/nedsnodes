@@ -4,8 +4,8 @@ on the fast cold-read-tier and, at the same time, unless --without-question-4
 is given, one cold-read-cell on Opus for Question 4.
 
 Usage:
-  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md
-  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md --without-question-4
+  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo__draft.md
+  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo__draft.md --without-question-4
   nn-systems/cold-read/cold-read-fast-read.py --target <file> --text-intended-reader-category agent-readable
   nn-systems/cold-read/cold-read-fast-read.py --target a.md --target b.md
   nn-systems/cold-read/cold-read-fast-read.py --record-finding-outcomes-in-cold-read-record <record directory> \
@@ -89,7 +89,7 @@ with the cold-read-record, as the evidence of what was put in front of the
 reviewer, and `target/` still holds the cold-read-target's own bytes. On the
 walk route it is scratch.
 
-WHERE THE REPORT GOES. A walk draft, `docs/walk/<name>-draft.md` in this
+WHERE THE REPORT GOES. A walk draft, `docs/walk/<name>__draft.md` in this
 checkout or in any other git worktree, gets its suggestions file beside it:
 `docs/walk/<name>-cold-read-fast-read.md`, which is what the walk reads next.
 Anything else -- a design, a skill, a record copy, a file in no git
@@ -513,7 +513,7 @@ TEXT_INTENDED_READER_CATEGORY_OPTION = "--text-intended-reader-category"
 TEXT_INTENDED_READER_CATEGORIES = ("human-readable", "human-and-agent-readable", "agent-readable")
 TEXT_INTENDED_READER_CATEGORY_DEFAULT = "human-and-agent-readable"
 TEXT_INTENDED_READER_CATEGORY_STAMP_FIELD = "text_intended_reader_category"
-WALK_DRAFT_SUFFIX = "-draft.md"
+WALK_DRAFT_SUFFIX = "__draft.md"
 # Both endings are the walk-me-through skill's to name; this program only
 # follows them, and nn-systems/skills/walk-me-through/tests/walk-file-endings-match-the-skill-test.py fails
 # if these two drift from what .claude/skills/walk-me-through/SKILL.md says.
@@ -596,8 +596,9 @@ _cell_common_spec.loader.exec_module(cell_common)
 # at p99.
 COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS = 10 * 60
 # Each Gemini attempt of the read on ned-box is bounded by the time after
-# which the agy cell kills each model of the cold-read-tier's chain; the five
-# minutes more cover git, the shipper and the connect.
+# which the agy cell kills each model of the cold-read-tier's chain, not counting
+# its wait for an agy run slot; the five minutes more cover git, the shipper and
+# the connect.
 COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS = (
     FAST_READ_ATTEMPTS * len(agy_cell.TIER_TO_AGY_MODEL_CHAIN[FAST_READ_TIER])
     * agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS
@@ -712,13 +713,18 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
             [SSH_PROGRAM, *SSH_OPTIONS, NED_BOX_SSH_TARGET, remote_command],
             capture_output=True, stdin=subprocess.DEVNULL, text=True, check=False,
             timeout=COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout:
+        # run() hands ssh's stderr read so far to the exception as undecoded bytes.
+        captured_stderr = timeout.stderr or b""
+        if isinstance(captured_stderr, bytes):
+            captured_stderr = captured_stderr.decode("utf-8", errors="replace")
+        sys.stderr.write(text_with_ned_box_paths_rewritten_as_mac_mount_paths(captured_stderr))
         minutes = f"{COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS / 60:g}"
         report_place = cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(ned_box_target)
         print(f"{PROGRAM}: no cold-read-fast-read result: the cold-read-fast-read on "
               f"ned-box did not finish within {minutes} minutes, so this program "
-              f"stopped waiting and ended ssh, and the read's own lines were not "
-              f"relayed. The read on ned-box may still be running and may still "
+              f"stopped waiting and ended ssh, and the read's own lines up to then, "
+              f"if any, are above. The read on ned-box may still be running and may still "
               f"write its report, which this Mac sees at {report_place}.\n"
               f"Relay the message for the user printed at the end of this output, as "
               f"its introducing line says; then, subagent or not, take whichever one "
@@ -907,10 +913,10 @@ def fast_read_report_path_for_target(
     `target` is absolute and resolved; `now` is the one clock reading the
     record's name is taken from, and the walk route does not use it. A walk
     draft is recognised by where it sits and how it is named --
-    `docs/walk/<name>-draft.md` under the git worktree that holds it, which
+    `docs/walk/<name>__draft.md` under the git worktree that holds it, which
     need not be the checkout this program runs from -- and its suggestions
     file goes beside it. A draft of that name in any other directory, or a
-    walk file not named `-draft.md`, takes the records route like everything
+    walk file not named `__draft.md`, takes the records route like everything
     else.
     """
     suggestions = walk_draft_suggestions_file_path_for_target_in_worktree_or_none(
@@ -1548,9 +1554,11 @@ def run_one_fast_clarify_cell(
     """One attempt through `launcher`. Returns (the launcher's exit code,
     its stderr and stdout together).
 
-    Both of the launcher's streams are re-emitted on stderr: the launcher
-    itself prints nothing on stdout, and this program's stdout is reserved
-    for its one line.
+    Both of the launcher's streams are re-emitted on stderr as they come: the
+    launcher itself prints nothing on stdout, this program's stdout is reserved
+    for its one line, and a caller that stops this read at its own time limit
+    still gets what the launcher had printed, such as that it waits for an agy
+    run slot.
     """
     command = [
         sys.executable, str(launcher),
@@ -1558,22 +1566,23 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
+    lines = []
     process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
     )
     try:
-        stdout, stderr = process.communicate()
+        with process.stdout:
+            for line in process.stdout:
+                print(line, file=sys.stderr, end="", flush=True)
+                lines.append(line)
+        process.wait()
     except BaseException:
         # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
         # chance to stop its reviewer, which runs in a session of its own.
         cell_common.stop_process_tree(process)
         raise
-    if stderr:
-        print(stderr, file=sys.stderr, end="")
-    if stdout:
-        print(stdout, file=sys.stderr, end="")
-    return process.returncode, stderr + stdout
+    return process.returncode, "".join(lines)
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:
@@ -1630,7 +1639,7 @@ def cold_read_cell_reviewer_launcher_failure_cause_line(
     if gemini_monthly_spending_cap_reached(launcher, output):
         return (f"exit {exit_code}: Gemini's monthly spending cap is reached; the "
                 f"user can raise it at {GEMINI_SPENDING_CAP_PAGE}")
-    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output)
+    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
                   if launcher == AGY_CELL_LAUNCHER else "")
     if quota_line:
         return f"exit {exit_code}: {gemini_quota_refusal(quota_line)}"
@@ -1954,7 +1963,14 @@ def main() -> int:
         "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
         lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
                                  f"--target={target_argument}", *shared_options],
-        COLD_READ_FAST_READS_AT_ONCE_AT_MOST)
+        COLD_READ_FAST_READS_AT_ONCE_AT_MOST,
+        child_cleanup_seconds_after_sigterm=cold_read_fast_read_longest_stop_after_sigterm_seconds_get())
+
+
+def cold_read_fast_read_longest_stop_after_sigterm_seconds_get() -> float:
+    """How long one read can take to stop after SIGTERM: it stops the fast-clarify launcher, then the
+    Question 4 cell, each with stop_process_tree() and its full grace, plus one grace more to spare."""
+    return 3 * cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS
 
 
 def cold_read_fast_read_options_every_target_is_read_with(args) -> tuple:
@@ -2083,7 +2099,7 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
                           "retried, because a retry cannot pass a monthly cap.",
                           file=sys.stderr)
                     break
-                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output)
+                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
                 if quota_error_line:
                     print(f"{PROGRAM}: {gemini_quota_not_retried_message(quota_error_line)}",
                           file=sys.stderr)

@@ -8,9 +8,11 @@ such opening both read the opening here, so both hold one grammar.
 """
 import re
 
-_NAMED = r"(?:task #\d+|walk item \d+(?:\.\d+)*)"
+# One spelling of a named task or walk item: the opening accepts it and the names are taken from it.
+_ONE_NAMED_PATTERN = r"task #(\d+)|walk item (\d+(?:\.\d+)*)"
+_NAMED = rf"(?:{_ONE_NAMED_PATTERN})"
 _OPENING = re.compile(rf"(?:none|{_NAMED}(?:, {_NAMED})*): ")
-_ONE_NAMED = re.compile(r"task #(\d+)|walk item (\d+(?:\.\d+)*)")
+_ONE_NAMED = re.compile(_ONE_NAMED_PATTERN)
 
 
 def claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(description):

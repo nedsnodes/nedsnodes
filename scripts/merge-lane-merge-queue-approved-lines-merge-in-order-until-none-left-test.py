@@ -140,7 +140,9 @@ if background is not None and record_option in sys.argv:
             except (OSError, ValueError):
                 return None
         batches = os.path.join(os.path.dirname(state_file), "merge-queue-merge-batches")
-        wait_until(lambda: len(open(state_file + ".merge-calls").read().splitlines())
+        # The details line, not the merge-calls line, is written after the later merge's runs-ended
+        # sample, so this run cannot end inside that sample's window.
+        wait_until(lambda: len(open(state_file + ".merge-call-details").read().splitlines())
                    >= background.get("waits_for_merge_calls", 0)
                    and set(background.get("waits_for_runs_of", [])) <= set(runs_ended())
                    and all(os.path.exists(path) for path in background.get("waits_for_files", []))
@@ -172,7 +174,7 @@ if background is not None and record_option in sys.argv:
     wait_until(lambda: set(outcome.get("merge_waits_for_runs_of", [])) <= set(runs_ended()))
     sys.exit(5)
 if outcome["exit"] in (3, 4):
-    open(os.path.join(outputs, "merge-queue-stopped.txt"), "w").write(
+    open(os.path.join(outputs, "merge-queue-stopped.txt"), "a").write(
         f"pull request {number}'s merge program exited {outcome['exit']}\n")
 sys.exit(outcome["exit"])
 '''
@@ -958,6 +960,22 @@ def stopping_cases(scratch):
           exit_code == 1 and "FAILED: the stop file or the stopped notice could not be written"
           in output and "now say so" not in output, f"exit {exit_code}\n{output}")
 
+    case = Case(scratch, "stop-file-unwritable-mid-batch-in-progress-kept", [approved(10, A)],
+                {"10": pr(A)}, merge_outcomes={"10": {"exit": 3, "merged": True}})
+    (case.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME).mkdir()
+    case.outputs.chmod(0o555)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        in_progress_kept = (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+        next_start = case.run("merge-batch-start")[1]
+    finally:
+        case.outputs.chmod(0o755)
+    check("when a merge batch stops after a merge and cannot write the stop file, it keeps the "
+          "in-progress file, so the next start still finds that main is untested",
+          exit_code == 1 and [call[0] for call in case.merge_calls()] == ["10"]
+          and in_progress_kept and next_start.startswith("DIED MID-MERGE: "),
+          f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
+
     case = Case(scratch, "outside-stop-notice-unwritable", [approved(10, A)], {"10": pr(A)})
     (case.outputs / STOP_FILE_NAME).write_text("the GHI-MD edit merge job's merge exited 3\n")
     case.batches.mkdir()
@@ -1239,6 +1257,21 @@ def after_merge_test_run_in_background_cases(scratch):
           and not any(name.startswith("merged-") for name in case.notices()),
           f"{stopped}\n{output}")
 
+    case = Case(scratch, "background-run-killed-stop-file-unwritable", [approved(10, A)],
+                {"10": pr(A)}, merge_outcomes={"10": in_background(killed=True)})
+    (case.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME).mkdir()
+    case.outputs.chmod(0o555)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        in_progress_kept = (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+        next_start = case.run("merge-batch-start")[1]
+    finally:
+        case.outputs.chmod(0o755)
+    check("when a run in the background does not pass and the stop file cannot be written, the "
+          "in-progress file is kept, so the next start still finds that main is untested",
+          exit_code == 1 and in_progress_kept and next_start.startswith("DIED MID-MERGE: "),
+          f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
+
     case = Case(scratch, "background-record-unreadable", [approved(10, A), approved(11, B)],
                 {"10": pr(A), "11": pr(B)},
                 merge_outcomes={"10": in_background(garbled_record=True)})
@@ -1365,6 +1398,30 @@ def starting_cases(scratch):
           and len(stopped) == 1 and "main is untested" in stopped[0]
           and "pull request 9's merge program exited 3" in stopped[0],
           f"{output}\n{case.stop_text()}\n{stopped}")
+
+    case = Case(scratch, "dead-batch-merge-program-writes-between-create-and-write",
+                [approved(10, A)], {"10": pr(A)})
+    case.batches.mkdir()
+    (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).write_text(
+        "pull request 9, started 2026-11-25T10:00:00Z\n")
+    stop_file = case.outputs / STOP_FILE_NAME
+    real_fdopen = program.os.fdopen
+
+    def the_merge_program_writes_once_the_stop_file_is_created(fd, *rest, **options):
+        opened = os.fstat(fd)
+        if stop_file.exists() and (opened.st_dev, opened.st_ino) == (
+                stop_file.stat().st_dev, stop_file.stat().st_ino):
+            program.merge_program.merge_queue_stopped(stop_file, 9, 3)
+        return real_fdopen(fd, *rest, **options)
+    program.os.fdopen = the_merge_program_writes_once_the_stop_file_is_created
+    try:
+        exit_code, output = case.run("merge-batch-start")
+    finally:
+        program.os.fdopen = real_fdopen
+    check("dead-batch recovery and the merge program writing the stop file at the same moment "
+          "keep both reasons in it",
+          "pull request 9's merge program exited 3" in (case.stop_text() or "")
+          and "main is untested" in (case.stop_text() or ""), f"{output}\n{case.stop_text()}")
 
     case = Case(scratch, "merge-only-batch-finds-the-lock-held", [approved(10, A)],
                 {"10": pr(A)})

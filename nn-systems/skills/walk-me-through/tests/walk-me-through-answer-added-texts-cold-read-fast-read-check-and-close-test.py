@@ -2312,6 +2312,39 @@ def test_close_that_releases_a_held_heading_of_two_sub_steps_numbers_on_from_the
           described(checked) + described(closed) + after + case.minutes.read_text())
 
 
+def test_close_that_releases_one_held_sub_step_of_a_shared_heading_numbers_on_from_the_heading_s_last_count():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace("### Item 2.2 of 4: second", "### Items 2.2 and 2.3 of 4: second")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases only the held 2.2 of the heading `Items 2.2 and 2.3 of 4`, numbers the "
+          "`### live third` after that heading Item 2.4 instead of refusing over 2.3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.4 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_keeps_an_amendment_s_item_across_a_deeper_heading_before_its_unnamed_kept_version():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "## Item 2, amended: two\n\nMore.\n\n#### Background\n\nContext.\n\n"
+                "#### Withdrawn version 1 of this item\n\nOld.\n\n### Old third\n\nOld third.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 reads the `#### Withdrawn version 1 of this item` after `#### Background` as the "
+          "amended item's kept version, so it leaves `### Old third` as it is and names item 3 next",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Old third\n" in after
+          and marker(case) == "#next_to_present item 3 of 3",
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
 def test_close_numbers_a_sub_step_below_an_amendment_heading_after_the_item_s_kept_version():
     document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
                 "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
@@ -2380,12 +2413,13 @@ def test_close_of_an_item_s_last_sub_step_numbers_the_sub_step_after_the_held_on
 
 def test_close_of_a_sub_step_with_an_unnumbered_one_after_it_releases_no_answer_held_on_its_item():
     document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace(
-        "## Item 4 of 4: raised\n", "## Item 4 of 4: raised\n\n### Item 4.1 of 4: first\n\nWhy.\n\n"
-        "### more\n\n#case_against none.\n\nRecommendation: approve.\n")
+        "## Item 4 of 4: raised\n", "## Item 4 of 4: raised\n\n### Item 4.1 of 4: first\n\n#case_against none.\n\n"
+        "Recommendation: approve.\n\n### more\n\n#case_against none.\n\nRecommendation: approve.\n")
     case = Case(next_to_present="item 4.1 of 4", document=document)
     case.minutes.write_text(held_sub_step_minutes().replace("#next_to_present item 4 of 4",
                                                             "#next_to_present item 4.1 of 4"))
-    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    # Approved, not moved on, so the test fails if close works out the releases before it numbers 4.2.
+    checked = case.run("check")
     closed = case.run("close")
     after = walk_document(case)
     check("the close of sub-step 4.1 numbers the `### more` after it Item 4.2, so item 4 is not decided: the held "
@@ -7208,7 +7242,11 @@ def test_already_decided_takes_a_ruling_90_days_old_and_a_standing_document_at_a
     for citation, why in ((f"walk x's minutes, item 3, approved {days_ago(90)}T02:33:42Z", "dated 90 days ago"),
                           (f"GHI-MD 2118 line 63, the user {days_ago(400)}", "in a GHI-MD, dated 400 days ago"),
                           (f"`docs/nedsnodes-wiki/nedsnodes-glossary.md` line 12, the user {days_ago(400)}",
-                           "at a line of a wiki page, dated 400 days ago")):
+                           "at a line of a wiki page, dated 400 days ago"),
+                          (f"docs/agents/pr-reviewer.prompt.md line 22, the user {days_ago(400)}",
+                           "at a line of a reusable-prompt named .prompt.md, dated 400 days ago"),
+                          ("docs/agents/pr-reviewer.prompt.md line 22",
+                           "at a line of a reusable-prompt named .prompt.md, undated")):
         case = Case(next_to_present="item 3 of 9")
         checked = case.run("check", "--already-decided", citation)
         check(f"check --already-decided takes a ruling {why}",

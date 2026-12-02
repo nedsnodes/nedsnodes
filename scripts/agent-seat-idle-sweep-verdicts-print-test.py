@@ -863,9 +863,11 @@ try:
     subagent_with_own_background_command(machine, last_spend_at="2026-11-02T09:30:00Z")
     _, verdicts, _ = machine.run()
     check("a subagent that spent a token after its interim report has resumed: reported running, "
-          "not stopped",
+          "not stopped, with only the descriptions of its background commands still running",
           verdicts["alpha"]["running"]["subagents"] == [
-              {"id": "a1b2", "started": "2026-11-02T09:00:00Z"}], verdicts["alpha"])
+              {"id": "a1b2", "started": "2026-11-02T09:00:00Z",
+               fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS: [None]}],
+          verdicts["alpha"])
 
     # A parent that stops such a subagent with TaskStop kills its background command too, and Claude
     # Code writes no task-notification for either.
