@@ -2856,6 +2856,39 @@ def gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch):
               and gateway_errors[0]["stderr"].strip() in output, f"exit {exit_code}\n{output}")
 
 
+def by_hand_command_gives_the_every_suite_option_only_to_a_runner_that_accepts_it(scratch):
+    home = os.environ.get("HOME")
+    os.environ["HOME"] = str(scratch / "by-hand-home")
+    try:
+        by_hand_command_run_against_each_runner(scratch)
+    finally:
+        if home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = home
+
+
+def by_hand_command_run_against_each_runner(scratch):
+    for name, accepts in (("older-runner", False), ("current-runner", True)):
+        checkout = scratch / f"by-hand-{name}"
+        (checkout / "scripts").mkdir(parents=True)
+        (checkout / "scripts" / "run-all-test-suites.py").write_text(
+            "import sys\n"
+            + (f'OPTION = "{EVERY_SUITE_RUNS_ONLY_WHEN}"\n' if accepts else "")
+            + "print(' '.join(sys.argv[1:]))\n")
+        command = program.after_merge_test_run_by_hand_command(None, HEAD, "MERGE")
+        ran = subprocess.run(["bash", "-c", command], cwd=checkout, capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL)
+        expected = (f"--only-suites-whose-recorded-inputs-changed-since {HEAD}"
+                    + (f" {EVERY_SUITE_RUNS_ONLY_WHEN} MERGE^1" if accepts else "") + "\n")
+        check(f"the by-hand after-merge test run command, run against a test runner that "
+              f"{'accepts' if accepts else 'predates'} {EVERY_SUITE_RUNS_ONLY_WHEN}, "
+              f"{'gives' if accepts else 'leaves out'} that option",
+              ran.returncode == 0 and ran.stdout == expected,
+              f"exit {ran.returncode}\ncommand: {command}\nstdout: {ran.stdout}\n"
+              f"stderr: {ran.stderr}")
+
+
 def main():
     # Every other case runs a fake go-ahead program in its place.
     check("the go-ahead program the merge script runs after a merge is a file",
@@ -2864,6 +2897,7 @@ def main():
     # Resolved, because macOS's mkdtemp path is a symlink and the program resolves its paths.
     scratch = Path(tempfile.mkdtemp(prefix="merge-lane-merge-test-")).resolve()
     try:
+        by_hand_command_gives_the_every_suite_option_only_to_a_runner_that_accepts_it(scratch)
         exit_code, output, gh_calls, gate_calls, waits = run_case(
             scratch, "stacked", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
             review_worktrees_state="both")
@@ -3952,13 +3986,13 @@ def main():
               "compares with the recorded commit when it is an ancestor of the merge commit, as "
               "the after-merge test run would, and with the head commit otherwise",
               exit_code_recorded == 3
-              and f"run: if git merge-base --is-ancestor {recorded_commit} " in output_recorded
+              and f"; then if git merge-base --is-ancestor {recorded_commit} " in output_recorded
               and f"; then python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {recorded_commit} "
                   f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; else "
                   f"python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {HEAD} "
-                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi\n"
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi; else "
                   in output_recorded,
               f"exit {exit_code_recorded}\n{output_recorded}")
 
@@ -3973,7 +4007,7 @@ def main():
               "test run: the recovery command compares with the same commits the after-merge "
               "test run would, the head test run's commit second in either case",
               exit_code_both == 3
-              and f"run: if git merge-base --is-ancestor {recorded_commit} " in output_both
+              and f"; then if git merge-base --is-ancestor {recorded_commit} " in output_both
               and f"; then python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {recorded_commit} "
                   f"--only-suites-whose-recorded-inputs-changed-since {merged} "
@@ -3981,7 +4015,7 @@ def main():
                   f"python3 scripts/run-all-test-suites.py "
                   f"--only-suites-whose-recorded-inputs-changed-since {HEAD} "
                   f"--only-suites-whose-recorded-inputs-changed-since {merged} "
-                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi\n"
+                  f"{EVERY_SUITE_RUNS_ONLY_WHEN} {merge_commit_text}^1; fi; else "
                   in output_both,
               f"exit {exit_code_both}\n{output_both}")
         check("a fetch that fails after the merge exits 3 without a test run",
