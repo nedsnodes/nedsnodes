@@ -417,7 +417,7 @@ def text_with_code_spans_masked(text, tokens):
 
 def approval_walk_document_new_text_pair_mark_line_matches(text, parser, tokens=None):
     """Return, for each of text's lines, its NEW_TEXT_PAIR_MARK_LINE match, or None: a pair mark is a line that holds
-    the mark alone outside code, an HTML comment and a code span, so a `#new_start_3` alone on a line inside a code
+    the mark alone outside code, an HTML comment and a code span, so a start mark alone on a line inside a code
     span that runs over several lines is an example, not a mark. The finder and the check step both read marks here;
     tokens are parser.parse(text) when the caller has them already."""
     tokens = parser.parse(text) if tokens is None else tokens
