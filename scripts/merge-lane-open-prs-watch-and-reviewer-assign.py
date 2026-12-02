@@ -133,15 +133,18 @@ failure reaches only the cron log. With another --repo, --poll-once needs its ow
 --poll-once-directory, so that the default state is never another repository's.
 With the default --repo, each --poll-once run then starts the merge queue's merges:
 when the merge queue file holds a waiting line and the run's GitHub poll succeeded, it runs
-the merge queue program's merge-batch-start --quiet, with the watcher's token as GH_TOKEN,
+the merge queue program's merge-batch-start, with the watcher's token as GH_TOKEN,
 which starts nothing while a merge batch runs or the stop file exists. It runs it only when
 something the merge queue program decides a waiting line by has changed since the last
 batch started: the waiting lines, or a waiting pull request's nn-head-commit, base branch or
 the open pull requests whose branch is that base, so a stacked line the last batch passed
 over waits for its parent's merge or retarget; or when a merge batch left its in-progress
-file, so merge-batch-start reports DIED MID-MERGE. Only a STARTED outcome is recorded. A run
-with no waiting line, or whose merge-batch-start prints nothing, writes no task and sends no
-message; an unreadable queue file, a merge queue program that cannot be loaded, or a
+file, so merge-batch-start reports DIED MID-MERGE. Only a STARTED outcome is recorded. Each
+run prints one line to the cron log, opening with the UTC time, saying what it decided about
+the merge batch: nothing waiting, already started for these inputs, what merge-batch-start
+said, such as STARTED, ALREADY RUNNING or STOPPED, or that it said nothing, or that another run
+held the poll lock; a failure line opens with the time too. A run with no waiting line, or whose
+merge-batch-start starts nothing, writes no task and sends no message; an unreadable queue file, a merge queue program that cannot be loaded, or a
 merge-batch-start that cannot run, fails or hangs, opens one task.
 A cron run, the loop watcher and the seed each hold a lock file
 beside the assignment file from reading it to replacing it.
@@ -1130,9 +1133,19 @@ def event_file_count_of_appended_lines_found_whole_from_append_offset(path, offs
     return held
 
 
+def utc_now_stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def merge_batch_decision_line_print(decision):
+    """Print this --poll-once run's one line on the merge batch, so a late batch shows which
+    path each poll took."""
+    emit(f"{utc_now_stamp()} merge batch: {decision}")
+
+
 def failure_reported(task_list_directory, kind, detail):
     """Print the failure, open one task for its kind, and return the exit status 1."""
-    warn(f"merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
+    warn(f"{utc_now_stamp()} merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
     subject = FAILURE_TASK_SUBJECT_PREFIX + kind
     try:
         agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
@@ -1254,10 +1267,11 @@ def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
 
 def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
                                         queue, waiting, inputs, token):
-    """Run the merge queue program's merge-batch-start --quiet when a line waits and no merge
+    """Run the merge queue program's merge-batch-start when a line waits and no merge
     batch has started for inputs, or a merge batch left its in-progress file, and return the
     exit status. Nothing waiting, nothing changed, a merge batch already running and a stop
-    file all print nothing and write no task, so merge-lane-2 hears only of a failure. Not
+    file each print one decision line and write no task, so merge-lane-2 hears only of a
+    failure. Not
     handled: a merge batches directory whose permissions deny the lookup of its in-progress
     file, which Python 3.14 then takes as absent, while Python 3.13 raises PermissionError."""
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
@@ -1265,7 +1279,12 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     started_for_these_inputs = state.get("merge_batch_started_for") == inputs
     # A batch that died after its last waiting line merged leaves only its in-progress file;
     # merge-batch-start is what reports DIED MID-MERGE for it.
-    if not in_progress and (not waiting or started_for_these_inputs):
+    if not in_progress and not waiting:
+        merge_batch_decision_line_print("nothing waiting")
+        return 0
+    if not in_progress and started_for_these_inputs:
+        merge_batch_decision_line_print(
+            f"already started for these inputs; {len(waiting)} line(s) still wait")
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),
@@ -1273,7 +1292,7 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
                  if arguments.merge_batches_directory is not None else []),
                *(["--merge-program-outputs-directory", str(arguments.merge_program_outputs_directory)]
                  if arguments.merge_program_outputs_directory is not None else []),
-               "merge-batch-start", "--quiet"]
+               "merge-batch-start"]
     try:
         completed = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                    timeout=MERGE_BATCH_START_TIMEOUT_SECONDS,
@@ -1287,8 +1306,9 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
         return failure_reported(task_list_directory, "merge-batch-start failed",
                                 f"{shlex.join(command)} could not be run: {error}")
     output = (completed.stdout + completed.stderr).strip()
-    if output:
-        emit(f"merge-batch-start: {output}")
+    merge_batch_decision_line_print(
+        f"merge-batch-start said: {one_line_snippet(output, FAILURE_REASON_SNIPPET_CHARS)}"
+        if output else "merge-batch-start said nothing")
     if completed.returncode != 0:
         return failure_reported(task_list_directory, "merge-batch-start failed",
                                 f"{shlex.join(command)} exited {completed.returncode}: "
@@ -1328,6 +1348,8 @@ def poll_once(arguments, assignments_file, options_in_use):
                      f"a cron run holds {directory / LOCK_FILE_NAME}.\n"
                      f"  Run the same command again; a cron run takes a few seconds.")
                 return 1
+            merge_batch_decision_line_print(
+                f"none considered: another run holds {directory / LOCK_FILE_NAME}")
             return 0
         token, reason = read_token(Path(arguments.token_file).expanduser())
         if reason is not None:
@@ -1412,7 +1434,8 @@ def poll_once(arguments, assignments_file, options_in_use):
                 f"{state['failed_polls']} polls in a row failed, the last with: {snippet}. "
                 f"No event is lost while the state file is kept, except a pull request that "
                 f"opens and closes during the outage.{no_merge_batch_starts}")
-        warn(f"merge-lane-open-prs-watch-and-reviewer-assign: poll failed: {snippet}")
+        warn(f"{utc_now_stamp()} merge-lane-open-prs-watch-and-reviewer-assign: poll failed, so no "
+             f"merge batch is considered until a poll succeeds: {snippet}")
         return 1
 
 
@@ -1482,7 +1505,7 @@ def parse_arguments(argv):
                              "merge batch (default: the merge queue program's own with the default "
                              "--repo; with another --repo, none, and no merge batch is started)")
     parser.add_argument("--merge-queue-program", type=Path, default=MERGE_QUEUE_PROGRAM,
-                        help="the merge queue program --poll-once runs merge-batch-start --quiet of "
+                        help="the merge queue program --poll-once runs merge-batch-start of "
                              "(default: %(default)s)")
     parser.add_argument("--merge-batches-directory", type=Path,
                         help="passed to the merge queue program when given; needs "

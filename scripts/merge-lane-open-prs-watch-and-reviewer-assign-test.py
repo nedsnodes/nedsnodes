@@ -2470,8 +2470,12 @@ def run_poll_once_cases(scratch_root, token_file):
     with (machine.directory / watcher_module.LOCK_FILE_NAME).open("w", encoding="utf-8") as held:
         watcher_module.fcntl.flock(held, watcher_module.fcntl.LOCK_EX)
         code = machine.run()
-    check("a run that finds the lock held exits 0 and does nothing",
-          code == 0 and not machine.event_lines() and machine.tasks_read() == [], machine.errors)
+    check("a run that finds the lock held exits 0, does nothing, and prints one timestamped line "
+          "saying another run holds the lock",
+          code == 0 and not machine.event_lines() and machine.tasks_read() == []
+          and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ merge batch: none considered: another "
+                           r"run holds [^\n]*poll-once\.lock\n", machine.output) is not None,
+          f"{machine.output!r} {machine.errors!r}")
 
     machine = machine_for("baseline-locked")
     machine.poll = []
@@ -2572,25 +2576,32 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
         machine.merge_queue_file.write_text(queue_text, encoding="utf-8")
         return machine
 
-    def silent(machine, code):
+    def silent_but_for_decision(machine, code, decision):
+        """True when the run exited 0, wrote no task, no event and no error, and printed only
+        its one timestamped merge batch line, which must start with decision."""
         return (code == 0 and not machine.tasks_read() and not machine.event_lines()
-                and not machine.output and not machine.errors)
+                and not machine.errors
+                and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ merge batch: "
+                                 + re.escape(decision) + r"[^\n]*\n", machine.output) is not None)
 
     machine = machine_for("merge-batch-waiting", WAITING_MERGE_QUEUE_LINE + "\n")
     code = machine.run()
     calls = machine.merge_queue_program_call_lines()
-    check("--poll-once with a waiting merge queue line runs merge-batch-start --quiet on that queue "
-          "file once, and with no output writes no task and no event",
-          len(calls) == 1 and calls[0].endswith("merge-batch-start --quiet")
-          and f"--merge-queue-file {machine.merge_queue_file}" in calls[0] and silent(machine, code),
+    check("--poll-once with a waiting merge queue line runs merge-batch-start on that queue file "
+          "once, and when it says nothing writes no task and no event, and prints one timestamped "
+          "line saying merge-batch-start said nothing",
+          len(calls) == 1 and calls[0].endswith("merge-batch-start")
+          and f"--merge-queue-file {machine.merge_queue_file}" in calls[0]
+          and silent_but_for_decision(machine, code, "merge-batch-start said nothing"),
           f"{code} {calls} {machine.tasks_read()} {machine.event_lines()} {machine.output!r} {machine.errors!r}")
 
     machine = machine_for("merge-batch-nothing-waiting",
                           f"MERGED 7 {'b' * 40}\n{'HOLD-why ' + WAITING_MERGE_QUEUE_LINE}\n# a comment\n")
     code = machine.run()
     check("--poll-once with no waiting line, only merged and held ones, starts nothing, writes no "
-          "task, no event and no output, so merge-lane-2 is not told anything",
-          not machine.merge_queue_program_call_lines() and silent(machine, code),
+          "task and no event, and prints one timestamped line saying nothing waits",
+          not machine.merge_queue_program_call_lines()
+          and silent_but_for_decision(machine, code, "nothing waiting"),
           f"{code} {machine.merge_queue_program_call_lines()} {machine.tasks_read()} {machine.output!r}")
 
     machine = machine_for("merge-batch-died-after-its-last-line-merged", f"MERGED 7 {'b' * 40}\n")
@@ -2608,8 +2619,10 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
         fcntl.flock(held, fcntl.LOCK_EX)
         code = machine.run()
     check("--poll-once with a waiting line while a merge batch holds merge-batch.lock runs the real "
-          "merge queue program, which starts no second batch, and writes no task, no event and no output",
-          silent(machine, code) and not (machine.merge_batches / "merge-batch.log").exists(),
+          "merge queue program, which starts no second batch, writes no task and no event, and "
+          "prints one timestamped line quoting ALREADY RUNNING",
+          silent_but_for_decision(machine, code, "merge-batch-start said: ALREADY RUNNING")
+          and not (machine.merge_batches / "merge-batch.log").exists(),
           f"{code} {machine.tasks_read()} {machine.event_lines()} {machine.output!r} {machine.errors!r}")
 
     machine = machine_for("merge-batch-stop-file", WAITING_MERGE_QUEUE_LINE + "\n")
@@ -2617,9 +2630,11 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
     machine.merge_outputs.mkdir()
     (machine.merge_outputs / "merge-queue-stopped.txt").write_text("a test run failed\n", encoding="utf-8")
     code = machine.run()
-    check("--poll-once with a waiting line and the stop file starts nothing and writes no task, no "
-          "event and no output, since merge-lane-2 already has the stopped notice",
-          silent(machine, code) and not (machine.merge_batches / "merge-batch.log").exists(),
+    check("--poll-once with a waiting line and the stop file starts nothing, writes no task and no "
+          "event, since merge-lane-2 already has the stopped notice, and prints one timestamped line "
+          "quoting STOPPED",
+          silent_but_for_decision(machine, code, "merge-batch-start said: STOPPED")
+          and not (machine.merge_batches / "merge-batch.log").exists(),
           f"{code} {machine.tasks_read()} {machine.output!r} {machine.errors!r}")
 
     machine = machine_for("merge-batch-start-fails", WAITING_MERGE_QUEUE_LINE + "\n")
@@ -2875,16 +2890,35 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
     machine = machine_for("merge-batch-not-started-is-asked-again", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.run()
     code = machine.run()
-    check("a merge-batch-start that starts nothing, as ALREADY RUNNING or STOPPED do quietly, is "
-          "not recorded, so the next poll runs it again",
-          calls(machine) == 2 and silent(machine, code),
+    check("a merge-batch-start that starts nothing, as ALREADY RUNNING or STOPPED do, is not "
+          "recorded, so the next poll runs it again",
+          calls(machine) == 2 and silent_but_for_decision(machine, code, "merge-batch-start said nothing"),
           f"{code} {machine.merge_queue_program_call_lines()} {machine.output!r}")
 
     machine = machine_for("merge-batch-poll-failed", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.poll = "HTTP 502"
     machine.run()
-    check("a run whose GitHub poll failed starts no merge batch, since the batch reads GitHub too",
-          calls(machine) == 0, machine.merge_queue_program_call_lines())
+    check("a run whose GitHub poll failed starts no merge batch, since the batch reads GitHub too, "
+          "and its timestamped error line says no merge batch is considered",
+          calls(machine) == 0
+          and re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ .*poll failed, so no merge batch is "
+                       r"considered", machine.errors) is not None,
+          f"{machine.merge_queue_program_call_lines()} {machine.errors!r}")
+
+    machine = machine_for("merge-batch-already-started-for-these-inputs", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    check("a merge-batch-start that starts a batch prints one timestamped line quoting STARTED",
+          re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ merge batch: merge-batch-start said: "
+                       r"STARTED: a merge batch; its log is merge-batch.log\n", machine.output) is not None,
+          repr(machine.output))
+    code = machine.run()
+    check("the next poll, with the same line waiting and nothing it is decided by changed, runs no "
+          "merge-batch-start and prints one timestamped line saying a batch already started for "
+          "these inputs",
+          calls(machine) == 1 and silent_but_for_decision(
+              machine, code, "already started for these inputs; 1 line(s) still wait"),
+          f"{code} {machine.merge_queue_program_call_lines()} {machine.output!r}")
 
     machine = machine_for("merge-queue-not-utf-8", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_file.write_bytes(b"\xff\n")
