@@ -664,7 +664,7 @@ def main():
               and "did not end within" not in outside_report
               and f"is under {scratch}." in outside_report
               and "kill -KILL -- -<its pgid> once" in outside_report
-              and "Then repeat this search." in outside_report
+              and "Then repeat the search above." in outside_report
               and "run python3 scripts/pull-request-ready-for-review-mark-" in outside_report,
               (outcome, outside_killed.returncode, outside_report))
 

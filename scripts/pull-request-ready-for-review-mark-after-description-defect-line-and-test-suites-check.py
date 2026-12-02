@@ -261,14 +261,15 @@ def test_runner_stop_report(outcome, pid, cwd):
     stopped = (MESSAGE_PREFIX + "the test run was stopped, so the pull request was not marked "
                f"ready. The test runner, pid {pid}, ")
     late = f"did not end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM "
-    confirm = ("Then repeat this search. If a process group is still there: tell the user its "
-               "pgid, and do not run this command again until it is gone.\n")
+    confirm = ("Then repeat the search above. If a process group is still there: ask the user, "
+               "in an approval-walk, to end it, naming its pgid, and stop here.\n")
     find = ("run ps -eo pid,pgid,stat,args and look for a process {}whose current directory, "
             f"which lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
     kill_groups = ("For each process group found: run kill -KILL -- -<its pgid> once.\n"
                    + confirm)
-    again = (f"Then, to mark the pull request ready: run python3 scripts/{Path(__file__).name} "
-             "<the pull request number> again, from the pull request's checkout.\n")
+    again = ("If none is left: to mark the pull request ready, run python3 "
+             f"scripts/{Path(__file__).name} <the pull request number> again, from the pull "
+             "request's checkout.\n")
     if outcome == TEST_RUNNER_KILLED:
         return (stopped + late + "and was killed, so one of its suites' process groups may be "
                 "left suspended.\n"
