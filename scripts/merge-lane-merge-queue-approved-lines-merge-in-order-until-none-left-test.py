@@ -125,7 +125,10 @@ def record_written_whole(record_file, record):
 record_option = "--after-merge-test-run-in-background-record-file"
 with open(state_file + ".merge-call-details", "a") as log:
     log.write(json.dumps({"number": number, "in_background": record_option in sys.argv,
-                          "runs_ended": runs_ended()}) + "\n")
+                          "runs_ended": runs_ended(),
+                          "merge_queue": [sys.argv[sys.argv.index(option) + 1] for option in (
+                              "--merge-queue-file", "--merge-queue-line-number",
+                              "--merge-queue-line")]}) + "\n")
 background = outcome.get("background")
 if background is not None and record_option in sys.argv:
     record_file = sys.argv[sys.argv.index(record_option) + 1]
@@ -392,6 +395,39 @@ def merging_cases(scratch):
           "in the same pass",
           [call[0] for call in case.merge_calls()] == ["10", "12"]
           and "MERGED 11" not in case.queue_text(), f"{case.merge_calls()}\n{case.queue_text()}")
+
+    case = Case(scratch, "merge-program-given-the-checked-line",
+                ["# a comment", approved(10, A), approved(11, B)], {"10": pr(A), "11": pr(B)})
+    case.run("merge-batch-run-in-queue-order")
+    check("the merge program is given the merge queue file and the line it checks, with that "
+          "line's number",
+          case.merge_call_details()["10"]["merge_queue"] == [str(case.queue), "2", approved(10, A)]
+          and case.merge_call_details()["11"]["merge_queue"] == [str(case.queue), "3",
+                                                                 approved(11, B)],
+          case.merge_call_details())
+
+    case = Case(scratch, "held-while-the-merge-program-runs", [approved(10, A), approved(11, B)],
+                {"10": pr(A), "11": pr(B)},
+                merge_outcomes={"10": {"exit": 6, "merged": False,
+                                       "queue_append": [approved(10, A, hold="HOLD-lane ")]}})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("when the merge program exits 6, saying the pull request's line changed while it ran, "
+          "the pull request is read again from its new HOLD- line and held, with no HELD line, "
+          "no notice and no stop, and the next one merges",
+          exit_code == 0 and [call[0] for call in case.merge_calls()] == ["10", "11"]
+          and "HELD 10" not in case.queue_text() and "MERGED 10" not in case.queue_text()
+          and case.stop_text() is None
+          and list(case.notices()) == [f"merged-11-{'11'.rjust(40, 'e')[:12]}.txt"]
+          and not (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists(),
+          f"{case.merge_calls()}\n{case.queue_text()}\n{case.notices()}\n{output}")
+
+    case = Case(scratch, "line-changed-exit-yet-merged", [approved(10, A)], {"10": pr(A)},
+                merge_outcomes={"10": {"exit": 6, "merged": True}})
+    exit_code, output = case.run("merge-batch-run-in-queue-order")
+    check("when the merge program exits 6 yet GitHub shows the pull request merged, the merge "
+          "batch stops, saying so",
+          exit_code == 0 and "exited 6 and GitHub says MERGED" in (case.stop_text() or "")
+          and "MERGED 10" in case.queue_text(), f"{case.stop_text()}\n{output}")
 
     case = Case(scratch, "merge-only-stacked", [approved(10, A), approved(11, B)],
                 {"10": pr(A), "11": pr(B, base="topic-12")}, branches={"topic-12": [12]})
@@ -1660,7 +1696,7 @@ def waiting_with_places_cases(scratch):
           "waiting's order, leaving out a held one",
           [line.string for line, _ in found] == [line.string for line in runner.waiting(lines)]
           and [place for _, place in found]
-          == [runner.last_line(lines, int(line["pr"]))[0] for line, _ in found]
+          == [program.merge_queue_file.pull_request_last_line(lines, int(line["pr"]))[0] for line, _ in found]
           and [int(line["pr"]) for line, _ in found] == [3, 1],
           repr([(line.string, place) for line, place in found]))
 

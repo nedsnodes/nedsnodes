@@ -6,6 +6,7 @@ Usage:
       <nn-head-commit, all 40 characters>
       [--merge-lane-worktrees-and-outputs-directory DIR] [--merge-lane-review-worktrees-directory DIR] [--review-tools-worktree-at-main DIR]
       [--after-merge-test-run-in-background-record-file FILE]
+      [--merge-queue-file FILE --merge-queue-line-number N --merge-queue-line LINE]
 
 Runs --review-tools-worktree-at-main's scripts/merge-gate.sh, never the pull
 request's own copy, with the two arguments. A third argument, such as the
@@ -179,6 +180,21 @@ output file cannot be opened or FILE cannot be written, the program says so, run
 after-merge test run itself instead, and exits 3, or the run's own code when that is not
 0.
 
+Only the merge queue program gives --merge-queue-file, --merge-queue-line-number and
+--merge-queue-line, all three or none: the queue file, and the pull request's last line in it
+when the merge queue program chose it, with that line's number. With them, the program reads
+the pull request's last line in FILE, under the flock on FILE with .lock added that the lanes
+append under, once after the gate passes and before the retarget, and again before each try of
+the merge command. When that line is no longer the one given, at the number given, as when a
+lane appended a HOLD- line, or FILE cannot be read, the program merges nothing, prints a STOP
+line saying why, and exits 6, after which the merge queue program reads the pull request's new
+line and chooses again. When that happens before a try of the merge command, the pull requests
+the program retargeted are set back onto this pull request's branch first, since on their new
+base branch the merge queue could merge one, with this branch's commits, before this pull
+request; a set-back that fails is printed with how to do it by hand, and the program exits 2
+instead, which stops the merge queue. A line appended while a try of the merge command runs is
+read only after it.
+
 Last, once the pull request has merged, the program runs
 merge-lane-open-prs-not-changes-requested-count-then-next-agent-seat-go-ahead-to-open-surviving-mutant-test-prs.py,
 beside it, with the merge account's GH_TOKEN, and prints what it printed:
@@ -193,7 +209,8 @@ printed a merge command other than the expected one, or the pull request is
 not merged after the merge command ran; 2 the token file could not be read or
 was empty, --review-tools-worktree-at-main has no scripts/merge-gate.sh, could
 not be fetched, holds work of its own or could not be checked out at origin/main, the gate could not run or exited with
-a code it does not document, or a read or a retarget on GitHub failed, each
+a code it does not document, a read or a retarget on GitHub failed, the merge queue options
+were not given together, or a retargeted pull request could not be set back, each
 before any merge; 3 merged, but a step after the merge was not done: a review
 worktree or the pr<n>-merge-commit-on-main-worktree worktree could not be removed, the
 pull request's branch could not be read or deleted after a merge command that exited
@@ -208,7 +225,9 @@ merge commit could not be recorded as the suite selection main commit;
 stdout names which; 4 the merge command exited nonzero and the pull request's state
 could not be read, so whether it merged is unknown: read its state before doing
 anything else; 5 merged, and the after-merge test run goes on in the background, with
---after-merge-test-run-in-background-record-file alone.
+--after-merge-test-run-in-background-record-file alone; 6 not merged, because the pull
+request's merge queue line changed or the merge queue file could not be read, with
+--merge-queue-file alone, and every retargeted pull request set back.
 """
 
 import argparse
@@ -252,8 +271,15 @@ _task_write_spec = importlib.util.spec_from_file_location(
     / "agent_seat_task_list_new_pending_task_write__common.py")
 task_write = importlib.util.module_from_spec(_task_write_spec)
 _task_write_spec.loader.exec_module(task_write)
+_merge_queue_file_spec = importlib.util.spec_from_file_location(
+    "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common",
+    Path(__file__).resolve().with_name(
+        "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common.py"))
+merge_queue_file = importlib.util.module_from_spec(_merge_queue_file_spec)
+_merge_queue_file_spec.loader.exec_module(merge_queue_file)
 
 REPOSITORY = common.REPOSITORY
+# Messages to agents follow docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 
 # merge-gate.sh keeps this text in the first line of its UNKNOWN refusal.
 MERGE_STATE_UNKNOWN_REFUSAL = "mergeStateStatus is UNKNOWN"
@@ -281,6 +307,7 @@ EXIT_COULD_NOT_RUN = 2
 EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE = 3
 EXIT_MERGE_OUTCOME_UNKNOWN = 4
 EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND = 5
+EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED = 6
 # Outcomes after which main may be failing or untested, so the merge queue must not go on.
 EXITS_THAT_STOP_THE_MERGE_QUEUE = (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE,
                                    EXIT_MERGE_OUTCOME_UNKNOWN)
@@ -308,6 +335,12 @@ def parse_arguments(argv):
     parser.add_argument("--after-merge-test-run-in-background-record-file", type=Path,
                         help="run the after-merge test run in the background and record it "
                              "in this file; only the merge queue program gives it")
+    parser.add_argument("--merge-queue-file", type=Path,
+                        help="merge only while --merge-queue-line is still, at "
+                             "--merge-queue-line-number, the pull request's last line in this "
+                             "file; only the merge queue program gives the three")
+    parser.add_argument("--merge-queue-line-number", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--merge-queue-line", help=argparse.SUPPRESS)
     return common.resolve_path_options(parser.parse_args(argv))
 
 
@@ -343,13 +376,17 @@ def merge_gate_after_retries(arguments, environment, wait):
         wait(SECONDS_BETWEEN_MERGE_GATE_TRIES)
 
 
-def merge_after_retries(command, environment, wait):
-    """Return the last run of the merge command."""
+def merge_after_retries(command, environment, wait, arguments):
+    """Return (the last run of the merge command, None), or (None, why the merge queue line
+    changed) when it changed before a try."""
     for attempt in range(1, MERGE_TRIES + 1):
+        changed = merge_queue_line_changed(arguments)
+        if changed:
+            return None, changed
         merge = run(command, environment)
         if (merge.returncode == 0 or BASE_BRANCH_MODIFIED_MERGE_REFUSAL not in merge.stderr
                 or attempt == MERGE_TRIES):
-            return merge
+            return merge, None
         print(f"merge try {attempt} of {MERGE_TRIES}: GitHub refused the merge because main "
               f"moved during it; this program runs the merge command again in "
               f"{SECONDS_BETWEEN_MERGE_TRIES} seconds", flush=True)
@@ -446,6 +483,62 @@ def review_tools_worktree_moved_to_main_refusal_message(worktree):
     return None
 
 
+def merge_queue_line_changed(arguments):
+    """Return None while the merge queue line the merge queue program checked is still the pull
+    request's last line, or with no --merge-queue-file; otherwise why not."""
+    if arguments.merge_queue_file is None:
+        return None
+    try:
+        last = merge_queue_file.pull_request_last_line_read_under_lock(
+            arguments.merge_queue_file, int(arguments.pull_request))
+    except OSError as error:
+        return (f"{arguments.merge_queue_file} could not be read, so whether a lane held the pull "
+                f"request after the merge queue program chose it is unknown: {error}")
+    if last == (arguments.merge_queue_line_number - 1, arguments.merge_queue_line):
+        return None
+    if last is None:
+        return (f"pull request {arguments.pull_request} no longer has a line in "
+                f"{arguments.merge_queue_file}, so it was taken out of the merge queue after the "
+                f"merge queue program chose it")
+    return (f"pull request {arguments.pull_request}'s last line in {arguments.merge_queue_file} "
+            f"is now line {last[0] + 1}, {last[1]!r}, not line "
+            f"{arguments.merge_queue_line_number}, {arguments.merge_queue_line!r}, so a lane "
+            f"changed its state, as with a HOLD- line, after the merge queue program chose it")
+
+
+def merge_queue_line_changed_stop(pull_request, changed, retargeted, branch, environment):
+    """Print why nothing merges, set the retargeted pull requests back onto branch, and return
+    the exit code."""
+    print(f"STOP: not merged: {changed}.", flush=True)
+    if not retargeted_pull_requests_set_back(pull_request, retargeted, branch, environment):
+        return EXIT_COULD_NOT_RUN
+    print("Nothing needs doing: the merge queue program reads the merge queue file again and "
+          "chooses again.")
+    return EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED
+
+
+def retargeted_pull_requests_set_back(pull_request, retargeted, branch, environment):
+    """Retarget each pull request in retargeted back onto branch; return whether all were."""
+    all_set_back = True
+    for number in retargeted:
+        edit = run(["gh", "pr", "edit", str(number), "--repo", REPOSITORY, "--base", branch],
+                   environment)
+        if edit.returncode != 0:
+            all_set_back = False
+            print(f"STOP: could not set pull request #{number} back onto {branch}: "
+                  f"{gh_error(edit)}\n"
+                  f"On its new base branch the merge queue program could merge it, with "
+                  f"{branch}'s commits, before pull request {pull_request}, which was not "
+                  f"merged.\n"
+                  f"Set it back by hand: gh pr edit {number} --repo {REPOSITORY} --base {branch}\n"
+                  f"Then resume the merge queue as its STOPPED notice for pull request "
+                  f"{pull_request} says.")
+            continue
+        print(f"set pull request #{number} back onto {branch}, since this merge did not happen",
+              flush=True)
+    return all_set_back
+
+
 def printed_merge_command(gate_output):
     lines = gate_output.splitlines()
     for index, line in enumerate(lines[:-1]):
@@ -457,7 +550,8 @@ def printed_merge_command(gate_output):
 def stacked_pull_requests_retarget(pull_request, environment):
     """Retarget the open pull requests based on this one's branch.
 
-    Return (exit code, the pull request's branch, None when it could not be read).
+    Return (exit code, the pull request's branch, None when it could not be read, the numbers
+    retargeted).
     """
     view = gh_read(["gh", "pr", "view", pull_request, "--repo", REPOSITORY,
                     "--json", "headRefName,baseRefName"], environment)
@@ -466,7 +560,7 @@ def stacked_pull_requests_retarget(pull_request, environment):
               f"pull requests based on it could not be found: {gh_error(view)}\n"
               f"Run this again once; if it fails the same way, tell the user this message as "
               f"printed, from its STOP line, which quotes gh's error, through this line.")
-        return EXIT_COULD_NOT_RUN, None
+        return EXIT_COULD_NOT_RUN, None, []
     branches = json.loads(view.stdout)
     branch, base = branches["headRefName"], branches["baseRefName"]
 
@@ -478,12 +572,12 @@ def stacked_pull_requests_retarget(pull_request, environment):
               f"{branch} could not be found: {gh_error(listing)}\n"
               f"Run this again once; if it fails the same way, tell the user this message as "
               f"printed, from its STOP line, which quotes gh's error, through this line.")
-        return EXIT_COULD_NOT_RUN, branch
+        return EXIT_COULD_NOT_RUN, branch, []
     stacked = sorted(entry["number"] for entry in json.loads(listing.stdout)
                      if entry["baseRefName"] == branch)
     if not stacked:
         print(f"no open pull request is based on {branch}")
-        return EXIT_MERGED, branch
+        return EXIT_MERGED, branch, []
 
     for number in stacked:
         edit = run(["gh", "pr", "edit", str(number), "--repo", REPOSITORY, "--base", base],
@@ -495,11 +589,11 @@ def stacked_pull_requests_retarget(pull_request, environment):
                   f"Retarget #{number} by hand: gh pr edit {number} --repo {REPOSITORY} "
                   f"--base {base}\n"
                   f"Then run this again.")
-            return EXIT_COULD_NOT_RUN, branch
+            return EXIT_COULD_NOT_RUN, branch, []
         print(f"retargeted pull request #{number} from {branch} to {base}; if this merge "
               f"does not happen, set it back with: gh pr edit {number} --repo {REPOSITORY} "
               f"--base {branch}", flush=True)
-    return EXIT_MERGED, branch
+    return EXIT_MERGED, branch, stacked
 
 
 def merged_branch_deleted(branch, environment):
@@ -1644,6 +1738,14 @@ def main(argv=None, wait=time.sleep):
               f"Run it as: scripts/{Path(__file__).name} <pull request number> "
               f"<the nn-head-commit, all 40 characters>")
         return EXIT_COULD_NOT_RUN
+    merge_queue_options = (arguments.merge_queue_file, arguments.merge_queue_line_number,
+                           arguments.merge_queue_line)
+    if any(option is not None for option in merge_queue_options) and None in merge_queue_options:
+        print("STOP: not merged: --merge-queue-file, --merge-queue-line-number and "
+              "--merge-queue-line are given together or not at all, since the line is checked "
+              "at its number in that file; nothing was run.\n"
+              "Run it with none of the three; only the merge queue program gives them.")
+        return EXIT_COULD_NOT_RUN
     outputs = arguments.merge_lane_worktrees_and_outputs_directory
     lock_path = outputs / MERGE_PROGRAM_RUN_LOCK_FILE_NAME
     try:
@@ -1922,11 +2024,19 @@ def merged_and_main_tested(arguments, wait, lock):
               f"Tell the user this message: only the user decides which command is right.")
         return EXIT_REFUSED
 
-    retarget_exit, branch = stacked_pull_requests_retarget(arguments.pull_request, environment)
+    changed = merge_queue_line_changed(arguments)
+    if changed:
+        return merge_queue_line_changed_stop(arguments.pull_request, changed, [], None,
+                                             environment)
+    retarget_exit, branch, retargeted = stacked_pull_requests_retarget(arguments.pull_request,
+                                                                       environment)
     if retarget_exit != EXIT_MERGED:
         return retarget_exit
 
-    merge = merge_after_retries(expected.split(), environment, wait)
+    merge, changed = merge_after_retries(expected.split(), environment, wait, arguments)
+    if changed:
+        return merge_queue_line_changed_stop(arguments.pull_request, changed, retargeted, branch,
+                                             environment)
     print(merge.stdout, end="")
     print(f"merge exit {merge.returncode}", flush=True)
     merge_error = f"the merge command exited {merge.returncode}" + (
