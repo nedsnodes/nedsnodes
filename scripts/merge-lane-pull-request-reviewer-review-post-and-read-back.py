@@ -197,7 +197,7 @@ The body starts with a line APPROVE or REQUEST_CHANGES, so the verdict shows
 even when the review is posted as a comment.
 
 For a review with a verdict, the success line also counts the reviewer's findings
-that lack, or leave unanswered, one of the hashtag lines docs/agents/pr-reviewer-instructions.md asks
+that lack, or leave unanswered, one of the hashtag lines docs/agents/pr-reviewer.prompt.md asks
 each finding on code to end with, FINDING_FACT_LINE_HASHTAGS, and names each such finding and the hashtags it
 lacks; a line that starts with the older label a hashtag replaced, from FINDING_FACT_LINE_OLDER_LABELS, counts
 as that hashtag's line. The findings are the comments of the
@@ -292,7 +292,7 @@ CODEX_GRADES_BODY_HEADING = "**Codex findings graded:**"
 FINDINGS_RECORD_BODY_HEADING = "**Codex findings the findings record already holds:**"
 FINDINGS_RECORD_CODEX_FINDING_MATCH_PROGRAM = Path(__file__).resolve().with_name(
     "findings-record-codex-finding-match-and-row-add-or-decide.py")
-# docs/agents/pr-reviewer-instructions.md asks a reviewer to end each finding on code with these hashtag lines.
+# docs/agents/pr-reviewer.prompt.md asks a reviewer to end each finding on code with these hashtag lines.
 FINDING_FACT_LINE_HASHTAGS = ("#defect_already_on_main", "#pull_request_triggers_the_defect",
                               "#false_report_of_success_on_failure", "#defect_evidence")
 # Reviewers may still write the labels the hashtags replaced, each followed by a colon.

@@ -86,7 +86,7 @@ MATCH_JUDGMENT_MODEL = "claude-sonnet-5-5"
 MATCH_JUDGMENT_TIMEOUT_SECONDS = 300
 MATCH_JUDGMENT_ANSWER = re.compile(r"\A(?:SAME (\d+)|NEW)\Z")
 CODEX_HEADING_PATH_AND_LINE = re.compile(r" — (\S+?):(\d+)(?:-\d+)?\s*\Z")
-# docs/agents/pr-reviewer-instructions.md asks a reviewer to end each finding on code with these hashtag lines.
+# docs/agents/pr-reviewer.prompt.md asks a reviewer to end each finding on code with these hashtag lines.
 FINDING_FACT_LINE_HASHTAG_FIELDS = {"#defect_already_on_main": "main_has_it",
                                     "#pull_request_triggers_the_defect": "this_pull_request_makes_it_happen",
                                     "#false_report_of_success_on_failure": "reports_success_on_failure",

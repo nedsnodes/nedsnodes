@@ -208,8 +208,10 @@ refuses, writing nothing, for every answer but --deferred,
 --moved-on-no-decision and --moved-on, which add no text, when the item has a
 start mark with no end mark of its number after it, an end mark with no start
 mark before it, a pair inside another pair, a pair whose number another
-pair of the walk-document uses, as a whole number, a pair with no text between
-its marks, or, outside every pair, a line that opens with a pair mark inside
+pair of the walk-document outside its Withdrawn versions uses, as a whole
+number, a pair with no text between
+its marks, or, outside every pair, a line that opens with a pair mark, after
+any list or quotation marker and a part's opening, inside
 fenced code or any other line outside code that holds a pair mark, with its
 number or without, and is not one numbered mark alone, or when any `#new` or
 `#new_if_d` line of the item has no text after its mark, is inside fenced or indented code, has text cut from its own line as
@@ -293,13 +295,21 @@ leaves the heading as it is when it holds the note already, or when it names mor
 than the deferred ones, such as `Items 3 to 5 of 9`; for the second, CLOSE
 prints that it gave the heading no note. When the answer is to one sub-step, such as 3.2,
 CLOSE first writes `Item 3.3 of M: `, `Item 3.4 of M: ` and so on, M the sub-step's
-heading's, into each titled `###` heading with no running count that follows it, up to
+heading's, starting after the last count that heading names, as `Items 3.2 and 3.3 of M` does, into each titled `###` heading with no running count that follows it, up to
 the next running count, a bold paragraph's or a superseded heading's included, the next
-heading above `###` or the next deeper Withdrawn heading, passing over a `###` Withdrawn
-heading's section, so that a sub-step added after the item was first shown is not passed
-over; it refuses, writing nothing, when another heading already holds one of those
-counts or the walk-minutes record an answer to one, and puts the headings back when a
-later check refuses before the walk-minutes take the answer. It then writes a `#next_to_present` line as the
+heading above `###` other than one whose label names only the sub-step's item, such as
+`## Item 3, amended: ...`, passing over the section of a `###` Withdrawn heading, which ends at
+the next `###` heading or higher; of a version kept below a sub-step, such as `#### Withdrawn
+version 1 of item 3.2`, or `#### Withdrawn version 1 of this item` under the sub-step, which ends
+at the next `###` heading or higher; and of a version of the item kept below it, such as `####
+Withdrawn version 1 of item 3`, which ends at the next heading above `###`; so that a sub-step
+added after the item was first shown is not passed over. It then works out once which held
+answers this close releases, as it records them below, and does the same after each released
+held sub-step, finding its heading by that sub-step's own M. It refuses when another heading already holds one of those counts or the
+walk-minutes record an answer to one, writing nothing in that pass; the headings an earlier pass
+of the same close numbered stay numbered, as a successful close writes them, and the refusal
+names them. A later check that refuses before the walk-minutes take the answer leaves them
+numbered too, and says so; a rerun of close does not number them again. It then writes a `#next_to_present` line as the
 minutes' last line, naming the next item: walking the walk-document's items in
 order, unnumbered items included, a once-deferred item placed just before the
 summary item, from the item after the answered one, and round again from the
@@ -1462,13 +1472,14 @@ WALK_WAITS_ON_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_WAITS_ON_T
                                 + r"[*_`]*(?:[:\s]\s*)?(.*?)[*_`\s]*$")
 WALK_FIRST_ENTERED_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_FIRST_ENTERED_TAG) + MARKER_END
                                      + r"[*_`]*[:\s]*(.*?)[*_`\s]*$")
-# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
-# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
-NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
-# A line outside code that holds one of these and is not a whole mark line is refused, whatever its form.
+NEW_TEXT_PAIR_MARK_LINE = load_walk_finder().NEW_TEXT_PAIR_MARK_LINE
+# A line outside code, every pair and every HTML comment that holds one of these and is not a whole mark line is
+# refused, whatever its form.
 NEW_TEXT_PAIR_MARK_WORD = re.compile(r"#new(?:_if_d)?_(?:start|end)(?![A-Za-z])\w*")
-# Fenced code may show the words in an example, so there only a line that opens with one is refused.
-NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(rf"^(?:Part\b|[\W\d])*?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
+# Fenced code may show the words in an example, so there only a line that opens with one, after any list or quotation
+# marker and a part's opening, is refused.
+NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(
+    rf"^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*)*(?:Part\s+\d+\.\s*)?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
 # A marked text ends above the first of these lines, because this program reads each on its own; a line opening
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
 MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
@@ -1853,9 +1864,16 @@ ITEM_READ_NOT_RUN = ("{item}: no new cold-read-fast-read: your changes since its
                      "number, path, file or program name, link, or line holding \"Recommendation:\", "
                      "\"The alternative:\" or `#case_against`.")
 RULING_DAYS_APPLIED = 90
+REUSABLE_PROMPT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                        / "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common.py")
+# The reusable-prompt endings come from the recognizer, so a renamed prompt file stays a standing document.
 STANDING_DOCUMENT_PLACE_CITED = re.compile(
     r"(?:GHI-MD\s*\d+|[\w./-]*(?:CLAUDE|AGENTS|SKILL)\.md|docs/nedsnodes-wiki/[\w./&-]+|docs/issues/[\w./-]+"
-    r"|[\w./-]*design\.md|[\w./-]+-instructions\.md)`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
+    r"|[\w./-]*design\.md|[\w./-]+(?:"
+    + "|".join(re.escape(suffix) for suffix in load_module(
+        "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common",
+        REUSABLE_PROMPT_FILE).REUSABLE_PROMPT_SUFFIXES)
+    + r"))`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
 # A standing document named inside the user's quoted words is not what the citation cites.
 QUOTATION = re.compile(r'"[^"]*"|“[^”]*”')
 # A date glued to a hyphen, a letter or a slash is part of a name, such as a walk-minutes file's.
@@ -2312,7 +2330,7 @@ def item_line_ranges(walk_finder, minutes, value, numbers, total, parser, named_
         raise Failure(f"{named_by or f'the last `#next_to_present` line in {minutes}'}, `{value}`: {problem}")
     text = document.read_text(encoding="utf-8")
     tokens = parser.parse(text)
-    openings = walk_finder.item_opening_lines(text, parser, tokens)
+    openings = walk_finder.item_opening_lines(text, parser)
     lines = text.split("\n")
     ranges = []
     for unit in spans:
@@ -2340,14 +2358,24 @@ def comment_openings_in_tags_escaped(text):
     return HTML_OPEN_TAG.sub(lambda tag: tag[0].replace("<!--", "&lt;!--"), text)
 
 
+def lines_emptied(lines, numbers):
+    """Return lines with each one whose 0-based number is in numbers made empty."""
+    return ["" if number in numbers else line for number, line in enumerate(lines)]
+
+
 def item_lines(walk_finder, minutes, value, numbers, total, parser):
     """Return (walk-document path, the lines of the items numbered, outside fenced code, the items' marks as
     new_marks returns them, the problem line of each mark whose text would not be read whole, the same lines
-    as the first read with no `<!--` inside an HTML open tag opening a comment)."""
+    as the first read with no `<!--` inside an HTML open tag opening a comment). A line inside a numbered pair is the
+    pair's text, not the item's, so it is empty in both lists of lines."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
-    lines = walk_finder.prose_lines(text, parser, tokens)
-    marks = new_marks(text, tokens, ranges, lines)
-    tag_comments_kept = walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser)
+    shown = walk_finder.prose_lines(text, parser, tokens)
+    marks = new_marks(text, tokens, ranges, shown)
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+        text, parser, tokens)
+    lines = lines_emptied(shown, inside_pairs)
+    tag_comments_kept = lines_emptied(walk_finder.prose_lines(comment_openings_in_tags_escaped(text), parser),
+                                      inside_pairs)
     return (document, [line for first, end in ranges for line in lines[first:end]], marks,
             unreadable_new_marks(marks),
             [line for first, end in ranges for line in tag_comments_kept[first:end]])
@@ -2435,12 +2463,98 @@ quotation markers. paired is true for a numbered start mark whose end mark close
 every line between the two, as written. pair_problem is the refusal line of a pair mark that does not pair."""
 
 
-def new_text_pairs(lines, shown, code, fenced, ranges):
+def code_lines_and_fenced_lines(tokens):
+    """Return ({the 0-based number of each line of code: the line its block ends at}, the numbers of the lines of
+    fenced code)."""
+    code, fenced = {}, set()
+    for token in tokens:
+        if token.map is not None and token.type in ("fence", "code_block"):
+            code.update((number, token.map[1]) for number in range(*token.map))
+            if token.type == "fence":
+                fenced.update(range(*token.map))
+    return code, fenced
+
+
+@functools.cache
+def code_span_recording_parser():
+    """Return (a Markdown parser, the list it adds the (text parsed, start, end) of each code span to)."""
+    from markdown_it.rules_inline import backtick
+    parser, spans = load_walk_finder().markdown_parser(), []
+
+    def backtick_recording_code_spans(state, silent):
+        start, token_count = state.pos, len(state.tokens)
+        matched = backtick(state, silent)
+        if len(state.tokens) > token_count and state.tokens[-1].type == "code_inline":
+            spans.append((state.src, start, state.pos))
+        return matched
+
+    parser.inline.ruler.at("backticks", backtick_recording_code_spans)
+    return parser, spans
+
+
+def text_with_code_spans_masked(text, tokens):
+    """Return text with each character of the code spans the Markdown parser reads in it, line breaks left out, made
+    a space, so that a span over several lines is masked on each and the words around a span stay apart. A line the
+    parser does not give as written, such as a table row with an escaped pipe, has its code spans masked line by
+    line."""
+    walk_finder = load_walk_finder()
+    parser, spans = code_span_recording_parser()
+    lines = text.split("\n")
+    for token in tokens:
+        if token.type != "inline" or token.map is None or "`" not in token.content:
+            continue
+        spans.clear()
+        parser.parseInline(token.content)
+        content = list(token.content)
+        for source, start, end in spans:
+            # An image's alternative text is parsed as a text of its own, whose positions are not the paragraph's.
+            if source == token.content:
+                content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
+        for number, (written, hidden) in enumerate(zip(token.content.split("\n"), "".join(content).split("\n")),
+                                                   start=token.map[0]):
+            column = lines[number].find(written)
+            if column >= 0:
+                lines[number] = lines[number][:column] + hidden + lines[number][column + len(written):]
+            else:
+                lines[number] = walk_finder.CODE_SPAN.sub(" ", lines[number])
+    return "\n".join(lines)
+
+
+def withdrawn_version_line_ranges(walk_finder, headings, units, line_count):
+    """Return the (first line, end) of each Withdrawn section, headings being top_level_headings' and units
+    item_unit_spans'. A version kept below a unit under a `####` Withdrawn heading ends where
+    versions_kept_below_live_version_and_their_end says; any other, such as one under
+    `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own."""
+    ranges = []
+    for unit in units:
+        for number in unit[0]:
+            kept, kept_end = versions_kept_below_live_version_and_their_end(
+                walk_finder, headings, units, unit[3], number, line_count)
+            ranges += [(line, kept_end) for line, _, _, _, markup in kept
+                       if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
+    return ranges + [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
+                                + [line_count]))
+                     for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+
+
+def live_line_numbers(text, tokens, numbers):
+    """Return those of the 0-based line numbers that stand in no Withdrawn section of the walk-document's text."""
+    walk_finder = load_walk_finder()
+    withdrawn = withdrawn_version_line_ranges(
+        walk_finder, top_level_headings(walk_finder, tokens),
+        walk_finder.item_unit_spans(text, walk_finder.markdown_parser()), len(text.split("\n")))
+    return [number for number in numbers if not any(first <= number < end for first, end in withdrawn)]
+
+
+def new_text_pairs(text, tokens, ranges, shown):
     """Return (the NewMark of each numbered pair or refused pair mark in the ranges, in order, the 0-based numbers
     of the lines inside the ranges' pairs, which hold text and no marks). A number used by two start marks
-    anywhere in the walk-document is refused at each one in the ranges. code and fenced hold the 0-based numbers of
-    the lines of all code and of fenced code; indented code is an example, neither read nor refused."""
-    code_span = load_walk_finder().CODE_SPAN
+    in the walk-document outside its Withdrawn versions is refused at each one in the ranges. Indented code is an
+    example, neither read nor refused."""
+    walk_finder = load_walk_finder()
+    lines = text.split("\n")
+    code, fenced = code_lines_and_fenced_lines(tokens)
+    outside_spans = walk_finder.prose_lines(text_with_code_spans_masked(text, tokens), None, tokens)
 
     def pair_mark(number):
         return None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(shown[number])
@@ -2452,7 +2566,7 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
             return opening and opening[1]
         if number in code or pair_mark(number):
             return None
-        word = NEW_TEXT_PAIR_MARK_WORD.search(code_span.sub("", shown[number]))
+        word = NEW_TEXT_PAIR_MARK_WORD.search(outside_spans[number])
         return word and word[0]
 
     starts_by_number = collections.defaultdict(list)
@@ -2460,6 +2574,9 @@ def new_text_pairs(lines, shown, code, fenced, ranges):
         match = pair_mark(number)
         if match and match[2] == "start":
             starts_by_number[int(match[3])].append(number)
+    for pair, starts in starts_by_number.items():
+        if len(starts) > 1:
+            starts_by_number[pair] = live_line_numbers(text, tokens, starts)
     found, inside = [], set()
 
     def refuse(mark, number, problem, /, **values):
@@ -2525,20 +2642,17 @@ def new_marks(text, tokens, ranges, shown):
     short-answer hook reads it, so a mark with only the label has no text on its line."""
     new_text_label = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE).NEW_TEXT_LABEL
     lines = text.split("\n")
-    code, fenced, paragraphs = {}, set(), []
+    code, _ = code_lines_and_fenced_lines(tokens)
+    paragraphs = []
     for token in tokens:
         if token.map is None:
             continue
-        if token.type in ("fence", "code_block"):
-            code.update((number, token.map[1]) for number in range(*token.map))
-            if token.type == "fence":
-                fenced.update(range(*token.map))
-        elif token.type == "paragraph_open":
+        if token.type == "paragraph_open":
             paragraphs.append(token.map)
         elif token.type == "heading_open" and token.markup in ("=", "-"):
             # A setext heading's lines above its underline read as one paragraph, which the item copy shows them as.
             paragraphs.append([token.map[0], token.map[1] - 1])
-    marks, inside_pairs = new_text_pairs(lines, shown, code, fenced, ranges)
+    marks, inside_pairs = new_text_pairs(text, tokens, ranges, shown)
     new_text_mark_line = load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN
     for first, end in ranges:
         for number in range(first, end):
@@ -3639,7 +3753,8 @@ def earlier_read_texts_kept_as_withdrawn_versions(walk_finder, minutes, value, n
 
 def top_level_headings(walk_finder, tokens):
     """(first line, line after the heading, level, text, markup) of each top-level heading; a setext heading's
-    underline is inside it."""
+    underline is inside it. tokens are walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden's parse,
+    so a heading in a pair's proposed text is none of them."""
     return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
             for index, token in enumerate(tokens)
             if token.type == "heading_open" and token.map is not None and token.level == 0]
@@ -3681,7 +3796,8 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
         body = heading_body(walk_finder, copied)
         text = "\n".join(lines)
         spans = walk_finder.item_unit_spans(text, parser)
-        headings = top_level_headings(walk_finder, parser.parse(text))
+        headings = top_level_headings(
+            walk_finder, walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser))
         withdrawn, below = versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number,
                                                                           len(lines))
         kept_bodies = {as_written_key("\n".join(lines[found[1]:end])):
@@ -3976,10 +4092,9 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     the item's number, n counting from 1 in walk-document order and M its heading's, and return whether any was
     written; with write False, only refuse or return False. The headings counted are the live `###` headings the
     item owns: those from its heading to the end of its last numbered sub-step that start no numbered unit, stand in
-    no Withdrawn section and in no other item's unit. A version kept below a unit under a `####` Withdrawn heading
-    ends where versions_kept_below_live_version_and_their_end says, so the `###` headings of a version kept below
-    item 2 stay inside it, while a `###` after one kept below sub-step 2.1 does not. Any other Withdrawn section,
-    such as one under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own. A `###`
+    no Withdrawn section, as withdrawn_version_line_ranges gives them, in no numbered pair of marks, whose headings
+    are its text, and in no other item's unit. The `###` headings of a version kept below item 2 stay inside it, while
+    a `###` after one kept below sub-step 2.1 does not. A `###`
     sub-step heading the walk finder could not number, such as `### Items 1.4 to 1.3 of 1`, counts as an owned
     unnumbered one unless the unit above it is another item's; a malformed heading at another level ends the unit
     above it. Not handled: a malformed sub-step heading followed by a numbered sub-step whose total differs from the
@@ -3994,7 +4109,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     text = document.read_text(encoding="utf-8")
     all_units = walk_finder.item_unit_spans(text, parser)
     unit = walk_finder.waiting_item_units(document, value, numbers, total, parser, all_units)[1][0]
-    tokens = parser.parse(text)
+    tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     heading = next((token for token in tokens if token.map is not None and token.map[0] == unit[3]
                     and token.type == "heading_open"), None)
     if heading is None or heading.markup != walk_finder.UNNUMBERED_ITEM_HEADING_MARKUP or len(unit[0]) != 1:
@@ -4015,16 +4130,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
                     key=lambda each: each[3])
         return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
 
-    withdrawn = []
-    for each in readable:
-        for number in each[0]:
-            kept, kept_end = versions_kept_below_live_version_and_their_end(
-                walk_finder, headings, all_units, each[3], number, len(lines))
-            withdrawn += [(line, kept_end) for line, _, _, _, markup in kept
-                          if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
-    withdrawn += [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
-                             + [len(lines)]))
-                  for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
+    withdrawn = withdrawn_version_line_ranges(walk_finder, headings, all_units, len(lines))
     owned = [(line, content) for line, _, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
              and not any(each[3] == line for each in readable)
@@ -4067,13 +4173,20 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
 def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
                                                                                     answered_numbers, total, parser):
     """Return (the walk-document, its text with `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on written into
-    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, M its heading's, the numbered
+    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, n the last count of K its
+    heading names, M its heading's, the numbered
     headings), or None when there is no such heading, so that a sub-step added under item K after the read step
     numbered K's sub-steps is not passed over. The scan stops at the next running count
     the walk finder starts a unit on, a bold paragraph's and a superseded heading's included, at a heading above
-    `###`, and at a deeper Withdrawn heading, such as `#### Withdrawn version 1 of item 2.2`; it passes over a `###`
-    Withdrawn heading's section, which ends at the next `###` heading or higher, as the read step bounds it. Refuses
-    when a count it would write is already another heading's or one the walk-minutes record an answer to."""
+    `###` unless its label names only item K or an item K is under, as `## Item 2, amended: ...` does for 2.2. It
+    passes over the section of a deeper Withdrawn heading that names item K or an item K is under, such as
+    `#### Withdrawn version 1 of item 2`, or that names no item and stands under such a heading above `###`, which
+    holds the old version's own `###` headings and ends at the next heading above `###`, so a `## Item 2, amended:
+    ...` after it starts the scan again. It passes over the section of a `###` Withdrawn heading, of a deeper one that
+    names only other items, such as `#### Withdrawn version 1 of item 2.2`, and of a deeper one that names no item
+    and stands under a `###` heading, such as `#### Withdrawn version 1 of this item` under K.n; each ends at the
+    next `###` heading or higher, as the read step bounds them. Refuses when a count it would
+    write is already another heading's or one the walk-minutes record an answer to."""
     if len(answered_numbers) != 1 or "." not in answered_numbers[0]:
         return None
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
@@ -4083,25 +4196,41 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
         unit = walk_finder.waiting_item_units(document, value, answered_numbers, total, parser, all_units)[1][0]
     except (OSError, walk_finder.UnusableRange):
         return None  # walk_document_items refuses it next, with its own message.
-    tokens = parser.parse(text)
+    tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     lines = text.split("\n")
     # A paragraph can start the next unit, so the stop is a line, not a heading.
     stop = min([start[5] for start in walk_finder.item_unit_starts(tokens, lines) if start[5] > unit[3]]
                + [len(lines)])
-    following, withdrawn_level = [], None
+    parts_of_number = answered_numbers[0].split(".")
+    above = {".".join(parts_of_number[:end]) for end in range(1, len(parts_of_number))}
+    # An item's own kept version, under `#### Withdrawn version 1 of item 2`, holds its old `###` headings and ends
+    # only at the next heading above `###`.
+    # A Withdrawn heading that names no item, such as `#### Withdrawn version 1 of this item`, is the kept version of
+    # the heading it stands under, as the read step reads it: under a `###` heading it ends at the next `###`.
+    following, withdrawn_level, in_kept_item_version, under_item = [], None, False, False
     for line, _, level, content, markup in top_level_headings(walk_finder, tokens):
         if line <= unit[3]:
             continue
-        if line >= stop or level < 3:
+        if line >= stop:
             break
-        if withdrawn_level is not None and level > withdrawn_level:
+        if level < 3:
+            if walk_finder.heading_ends_unit(level, walk_finder.label_numbers(content), level, above):
+                break
+            withdrawn_level, in_kept_item_version, under_item = None, False, True
+            continue
+        if in_kept_item_version or (withdrawn_level is not None and level > withdrawn_level):
             continue
         withdrawn_level = None
         if walk_finder.WITHDRAWN_HEADING.match(content):
-            if level > 3:
-                break
-            withdrawn_level = level
+            named = walk_finder.withdrawn_heading_items(content)
+            if level > 3 and (named & above if named else under_item):
+                in_kept_item_version = True
+                continue
+            withdrawn_level = 3
             continue
+        # A deeper heading such as `#### Background` stays under the item; only a `###` heading starts a sub-step.
+        if level == 3:
+            under_item = False
         parts = SUB_STEP_HEADING_PARTS.match(lines[line])
         if markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP and parts and parts[2]:
             following.append((line, parts))
@@ -4109,7 +4238,10 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
         return None
     answered_in_minutes = set().union(*minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser))
     item, _, last = answered_numbers[0].rpartition(".")
-    for position, (line, parts) in enumerate(following, start=int(last) + 1):
+    # A heading such as `### Items 2.2 and 2.3 of 4` holds counts after the answered one; numbering starts after them.
+    last = max([int(number.rpartition(".")[2]) for number in unit[0] if number.rpartition(".")[0] == item]
+               + [int(last)])
+    for position, (line, parts) in enumerate(following, start=last + 1):
         number = f"{item}.{position}"
         held = [each[3] for each in all_units if number in each[0]]
         if held:
@@ -4914,11 +5046,19 @@ def heading_title(walk_finder, line):
     return squeezed(title.strip(" *_")).lower()
 
 
+def prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser):
+    """The walk finder's prose_lines of text, each line inside a numbered pair made empty."""
+    tokens = parser.parse(text)
+    return lines_emptied(walk_finder.prose_lines(text, parser, tokens),
+                         walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+                             text, parser, tokens))
+
+
 def unshown_items_first_entered_stamped(walk_finder, text, units, parser, today):
     """text with a line `#approval_walk_item_first_entered today` written right under the heading of each unshown item
     that has no such line."""
     lines = text.split("\n")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     unstamped = [unit[3] for unit in unshown_units(walk_finder, units, lines)
                  if not any(WALK_FIRST_ENTERED_LINE.match(line) for line in prose[unit[3] + 1:unit[4]])]
     for first in reversed(unstamped):
@@ -4935,7 +5075,7 @@ def unshown_items_placing(walk_finder, text, units, parser, document, today):
     `#approval_walk_item_waits_on` title that no other item heading has, or when unshown items wait on each other in
     a circle."""
     lines = text.split("\n")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     titles = {}
     for unit in units:
         key = unit[3] if walk_finder.approval_walk_unit_is_unnumbered_item(unit) else None
@@ -5420,13 +5560,12 @@ def item_a_bump_suspended(walk_finder, minutes, parser, decided_numbers, order, 
     return []
 
 
-def held_items_decided_with(walk_finder, minutes, parser, answered_numbers, item, outcome, decided_through_sub_steps):
+def held_items_decided_with(walk_finder, text, parser, answered_numbers, item, outcome, decided_through_sub_steps):
     """Return [(close line, the text of the item whose outcome it records)], one close line for each item whose answer the
-    minutes hold, directly or through a chain of held items, and that no close line decides yet, giving it the
+    walk-minutes text holds, directly or through a chain of held items, and that no close line decides yet, giving it the
     outcome of what it was held for: outcome for answered_numbers, when outcome is given, and, for an item
     decided_through_sub_steps maps to approved or disapproved, as items_decided_through_sub_steps gives them, that
     item's outcome."""
-    text = minutes.read_text(encoding="utf-8")
     decided, _ = minutes_record(walk_finder, text, parser)
     holds = held_answers(walk_finder, text, parser)
     # Each released number maps to (its outcome, the item whose outcome it carries), so a chain started by this
@@ -5731,15 +5870,25 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                   + [CLOSE_HELD_NEXT.format(item=item, new_item=waiting, command=read_step_command_with_cwd(top))])
         print("\n".join(output))
         return 0
-    # Written before walk_document_items, so its order holds the sub-steps numbered here. A later refusal leaves them
-    # numbered, as a successful close writes them, and a rerun does not number them again; the refusal says so.
-    numbered = approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(
-        walk_finder, top, minutes, value, answered_numbers, total, parser)
-    if numbered:
-        numbered[0].write_text(numbered[1], encoding="utf-8")
+    # Written before the releases are worked out, so a sub-step numbered after the answered one keeps its item
+    # undecided, and before walk_document_items, so its order holds them. A later refusal leaves them numbered, as a
+    # successful close writes them, and a rerun does not number them again; the refusal says so.
+    numbered = None
+
+    def sub_steps_numbered_after(numbers, numbers_total):
+        nonlocal numbered
+        written = approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(
+            walk_finder, top, minutes, value, numbers, numbers_total, parser)
+        if written:
+            written[0].write_text(written[1], encoding="utf-8")
+            numbered = written[:2] + ((numbered[2] if numbered else []) + written[2],)
+
     try:
-        count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers,
-                                                                    total, parser, "close", top)
+        sub_steps_numbered_after(answered_numbers, total)
+        # Unstamped, so a refusal while numbering after a released held sub-step below leaves the walk-document as
+        # the numbering wrote it.
+        _, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers, total,
+                                                                parser, "close", top, stamp=False)
         # Only a plain decision passes to the items held for this one; after a deferral, a move on or answers to parts
         # they stay waiting, so the walk shows them to the user.
         held_outcome = None
@@ -5761,9 +5910,7 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             # A walk with no summary item puts a deferred item last, where it needs no note; an item that leaves the
             # walk takes out the note that says where it went.
             noted = lines is CLOSE_DEFERRED_LINES and summary is not None
-            output = ([line.format(item=item) for line in lines]
-                      + deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted)
-                      + statuses)
+            output = [line.format(item=item) for line in lines]
         elif answered.startswith(MOVED_ON_PREFIX):
             recorded = CLOSE_MOVED_ON_MINUTES.format(item=item, reason=answered[len(MOVED_ON_PREFIX):])
             word = RULING_GIVEN_MOVED_ON
@@ -5790,30 +5937,48 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                 held_outcome = OUTCOMES[DISAPPROVED if answered == DISAPPROVED else APPROVED]
                 recorded = CLOSE_TOOK_EFFECT_MINUTES.format(item=item, answered=answered, outcome=held_outcome)
             output = [line.format(item=item) for line in CLOSE_TOOK_EFFECT_LINES] + list(CLOSE_TOOK_EFFECT_NEXT)
+        before = minutes.read_text(encoding="utf-8")
+        sub_steps_of = approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(
+            walk_finder, units or [], approval_walk_minutes_unit_each_item_number_was_last_presented_in(
+                walk_finder, units or [], before, parser))
+        inferred_before = items_decided_through_sub_steps(
+            order, minutes_ruling_words(walk_finder, before, parser)[0], sub_steps_of,
+            held_answers_unresolved(walk_finder, before, parser))
+        # A held answer is released by its new item's own answer, or by the last of its sub-steps, at this close or,
+        # for one an earlier close missed, at any close after it. Worked out once, on the walk-minutes as they will
+        # read once the answer is recorded, so the numbering below and the recording agree on what is released.
+        with_answer = before + ("" if not before or before.endswith("\n") else "\n") + recorded + "\n"
+        held = held_items_decided_with(
+            walk_finder, with_answer, parser, answered_numbers, item, held_outcome,
+            items_decided_through_sub_steps(order, minutes_ruling_words(walk_finder, with_answer, parser)[0],
+                                            sub_steps_of, held_answers_unresolved(walk_finder, with_answer, parser)))
+        # A released held sub-step is decided, so the sub-steps added after it are numbered too; each held heading is
+        # found by its own M, since a reused number can stand under two headings, and a heading of several sub-steps
+        # from the last of them. Its new sub-steps are not yet answered, so they decide no item and release nothing.
+        for line, _ in held:
+            held_numbers, held_total = walk_finder.parse_items(line.split(": ")[0])
+            sub_steps = [number for number in held_numbers if "." in number]
+            if sub_steps:
+                sub_steps_numbered_after(
+                    [max(sub_steps, key=lambda number: [int(part) for part in number.split(".")])], held_total)
+        count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers,
+                                                                    total, parser, "close", top)
+        output += (deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted)
+                   + statuses if answered == DEFERRED else [])
         if answered != DEFERRED:
             deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted=False)
     except Failure as problem:
         if numbered:
             problem.args = (sub_step_headings_numbered_before_refusal(problem.args[0], *numbered),) + problem.args[1:]
         raise
-    before = minutes.read_text(encoding="utf-8")
+    # Again, for the sub-steps numbered after a released held one.
     sub_steps_of = approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(
         walk_finder, units or [], approval_walk_minutes_unit_each_item_number_was_last_presented_in(
             walk_finder, units or [], before, parser))
-    inferred_before = items_decided_through_sub_steps(order, minutes_ruling_words(walk_finder, before, parser)[0],
-                                                      sub_steps_of, held_answers_unresolved(walk_finder, before, parser))
     append_to_minutes(minutes, [recorded])
     word = RULING_GIVEN_WORDS[held_outcome] if held_outcome else word
     rulings = [(number, word) for number in answered_numbers]
     accepted = [item] if held_outcome == OUTCOMES[APPROVED] or some_part_approved else []
-    # A held answer is released by its new item's own answer, or by the last of its sub-steps, at this close or,
-    # for one an earlier close missed, at any close after it.
-    words, _ = minutes_ruling_words(walk_finder, minutes.read_text(encoding="utf-8"), parser)
-    held = held_items_decided_with(
-        walk_finder, minutes, parser, answered_numbers, item, held_outcome,
-        items_decided_through_sub_steps(order, words, sub_steps_of,
-                                        held_answers_unresolved(walk_finder, minutes.read_text(encoding="utf-8"),
-                                                                parser)))
     if held:
         append_to_minutes(minutes, [line for line, _ in held])
     for line, ruled_by in held:

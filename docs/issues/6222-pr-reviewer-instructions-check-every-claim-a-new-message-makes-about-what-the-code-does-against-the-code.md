@@ -6,7 +6,7 @@ issue: "[PR reviewer instructions: check every claim a new message makes about w
 
 Filed from agent-seat merge-lane-1's task list at a session-handoff; not yet vetted by the user.
 
-## Task #707 of agent-seat merge-lane-1: Propose for docs/agents/pr-reviewer-instructions.md (via its owner, user vets): check every claim a new message makes about what the code does against the code
+## Task #707 of agent-seat merge-lane-1: Propose for docs/agents/pr-reviewer.prompt.md (via its owner, user vets): check every claim a new message makes about what the code does against the code
 
 Moved here from that agent-seat's task list at a session-handoff.
 

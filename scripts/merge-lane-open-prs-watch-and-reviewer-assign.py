@@ -143,6 +143,25 @@ file, so merge-batch-start reports DIED MID-MERGE. Only a STARTED outcome is rec
 with no waiting line, or whose merge-batch-start prints nothing, writes no task and sends no
 message; an unreadable queue file, a merge queue program that cannot be loaded, or a
 merge-batch-start that cannot run, fails or hangs, opens one task.
+With --waiting-pull-request-conflict-messages, each --poll-once run whose GitHub poll succeeded
+then checks, in the checkout this program runs from, every pull request that waits for a merge-lane's
+review as above: against main, at each new nn-head-commit and each time main moves, and against every
+other open pull request that is not a draft, at a new nn-head-commit of either. It fetches by commit
+the nn-head-commits the checkout lacks, and writes only unreferenced commit objects there. It sends:
+- to the author of a waiting pull request that conflicts with main, the conflict-with-main message,
+  which says to run scripts/branch-conflict-check.py --pull-request <number> and do what it prints;
+- to both authors of two pull requests, one of them waiting, that conflict once either merges first,
+  that are stacked one on the other, that share a commit main lacks, or one of which names the other in
+  a #replaces line of its description, the message about two pull requests, each naming the other pull
+  request and its author. A pair with a side that conflicts with main is not checked for the conflict
+  after a merge, since that side gets the conflict-with-main message and is replaced.
+Each message is sent once for its pull request's nn-head-commit, and a pair's once for the two
+nn-head-commits; a message is sent again only after the check stopped calling for it and calls for it
+again. Once the first of a pair merges, main has moved, so the next run checks the second against main.
+The author is the agent-seat named as the author of the first commit, when it has a task list and an
+agent-home on this machine, and the message is a task on that task list; else the message is a comment
+on the pull request. A failed check, or a message not sent, opens one task on --task-list-directory and
+is retried at the next run. The check runs after the merge batch start, so it never delays one.
 A cron run, the loop watcher and the seed each hold a lock file
 beside the assignment file from reading it to replacing it.
 
@@ -155,6 +174,7 @@ import fcntl
 import getpass
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -182,6 +202,12 @@ _task_list_write_spec = importlib.util.spec_from_file_location(
     / "agent_seat_task_list_new_pending_task_write__common.py")
 agent_seat_task_list = importlib.util.module_from_spec(_task_list_write_spec)
 _task_list_write_spec.loader.exec_module(agent_seat_task_list)
+_agent_seat_name_spec = importlib.util.spec_from_file_location(
+    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common",
+    Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py")
+agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_spec)
+_agent_seat_name_spec.loader.exec_module(agent_seat_name)
 
 DEFAULT_REPO = "nedsnodes/nedsnodes"
 DEFAULT_POLL_SECONDS = 60.0
@@ -243,6 +269,12 @@ MINIMUM_PLAUSIBLE_TOKEN_CHARS = 8
 MERGE_QUEUE_PROGRAM = Path(__file__).resolve().with_name(
     "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
 MERGE_BATCH_START_TIMEOUT_SECONDS = 60
+# Sized to the slowest step, a fetch of the heads of every new pull request at once.
+WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS = 300
+WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED = 5
+# The cron job runs this program from the reference-checkout, a checkout of DEFAULT_REPO.
+WATCHER_CHECKOUT = Path(__file__).resolve().parents[1]
+WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND = "it could not check or tell waiting pull requests' conflicts"
 
 OPEN_PULL_REQUESTS_QUERY = """
 query($owner: String!, $name: String!, $cursor: String) {
@@ -252,6 +284,7 @@ query($owner: String!, $name: String!, $cursor: String) {
       nodes {
         number
         title
+        body
         isDraft
         headRefOid
         author { login }
@@ -360,6 +393,7 @@ def pull_request_from_node(node):
         "number": number,
         "head_sha": head_sha,
         "title": node.get("title") or "",
+        "body": node.get("body") or "",
         "is_draft": bool(node.get("isDraft")),
         "author": author,
         # The agent-seat launchers set GIT_AUTHOR_NAME to the agent-seat's name.
@@ -1306,6 +1340,297 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     return 0
 
 
+class WaitingPullRequestConflictCheckFailed(Exception):
+    """A git or gh step of the conflict check failed; the text names the step and its error."""
+
+
+def waiting_pull_request_conflict_check_git(checkout, arguments, environment=None):
+    """Run git in checkout and return the completed process; raise WaitingPullRequestConflictCheckFailed
+    when it cannot run or does not finish."""
+    try:
+        return subprocess.run(["git", "-C", str(checkout), *arguments], capture_output=True, text=True,
+                              check=False, timeout=WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS,
+                              env=environment)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise WaitingPullRequestConflictCheckFailed(
+            f"{shlex.join(['git', *arguments])} in {checkout} did not finish: {type(error).__name__}: {error}")
+
+
+def waiting_pull_request_conflict_check_git_output(checkout, arguments, environment=None):
+    result = waiting_pull_request_conflict_check_git(checkout, arguments, environment)
+    if result.returncode != 0:
+        raise WaitingPullRequestConflictCheckFailed(
+            f"{shlex.join(['git', *arguments])} in {checkout} exited {result.returncode}: "
+            f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+    return result.stdout
+
+
+def waiting_pull_request_merge_tree(checkout, ours, theirs):
+    """Merge theirs into ours without a work tree; return (conflicts, tree, conflicting files)."""
+    result = waiting_pull_request_conflict_check_git(
+        checkout, ["merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs])
+    lines = result.stdout.split("\n")
+    # merge-tree exits 1 for a conflict, but also for a commit it cannot read, which prints no tree.
+    if result.returncode not in (0, 1) or not re.fullmatch(r"[0-9a-f]{40}", lines[0]):
+        raise WaitingPullRequestConflictCheckFailed(
+            f"git merge-tree {ours[:HEAD_SHA_PREFIX_CHARS]} {theirs[:HEAD_SHA_PREFIX_CHARS]} in {checkout} "
+            f"exited {result.returncode} with no tree: "
+            f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+    return result.returncode == 1, lines[0], [name for name in lines[1:] if name]
+
+
+def waiting_pull_request_conflicts_after_first_merges(checkout, main_sha, first_head, second_head):
+    """The files in which second_head conflicts once first_head has merged into main; both merge
+    cleanly into main alone."""
+    _, tree, _ = waiting_pull_request_merge_tree(checkout, main_sha, first_head)
+    identity = {"GIT_AUTHOR_NAME": "open-pull-request watcher", "GIT_AUTHOR_EMAIL": "watcher@localhost",
+                "GIT_COMMITTER_NAME": "open-pull-request watcher", "GIT_COMMITTER_EMAIL": "watcher@localhost"}
+    # An unreferenced commit, which git's garbage collection removes; no branch moves.
+    first_merged = waiting_pull_request_conflict_check_git_output(
+        checkout, ["commit-tree", tree, "-p", main_sha, "-p", first_head, "-m", "conflict check"],
+        {**os.environ, **identity}).strip()
+    conflicts, _, files = waiting_pull_request_merge_tree(checkout, first_merged, second_head)
+    return files if conflicts else []
+
+
+def waiting_pull_request_shares_commits(checkout, main_sha, head_a, head_b):
+    """Whether the two heads share a commit that main does not have."""
+    base = waiting_pull_request_conflict_check_git(checkout, ["merge-base", head_a, head_b])
+    # merge-base exits 1 when the two have no common commit at all.
+    if base.returncode == 1:
+        return False
+    if base.returncode != 0:
+        raise WaitingPullRequestConflictCheckFailed(
+            f"git merge-base {head_a[:HEAD_SHA_PREFIX_CHARS]} {head_b[:HEAD_SHA_PREFIX_CHARS]} in {checkout} "
+            f"exited {base.returncode}: {one_line_snippet(base.stderr, FAILURE_REASON_SNIPPET_CHARS)}")
+    ancestor = waiting_pull_request_conflict_check_git(
+        checkout, ["merge-base", "--is-ancestor", base.stdout.strip(), main_sha])
+    if ancestor.returncode not in (0, 1):
+        raise WaitingPullRequestConflictCheckFailed(
+            f"git merge-base --is-ancestor {base.stdout.strip()[:HEAD_SHA_PREFIX_CHARS]} "
+            f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in {checkout} exited {ancestor.returncode}: "
+            f"{one_line_snippet(ancestor.stderr, FAILURE_REASON_SNIPPET_CHARS)}")
+    return ancestor.returncode == 1
+
+
+def waiting_pull_request_replaced_numbers(pull_request, repo):
+    try:
+        return set(fix_round.replaces_reader.replaced_pull_request_numbers_on_replaces_lines(
+            pull_request["body"], repo, pull_request["number"]))
+    except fix_round.replaces_reader.ReplacedPullRequestChainUnreadable:
+        # The fix-round program refuses such a line to its author; here it names no pull request.
+        return set()
+
+
+def waiting_pull_request_author_agent_seat(pull_request):
+    """The agent-seat that wrote the pull request's first commit, when it has a task list and an
+    agent-home on this machine; else None."""
+    name = pull_request.get("first_commit_author_name")
+    if not name or not agent_seat_name.AGENT_SEAT_NAME_PATTERN.fullmatch(name):
+        return None
+    home = Path.home()
+    if (home / ".claude" / "tasks" / f"nedsnodes-{name}-tasks").is_dir() and (home / "agents" / name).is_dir():
+        return name
+    return None
+
+
+def waiting_pull_request_author_name(pull_request):
+    seat = waiting_pull_request_author_agent_seat(pull_request)
+    return seat if seat is not None else f"GitHub account {pull_request['author']}"
+
+
+def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache):
+    """Check the waiting pull requests against main and against the other open pull requests that are
+    not drafts; return [(key, recipient pull request, subject, text)] for every message the check
+    calls for, sent before or not. cache keeps the results by nn-head-commit, so a pair is checked
+    again only at a new nn-head-commit of either, and the check against main also when main moves."""
+    ready = {pull_request["number"]: pull_request for pull_request in pull_requests
+             if not pull_request["is_draft"]}
+    waiting = {number for number, pull_request in ready.items()
+               if pull_request_waits_for_merge_lane_verdict(pull_request)}
+    heads = {pull_request["head_sha"] for pull_request in ready.values()}
+    changed_files = {head: files for head, files in cache.get("changed_files", {}).items() if head in heads}
+    main_checked = {number: entry for number, entry in cache.get("main_checked", {}).items()
+                    if int(number) in waiting}
+    previous_pairs = cache.get("pairs", {})
+    pair_checked = {}
+    for pull_request in ready.values():
+        head = pull_request["head_sha"]
+        if head not in changed_files:
+            changed_files[head] = waiting_pull_request_conflict_check_git_output(
+                checkout, ["diff", "--name-only", f"{main_sha}...{head}"]).split()
+    for number in sorted(waiting):
+        head = ready[number]["head_sha"]
+        entry = main_checked.get(str(number))
+        if entry is None or entry["head"] != head or entry["main"] != main_sha:
+            conflicts, _, files = waiting_pull_request_merge_tree(checkout, main_sha, head)
+            main_checked[str(number)] = {"head": head, "main": main_sha, "files": files if conflicts else []}
+    conflicts_main = {number for number in waiting if main_checked[str(number)]["files"]}
+    messages = []
+    for number in sorted(conflicts_main):
+        pull_request = ready[number]
+        head = pull_request["head_sha"]
+        files = main_checked[str(number)]["files"]
+        messages.append((
+            f"main {number} {head}", pull_request,
+            f"Pull request #{number} (nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}) conflicts with main: "
+            f"replace it with a new pull request",
+            f"Your pull request #{number}, \"{one_line_snippet(pull_request['title'], TITLE_SNIPPET_CHARS)}\", "
+            f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, conflicts with main's commit "
+            f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in "
+            f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is marked ready for review "
+            f"and waits for a merge-lane agent-seat's review, so its nn-head-commit is a frozen-head: a new "
+            f"commit cannot fix it, and a review of it as it stands would be wasted, since it could not merge.\n"
+            f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
+            f"topic-worktree cut from origin/main, not in your agent-home, and do what it prints. When it "
+            f"finds a conflict, it says to carry the work onto a new nn-topic-branch from current main, open a "
+            f"new pull request whose description has the line `#replaces` followed by #{number}'s URL, and "
+            f"close #{number}.\n"
+            f"If it prints REFUSED or FAILED, or gives no answer: do what that message says.\n"
+            f"If it finds no conflict, because main moved since this check: nothing more is needed.\n"
+            f"Complete this task once #{number} is closed and replaced, or the check found no conflict."))
+    replaced = {number: waiting_pull_request_replaced_numbers(pull_request, repo)
+                for number, pull_request in ready.items()}
+    for first, second in sorted((a, b) for a in ready for b in ready
+                                if a < b and (a in waiting or b in waiting)):
+        a, b = ready[first], ready[second]
+        relations = []
+        if a["base_branch"] == b["head_branch"] or b["base_branch"] == a["head_branch"]:
+            relations.append("one is stacked on the other")
+        if second in replaced[first] or first in replaced[second]:
+            relations.append("one names the other in a #replaces line of its description")
+        if set(changed_files[a["head_sha"]]) & set(changed_files[b["head_sha"]]):
+            key = f"{first} {second}"
+            entry = previous_pairs.get(key)
+            if entry is None or entry["heads"] != [a["head_sha"], b["head_sha"]]:
+                entry = {"heads": [a["head_sha"], b["head_sha"]],
+                         "shares_commits": waiting_pull_request_shares_commits(
+                             checkout, main_sha, a["head_sha"], b["head_sha"]),
+                         "conflict_files": []}
+                # One that conflicts with main has its own message, and is replaced before either merges.
+                if first not in conflicts_main and second not in conflicts_main:
+                    entry["conflict_files"] = waiting_pull_request_conflicts_after_first_merges(
+                        checkout, main_sha, a["head_sha"], b["head_sha"])
+            pair_checked[key] = entry
+            if entry["shares_commits"]:
+                relations.append("the two share commits")
+            if entry["conflict_files"]:
+                relations.insert(0, "they conflict once either merges first, in " + ", ".join(
+                    entry["conflict_files"][:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED]))
+        if not relations:
+            continue
+        for recipient, other in ((a, b), (b, a)):
+            # merge-gate.sh refuses a merge while an issue comment is newer than the approval, so a pull
+            # request with a verdict gets no comment; only one waiting for review is about to take one.
+            if (waiting_pull_request_author_agent_seat(recipient) is None
+                    and recipient["number"] not in waiting):
+                continue
+            other_author = waiting_pull_request_author_name(other)
+            other_seat = waiting_pull_request_author_agent_seat(other)
+            if other_seat is not None and other_seat == waiting_pull_request_author_agent_seat(recipient):
+                agree = "you wrote both, so decide which to keep"
+            elif other_seat is not None:
+                agree = (f"agree with agent-seat {other_seat} which to keep, sending it a message with Claude "
+                         f"Code's SendMessage tool addressed to {other_seat}")
+            elif other["number"] in waiting:
+                agree = (f"agree with its author which to keep, by a comment on pull request #{other['number']}, "
+                         f"since that author has no agent-seat on ned-box")
+            else:
+                agree = (f"keep #{other['number']}, whose author has no agent-seat on ned-box and which already "
+                         f"has a merge-lane verdict, and do not comment on it, since a comment holds its merge "
+                         f"until merge-lane-2 reviews it again")
+            messages.append((
+                f"pair {first} {a['head_sha']} {second} {b['head_sha']} to {recipient['number']}", recipient,
+                f"Pull requests #{recipient['number']} (nn-head-commit "
+                f"{recipient['head_sha'][:HEAD_SHA_PREFIX_CHARS]}) and #{other['number']} (nn-head-commit "
+                f"{other['head_sha'][:HEAD_SHA_PREFIX_CHARS]}) overlap: check whether one replaces the other",
+                f"The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, "
+                f"found that your pull request #{recipient['number']}, "
+                f"\"{one_line_snippet(recipient['title'], TITLE_SNIPPET_CHARS)}\", and pull request "
+                f"#{other['number']}, \"{one_line_snippet(other['title'], TITLE_SNIPPET_CHARS)}\", by "
+                f"{other_author}, overlap: {'; '.join(relations)}. It checked nn-head-commit "
+                f"{a['head_sha'][:HEAD_SHA_PREFIX_CHARS]} of #{first} and "
+                f"{b['head_sha'][:HEAD_SHA_PREFIX_CHARS]} of #{second}, and sends a new message if either "
+                f"gets a new nn-head-commit that still overlaps. Two pull requests that do the same work would "
+                f"each take a review, and one of them would be wasted.\n"
+                f"When the two do the same work, or one replaces the other: {agree}. The author of the one "
+                f"not kept closes it, with `gh pr close <its number> --comment \"<why, naming the pull request "
+                f"kept>\"`, after moving onto the kept one any of its work worth keeping; close only a pull "
+                f"request you wrote. The user need not look at the one closed.\n"
+                f"When they do different work, even in the same files: nothing is needed now. When the first "
+                f"merges, the watcher checks the second against main and, if it then conflicts, tells its author "
+                f"how to replace it.\n"
+                f"When the other author does not answer: keep both; nothing is lost, since the conflict-with-main "
+                f"message reaches whichever of the two then conflicts.\n"
+                f"Complete this task once one of the two is closed, or you have found that they do different "
+                f"work, or the other author has not answered."))
+    cache["changed_files"] = changed_files
+    cache["main_checked"] = main_checked
+    cache["pairs"] = pair_checked
+    return messages
+
+
+def waiting_pull_request_conflict_message_deliver(repo, token, pull_request, subject, text):
+    """Open a task on the author agent-seat's task list or, with no such agent-seat on this machine,
+    post the text as a comment on the pull request. Raise WaitingPullRequestConflictCheckFailed when
+    neither is done."""
+    seat = waiting_pull_request_author_agent_seat(pull_request)
+    if seat is not None:
+        task_list = Path.home() / ".claude" / "tasks" / f"nedsnodes-{seat}-tasks"
+        try:
+            agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+                task_list, subject, f"{text}\nComplete this task once you have done what it says.")
+        except OSError as error:
+            raise WaitingPullRequestConflictCheckFailed(f"no task could be opened in {task_list}: {error}")
+        return
+    result = run_gh(["pr", "comment", str(pull_request["number"]), "--repo", repo, "--body", text], token)
+    if result.returncode != 0:
+        raise WaitingPullRequestConflictCheckFailed(
+            f"gh pr comment on pull request #{pull_request['number']} exited {result.returncode}: "
+            f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+
+
+def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requests, state,
+                                                deliver=waiting_pull_request_conflict_message_deliver):
+    """Check, and send each conflict message not sent before, recording it in state. Return the
+    failures, each a sentence naming what could not be checked or sent; none when all went."""
+    cache = state.get("waiting_pull_request_conflicts")
+    if not isinstance(cache, dict):
+        cache = state["waiting_pull_request_conflicts"] = {}
+    main = run_gh(["api", f"repos/{repo}/commits/{STACK_BOTTOM_BASE_BRANCH}", "--jq", ".sha"], token)
+    main_sha = main.stdout.strip()
+    if main.returncode != 0 or len(main_sha) != 40:
+        return [f"main's nn-head-commit could not be read: gh exited {main.returncode}: "
+                f"{one_line_snippet(main.stderr or main.stdout, FAILURE_REASON_SNIPPET_CHARS)}"]
+    try:
+        commits = [main_sha] + [pull_request["head_sha"] for pull_request in pull_requests
+                                if not pull_request["is_draft"]]
+        missing = [commit for commit in commits if waiting_pull_request_conflict_check_git(
+            checkout, ["cat-file", "-e", f"{commit}^{{commit}}"]).returncode]
+        if missing:
+            # By commit and without FETCH_HEAD, so no ref that another checkout's fetch updates moves.
+            waiting_pull_request_conflict_check_git_output(
+                checkout, ["fetch", "--quiet", "--no-write-fetch-head", "origin", *missing])
+        messages = waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache)
+    except WaitingPullRequestConflictCheckFailed as error:
+        return [str(error)]
+    due = {key for key, *_ in messages}
+    # Only keys still due are kept, so the state does not grow with pull requests closed or moved on.
+    sent = [key for key in cache.get("sent", []) if key in due]
+    failures = []
+    for key, recipient, subject, text in messages:
+        if key in sent:
+            continue
+        try:
+            deliver(repo, token, recipient, subject, text)
+        except WaitingPullRequestConflictCheckFailed as error:
+            failures.append(f"the message titled {subject!r} was not sent: {error}")
+            continue
+        sent.append(key)
+    cache["sent"] = sent
+    return failures
+
+
 def poll_once(arguments, assignments_file, options_in_use):
     """One cron run: see the module docstring. assignments_file is None when no review is
     assigned. Return the exit status."""
@@ -1385,26 +1710,12 @@ def poll_once(arguments, assignments_file, options_in_use):
                                     f"{no_merge_batch_starts}")
         # A batch reads GitHub too, so a run whose poll failed leaves the start to the next.
         if reason is None:
-            if not merge_queue_in_use:
-                return 0
-            # Read only now: the read waits on the queue file's lock, and a batch must not
-            # start from a read made before a hold that came in during event delivery.
-            merge_queue_failure, *merge_queue_read, forgotten = merge_queue_read_and_last_start_forgotten(
-                arguments, state, pull_requests)
-            if merge_queue_failure is not None:
-                return failure_reported(task_list_directory, *merge_queue_failure)
-            forget_code = 0
-            if forgotten:
-                try:
-                    poll_state_write(state_path, state)
-                except OSError as error:
-                    forget_code = failure_reported(
-                        task_list_directory, "it could not forget the last merge batch start",
-                        f"{state_path}: {error}. This poll still starts a merge batch when a line "
-                        f"waits, but until the state file can be written, a line whose hold clears "
-                        f"before the next poll starts none.")
-            return max(forget_code, merge_batch_started_when_lines_wait(
-                arguments, task_list_directory, state, state_path, *merge_queue_read, token))
+            merge_code = merge_batch_started_after_successful_poll(
+                arguments, task_list_directory, state, state_path, pull_requests, token,
+                merge_queue_in_use)
+            # After the merge batch start, so that the slower conflict check never delays it.
+            return max(merge_code, waiting_pull_request_conflict_messages_reported(
+                arguments, task_list_directory, state, state_path, pull_requests, token))
         snippet = one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)
         if state["failed_polls"] == WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK:
             return failure_reported(
@@ -1414,6 +1725,64 @@ def poll_once(arguments, assignments_file, options_in_use):
                 f"opens and closes during the outage.{no_merge_batch_starts}")
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: poll failed: {snippet}")
         return 1
+
+
+def waiting_pull_request_conflict_messages_reported(arguments, task_list_directory, state, state_path,
+                                                    pull_requests, token):
+    """Run the conflict check when --waiting-pull-request-conflict-messages is given, write its
+    record to the state file, and report its failures in one task; return the exit status."""
+    if not arguments.waiting_pull_request_conflict_messages:
+        return 0
+    failures = waiting_pull_request_conflict_messages_sent(
+        WATCHER_CHECKOUT, arguments.repo, token, pull_requests, state)
+    try:
+        poll_state_write(state_path, state)
+    except OSError as error:
+        failures.append(f"{state_path} could not be written, so the messages this run sent are sent again "
+                        f"by the next: {error}")
+    if not failures:
+        return 0
+    return failure_reported(
+        task_list_directory, WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND,
+        "The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, which cron "
+        "runs every minute on ned-box, checks each pull request marked ready that waits for a merge-lane "
+        "agent-seat's review against main and against the other open pull requests, and tells the authors "
+        "of those that conflict or overlap. This run stopped at the first of these, or sent the other "
+        "messages and failed only on these:\n- " + "\n- ".join(failures)
+        + "\nUntil it is repaired, those authors are not told; reviews, merges and review assignment go on.\n"
+          "Repair the cause each line names, on ned-box, where every path above is. Each run checks again "
+          "from the pull requests open then, and sends every message it still calls for that was not sent, "
+          "so a message about a pull request closed or changed meanwhile is dropped or rewritten, not sent "
+          "stale.\n"
+          "Complete this task once the repair is made; a later failure opens a new task.\n"
+          "If you cannot make the repair, as when github.com cannot be reached from ned-box: tell the user "
+          "what the line says and that authors of conflicting pull requests are not being told until it "
+          "is fixed. If you are a subagent, tell the agent that dispatched you instead.")
+
+
+def merge_batch_started_after_successful_poll(arguments, task_list_directory, state, state_path,
+                                              pull_requests, token, merge_queue_in_use):
+    """Start a merge batch when a merge queue line waits; return the exit status."""
+    if not merge_queue_in_use:
+        return 0
+    # Read only now: the read waits on the queue file's lock, and a batch must not
+    # start from a read made before a hold that came in during event delivery.
+    merge_queue_failure, *merge_queue_read, forgotten = merge_queue_read_and_last_start_forgotten(
+        arguments, state, pull_requests)
+    if merge_queue_failure is not None:
+        return failure_reported(task_list_directory, *merge_queue_failure)
+    forget_code = 0
+    if forgotten:
+        try:
+            poll_state_write(state_path, state)
+        except OSError as error:
+            forget_code = failure_reported(
+                task_list_directory, "it could not forget the last merge batch start",
+                f"{state_path}: {error}. This poll still starts a merge batch when a line "
+                f"waits, but until the state file can be written, a line whose hold clears "
+                f"before the next poll starts none.")
+    return max(forget_code, merge_batch_started_when_lines_wait(
+        arguments, task_list_directory, state, state_path, *merge_queue_read, token))
 
 
 def parse_arguments(argv):
@@ -1490,6 +1859,11 @@ def parse_arguments(argv):
     parser.add_argument("--merge-program-outputs-directory", type=Path,
                         help="passed to the merge queue program when given; needs "
                              "--merge-batches-directory too")
+    parser.add_argument("--waiting-pull-request-conflict-messages", action="store_true",
+                        help="with --poll-once, check each pull request waiting for a merge-lane's review "
+                             f"against main and the other open pull requests, in {WATCHER_CHECKOUT}, "
+                             "fetching the commits it lacks, and tell the authors that must act; see the "
+                             "module docstring")
     # Each of these exits instead of watching, so it shares the group of the ways to watch.
     when_to_exit.add_argument(
         "--merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit",

@@ -824,6 +824,89 @@ def main():
         check("a stop signal landing just after a git or gh step's child starts kills the child",
               stop_raised == "SystemExit" and not marker.exists(), (stop_raised, marker.exists()))
 
+    # A stop signal landing after the test runner starts, while its output reader is being made
+    # or started, must still stop the runner and leave the stop's own exit, not a join's
+    # RuntimeError. A SystemExit raised there stands in for that signal.
+    runner_source = ("import sys, time; print('started', flush=True); time.sleep(1); "
+                     "open(sys.argv[1], 'w').close()")
+    saved_queue, saved_start = queue.SimpleQueue, threading.Thread.start
+    for place in ("while its output queue is made", "while its output reader starts"):
+        with tempfile.TemporaryDirectory() as scratch:
+            marker = Path(scratch) / "runner-went-on"
+            stopped_once = []
+
+            def stop_first_call(real):
+                def call(*arguments, **options):
+                    if not stopped_once:
+                        stopped_once.append(True)
+                        raise SystemExit(143)
+                    return real(*arguments, **options)
+                return call
+
+            if place.startswith("while its output queue"):
+                queue.SimpleQueue = stop_first_call(saved_queue)
+            else:
+                threading.Thread.start = stop_first_call(saved_start)
+            errors = io.StringIO()
+            saved_stderr, sys.stderr = sys.stderr, errors
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None)
+                stop_raised = None
+            except BaseException as error:
+                stop_raised = type(error).__name__
+            finally:
+                queue.SimpleQueue, threading.Thread.start = saved_queue, saved_start
+                sys.stderr = saved_stderr
+            time.sleep(2)
+            check(f"a stop signal landing after the test runner starts, {place}, stops the runner "
+                  "and exits as stopped",
+                  stop_raised == "SystemExit" and not marker.exists(),
+                  (stop_raised, marker.exists(), errors.getvalue()))
+
+    # A stop that interrupted the reader's start can leave it running but not yet marked
+    # started, which join refuses.
+    class ReaderNotYetMarkedStarted:
+        def join(self, timeout=None):
+            raise RuntimeError("cannot join thread before it is started")
+
+    unmarked = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                stdout=subprocess.PIPE, text=True)
+    try:
+        outcome = program.test_runner_stop_outcome(unmarked, ReaderNotYetMarkedStarted())
+    finally:
+        unmarked.stdout.close()
+    check("stopping the test runner when its reader is running but not yet marked started "
+          "ends the runner without raising",
+          outcome == program.TEST_RUNNER_ENDED and unmarked.returncode is not None,
+          (outcome, unmarked.returncode))
+
+    # The runner's output reader failing to start for another reason, as when no thread can be
+    # made, must still stop and reap the runner, and that failure must reach the caller.
+    with tempfile.TemporaryDirectory() as scratch:
+        marker = Path(scratch) / "runner-went-on"
+
+        def no_thread(*arguments, **options):
+            raise MemoryError()
+
+        threading.Thread.start = no_thread
+        errors = io.StringIO()
+        saved_stderr, sys.stderr = sys.stderr, errors
+        try:
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None)
+            raised = None
+        except BaseException as error:
+            raised = type(error).__name__
+        finally:
+            threading.Thread.start = saved_start
+            sys.stderr = saved_stderr
+        time.sleep(2)
+        check("the test runner's output reader failing to start stops the runner and raises "
+              "that failure",
+              raised == "MemoryError" and not marker.exists(),
+              (raised, marker.exists(), errors.getvalue()))
+
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
         def write(self, text):

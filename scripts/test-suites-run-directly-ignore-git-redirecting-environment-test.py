@@ -134,7 +134,7 @@ SUITES_RUN_WITH_GIT_DIR = {
 SUITE_RUN_WITH_EVERY_VARIABLE = "scripts/code-review-codex-cell-test.py"
 FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
     "scripts/code-review-codex-cell.py",
-    "docs/agents/pr-reviewer-instructions.md",
+    "docs/agents/pr-reviewer.prompt.md",
     "nn-systems/cold-read/cold_read_cell__common.py",
     "nn-systems/cold-read/cold_read_record_names__common.py",
     "nn-systems/general-tools/ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",

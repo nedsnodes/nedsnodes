@@ -6,7 +6,7 @@ Three kinds of name are partly decided elsewhere, and this page fills in the res
 
 - **Names set outside the project.** `CLAUDE.md`, `SKILL.md`, `AGENTS.md`, a test framework's `test_` prefix, and the flags another program accepts are fixed by the tools that read them. Keep what is fixed; choose the remaining words by this page.
 - **Skill names.** A skill's name, its directory under `.claude/skills/`, is what the user types as a slash command, so it is one to three words that say the skill's job: `find-info`, `handoff`, `cold-read`. The skill's `description` says when to use the skill; the name does not have to. Every other rule on this page still applies to the name, such as using a glossary's existing term and checking for a collision.
-- **Names that follow a pattern in the file naming standards.** `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` gives patterns for kinds of file, such as `nedsnodes-<subject>.md` for a wiki page or `<what it does>.py` for a hook, and filename suffixes such as `-draft`. Follow the pattern exactly, and use this page to choose the words that fill each slot in it.
+- **Names that follow a pattern in the file naming standards.** `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md` gives patterns for kinds of file, such as `nedsnodes-<subject>.md` for a wiki page or `<what it does>.py` for a hook, and filename suffixes such as the `__draft` of `<subject>__draft.md`. Follow the pattern exactly, and use this page to choose the words that fill each slot in it.
 
 ## Why names matter so much in this project
 
@@ -104,7 +104,7 @@ Do not put the history of the thing in its name. Words such as `new-`, `old-`, `
 
 When a change makes a name untrue, rename the thing, and in the same commit update every reference to the old name in the repository: callers, imports, paths in scripts, and mentions in documents. Leave the references outside the repository as they are: git history, the log-store, the frozen copies inside cold-read-records, and text already written on GitHub. A change that leaves the name true, such as a bug fix, needs no rename.
 
-Do not abbreviate, except with abbreviations the glossary lists, such as GHI and PR, or that any programmer reads without decoding, such as `id` and `url`. Write them in lowercase inside a name, as in `ghi-issue-write.py` or `pr-reviewer-instructions.md`. Write `pr` in a new file or directory name, never `pull-request`, as in `pr-reviewer-instructions.md`, even beside older files whose names start `pull-request-`, except that a test file keeps the name of the program it tests; a function name keeps `pull_request`, a branch name `pull-request` and a glossary term `pull request`. For any other thing, use its abbreviation or its full words, not both.
+Do not abbreviate, except with abbreviations the glossary lists, such as GHI and PR, or that any programmer reads without decoding, such as `id` and `url`. Write them in lowercase inside a name, as in `ghi-issue-write.py` or `pr-reviewer.prompt.md`. Write `pr` in a new file or directory name, never `pull-request`, as in `pr-reviewer.prompt.md`, even beside older files whose names start `pull-request-`, except that a test file keeps the name of the program it tests; a function name keeps `pull_request`, a branch name `pull-request` and a glossary term `pull request`. For any other thing, use its abbreviation or its full words, not both.
 
 ## Step 5: use the same words everywhere, and coin new terms
 

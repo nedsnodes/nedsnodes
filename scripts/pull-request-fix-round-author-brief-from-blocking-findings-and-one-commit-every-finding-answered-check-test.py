@@ -1058,7 +1058,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
                       / "fix-round-answers-kept-copies" / f"pr-{NUMBER}-review-11")
     shutil.rmtree(kept_directory, ignore_errors=True)
     moved = kept_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
-    move_line = f"mkdir -p {kept_directory} && mv {answers} {moved}"
+    move_line = f"mkdir -p {kept_directory} && test ! -e {moved} && mv {answers} {moved}"
     code, out, err = run(root, repository, dated_routes)
     check("stopped round: no fix-round commit and every answer written refuses the brief, exit 1, saying to finish "
           "the round with --check or to move the answers file into the round's kept-copies directory, and leaves "
@@ -1088,6 +1088,11 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
           move_codes == [0] and line == f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}" and code == 0
           and answers.read_text() == "1. \n2. \n" and moved.read_text() == GOOD_ANSWERS
           and f"kept unchanged at {moved}" in out, f"{move_codes} {line}\n{err}{out}")
+    repeat_codes = printed_commands_exit_codes([move_line], made, made)
+    check("stopped round: the same move command run a second time, after the rerun wrote placeholders, fails and "
+          "leaves the moved copy holding every answer",
+          repeat_codes != [0] and moved.read_text() == GOOD_ANSWERS and answers.read_text() == "1. \n2. \n",
+          f"{repeat_codes} {moved.read_text()!r}")
     shutil.rmtree(kept_directory, ignore_errors=True)
     write_answers(GOOD_ANSWERS, -60)
     code, out, err = run(root, repository, dated_routes)

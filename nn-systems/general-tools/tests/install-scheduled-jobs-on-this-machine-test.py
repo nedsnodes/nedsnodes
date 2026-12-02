@@ -215,7 +215,7 @@ MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST = {
 # The deletion of agent-seat terminal captures older than seven days, last in the table.
 NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
-    "merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once >> "
+    "merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once --waiting-pull-request-conflict-messages >> "
     "/home/nedlern/.claude/merge-lane-open-prs-watch-and-reviewer-assign-poll-once.log 2>&1")
 NED_BOX_TERMINAL_CAPTURES_DELETE_LINE = (
     "45 5 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/handoff/"
@@ -1719,6 +1719,7 @@ with tempfile.TemporaryDirectory() as temporary:
             code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
             check(f"{mode} names an unreadable plist and leaves it alone",
                   code == expected_code and str(unreadable_plist) in errors
+                  and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors)
                   and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
                   (code, output, errors))
     finally:
@@ -1740,7 +1741,8 @@ with tempfile.TemporaryDirectory() as temporary:
                 code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
                 check(f"{mode} reports that LaunchAgents could not be listed",
                       code == expected_code and str(blocked_dir) in errors
-                      and "Permission denied" in errors and "absent: no crontab line" not in output,
+                      and "Permission denied" in errors and "absent: no crontab line" not in output
+                      and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors),
                       (code, output, errors))
     finally:
         LAUNCH_AGENTS = saved_launch_agents

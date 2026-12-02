@@ -2,8 +2,8 @@
 """The cases of cold-read-agy-cell-test.py that need the real sandbox
 program: that no credential file can be read from inside the agy cell,
 under the real bwrap on Linux or sandbox-exec on macOS; and that the real
-agy's version is the one AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES was
-measured on.
+agy reads a prompt of AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES whole and
+cuts one a byte longer.
 
 The real bwrap cannot start inside the nn-test-sandbox, so this suite is
 listed in scripts/run-all-test-suites.py's SUITES_RUN_WITHOUT_ANY_SANDBOX and

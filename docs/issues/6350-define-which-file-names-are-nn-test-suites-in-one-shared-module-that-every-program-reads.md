@@ -10,7 +10,7 @@ The rule for which files are nn-test-suites is the list of name endings the glos
 
 - `scripts/run-all-test-suites.py`: the git pathspecs `TEST_SUITE_PATHSPEC` and `DOUBLE_UNDERSCORE_TEST_SUITE_PATHSPEC`;
 - `scripts/pull-request-review-plan.py`: `PYTHON_NN_TEST_SUITE_FILE_NAME_ENDINGS`, and the matcher in `program_suites_in_directory_at_revision`;
-- `scripts/dangling-path-citation-check.py`: `PROJECT_TEST_FILE_STEM_ENDING`;
+- `scripts/dangling-path-citation-check.py`: `PROJECT_TEST_FILE_STEM_ENDINGS`;
 - `nn-systems/general-tools/python_source_tool_message_to_agent_string_collector__common.py`: `path_is_test_file`.
 
 This has already caused defects. [PR 6304, Shared Python modules end __common.py and their tests __common__test.py](https://github.com/nedsnodes/nedsnodes/pull/6304) added the `__test.py` ending. Its change reached some of these definitions and missed others. Findings 6, 7, 8, 10 and 11 of [GHI 6316, Follow-ups of PR 6304](https://github.com/nedsnodes/nedsnodes/issues/6316) each name a definition that missed it or a test that did not cover it. [PR 6319, Review plan and citation check recognize __test suite names](https://github.com/nedsnodes/nedsnodes/pull/6319) fixes the review plan's and the citation check's definitions by hand. The next change to the endings will miss definitions again unless they are one.

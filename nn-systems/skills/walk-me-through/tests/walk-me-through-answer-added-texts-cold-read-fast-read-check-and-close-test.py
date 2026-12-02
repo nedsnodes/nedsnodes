@@ -789,6 +789,140 @@ def test_a_mark_whose_text_would_not_be_read_whole_is_refused_for_every_answer_t
               result.returncode == 0 and "item 3 of 9: " in case.minutes.read_text(), described(result))
 
 
+def test_headings_inside_a_numbered_pair_are_the_pair_s_text_and_no_item():
+    # A drafted SKILL.md's `##` sections, proposed whole inside a pair.
+    pair = "#new_start_4\n## When to load it\n\nLoad it at once.\n\n## What to do\n\nRun the program.\n#new_end_4\n"
+    document = (marks_document(pair) + "\n## A later unnumbered item\n\n#approval_walk_item_first_entered 2026-11-30\n\n"
+                "#approval_walk_item_in_category_fix_next\n\n#case_against none.\n\nThe alternative: x.\n\n"
+                "Recommendation: y.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    starts = [span[3] for span in spans]
+    later = document.split("\n").index("## A later unnumbered item")
+    check("the walk finder starts no unit on a `##` heading inside a pair, so item 3 runs on to the later item",
+          starts == [2, later], repr(spans))
+    case = Case(document=document)
+    result = case.run("check")
+    check("check reads the pair's `##` lines as its text, not as unnumbered items without a category line",
+          result.returncode == 0 and case.calls.read_text() == pair.split("\n", 1)[1].rsplit("#new_end_4", 1)[0],
+          described(result))
+
+
+def test_a_setext_heading_on_a_pair_s_start_mark_and_a_zero_led_end_number_leave_the_pair_s_text_whole():
+    # A drafted SKILL.md opens with `---`, which makes the start mark above it a setext heading.
+    pairs = {"front matter": ("#new_start_4\n---\nname: arbitrate\ndescription: x\n---\n\n## When to load it\n\n"
+                              "Load it.\n#new_end_4\n", "#new_end_4"),
+             "an end number led by a zero": ("#new_start_3\n## When to load it\n\nLoad it.\n#new_end_03\n",
+                                             "#new_end_03")}
+    for name, (pair, end_mark) in pairs.items():
+        document = (marks_document(pair) + "\n## A later unnumbered item\n\n#approval_walk_item_first_entered "
+                    "2026-11-30\n\n#approval_walk_item_in_category_fix_next\n\n#case_against none.\n\n"
+                    "The alternative: x.\n\nRecommendation: y.\n")
+        finder = load_program().load_walk_finder()
+        spans = finder.item_unit_spans(document, finder.markdown_parser())
+        later = document.split("\n").index("## A later unnumbered item")
+        check(f"with {name}, the walk finder starts no unit inside the pair, so item 3 runs on to the later item",
+              [span[3] for span in spans] == [2, later], repr(spans))
+        case = Case(document=document)
+        result = case.run("check")
+        check(f"with {name}, check fast-reads the pair's whole text",
+              result.returncode == 0 and case.calls.read_text() == pair.split("\n", 1)[1].rsplit(end_mark, 1)[0],
+              described(result))
+
+
+def test_an_item_label_straight_above_a_start_mark_still_opens_its_item():
+    # With no blank line, the label, the start mark and the pair's first line are one paragraph.
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#new The first row's "
+                "text.\n\n**Item 4:** the second row.\n#new_start_5\nThe second row's text.\n#new_end_5\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label as its opening", openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's",
+          result.returncode == 0 and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_an_item_label_straight_above_a_pair_whose_text_opens_with_front_matter_still_opens_its_item():
+    # With no blank line, the label, the start mark and the front matter's first lines are one setext heading.
+    for mark, flags in (("new", ()), ("new_if_d", ("--disapproved",))):
+        text = "---\nname: arbitrate\ndescription: x\n---\n\nBody.\n"
+        document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#" + mark
+                    + " The first row's text.\n\n**Item 4:** the second row.\n#" + mark + "_start_5\n" + text + "#"
+                    + mark + "_end_5\n\n#case_against none.\n\nRecommendation: approve.\n")
+        finder = load_program().load_walk_finder()
+        label = document.split("\n").index("**Item 4:** the second row.")
+        openings = finder.item_opening_lines(document, finder.markdown_parser())
+        check(f"with a #{mark} pair, the walk finder reads item 4's label as its opening",
+              openings.get(label) == (["4"], None), repr(openings))
+        case = Case(next_to_present="item 4 of 9", document=document)
+        result = case.run("check", *flags)
+        check(f"with a #{mark} pair, check on item 4 fast-reads its own text whole, front matter included",
+              result.returncode == 0 and case.calls.read_text() == text, described(result))
+
+
+def test_a_bold_count_item_straight_above_a_start_mark_starts_its_own_unit():
+    document = ("# A walk\n\n**Item 1 of 2: one**\n\nRecommendation: a.\n\n**Item 2 of 2: two**\n#new_start_1\n"
+                "Title\n---\n#new_end_1\n\nRecommendation: b.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("**Item 2 of 2: two**")
+    check("the walk finder starts item 2's unit on its bold count, though a pair's setext heading follows it",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
+def test_an_item_label_straight_below_an_end_mark_opens_its_item():
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n#new_start_5\n"
+                "The first row's text.\n#new_end_5\n**Item 4:** the second row.\n#new_start_6\nThe second row's text.\n"
+                "#new_end_6\n\n#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label straight below item 3's end mark as item 4's opening",
+          openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's", result.returncode == 0
+          and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_a_rule_straight_below_a_mark_line_is_no_heading():
+    case = Case(document=marks_document("#new_start_4\nThe text.\n\n#new_end_4\n---\n\nMore.\n"))
+    result = case.run("check")
+    check("a `---` straight below an end mark makes no heading, so check fast-reads the pair's text",
+          result.returncode == 0 and case.calls.read_text() == "The text.\n\n", described(result))
+    case = Case(document=marks_document("#new_start_4\n---\nThe text.\n"))
+    result = case.run("check")
+    check("a `---` straight below a start mark with no end mark makes no heading, so check refuses the open pair",
+          result.returncode != 0 and "#new_end_4" in result.stdout + result.stderr, described(result))
+
+
+def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
+    pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
+    tail = "\n#case_against none.\n\nRecommendation: approve.\n"
+    read_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                     "## Item 2 of 2: two\n\nAdd this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2 of 2", document=read_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step leaves a `###` heading inside a pair unnumbered and reads item 2 whole",
+          walk_document(case) == read_document and marker(case) == "#next_to_present item 2 of 2", described(result))
+    close_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                      "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\n"
+                      "Add this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2.2 of 2", document=close_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", reply="A")
+    closed = case.run("close")
+    check("close on sub-step 2.2 writes no `Item 2.3 of 2: ` into the `###` heading of the pair's proposed text",
+          checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == close_document,
+          described(checked) + described(closed) + walk_document(case))
+
+
 def test_a_numbered_pair_marks_every_line_between_its_marks_as_one_text_kept_as_written():
     body = "#new_start_3\n```\nif a:\n    b\n\nelse:\n    c\n```\n#new_end_3\n\nThe end.\n"
     case = Case(document=marks_document(body))
@@ -842,6 +976,122 @@ def test_a_pair_mark_word_in_a_code_span_or_amid_a_fenced_example_is_neither_rea
     result = case.run("check")
     check("a pair mark word in a code span, or amid words in fenced code, is neither read nor refused",
           result.returncode == 0 and case.calls.read_text() == "", described(result))
+
+
+def test_a_pair_mark_word_in_a_code_span_over_two_lines_is_not_refused_and_a_masked_span_joins_no_words():
+    for name, body in (("a code span over two lines", "The marks are `write\n#new_start_3 and more` in a span.\n"),
+                       ("a code span over two quoted lines", "> Marks: `write\n> #new_end_3 here` in a span.\n"),
+                       ("a table row with an escaped pipe", "| a | b |\n|---|---|\n| x \\| y `#new_start_3` | z |\n"),
+                       ("words the span parts", "The words #new`x`_start_3 are no mark.\n")):
+        case = Case(document=marks_document(body))
+        result = case.run("check")
+        check(f"{name}: no mark is read or refused", result.returncode == 0 and case.calls.read_text() == "",
+              described(result))
+    case = Case(document=marks_document("An image ![`aa` `b`](d.png) and #new_start_3 words.\n"))
+    result = case.run("check", expected_exit=1)
+    check("a code span in an image's alternative text masks only itself, so a mark word after it is refused",
+          "- line 5: `#new_start_3` has no number or is not alone on its line" in result.stderr, described(result))
+
+
+def test_a_fenced_example_line_with_punctuation_before_a_pair_mark_word_is_not_refused():
+    case = Case(document=marks_document('```\n{"#new_start_3": "label"}\n(#new_end_3)\n```\n'))
+    result = case.run("check")
+    check("a fenced line with other punctuation before a pair mark word is an example",
+          result.returncode == 0 and case.calls.read_text() == "", described(result))
+    for opening in ("", "  ", "- ", "1. ", "> - ", "Part 2. ", "> Part 2. "):
+        case = Case(document=marks_document(f"```\n{opening}#new_start_3\n```\n"))
+        result = case.run("check", expected_exit=1)
+        check(f"a fenced line whose opening is {opening!r} before a pair mark is refused",
+              "- line 6: `#new_start_3` is inside fenced code" in result.stderr, described(result))
+
+
+def test_a_number_a_withdrawn_version_also_uses_is_not_a_reuse():
+    pair = "#new_start_3\nOne row.\n#new_end_3\n"
+    for heading in ("#### Withdrawn version 1 of item 3", "## Withdrawn: Item 3 of 9: the first"):
+        case = Case(document=marks_document(pair) + f"\n{heading}\n\nOld.\n\n### An old detail\n\n{pair}")
+        result = case.run("check")
+        check(f"a live pair whose number a version under `{heading}` also uses is read, not refused",
+              result.returncode == 0 and case.calls.read_text() == "One row.\n", described(result))
+    case = Case(document=marks_document(pair) + f"\n#### Withdrawn version 1 of item 3\n\n{pair}\n"
+                + f"## Item 4 of 9: four\n\n{pair}")
+    result = case.run("check", expected_exit=1)
+    check("a number two live items use is refused, naming the live line and not the Withdrawn one",
+          "- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line 21."
+          in result.stderr, described(result))
+
+
+def test_a_line_inside_a_pair_is_not_read_as_the_item_s_own_metadata():
+    for rating in ("none", "very strong"):
+        text = f"#case_against {rating}: a quoted line.\nRecommendation: the pair's own.\n"
+        case = Case(document=marks_document(f"#new_start_3\n{text}#new_end_3\n"))
+        result = case.run("check")
+        check(f"check records the item's own weak rating, not the {rating} one in a pair's text",
+              result.returncode == 0 and "#case_against_weak" in case.minutes.read_text()
+              and case.calls.read_text() == text, described(result) + case.minutes.read_text())
+    document = ("# A walk\n\n## Item 3 of 9: the opening sentence\n\n"
+                "#new_start_3\nRecommendation: the pair's own.\n#new_end_3\n")
+    case = Case(document=document)
+    result = case.run("check", "--moved-on-no-decision", reply="n")
+    check("a recommendation only in a pair's text is none of the item's", result.returncode == 0, described(result))
+
+
+def test_a_line_inside_an_unshown_item_s_pair_is_not_read_as_its_category_waits_on_or_first_entered_line():
+    case = Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("next", f"{CATEGORY_TAG}fix_next", "#approval_walk_item_first_entered 2026-11-04",
+                     "#new_start_1", f"{CATEGORY_TAG}must_fix_now", "#approval_walk_item_waits_on no such item",
+                     "#new_end_1"),
+        unshown_item("dated in its pair only", f"{CATEGORY_TAG}must_fix_now",
+                     "#new_start_2", "#approval_walk_item_first_entered not a date", "#new_end_2")))
+    shown = titles_shown_in_turn(case)
+    check("an unshown item's category, waits-on and first-entered lines are its own lines, not its pair's text",
+          shown == ["dated in its pair only", "next", "Summary"], f"{shown}\n{walk_document(case)}")
+
+
+def test_a_heading_inside_a_pair_is_not_read_as_a_sub_step():
+    pair = "#new_start_1\n\n### Retry rules\n\nRetry once.\n\n#new_end_1\n"
+    ending = "\n#case_against none.\n\nRecommendation: approve.\n"
+    opening = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+               "## Item 2 of 2: two\n\n")
+    cases = (("an item with no sub-steps", opening + pair + ending, "#next_to_present item 2 of 2"),
+             ("an item with unnumbered sub-steps", opening + "### first\n\n" + pair + ending + "\n### second\n" + ending,
+              "#next_to_present item 2.1 of 2"),
+             ("an item with numbered sub-steps", opening + "### Item 2.1 of 2: first\n\n" + pair + ending
+              + "\n### Item 2.2 of 2: second\n" + ending, "#next_to_present item 2.1 of 2"))
+    for name, document, shown in cases:
+        case = Case(next_to_present="item 2 of 2", document=document)
+        case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+        read = case.run(WAITING_ITEM_READ_STEP_NAME)
+        check(f"{name}: the read step leaves a pair's heading as written and names the waiting item or sub-step",
+              read.returncode == 0 and f"\n{pair}" in walk_document(case) and marker(case) == shown
+              and "Item 2.3" not in walk_document(case), described(read) + walk_document(case))
+        checked = case.run("check")
+        check(f"{name}: check reads the pair whole, its heading included",
+              checked.returncode == 0 and "\n### Retry rules\n\nRetry once.\n\n" in case.calls.read_text(),
+              described(checked) + case.calls.read_text())
+
+
+def test_a_start_mark_whose_end_mark_is_forgotten_never_hides_the_headings_and_lines_below_it():
+    walk_finder = load_program().load_walk_finder()
+    for name, hidden in (("an item", "## Item 4 of 9: four"), ("a numbered sub-step", "### Item 3.1 of 9: first"),
+                         ("a Withdrawn version", "#### Withdrawn version 1 of item 3"),
+                         ("another start mark of its number", "#new_start_1")):
+        document = f"# A walk\n\n## Item 3 of 9: three\n\n#new_start_1\n\n{hidden}\n\nWords.\n\n#new_end_1\n"
+        inside = walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser())
+        check(f"the lines from a start mark to an end mark below {name} are not a pair's text, so it is not hidden",
+              5 not in inside and 6 not in inside, inside)
+    document = "# A walk\n\n#new_start_1\n\n#new_start_2\n\n### A\n\n#new_end_2\n\n    #new_end_1\n"
+    check("a start mark with no end mark outside code leaves the pair below it a pair",
+          walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser()) == {5, 6, 7})
+
+
+def test_a_pair_s_level_2_heading_is_its_text_and_its_end_number_is_compared_as_a_whole_number():
+    walk_finder = load_program().load_walk_finder()
+    document = "# A walk\n\n## Item 3 of 9: three\n\n#new_start_3\n## When to load it\n\nLoad it.\n#new_end_03\n"
+    check("a `##` heading with no running count between a start mark 3 and an end mark 03 is the pair's text",
+          walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser()) == {5, 6, 7})
 
 
 def test_an_end_mark_s_number_is_compared_as_a_whole_number():
@@ -1890,7 +2140,7 @@ The walk could do the work an A needs before the answer.
 
 Recommendation: approve filing the requirement.
 
-#### Withdrawn version 1 of item 2.2
+#### Withdrawn version 1 of item 2
 
 ### An older sub-step under the withdrawn version
 
@@ -1922,6 +2172,295 @@ def test_close_numbers_and_names_an_unnumbered_sub_step_added_after_the_answered
           checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == document
           and marker(case) == "#next_to_present item 2.4 of 2",
           described(checked) + described(closed) + case.minutes.read_text())
+
+
+TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE = (
+    "# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+    "## Item 2 of 3: two\n\nLive.\n\n### Item 2.1 of 3: first\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n### Item 2.2 of 3: second\n\nLive second.\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+
+
+def trailing_unnumbered_sub_step_after_kept_version_document():
+    """Item 2 whose last numbered sub-step, 2.2, has a version kept below it, with a live unnumbered `###` sub-step
+    after that version, and an older version of item 2 kept under its own Withdrawn heading holding a `###` heading
+    of the same title."""
+    document = withdrawn_versions_inserted(TRAILING_UNNUMBERED_SUB_STEP_AFTER_KEPT_VERSION_LIVE, "## Item 2 of 3: two",
+                                           ["An older body.\n\n### third\n\nOld third."], number="2")
+    document = withdrawn_versions_inserted(document, "### Item 2.2 of 3: second", ["An older second."],
+                                           number="2.2")
+    return document.replace("## Item 3 of 3: three", "### third\n\nThe live third.\n\n## Item 3 of 3: three")
+
+
+def test_close_numbers_and_names_a_sub_step_written_after_the_answered_sub_step_s_kept_version():
+    document = trailing_unnumbered_sub_step_after_kept_version_document()
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3") + approved_line("item 2.1 of 3")
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 passes over the version kept below 2.2, numbers the live `### third` after it "
+          "Item 2.3, leaves the `### third` of item 2's kept version as it is, and names sub-step 2.3 next",
+          "#### Withdrawn version 1 of item 2.2" in document and "#### Withdrawn version 1 of item 2\n" in document
+          and checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and after == document.replace("### third\n\nThe live third.", "### Item 2.3 of 3: third\n\nThe live third."),
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_numbers_and_names_a_sub_step_written_below_an_amendment_heading_of_its_item():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "## Item 2, amended: a later point\n\nMore.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 reads `## Item 2, amended: ...` as part of item 2, numbers the `### live third` "
+          "below it Item 2.3, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "\n### Item 2.3 of 3: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_that_releases_a_held_sub_step_numbers_and_names_a_sub_step_written_after_it():
+    document = ("# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 4 of 4: raised\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 4")
+                            + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "item 2.2 of 4: answer held: item 4 of 4, raised by a fast-read finding, waits for the "
+                              "user's answer. <open>\n"
+                            + "#next_to_present item 4 of 4\n")
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases sub-step 2.2's held answer, numbers the `### live third` after 2.2 "
+          "Item 2.3 and names item 2 next, whose read step shows 2.3, instead of counting item 2 as decided",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2 of 4"
+          and "\nitem 2 of 4:" not in case.minutes.read_text() and "\n### Item 2.3 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+HELD_SUB_STEP_THEN_LIVE_THIRD = (
+    "# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+    "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+    "#case_against none.\n\nRecommendation: approve.\n\n### live third\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+    "Recommendation: approve.\n\n## Item 4 of 4: raised\n\n#case_against none.\n\nRecommendation: approve.\n")
+
+
+def held_sub_step_minutes(held="item 2.2 of 4"):
+    """Minutes in which held, under item 2, waits on item 4's answer, and item 4 is next."""
+    return ("# Minutes\n\n" + approved_line("item 1 of 4")
+            + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+            + f"{held}: answer held: item 4 of 4, raised by a fast-read finding, waits for the user's answer. <open>\n"
+            + "#next_to_present item 4 of 4\n")
+
+
+def test_close_that_releases_a_held_sub_step_finds_its_heading_by_its_own_count_when_its_number_is_reused():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace(
+        "### Item 2.2 of 4: second", "### Item 2.2 of 3: old second\n\nOld.\n\n### old third\n\nOld third.\n\n"
+        "### Item 2.2 of 4: second").replace("## Item 4 of 4: raised", "## Item 4 of 3: raised")
+    case = Case(next_to_present="item 4 of 3", document=document)
+    case.minutes.write_text(held_sub_step_minutes().replace("#next_to_present item 4 of 4",
+                                                            "#next_to_present item 4 of 3")
+                            .replace("raised by a fast-read finding", "item 4 of 3, raised by a fast-read finding")
+                            .replace("item 4 of 4, item 4 of 3", "item 4 of 3"))
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4 of 3, which releases the held 2.2 of 4 while an older `### Item 2.2 of 3` stands above "
+          "it, numbers the `### live third` after 2.2 of 4 and leaves the `### old third` after 2.2 of 3 as it is",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.3 of 4: live third\n" in after
+          and "\n### old third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_of_a_deferred_item_numbers_no_sub_step_after_the_sub_step_held_on_it():
+    case = Case(next_to_present="item 4 of 4", document=HELD_SUB_STEP_THEN_LIVE_THIRD)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check", "--deferred", reply="Z")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4 after a deferral releases no held answer, so the `### live third` after the held "
+          "sub-step 2.2 stays unnumbered",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### live third\n" in after
+          and "Item 2.3" not in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_that_releases_a_held_heading_of_two_sub_steps_numbers_on_from_the_last_of_them():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace("### Item 2.2 of 4: second", "### Items 2.2 and 2.3 of 4: second")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes("items 2.2 and 2.3 of 4"))
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases the held `Items 2.2 and 2.3 of 4`, numbers the `### live third` "
+          "after them Item 2.4 instead of refusing over 2.3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.4 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_that_releases_one_held_sub_step_of_a_shared_heading_numbers_on_from_the_heading_s_last_count():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace("### Item 2.2 of 4: second", "### Items 2.2 and 2.3 of 4: second")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases only the held 2.2 of the heading `Items 2.2 and 2.3 of 4`, numbers the "
+          "`### live third` after that heading Item 2.4 instead of refusing over 2.3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.4 of 4: live third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_keeps_an_amendment_s_item_across_a_deeper_heading_before_its_unnamed_kept_version():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "## Item 2, amended: two\n\nMore.\n\n#### Background\n\nContext.\n\n"
+                "#### Withdrawn version 1 of this item\n\nOld.\n\n### Old third\n\nOld third.\n\n"
+                "## Item 3 of 3: three\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 reads the `#### Withdrawn version 1 of this item` after `#### Background` as the "
+          "amended item's kept version, so it leaves `### Old third` as it is and names item 3 next",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Old third\n" in after
+          and marker(case) == "#next_to_present item 3 of 3",
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_numbers_a_sub_step_below_an_amendment_heading_after_the_item_s_kept_version():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "#### Withdrawn version 1 of item 2\n\nOld body.\n\n### old third\n\nOld third.\n\n"
+                "## Item 2, amended: a later point\n\nMore.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 passes over item 2's kept version, leaves its `### old third` as it is, numbers the "
+          "`### live third` below `## Item 2, amended: ...` Item 2.3, and names sub-step 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0 and marker(case) == "#next_to_present item 2.3 of 3"
+          and "\n### Item 2.3 of 3: live third\n" in after and "\n### old third\n" in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_refused_on_a_held_sub_step_keeps_the_headings_its_answered_sub_step_numbered_and_says_so():
+    document = ("# A walk\n\n## Item 1 of 4: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 4: two\n\n### Item 2.1 of 4: first\n\nWhy.\n\n### Item 2.2 of 4: second\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n\n### held third\n\nHeld.\n\n"
+                "### Item 2.3 of 4: already\n\nTaken.\n\n## Item 3 of 4: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 4 of 4: four\n\n### Item 4.1 of 4: first\n\nWhy.\n\n"
+                "### Item 4.2 of 4: second\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "### live third\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 4.2 of 4", document=document)
+    before = ("# Minutes\n\n" + approved_line("item 1 of 4")
+              + "item 2.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+              + "item 2.2 of 4: answer held: item 4.2 of 4, raised by a fast-read finding, waits for the user's "
+                "answer. <open>\n"
+              + "item 4.1 of 4: moved on; the item asked for no decision. <moved on, no decision>\n"
+              + "#next_to_present item 4.2 of 4\n")
+    case.minutes.write_text(before)
+    checked = case.run("check")
+    minutes_after_check = case.minutes.read_text()
+    closed = case.run("close", expected_exit=1)
+    after = walk_document(case)
+    check("close on sub-step 4.2 numbers the `### live third` after it Item 4.3, then refuses on the held 2.2, whose "
+          "next heading's count 2.3 another heading holds; the refusal names the 4.3 heading it left written, and "
+          "the walk-minutes are as check left them",
+          checked.returncode == 0 and closed.returncode == 1 and "\n### Item 4.3 of 4: live third\n" in after
+          and "\n### held third\n" in after and "### Item 4.3 of 4: live third" in closed.stderr
+          and case.minutes.read_text() == minutes_after_check,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_of_an_item_s_last_sub_step_numbers_the_sub_step_after_the_held_one_it_releases():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace(
+        "## Item 4 of 4: raised\n", "## Item 4 of 4: raised\n\n### Item 4.1 of 4: only\n")
+    case = Case(next_to_present="item 4.1 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes().replace("#next_to_present item 4 of 4",
+                                                            "#next_to_present item 4.1 of 4"))
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4's last sub-step 4.1 decides item 4, so it releases the held 2.2, numbers the "
+          "`### live third` after it Item 2.3, and names item 2 next, whose read step steps into 2.3, not item 3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.3 of 4: live third\n" in after
+          and marker(case) == "#next_to_present item 2 of 4",
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_of_a_sub_step_with_an_unnumbered_one_after_it_releases_no_answer_held_on_its_item():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace(
+        "## Item 4 of 4: raised\n", "## Item 4 of 4: raised\n\n### Item 4.1 of 4: first\n\n#case_against none.\n\n"
+        "Recommendation: approve.\n\n### more\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(next_to_present="item 4.1 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes().replace("#next_to_present item 4 of 4",
+                                                            "#next_to_present item 4.1 of 4"))
+    # Approved, not moved on, so the test fails if close works out the releases before it numbers 4.2.
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of sub-step 4.1 numbers the `### more` after it Item 4.2, so item 4 is not decided: the held "
+          "2.2 stays held, its `### live third` stays unnumbered, and 4.2 is next",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 4.2 of 4: more\n" in after
+          and "\n### live third\n" in after and "item 2.2 of 4: already decided" not in case.minutes.read_text()
+          and marker(case) == "#next_to_present item 4.2 of 4",
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_of_an_already_decided_answer_whose_citation_says_part_approved_numbers_after_the_held_sub_step():
+    case = Case(next_to_present="item 4 of 4", document=HELD_SUB_STEP_THEN_LIVE_THIRD)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check", "--already-decided", f"walk x's minutes, item 9, part 2 approved ({RECENT_RULING_DATE})")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("an already-decided answer whose citation holds `part 2 approved` releases the held 2.2 as a plain "
+          "decision does, so close numbers the `### live third` after it Item 2.3",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.3 of 4: live third\n" in after
+          and "item 2.2 of 4: already decided" in case.minutes.read_text(),
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
+def test_close_numbers_a_sub_step_after_an_unnamed_kept_version_of_the_answered_sub_step():
+    document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
+                "#### Withdrawn version 1 of this item\n\nOld body.\n\n### live third\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n\n## Item 3 of 3: three\n\n#case_against none.\n\n"
+                "Recommendation: approve.\n")
+    case = Case(next_to_present="item 2.2 of 3", document=document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 3")
+                            + "item 2.1 of 3: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 3\n")
+    checked = case.run("check", "--moved-on-no-decision", reply="N")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("close on sub-step 2.2 ends its unnamed kept version `#### Withdrawn version 1 of this item` at the next "
+          "`###`, as the read step does, so it numbers the `### live third` Item 2.3 and names 2.3 next",
+          checked.returncode == 0 and closed.returncode == 0 and "\n### Item 2.3 of 3: live third\n" in after
+          and marker(case) == "#next_to_present item 2.3 of 3",
+          described(checked) + described(closed) + after + case.minutes.read_text())
 
 
 def test_close_refuses_to_number_a_sub_step_after_the_answered_one_with_a_count_another_heading_holds():
@@ -6703,7 +7242,11 @@ def test_already_decided_takes_a_ruling_90_days_old_and_a_standing_document_at_a
     for citation, why in ((f"walk x's minutes, item 3, approved {days_ago(90)}T02:33:42Z", "dated 90 days ago"),
                           (f"GHI-MD 2118 line 63, the user {days_ago(400)}", "in a GHI-MD, dated 400 days ago"),
                           (f"`docs/nedsnodes-wiki/nedsnodes-glossary.md` line 12, the user {days_ago(400)}",
-                           "at a line of a wiki page, dated 400 days ago")):
+                           "at a line of a wiki page, dated 400 days ago"),
+                          (f"docs/agents/pr-reviewer.prompt.md line 22, the user {days_ago(400)}",
+                           "at a line of a reusable-prompt named .prompt.md, dated 400 days ago"),
+                          ("docs/agents/pr-reviewer.prompt.md line 22",
+                           "at a line of a reusable-prompt named .prompt.md, undated")):
         case = Case(next_to_present="item 3 of 9")
         checked = case.run("check", "--already-decided", citation)
         check(f"check --already-decided takes a ruling {why}",

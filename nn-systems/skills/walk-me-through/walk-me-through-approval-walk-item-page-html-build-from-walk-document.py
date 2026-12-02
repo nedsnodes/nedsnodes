@@ -101,7 +101,7 @@ WRITE_FAILED = (
     "Give an output path in a directory that exists and that you can write to, such as your scratchpad directory, then run this program again.")
 MISSING_DOCUMENT = (
     "FAILED: the walk-document {document} cannot be read: {error}.\n"
-    "Give the path of the walk-document itself, docs/walk/<walk name>.md, not its -minutes.md or -draft.md, then run this program again.")
+    "Give the path of the walk-document itself, docs/walk/<walk name>.md, not its -minutes.md or __draft.md, then run this program again.")
 CRASHED = (
     "FAILED: the item page builder crashed, so the page may not have been written: {error}\n"
     "Run it again once; if it crashes the same way, send the agent-seat ned-box-helper, which owns the walk-me-through skill, this error and the command you ran with the SendMessage tool, and meanwhile publish the item's text from the walk-document with the Artifact tool by hand.")

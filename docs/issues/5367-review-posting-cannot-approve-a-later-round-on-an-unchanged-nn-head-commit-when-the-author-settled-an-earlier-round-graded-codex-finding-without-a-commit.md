@@ -11,7 +11,7 @@ Owner: overall-cleanup, which wrote the program's grade check and confirmed this
 The program refuses to post a merge-lane's approving review in this case:
 
 1. Round 1's review on nn-head-commit H graded a Codex finding must-fix-now and requested changes.
-2. The author's fix-round settled the finding without a commit. A description edit settles a missing `#root_cause` line, as `docs/agents/pr-reviewer-instructions.md` step 2 says: "no new commit is needed". So the nn-head-commit stays H.
+2. The author's fix-round settled the finding without a commit. A description edit settles a missing `#root_cause` line, as `docs/agents/pr-reviewer.prompt.md` step 2 says: "no new commit is needed". So the nn-head-commit stays H.
 3. Round 2's review file on H, whose verdict is APPROVE, is refused whatever it holds:
    - With no grade for the finding, the program refuses because it has none (the message at line 293 of the program on main: "Codex finding(s) on commit … have no grade in the review file").
    - With the grade must-fix-now, it refuses because no comment of that category names the finding (the message at line 307).

@@ -75,9 +75,9 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 NAMED_PATH_TOKEN_SEPARATOR = re.compile(r"[\s'\"()\[\]`]+")
 PLAIN_PATH_TOKEN_SEPARATOR = re.compile(r"[\s'\"()\[\]]+")
 
-# A project test is a program whose stem ends -test, or any file in a tests directory.
+# A project test is a program whose stem ends -test or __test, or any file in a tests directory.
 # A Markdown file's stem can end -test without it being a test: a GHI-MD is named after its issue's title.
-PROJECT_TEST_FILE_STEM_ENDING = "-test"
+PROJECT_TEST_FILE_STEM_ENDINGS = ("-test", "__test")
 PROJECT_TEST_DIRECTORY_NAME = "tests"
 
 
@@ -245,7 +245,7 @@ def is_project_test_file(path: pathlib.Path, repository_root: pathlib.Path, lint
         relative = path.resolve().relative_to(repository_root.resolve())
     except ValueError:
         return False
-    return ((relative.stem.endswith(PROJECT_TEST_FILE_STEM_ENDING)
+    return ((relative.stem.endswith(PROJECT_TEST_FILE_STEM_ENDINGS)
              and relative.suffix in lint.PROGRAM_SUFFIXES)
             or PROJECT_TEST_DIRECTORY_NAME in relative.parts[:-1])
 

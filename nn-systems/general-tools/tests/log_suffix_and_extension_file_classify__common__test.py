@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for nn-systems/general-tools/log_suffix_and_extension_file_classify__common.py.
 
-The module's six suffixes and two extension lists must equal the ones
+The module's five suffixes and two extension lists must equal the ones
 docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md names,
 read from the page itself, and the classifier must sort file names by them.
 
@@ -44,10 +44,10 @@ def backticked_extensions(text):
 # The page's lists, as the page writes them.
 page = PAGE_PATH.read_text(encoding="utf-8")
 section = page.split("## Filename suffixes", 1)[1].split("\n## ", 1)[0]
-page_suffixes = re.findall(r"^\* `(-[a-z]+)`:", section, re.MULTILINE)
-log_list = re.search(r"six suffixes above whose extension is (.*?) is a log,", section)
+page_suffixes = re.findall(r"^\* `((?:-|__)[a-z]+)`:", section, re.MULTILINE)
+log_list = re.search(r"five suffixes above whose extension is (.*?) is a log,", section)
 not_a_log_list = re.search(r"the extension of code, settings or a picture, (.*?), is not a log;", section)
-check("the page's section lists six suffixes", len(page_suffixes) == 6, page_suffixes)
+check("the page's section lists five suffixes", len(page_suffixes) == 5, page_suffixes)
 check("the page's sentence on log extensions is found", log_list is not None)
 check("the page's sentence on extensions that are not logs is found", not_a_log_list is not None)
 if log_list and not_a_log_list:
@@ -76,6 +76,9 @@ CASES = {
     "run-log-notes.md": classify.NOT_A_LOG,
     "catalog.md": classify.NOT_A_LOG,
     "run-hack.md": classify.NOT_A_LOG,
+    "run-draft.md": classify.NOT_A_LOG,
+    "run-candidate.md": classify.NOT_A_LOG,
+    "run__draft.json": classify.LOG,
     "docs/issues/142-draft-md-prompt-research-report.md": classify.LOG,
     "a.b-log.json": classify.LOG,
     "run-report.csv": classify.UNLISTED,

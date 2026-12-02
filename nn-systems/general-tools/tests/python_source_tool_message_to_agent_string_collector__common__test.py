@@ -881,7 +881,8 @@ check("every refusal constant the walk-me-through close step raises through refu
 check("source that does not parse yields no entries", texts('print("unclosed\n') == [])
 check("no source yields no entries", texts(None) == [])
 
-for path, expected in (("scripts/tool-test.py", True), ("nn-systems/x/tests/helper.py", True),
+for path, expected in (("scripts/tool-test.py", True), ("scripts/a__common__test.py", True),
+                       ("nn-systems/x/tests/helper.py", True),
                        ("scripts/tool.py", False), ("scripts/tests.py", False)):
     check(f"path_is_test_file({path!r}) is {expected}", collector.path_is_test_file(path) is expected)
 

@@ -9,8 +9,8 @@ path is a symlink, the file the symlink points to is replaced and the symlink
 is kept, unless the caller passes follow_symlink=False, which replaces the
 symlink itself with a regular file. A symlink that points to itself, directly
 or through other symlinks, is replaced, not kept, either way. With the
-default, a symlink that points to a path under itself raises FileExistsError
-and is left as it was.
+default, a symlink that points to a path under itself raises OSError and is
+left as it was.
 
 It refuses:
 - a copy that is the file at the path, through a symlink or a hard link too,
@@ -30,8 +30,9 @@ Load it by path, under the snake_case form of its file name:
 
 import io
 import os
+import secrets
+import shlex
 import shutil
-import tempfile
 
 # Fixed and short, so a file whose name is near the length limit can still be staged beside it.
 STAGED_FILE_PREFIX = ".restoring."
@@ -56,8 +57,10 @@ def saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True):
     shutil.SameFileError when saved_copy is the file at path, PermissionError
     when the file at path is not writable, and SavedCopyPutBackFailedWithStagedFileLeftBehind when the
     temporary file could not be removed after a failure. With follow_symlink=False
-    and a symlink at path, neither SameFileError nor PermissionError is raised,
-    since only the symlink is replaced.
+    and a symlink at path, this function's own two refusals, SameFileError and
+    the PermissionError for a read-only file, are skipped, since only the symlink
+    is replaced. A failure that is not an OSError, such as KeyboardInterrupt, is
+    raised as it is, with a note naming any temporary file left behind.
     """
     in_memory = isinstance(saved_copy, bytes)
     is_link = os.path.islink(path)
@@ -75,20 +78,19 @@ def saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True):
         if exists and not os.access(target, os.W_OK):
             raise PermissionError("%s is read-only, so nothing was put back and it was left as it was; if it "
                                   "should be replaced, run chmod u+w %s, then the same command again, then "
-                                  "chmod u-w %s to make it read-only again" % (path, target, target))
+                                  "chmod u-w %s to make it read-only again"
+                                  % (path, shlex.quote(os.fspath(target)), shlex.quote(os.fspath(target))))
         directory = os.path.dirname(target) or "."
         os.makedirs(directory, exist_ok=True)
-        descriptor, staged = tempfile.mkstemp(dir=directory, prefix=STAGED_FILE_PREFIX)
+        staged = os.path.join(directory, STAGED_FILE_PREFIX + secrets.token_hex(4))
+        # A new file is created with 0666, so the umask and a default ACL apply as they do to any new
+        # file; a replacement starts at 0600, so its content is not readable by others before copymode.
+        descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if exists else 0o666)
         try:
             with os.fdopen(descriptor, "wb") as staged_file:
                 shutil.copyfileobj(source, staged_file)
             if exists:
                 shutil.copymode(target, staged)
-            else:
-                # mkstemp makes the file 0600; a file open() creates gets 0666 less the umask.
-                umask = os.umask(0)
-                os.umask(umask)
-                os.chmod(staged, 0o666 & ~umask)
             os.replace(staged, target)
         except BaseException as error:
             try:
@@ -98,4 +100,6 @@ def saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True):
             except OSError as cleanup_error:
                 if isinstance(error, OSError):
                     raise SavedCopyPutBackFailedWithStagedFileLeftBehind(error, staged, cleanup_error) from error
+                error.add_note("the temporary file %s was left behind, and removing it failed: %s: %s"
+                               % (staged, type(cleanup_error).__name__, cleanup_error))
             raise

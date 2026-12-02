@@ -91,20 +91,22 @@ def _load_architecture_overview_path_reader():
     return module
 
 
-BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = ".claude/guard-hooks/bash-guard-hooks-dispatcher.py"
-_bash_guard_hooks_dispatcher = None
+_registered_hook_rule_ids = None
 
 
-def bash_guard_hooks_dispatcher():
-    """The dispatcher module, loaded on first use: a copy of scripts/ that tests build may have no dispatcher."""
-    global _bash_guard_hooks_dispatcher
-    if _bash_guard_hooks_dispatcher is None:
+def registered_hook_rule_ids():
+    """The shared rule-ID module, loaded on first use: programs that copy this lint into a test checkout may copy
+    nothing else from nn-systems/."""
+    global _registered_hook_rule_ids
+    if _registered_hook_rule_ids is None:
         specification = importlib.util.spec_from_file_location(
-            "bash_guard_hooks_dispatcher", REPO_ROOT / BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+            "claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan__common",
+            REPO_ROOT / "nn-systems" / "general-tools"
+            / "claude_code_registered_hook_rule_id_pattern_hook_files_list_and_source_scan__common.py")
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
-        _bash_guard_hooks_dispatcher = module
-    return _bash_guard_hooks_dispatcher
+        _registered_hook_rule_ids = module
+    return _registered_hook_rule_ids
 
 ARCHITECTURE_OVERVIEW_PATH = re.compile(
     re.escape(_load_architecture_overview_path_reader().PATH_TEMPLATE).replace(
@@ -430,32 +432,29 @@ HOOK_COMPONENT = re.compile(
     r"`(?P<path>[^`\s]+)`(?:, the [^,`]+)?, an? `(?P<event>[A-Za-z]+)` hook\b")
 
 
-def registered_hook_commands(repo_root: Path, unchecked):
-    """Map each hook event in .claude/settings.json to its hooks' commands; the Bash guard hooks dispatcher's
-    command stands beside the path of each guard its guard list names."""
+def settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root: Path, unchecked):
+    """Map each hook event in .claude/settings.json to the repository-relative paths its hooks run, as the shared
+    rule-ID module reads them: each command's file under the project directory, and, beside the Bash guard hooks
+    dispatcher's, each guard its guard list names."""
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
         return {}
     text = read_text_or_record_file_as_could_not_be_checked(settings, unchecked)
     if text is None:
         return None
-    commands = {
-        event: [hook.get("command", "") for group in groups for hook in group.get("hooks", [])]
-        for event, groups in json.loads(text).get("hooks", {}).items()
-    }
-    for event_commands in commands.values():
-        if any(BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in command for command in event_commands):
-            dispatcher = bash_guard_hooks_dispatcher()
-            list_path = repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
-            try:
-                guards = dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)
-            except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
-                if unchecked is None:
-                    raise
-                unchecked[list_path] = str(error)
-                return None
-            event_commands += [path for path, _ in guards]
-    return commands
+    settings_parsed = json.loads(text)
+    rule_ids = registered_hook_rule_ids()
+    try:
+        paths = rule_ids.registered_hook_paths_by_hook_event(settings_parsed, repo_root)
+    except Exception as error:
+        # Only a loaded dispatcher raises a guard-list failure; loading it here could hide the real error.
+        dispatcher = rule_ids._bash_guard_hooks_dispatcher
+        if (unchecked is None or dispatcher is None
+                or not isinstance(error, dispatcher.BashGuardHooksDispatcherGuardListUnreadable)):
+            raise
+        unchecked[repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH] = str(error)
+        return None
+    return {event: set(event_paths) for event, event_paths in paths.items()}
 
 
 def check_overview_hooks(line: str, repo_root: Path, unchecked):
@@ -463,10 +462,8 @@ def check_overview_hooks(line: str, repo_root: Path, unchecked):
         path, event = match.group("path"), match.group("event")
         if PLACEHOLDER_SPAN.search(path):
             continue
-        # Commands name the script after "$CLAUDE_PROJECT_DIR"/, so the path may follow a slash.
-        named = re.compile(rf"(?:^|[\s\"'/]){re.escape(path.lstrip('/'))}(?=$|[\s\"'])")
-        commands = registered_hook_commands(repo_root, unchecked)
-        if commands is not None and not any(named.search(command) for command in commands.get(event, [])):
+        paths = settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root, unchecked)
+        if paths is not None and path.lstrip("/") not in paths.get(event, set()):
             yield f"hook {path} is not registered under {event} in .claude/settings.json"
 
 

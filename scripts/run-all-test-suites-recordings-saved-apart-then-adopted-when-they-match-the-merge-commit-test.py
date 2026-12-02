@@ -79,6 +79,65 @@ sys.exit(program.main())
 STRACE_UNUSABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", "None")
 STRACE_USABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", repr("/usr/bin/strace"))
 
+# Runs the runner with every listing under UNREADABLE refused, as an unreadable directory
+# refuses it; mode bits would not, for a process that reads through them, such as root's.
+LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE = r'''
+import importlib.util, os, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+unreadable = os.path.realpath(UNREADABLE)
+real_listdir = os.listdir
+
+def listdir_refusing_under_unreadable(path="."):
+    resolved = os.path.realpath(path)
+    if resolved == unreadable or resolved.startswith(unreadable + os.sep):
+        print(f"injected listing refusal: {path}", file=sys.stderr)
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_listdir(path)
+
+os.listdir = listdir_refusing_under_unreadable
+sys.exit(program.main(arguments))
+'''
+
+# Runs the runner with every file creation and removal under UNWRITABLE refused, as a
+# read-only directory refuses them; mode bits would not, for a process that writes through
+# them, such as root's.
+WRITES_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE = r'''
+import importlib.util, os, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+unwritable = os.path.realpath(UNWRITABLE)
+real_open, real_unlink = os.open, os.unlink
+
+def under_unwritable(path):
+    resolved = os.path.realpath(path)
+    return resolved == unwritable or resolved.startswith(unwritable + os.sep)
+
+def refused(kind, path):
+    print(f"injected {kind} refusal: {path}", file=sys.stderr)
+    return PermissionError(13, "Permission denied", str(path))
+
+def open_refusing_creation_under_unwritable(path, flags, *rest, **keywords):
+    if flags & os.O_CREAT and under_unwritable(path):
+        raise refused("creation", path)
+    return real_open(path, flags, *rest, **keywords)
+
+def unlink_refusing_under_unwritable(path, *rest, **keywords):
+    if under_unwritable(path):
+        raise refused("removal", path)
+    return real_unlink(path, *rest, **keywords)
+
+os.open = open_refusing_creation_under_unwritable
+os.unlink = unlink_refusing_under_unwritable
+sys.exit(program.main(arguments))
+'''
+
 # Runs the runner with its save failing and, right after the run reads a recording, another
 # run's save replacing that file.
 SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER = r'''
@@ -353,30 +412,52 @@ def head_test_runs_while_the_after_merge_test_run_runs():
         hash_batches.append(paths)
         return real_blob_hashes(top, paths)
 
+    # Each store's recording reads a file the other's does not: second.txt only the store's,
+    # unread.txt only the read-only directory's.
     unreadable = a_checkout / "unread.txt"
     shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
-    plant(where, {**matching, "reads": {**matching["reads"],
+    read_only_reads = {path: blob for path, blob in matching["reads"].items()
+                       if path != "second.txt"}
+    plant(where, {**matching, "reads": {**read_only_reads,
                                         "unread.txt": git(a_checkout, "hash-object",
                                                           "unread.txt")}})
-    unreadable.chmod(0)
+    store_suite_recordings = runner.recordings_of_suite_newest_first(store_recordings, SUITE)
+    read_only_suite_recordings = runner.recordings_of_suite_newest_first(where, SUITE)
+    both_stores_reads = {path for recording in store_suite_recordings
+                         + read_only_suite_recordings for path in recording["reads"]}
+    real_read_bytes = pathlib.Path.read_bytes
+    refused_reads = []
+
+    def read_bytes_refusing_unreadable(path):
+        if pathlib.Path(path) == unreadable:
+            refused_reads.append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read_bytes(path)
+
+    pathlib.Path.read_bytes = read_bytes_refusing_unreadable
     runner.blob_hashes = blob_hashes_counted
     try:
         selection = runner.suites_selected_since(
-            a_checkout, [SUITE],
-            {SUITE: runner.recordings_of_suite_newest_first(store_recordings, SUITE)}, m1,
+            a_checkout, [SUITE], {SUITE: store_suite_recordings}, m1,
             runner.files_that_differ_since(a_checkout, m1), {},
-            {SUITE: runner.recordings_of_suite_newest_first(where, SUITE)}, where)
+            {SUITE: read_only_suite_recordings}, where)
     finally:
         runner.blob_hashes = real_blob_hashes
-        unreadable.chmod(0o644)
+        pathlib.Path.read_bytes = real_read_bytes
         shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
         plant(where, matching)
+    check("each store's recording reads a file the other's does not",
+          "second.txt" in {path for recording in store_suite_recordings
+                           for path in recording["reads"]}
+          and "second.txt" not in read_only_reads,
+          (store_suite_recordings, read_only_reads))
     check("when the test runner cannot read an input only the read-only recording read, the "
           "suite stays selected for the store's reason, and both stores' inputs are hashed in "
           "one pass",
-          len(hash_batches) == 1 and "unread.txt" in hash_batches[0]
+          refused_reads == [str(unreadable)] and len(hash_batches) == 1
+          and set(hash_batches[0]) == both_stores_reads
           and selection == [(SUITE, True, store_reason[len(f"SELECTED {SUITE}: "):])],
-          (hash_batches, selection))
+          (refused_reads, hash_batches, both_stores_reads, selection))
 
     for name, read_only, save_to, extra in (
             ("where it saves recordings", "store", None, ()),
@@ -427,18 +508,17 @@ def head_test_runs_while_the_after_merge_test_run_runs():
               f"the store's reason",
               selection_line(result) == store_reason, selection_line(result))
 
-    for name, read_only, prepare, restore in (
-            ("missing", "no-such-directory", lambda: None, lambda: None),
-            ("unreadable", "after-merge", lambda: where.chmod(0o000), lambda: where.chmod(0o755))):
-        prepare()
-        try:
-            result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
-                                 read_only=read_only)
-        finally:
-            restore()
+    for name, read_only, driver, refusal in (
+            ("missing", "no-such-directory", None, ""),
+            ("unreadable", "after-merge",
+             LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE.replace("UNREADABLE", repr(str(where))),
+             "injected listing refusal: ")):
+        result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
+                             read_only=read_only, driver=driver)
         check(f"a read-only directory that is {name} leaves the selection as the store makes "
               f"it, and the run passes",
-              selection_line(result) == store_reason and result.returncode == 0,
+              selection_line(result) == store_reason and result.returncode == 0
+              and refusal in result.stderr,
               selection_line(result) + result.stderr)
     check("a missing read-only directory is not made",
           not (scratch.root / "no-such-directory").exists())
@@ -659,18 +739,18 @@ def main():
             next((scratch.root / save_to).glob("*")), SUITE)
         earlier = next(saved_apart.glob("*.json"))
         store_before = scratch.recording("store")
-        saved_apart.chmod(0o555)
-        try:
-            result = scratch.run(main_checkout, save_to=save_to)
-        finally:
-            saved_apart.chmod(0o755)
+        result = scratch.run(main_checkout, save_to=save_to,
+                             driver=WRITES_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE.replace(
+                                 "UNWRITABLE", repr(str(saved_apart))))
         check(f"a recording that cannot be saved apart, in {save_to}, leaves the store as it "
               f"was, and says the earlier recording where saves go could not be removed either",
-              f"inputs of {SUITE} not recorded: " in result.stdout
+              "injected creation refusal: " in result.stderr
+              and "injected removal refusal: " in result.stderr
+              and f"inputs of {SUITE} not recorded: " in result.stdout
               and f"Its earlier recordings on this checkout could not all be removed: {earlier} "
                   f"could not be removed: " in result.stdout
               and "Delete them before the next run" in result.stdout
-              and scratch.recording("store") == store_before, result.stdout)
+              and scratch.recording("store") == store_before, result.stdout + result.stderr)
 
     result = scratch.run(main_checkout, save_to="store",
                          driver=SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER)
