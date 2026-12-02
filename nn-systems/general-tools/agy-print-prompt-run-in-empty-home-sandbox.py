@@ -16,9 +16,10 @@ the response of agy's result line, to stdout, and passes agy's stderr
 through. agy often hangs while shutting down after its result line, so the
 run ends at that line: agy runs in a process group of its own, which this
 program kills with SIGKILL once the line arrives, or when it is itself
-interrupted or sent SIGTERM. Its exit code is
-listed under "Exit codes" below. Whenever the sandbox program exits nonzero,
-this program adds one line of its own to stderr, after the messages of agy or
+interrupted or sent SIGTERM, as the cold-read agy cell does: again and again
+while agy's stdout stays open, for up to 30 seconds. Its exit code is
+listed under "Exit codes" below. Whenever agy's run ends with no answer,
+this program adds lines of its own to stderr, after the messages of agy or
 the sandbox program. GEMINI_API_KEY is removed from agy's environment, because
 a key is billed per call and agy's own Google login, in ~/.gemini, is not.
 GH_TOKEN and GITHUB_TOKEN are removed too; GH_ENTERPRISE_TOKEN and
@@ -78,9 +79,9 @@ Exit codes, and where each comes from:
   stdout follows that line. Nothing is printed to stdout.
 - 64, with lines on stderr: the prompt is longer than agy reads whole, the
   limit nn-systems/cold-read/cold-read-agy-cell.py names. agy was not given it.
-- any other outcome, agy having exited with no result line: the code the
-  sandbox program exited with, and what agy printed on stdout is copied to
-  stderr. That is agy's own code when agy ran. When the sandbox program failed before agy started,
+- any other code, when the sandbox program exited nonzero with no result
+  line on stdout, whether agy ran or not: the code the sandbox program exited
+  with, and what agy printed on stdout, if anything, is copied to stderr. That is agy's own code when agy ran. When the sandbox program failed before agy started,
   it is that program's own code: 1 for bwrap, such as for a bind it cannot
   make, and a code of sandbox-exec's own choosing on macOS.
 The same code can come from more than one place: a 1 can mean a program
@@ -88,6 +89,9 @@ missing from PATH, an agy run slot that could not be taken, a bwrap failure or a
 failure inside agy, a 2 can come from
 agy as well as from argument parsing, and no code from bwrap or sandbox-exec
 can be told from the same code from agy. Only stderr tells them apart.
+- 143: this program was sent SIGTERM; agy is killed. After Ctrl-C, SIGINT,
+  it ends as Python does on KeyboardInterrupt, with a traceback, and a shell
+  reports 130; agy is killed then too.
 Nothing is retried.
 """
 
@@ -102,6 +106,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 PROGRAM = "agy-print-prompt-run-in-empty-home-sandbox"
 AGY_PATH_INSIDE_SANDBOX = "/run/agy-bin/agy"
@@ -115,6 +120,12 @@ _agy_run_slot_spec = importlib.util.spec_from_file_location(
     / "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common.py")
 agy_run_slot = importlib.util.module_from_spec(_agy_run_slot_spec)
 _agy_run_slot_spec.loader.exec_module(agy_run_slot)
+
+_cold_read_cell_common_spec = importlib.util.spec_from_file_location(
+    "cold_read_cell__common",
+    pathlib.Path(__file__).resolve().parents[1] / "cold-read" / "cold_read_cell__common.py")
+cold_read_cell_common = importlib.util.module_from_spec(_cold_read_cell_common_spec)
+_cold_read_cell_common_spec.loader.exec_module(cold_read_cell_common)
 
 
 def empty_home_sandbox_prefix(home: pathlib.Path, agy_path: str) -> list:
@@ -134,17 +145,20 @@ def empty_home_sandbox_prefix(home: pathlib.Path, agy_path: str) -> list:
     ]
 
 
-def exit_on_sigterm(signal_number, _frame):
-    raise SystemExit(128 + signal_number)
+def stop_signal_exception(signal_number):
+    if signal_number == signal.SIGINT:
+        return KeyboardInterrupt()
+    return SystemExit(128 + signal_number)
 
 
 def agy_process_group_kill(process: subprocess.Popen) -> None:
-    # macOS answers EPERM, not ESRCH, for a group whose members have all exited.
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
-    process.wait()
+    # Something that outlives the kill and still holds agy's stdout holds the
+    # caller's stderr too, so stdout is read to its end here to tell when all are gone.
+    stdout_reader = threading.Thread(target=process.stdout.read, daemon=True)
+    stdout_reader.start()
+    cold_read_cell_common.process_group_sigkill_and_reap_repeated_until_pipe_reader_threads_end_or_deadline(
+        process, [stdout_reader],
+        time.monotonic() + cold_read_cell_common.REVIEWER_PIPES_CLOSE_WAIT_SECONDS)
 
 
 def agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(command, stdin_text, cwd, environment, pass_fds, parse_result_line):
@@ -152,9 +166,25 @@ def agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(com
     return (the first (exit code, response) parse_result_line gives for a stdout
     line, or None; the stdout lines read; its exit code, or None when the result
     line ended the run)."""
-    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                               cwd=cwd, env=environment, pass_fds=pass_fds, start_new_session=True)
-    previous_sigterm_handler = signal.signal(signal.SIGTERM, exit_on_sigterm)
+    # agy, in a session of its own, gets no signal sent to the caller's group, so a
+    # SIGTERM or Ctrl-C that comes before the cleanup below is in force is held
+    # until it is, and then ends the run.
+    signals_held, cleanup_in_force = [], []
+
+    def on_stop_signal(signal_number, _frame):
+        if cleanup_in_force:
+            raise stop_signal_exception(signal_number)
+        signals_held.append(signal_number)
+
+    previous_handlers = {number: signal.signal(number, on_stop_signal)
+                         for number in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                   cwd=cwd, env=environment, pass_fds=pass_fds, start_new_session=True)
+    except BaseException:
+        for number, handler in previous_handlers.items():
+            signal.signal(number, handler)
+        raise
 
     def write_stdin():
         # A prompt larger than the pipe's buffer blocks this write until agy reads it.
@@ -166,9 +196,12 @@ def agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(com
         except BrokenPipeError:
             pass
 
-    threading.Thread(target=write_stdin, daemon=True).start()
     stdout_lines = []
     try:
+        cleanup_in_force.append(True)
+        if signals_held:
+            raise stop_signal_exception(signals_held[0])
+        threading.Thread(target=write_stdin, daemon=True).start()
         # Iterating splits only at newlines, never inside a JSON string, as
         # str.splitlines would at a U+0085 or U+2028 in agy's answer.
         for line in process.stdout:
@@ -182,8 +215,13 @@ def agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(com
         agy_process_group_kill(process)
         raise
     finally:
-        signal.signal(signal.SIGTERM, previous_sigterm_handler)
+        for number, handler in previous_handlers.items():
+            signal.signal(number, handler)
     return None, stdout_lines, process.returncode
+
+
+def stdout_shown(stdout_lines: list) -> str:
+    return "".join(stdout_lines) or "(nothing)\n"
 
 
 def load_cold_read_skill_agy_cell_launcher_program_module():
@@ -250,12 +288,12 @@ def main() -> int:
               + ", so there is no answer and nothing was printed to stdout.\n"
               f"{PROGRAM}: report this failure, with these lines and any stderr agy wrote "
               "above them, to the agent or user that asked you for the answer."
-              + ("" if result is not None else f"\n{PROGRAM}: agy's stdout was:\n{''.join(stdout_lines)}"),
+              + ("" if result is not None else f"\n{PROGRAM}: agy's stdout was:\n{stdout_shown(stdout_lines)}"),
               file=sys.stderr)
         return 1
     print(f"{PROGRAM}: the sandboxed agy run failed with exit code {exit_code}; "
           f"{sandbox_program}'s or agy's own message is above, and agy's stdout was:\n"
-          f"{''.join(stdout_lines)}", file=sys.stderr)
+          f"{stdout_shown(stdout_lines)}", file=sys.stderr)
     return exit_code
 
 

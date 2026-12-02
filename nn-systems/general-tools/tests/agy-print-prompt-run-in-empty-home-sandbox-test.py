@@ -34,6 +34,12 @@ and a stub agy stands in for the real one.
     killed.
   - A result whose response holds U+0085, written unescaped, is printed whole.
   - SIGTERM sent to the program while agy runs ends the program and kills agy.
+  - A process that outlives the first group SIGKILL, holding agy's stdout, as
+    one whose fork was under way can on macOS (injected by making the first
+    killpg do nothing), is killed by a repeated SIGKILL, and the answer is
+    still returned.
+  - A SIGTERM or SIGINT that arrives while agy is starting, before the
+    launch function's cleanup is in force, ends the run and kills agy.
   - A stub agy that exits without reading a prompt larger than the pipe's
     buffer has its own exit code passed through, with no traceback.
   - Without --model the program refuses, exit 2.
@@ -453,6 +459,113 @@ def working_directory_cases():
               repr(sorted(environment or {})))
 
 
+def process_running(pid: int) -> bool:
+    """Whether pid names a process that is neither gone nor a zombie."""
+    try:
+        state = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+class LaunchStillRunning(Exception):
+    pass
+
+
+def launch_within(command, seconds):
+    """Run the program's launch function on command in this thread, which signal
+    handlers need, stopped by SIGALRM after seconds; return (finished, outcome)."""
+
+    def stop(_number, _frame):
+        raise LaunchStillRunning()
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        return True, [program.agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(
+            command, "prompt\n", None, dict(os.environ), (),
+            lambda line: (0, "answer") if line.strip() == "RESULT" else None)]
+    except LaunchStillRunning:
+        return False, []
+    except BaseException as error:
+        return True, [error]
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def process_group_kill_and_startup_signal_cases():
+    # Injected macOS race: the first group SIGKILL reaches agy but misses a child of
+    # agy whose fork was under way, which keeps agy's stdout, and so the caller's stderr.
+    real_killpg, killpg_calls = os.killpg, []
+
+    def killpg_first_call_misses_the_child(pid, signal_number):
+        killpg_calls.append(pid)
+        if len(killpg_calls) == 1:
+            os.kill(pid, signal_number)
+        else:
+            real_killpg(pid, signal_number)
+
+    stub = ("import subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "print(f'CHILD {child.pid}', flush=True)\n"
+            "print('RESULT', flush=True)\n"
+            "time.sleep(60)\n")
+    os.killpg = killpg_first_call_misses_the_child
+    try:
+        finished, outcome = launch_within([sys.executable, "-c", stub], 20)
+    finally:
+        os.killpg = real_killpg
+    stdout_lines = outcome[0][1] if outcome and not isinstance(outcome[0], BaseException) else []
+    child_pid = next((int(line.split()[1]) for line in stdout_lines if line.startswith("CHILD ")), None)
+    child_gone_by = time.monotonic() + 5
+    while child_pid is not None and time.monotonic() < child_gone_by and process_running(child_pid):
+        time.sleep(0.1)
+    child_left_running = child_pid is not None and process_running(child_pid)
+    if child_left_running:
+        os.kill(child_pid, signal.SIGKILL)
+    check("a child of agy that outlives the first group SIGKILL, holding agy's stdout, is "
+          "killed by a repeated one, and the answer is returned",
+          finished and len(killpg_calls) >= 2 and child_pid is not None and not child_left_running
+          and outcome[0][0] == (0, "answer"),
+          repr((finished, len(killpg_calls), child_pid, child_left_running, outcome)))
+
+    for signal_number, expected in ((signal.SIGTERM, SystemExit), (signal.SIGINT, KeyboardInterrupt)):
+        real_popen, started = program.subprocess.Popen, []
+
+        def popen_then_signal(*arguments, **keywords):
+            process = real_popen(*arguments, **keywords)
+            started.append(process)
+            os.kill(os.getpid(), signal_number)
+            time.sleep(0.2)
+            return process
+
+        # The handler the program puts back, and the one in force if the program's is not.
+        previous = signal.signal(signal_number, lambda number, _frame: (_ for _ in ()).throw(
+            SystemExit(99)))
+        program.subprocess.Popen = popen_then_signal
+        raised = None
+        try:
+            program.agy_launch_read_stdout_to_stream_json_result_line_and_kill_process_group(
+                [sys.executable, "-c", "import time; time.sleep(60)"], "prompt\n", None,
+                dict(os.environ), (), lambda line: None)
+        except BaseException as error:
+            raised = error
+        finally:
+            program.subprocess.Popen = real_popen
+            signal.signal(signal_number, previous)
+        child = started[0] if started else None
+        child_ended = child is not None and child.poll() is not None
+        if child is not None and not child_ended:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+        check(f"{signal.Signals(signal_number).name} that arrives while agy is starting ends the run "
+              "and kills agy",
+              isinstance(raised, expected) and child_ended
+              and (expected is KeyboardInterrupt or raised.code == 128 + signal_number),
+              repr((raised, child_ended)))
+
+
 def main() -> int:
     if not sys.platform.startswith("linux"):
         print("SKIP  [this machine cannot run it] every case: the empty-home sandbox is bwrap on Linux, and this "
@@ -472,6 +585,7 @@ def main() -> int:
 
     if not real_sandbox_cases_only:
         working_directory_cases()
+        process_group_kill_and_startup_signal_cases()
         check("the macOS branch's Gemini launcher path names the launcher file",
               program.GEMINI_LAUNCHER_PATH.is_file()
               and program.GEMINI_LAUNCHER_PATH.name == "cold-read-agy-cell.py",
