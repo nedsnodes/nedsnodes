@@ -26,7 +26,7 @@ as item 4's page for sub-step 4.1, so item 4's page carries, after its own lines
 heading. It takes them wherever they sit below item 4, as the walk finder's
 approval_walk_item_sub_step_units_below_item_in_walk_document says, so an item standing between two of them stays
 off item 4's page and the sub-steps after it are on it, while a sub-step below a later item whose
-total differs from item 4's, such as `### Item 4.2 of 8` under `## Item 4 of 9`, is an older version and stays off. A sub-step's own
+total differs from item 4's, such as `### Item 4.2 of 8` under `## Item 5 of 9` below `## Item 4 of 9`, is an older version and stays off. A sub-step's own
 page, built with 4.1, holds that sub-step's lines and its own sub-steps, such as 4.1.1, and none of its siblings':
 under `### Items 4.1 and 4.2 of 9` it keeps only 4.1's lines, as for any heading shared by several items. Under a heading that names an item and its sub-steps, as in
 `## Items 12 to 12.2 of 13`, item 12's page also carries the lines of each sub-step that has an opening of its
@@ -60,8 +60,11 @@ states when that is higher, so the last line's version is the highest; the item'
 A stated version can skip ahead, because an agent may republish a page without recording a line for it, as when
 `#item_page item 2 of 19 <link> (version 4)` follows a single earlier line for item 2; a bare line after it is then
 version 5, and the item's next version 6. Building a page with --version prints the link it is to be published to, its
-item's newest `#item_page` link, if any. It refuses --version for a sub-step whose newest link is a lower number's
-page, and names the number to build instead, because the page built would replace that item's page.
+item's newest `#item_page` link, if any. It refuses --version for an item or sub-step whose newest link is a lower
+number's page, because the page built would replace that item's page: it names the number to build instead when that
+page is still the lower number's newest, and says to give the item a page of its own when the lower number has moved
+to a newer page. When the page before or after has more than one heading, the program prints those headings and
+says to withdraw all but one before running the rebuild command it gives, which refuses until then.
 
 It does not copy the files an item links into the page: each link stays as the walk-document writes it, so a
 `file:///Volumes/nedhome/...` link opens only on the user's Mac. Of the lines the paragraphs above put on the page,
@@ -70,6 +73,7 @@ written outside backquotes shows as written. It refuses an item number
 that no heading names or that more than one heading names. It overwrites the output file without asking.
 """
 import argparse
+import collections
 import html
 import importlib.util
 import re
@@ -116,6 +120,14 @@ SHARED_PAGE = (
     "REFUSED: no page written: item {number}'s newest `#item_page` line in {minutes} records {link}, the page of item {owner}, so item {number} has no page of its own to republish, and a page built for it would replace item {owner}'s.\n"
     "To change the text on that page, build item {owner} instead: run this program with {owner} in place of {number}.\n"
     "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line.")
+SUPERSEDED_SHARED_PAGE = (
+    "REFUSED: no page written: item {number}'s newest `#item_page` line in {minutes} records {link}, an older page of item {owner}, whose newest `#item_page` line now records {owner_link}; a page built for item {number} would replace that older page, which is no longer item {owner}'s and is not item {number}'s own.\n"
+    "To give item {number} a page of its own, build it without --version, publish the file as a new page, and record its link on a new `#item_page` line in {minutes}.")
+NEIGHBOUR_SEVERAL_HEADINGS = (
+    "Item {neighbour}'s page, {link}, needs rebuilding to link to this one, but {document} has more than one heading for item {neighbour}, so the rebuild would be refused:\n{headings}\n"
+    "Put `Withdrawn: ` just before `Item` in each of those headings except the one whose text the user should see. Then, once you have published {output} and recorded its `#item_page` line in {minutes}, run\n"
+    "{command}\n"
+    "and publish the file it writes as it says, to {link}.")
 ITEM_BEFORE_NEXT_LINK = (
     "Item {before}'s page, {link}, has no Next link to this page yet, because this page has no link until it is published.\n"
     "Once you have published {output} and recorded its `#item_page` line in {minutes}, run\n"
@@ -152,18 +164,24 @@ def markdown_parser(parser_module):
         raise Refused(PARSER_MISSING.format(output=error.install_output)) from error
 
 
-def item_lines_and_count(walk_finder, document, text, number, parser):
-    """Return (the item's Markdown lines, its heading line, the heading's M) for item number of text."""
-    units = walk_finder.item_unit_spans(text, parser)
+def heading_lines_naming(units, text, number):
+    """Return the lines, each with its line number, of the headings of units, as item_unit_spans gives them, that
+    name number."""
+    lines = text.split("\n")
+    return "\n".join(f"line {unit[3] + 1}: {lines[unit[3]]}" for unit in units if number in unit[0])
+
+
+def item_lines_and_count(walk_finder, document, text, number, parser, units):
+    """Return (the item's Markdown lines, its heading line, the heading's M) for item number of text, whose units are
+    units, as item_unit_spans gives them."""
     naming = [unit for unit in units if number in unit[0]]
     if not naming:
         problems = "".join(f"; {unit[2]}" for unit in units if unit[2])
         numbered = ", ".join(each for unit in units for each in unit[0]) or "none"
         raise Refused(NO_HEADING.format(document=document, number=number, problems=problems, numbered=numbered))
-    lines = text.split("\n")
     if len(naming) > 1:  # pragma: no mutate, naming is not empty here, so > 1 and != 1 pick the same lists
-        headings = "\n".join(f"line {unit[3] + 1}: {lines[unit[3]]}" for unit in naming)
-        raise Refused(SEVERAL_HEADINGS.format(document=document, number=number, headings=headings))
+        raise Refused(SEVERAL_HEADINGS.format(document=document, number=number,
+                                              headings=heading_lines_naming(units, text, number)))
     (unit,) = naming
     heading, body = walk_finder.approval_walk_item_heading_and_item_page_body_lines(text, parser, units, unit, number)
     return body, heading, unit[1]
@@ -184,7 +202,7 @@ def link_owners(item_page_lines, walk_finder):
     return owners
 
 
-def walk_item_page_previous_next_chain_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading):
+def approval_walk_item_numbers_and_own_page_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading):
     """Return [(number, link)] of each item or sub-step in numbers_with_heading whose newest `#item_page` link is a
     page of its own, one no line of a lower number ever recorded, in number order."""
     newest = {number: link for number, link, _ in item_page_lines if link != walk_finder.ITEM_PAGE_PUBLISH_FAILED}
@@ -235,9 +253,10 @@ def rendered_item_html(parser, heading, body):
 
 
 def approval_walk_item_page_html_and_title_build_from_walk_document(document, text, number, version,
-                                                                    before=None, after=None):
+                                                                    before=None, after=None, units=None):
     """Return (the page's HTML, its title) for item number of text, the walk-document at document; before and after
-    are (number, link) of the pages the Previous and Next links open, or None for no link."""
+    are (number, link) of the pages the Previous and Next links open, or None for no link; units are text's units as
+    item_unit_spans gives them, found here when None."""
     walk_finder, parser_module = walk_finder_and_parser_module()
     parser = markdown_parser(parser_module)
     render_parser = markdown_parser(parser_module)
@@ -246,7 +265,9 @@ def approval_walk_item_page_html_and_title_build_from_walk_document(document, te
     render_parser.disable(["html_inline", "html_block"])
     # markdown-it refuses file: links by default, and the walk-me-through skill writes files as file:///Volumes/... links.
     render_parser.validateLink = lambda url: not url.strip().lower().startswith(UNSAFE_LINK_SCHEMES)
-    body, heading, total = item_lines_and_count(walk_finder, document, text, number, parser)
+    if units is None:
+        units = walk_finder.item_unit_spans(text, parser)
+    body, heading, total = item_lines_and_count(walk_finder, document, text, number, parser, units)
     walk_name = Path(document).name.removesuffix(".md")
     title = f"Item {number} of {total}: {walk_name}"
     if version is not None:
@@ -257,12 +278,6 @@ def approval_walk_item_page_html_and_title_build_from_walk_document(document, te
     return page, title
 
 
-def numbers_with_heading(text):
-    """Return the item and sub-step numbers a heading or opening of text names, a Withdrawn heading's excepted."""
-    walk_finder, parser_module = walk_finder_and_parser_module()
-    return {number for unit in walk_finder.item_unit_spans(text, markdown_parser(parser_module)) for number in unit[0]}
-
-
 def rebuild_command(document, number, output, version):
     """Return the command that builds item number's page again, as version version, into a file beside output."""
     rebuilt = Path(output).with_name(f"item-{number}-version-{version}.html")
@@ -270,13 +285,12 @@ def rebuild_command(document, number, output, version):
                        "--version", str(version)])
 
 
-def item_page_lines_or_none(minutes):
-    """Return (the walk finder, the walk-minutes' `#item_page` lines), or None when the minutes file does not exist."""
+def item_page_lines_or_none(minutes, walk_finder, parser):
+    """Return the walk-minutes' `#item_page` lines, or None when the minutes file does not exist."""
     if not minutes.exists():
         return None
-    walk_finder, parser_module = walk_finder_and_parser_module()
-    return walk_finder, walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
-        minutes.read_text(encoding="utf-8"), markdown_parser(parser_module))
+    return walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
+        minutes.read_text(encoding="utf-8"), parser)
 
 
 def version_number(value):
@@ -304,36 +318,42 @@ def main(argv):
     before = after = link = None
     notes = []
     try:
+        walk_finder, parser_module = walk_finder_and_parser_module()
+        parser = markdown_parser(parser_module)
+        units = walk_finder.item_unit_spans(text, parser)
         # An item number no heading can name, such as x, gets no links and is left to the build's refusal below.
         numbered = re.fullmatch(r"\d+(?:\.\d+)*", arguments.item)
-        found = item_page_lines_or_none(minutes) if numbered else None
+        item_page_lines = item_page_lines_or_none(minutes, walk_finder, parser) if numbered else None
         if not numbered:
             pass
-        elif found is None:
+        elif item_page_lines is None:
             notes.append(NO_PREVIOUS_LINK.format(reason=NO_MINUTES.format(minutes=minutes)))
         else:
-            walk_finder, item_page_lines = found
-            link = next((each for number, each, _ in reversed(item_page_lines) if number == arguments.item
-                         and each != walk_finder.ITEM_PAGE_PUBLISH_FAILED), None)
+            newest = {number: each for number, each, _ in item_page_lines if each != walk_finder.ITEM_PAGE_PUBLISH_FAILED}
+            link = newest.get(arguments.item)
             owner = link_owners(item_page_lines, walk_finder).get(link)
             if arguments.version is not None and link is not None and owner != arguments.item:
-                raise Refused(SHARED_PAGE.format(number=arguments.item, minutes=minutes, link=link, owner=owner))
+                refusal = SHARED_PAGE if newest[owner] == link else SUPERSEDED_SHARED_PAGE
+                raise Refused(refusal.format(number=arguments.item, minutes=minutes, link=link, owner=owner,
+                                             owner_link=newest[owner]))
+            heading_counts = collections.Counter(number for unit in units for number in unit[0])
             before, after = neighbour_links(
-                walk_item_page_previous_next_chain_links_in_number_order(item_page_lines, walk_finder, numbers_with_heading(text)), arguments.item)
+                approval_walk_item_numbers_and_own_page_links_in_number_order(item_page_lines, walk_finder, heading_counts), arguments.item)
             if before is None:
                 notes.append(NO_PREVIOUS_LINK.format(reason=NO_ITEM_BEFORE.format(number=arguments.item, minutes=minutes)))
-            elif arguments.version is None:
-                command = rebuild_command(document, before[0], arguments.output,
-                                          next_version(item_page_lines, walk_finder, before[0]))
-                notes.append(ITEM_BEFORE_NEXT_LINK.format(before=before[0], link=before[1], output=arguments.output,
-                                                          minutes=minutes, command=command))
-            if after is not None and arguments.version is None:
-                command = rebuild_command(document, after[0], arguments.output,
-                                          next_version(item_page_lines, walk_finder, after[0]))
-                notes.append(ITEM_AFTER_PREVIOUS_LINK.format(after=after[0], link=after[1], output=arguments.output,
-                                                             minutes=minutes, command=command))
+            for neighbour, message in ((before, ITEM_BEFORE_NEXT_LINK), (after, ITEM_AFTER_PREVIOUS_LINK)):
+                if neighbour is None or arguments.version is not None:
+                    continue
+                command = rebuild_command(document, neighbour[0], arguments.output,
+                                          next_version(item_page_lines, walk_finder, neighbour[0]))
+                if heading_counts[neighbour[0]] > 1:
+                    message = NEIGHBOUR_SEVERAL_HEADINGS
+                notes.append(message.format(before=neighbour[0], after=neighbour[0], neighbour=neighbour[0],
+                                            link=neighbour[1], output=arguments.output, minutes=minutes,
+                                            command=command, document=document,
+                                            headings=heading_lines_naming(units, text, neighbour[0])))
         page, title = approval_walk_item_page_html_and_title_build_from_walk_document(
-            document, text, arguments.item, arguments.version, before, after)
+            document, text, arguments.item, arguments.version, before, after, units)
     except Refused as refusal:
         print(refusal, file=sys.stderr)
         return 1
