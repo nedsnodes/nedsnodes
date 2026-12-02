@@ -272,10 +272,11 @@ def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
                    + confirm)
     again = f"If none is left: {rerun_line}\n"
     if outcome == TEST_RUNNER_KILLED:
-        return (stopped + late + "and was killed, so one of its suites' process groups may be "
-                "left suspended.\n"
-                "To find one: " + find.format("whose STAT begins with T, ") + kill_groups
-                + again)
+        # Popen.kill sends nothing to a runner a SIGKILL from outside has just ended, so this
+        # command cannot show its own SIGKILL ended it: running groups are searched for too.
+        return (stopped + late + "and was killed, so its suites' process groups may still be "
+                "running or suspended.\n"
+                "To find them: " + find.format("") + kill_groups + again)
     if outcome == TEST_RUNNER_KILLED_FROM_OUTSIDE:
         return (stopped + "was ended by a SIGKILL this command did not send, before it "
                 "could stop its suites, so their process groups may still be running or "
@@ -329,34 +330,42 @@ def run_passing_on_each_output_line(command, cwd, line_received, stop_opening, r
     # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
     reader = threading.Thread(target=output_lines_put_on_queue_then_end,
                               args=(process.stdout, lines), daemon=True)
+    # The line taken off the queue and not yet passed on; assigned straight from lines.get, so
+    # that no stop can land between taking it and keeping it.
+    in_flight = None
     try:
         reader.start()
         while True:
             try:
-                line = lines.get(timeout=STOP_SIGNAL_LONGEST_WAIT_SECONDS)
+                in_flight = lines.get(timeout=STOP_SIGNAL_LONGEST_WAIT_SECONDS)
             except queue.Empty:
                 continue
-            if line is END_OF_OUTPUT:
+            if in_flight is END_OF_OUTPUT:
                 break
-            if isinstance(line, Exception):
-                raise line
-            line_received(line)
+            if isinstance(in_flight, Exception):
+                raise in_flight
+            line_received(in_flight)
+            in_flight = None
         while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
             pass
     except BaseException:
+        # The runner is stopped first: passing a line on writes to this command's output, which
+        # can block, and must not keep the runner from being stopped.
+        outcome = test_runner_stop_outcome(process, reader)
         try:
-            # A line read before the stop, such as the runner's first, naming its log directory,
-            # is still passed on.
-            while True:
-                try:
-                    line = lines.get_nowait()
-                except queue.Empty:
-                    break
+            # Lines read before the stop, such as the runner's first, naming its log directory,
+            # are still passed on: the one in flight, then those queued when the runner was
+            # stopped. A line that cannot be passed on ends this, so that the exception that
+            # stopped the run is the one raised.
+            for line in [in_flight] + [lines.get_nowait() for _ in range(lines.qsize())]:
                 if isinstance(line, str):
-                    line_received(line)
+                    try:
+                        line_received(line)
+                    except Exception:
+                        break
         finally:
-            sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
-                                                     process.pid, cwd, stop_opening, rerun_line))
+            sys.stderr.write(test_runner_stop_report(outcome, process.pid, cwd, stop_opening,
+                                                     rerun_line))
         raise
     process.stdout.close()
     return process.returncode
