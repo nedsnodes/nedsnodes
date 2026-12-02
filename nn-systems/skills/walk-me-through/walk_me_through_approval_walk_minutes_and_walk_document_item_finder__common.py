@@ -371,11 +371,9 @@ def prose_lines(text, parser, tokens=None):
 
 def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
     """Return the 0-based numbers of the lines between each pair's start mark and its end mark, marks in code
-    left out; tokens are the parse of the lines. A pair's text is a proposed text, so a heading in it, such as a
-    drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading; approval_walk_token_outside_new_text_pairs
-    says which tokens these lines leave out. Pair numbers compare as whole numbers, as the check step reads them, so a
-    start mark numbered 3 pairs with an end mark numbered 03. A start mark with no matching end mark makes no lines inside; the
-    check step refuses it."""
+    left out; tokens are the parse of the lines. Pair numbers compare as whole numbers, as the check step reads them,
+    so a start mark numbered 3 pairs with an end mark numbered 03. A start mark with no matching end mark makes no
+    lines inside; the check step refuses it."""
     shown = prose_lines("\n".join(lines), None, tokens)
     inside, open_pair = set(), None
     for number, line in enumerate(shown):
@@ -390,18 +388,26 @@ def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
     return inside
 
 
-def approval_walk_token_outside_new_text_pairs(token, inside):
-    """Say whether a block token with a line map stands outside every #new_start_N/#new_end_N pair, inside being
-    approval_walk_new_text_pair_inside_line_numbers' lines. A heading is inside when any of its lines is, since a
-    setext heading can start on the start mark itself, as a start mark over a drafted SKILL.md's opening `---` does.
-    Any other token is inside only when its first line is: an item label straight above a start mark, with no blank
-    line, makes one paragraph of the label, the mark and the pair's first line, and still opens its item."""
-    if token.type == "heading_open":
-        return inside.isdisjoint(range(*token.map))
-    return token.map[0] not in inside
+def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser):
+    """Return the parse that every reader of a walk-document's items, sub-steps and headings reads: the parse of
+    text with each line between a `#new_start_N` and `#new_end_N` mark, or a `#new_if_d_start_N` and
+    `#new_if_d_end_N` mark, made empty, and each such mark line outside code too, closed or not, keeping the line
+    count; with no mark line it is text's own parse. A pair's text is a proposed text, so a heading in it, such as
+    a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines never
+    join the line above the start mark: an item label straight above a start mark whose text opens with `---` front
+    matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading underline.
+    The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
+    tokens = parser.parse(text)
+    lines = text.split("\n")
+    marks = {number for number, line in enumerate(prose_lines(text, parser, tokens))
+             if APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)}
+    if not marks:
+        return tokens
+    hidden = marks | approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+    return parser.parse("\n".join("" if number in hidden else line for number, line in enumerate(lines)))
 
 
-def item_opening_lines(text, parser, tokens=None):
+def item_opening_lines(text, parser):
     """Return {line: (item numbers, M or None)} for each opening the module docstring lists: on the first line
     of a top-level paragraph, a label ITEM_LABEL reads or a running count `Item N of M` after any emphasis; on
     the first line of an item of a top-level list, a label in bold; on a top-level heading, a label
@@ -412,16 +418,13 @@ def item_opening_lines(text, parser, tokens=None):
     Withdrawn heading since that start names; after a Withdrawn heading that names no item, every label and
     count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them."""
     openings = {}
-    tokens = parser.parse(text) if tokens is None else tokens
+    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     unit_starts = {start[0] for start in item_unit_starts(tokens, text.split("\n"))}
-    in_pairs = approval_walk_new_text_pair_inside_line_numbers(text.split("\n"), tokens)
     # The items the Withdrawn headings since the last unit start name.
     withdrawn_items = set()
     for index, token in enumerate(tokens):
         if index in unit_starts:
             withdrawn_items = set()
-        if token.map is not None and not approval_walk_token_outside_new_text_pairs(token, in_pairs):
-            continue
         if token.type == "heading_open" and token.map is not None and token.level == 0:
             if WITHDRAWN_HEADING.match(tokens[index + 1].content):
                 openings[token.map[0]] = ([], None)
@@ -711,15 +714,13 @@ def item_unit_spans(document_text, parser):
     items, whatever M either heading gives.
     """
     lines = document_text.split("\n")
-    tokens = parser.parse(document_text)
-    in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
-                 and approval_walk_token_outside_new_text_pairs(token, in_pairs) and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
+                 and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
     headings = [(token.map[0], heading_level(token), label_numbers(tokens[index + 1].content))
                 for index, token in enumerate(tokens)
-                if token.type == "heading_open" and token.map is not None and token.level == 0
-                and approval_walk_token_outside_new_text_pairs(token, in_pairs)]
+                if token.type == "heading_open" and token.map is not None and token.level == 0]
     raw_starts = item_unit_starts(tokens, lines)
     levels = [heading_level(tokens[start[0]]) if tokens[start[0]].type == "heading_open" else 0
               for start in raw_starts]
@@ -768,16 +769,15 @@ def item_unit_starts(tokens, lines):
     replaces; a Withdrawn heading starts none, and neither does a heading below it in its section, one deeper than it
     before the next heading as high or higher, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
     withdrawn version's own and no live item's sub-step. item_opening_lines reads the same starts, so a Withdrawn
-    version's labels stop being dropped exactly where a unit starts."""
+    version's labels stop being dropped exactly where a unit starts. tokens are
+    approval_walk_structure_tokens_with_new_text_pairs_hidden's parse of lines."""
     starts = []
     group = None
     # A walk-document with `##` part or section headings over `###` items: its `##` headings are not items.
     # Only whole-number counts decide, so `### Item 1.1 of 3` sub-steps under `##` items change nothing.
     count_heading_markups = set()
-    in_pairs = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
     for index, token in enumerate(tokens):
-        if (token.type == "heading_open" and token.map is not None and token.level == 0
-                and approval_walk_token_outside_new_text_pairs(token, in_pairs)):
+        if token.type == "heading_open" and token.map is not None and token.level == 0:
             count = HEADING_COUNT.match(approval_walk_item_heading_with_deferred_note_removed(
                 tokens[index + 1].content.split("\n")[0]))
             if count and "." not in count[1]:
@@ -786,8 +786,7 @@ def item_unit_starts(tokens, lines):
     # The level of the Withdrawn heading whose section the headings read now sit in, or None.
     withdrawn_level = None
     for index, token in enumerate(tokens):
-        if (token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open")
-                or not approval_walk_token_outside_new_text_pairs(token, in_pairs)):
+        if token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open"):
             continue
         if token.type == "heading_open":
             if withdrawn_level is not None and heading_level(token) > withdrawn_level:
@@ -936,7 +935,7 @@ def approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(text,
     program's marks both read these ranges, so that a `#new` line the user is shown is a line the check reads.
     Below a setext heading, the heading's further lines, up to its underline, come first, whatever own is."""
     numbers, total, _, first, end = unit
-    opening = parser.parse("\n".join(lines[first:end]))
+    opening = approval_walk_structure_tokens_with_new_text_pairs_hidden("\n".join(lines[first:end]), parser)
     heading_end = first + 1
     if (opening and opening[0].type == "heading_open"
             and opening[0].markup in ("=", "-") and opening[0].map[0] == 0):

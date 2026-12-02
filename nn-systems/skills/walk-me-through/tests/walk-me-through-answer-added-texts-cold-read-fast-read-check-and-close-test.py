@@ -845,6 +845,60 @@ def test_an_item_label_straight_above_a_start_mark_still_opens_its_item():
           result.returncode == 0 and case.calls.read_text() == "The second row's text.\n", described(result))
 
 
+def test_an_item_label_straight_above_a_pair_whose_text_opens_with_front_matter_still_opens_its_item():
+    # With no blank line, the label, the start mark and the front matter's first lines are one setext heading.
+    for mark, flags in (("new", ()), ("new_if_d", ("--disapproved",))):
+        text = "---\nname: arbitrate\ndescription: x\n---\n\nBody.\n"
+        document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#" + mark
+                    + " The first row's text.\n\n**Item 4:** the second row.\n#" + mark + "_start_5\n" + text + "#"
+                    + mark + "_end_5\n\n#case_against none.\n\nRecommendation: approve.\n")
+        finder = load_program().load_walk_finder()
+        label = document.split("\n").index("**Item 4:** the second row.")
+        openings = finder.item_opening_lines(document, finder.markdown_parser())
+        check(f"with a #{mark} pair, the walk finder reads item 4's label as its opening",
+              openings.get(label) == (["4"], None), repr(openings))
+        case = Case(next_to_present="item 4 of 9", document=document)
+        result = case.run("check", *flags)
+        check(f"with a #{mark} pair, check on item 4 fast-reads its own text whole, front matter included",
+              result.returncode == 0 and case.calls.read_text() == text, described(result))
+
+
+def test_a_bold_count_item_straight_above_a_start_mark_starts_its_own_unit():
+    document = ("# A walk\n\n**Item 1 of 2: one**\n\nRecommendation: a.\n\n**Item 2 of 2: two**\n#new_start_1\n"
+                "Title\n---\n#new_end_1\n\nRecommendation: b.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("**Item 2 of 2: two**")
+    check("the walk finder starts item 2's unit on its bold count, though a pair's setext heading follows it",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
+def test_an_item_label_straight_below_an_end_mark_opens_its_item():
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n#new_start_5\n"
+                "The first row's text.\n#new_end_5\n**Item 4:** the second row.\n#new_start_6\nThe second row's text.\n"
+                "#new_end_6\n\n#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label straight below item 3's end mark as item 4's opening",
+          openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's", result.returncode == 0
+          and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_a_rule_straight_below_a_mark_line_is_no_heading():
+    case = Case(document=marks_document("#new_start_4\nThe text.\n\n#new_end_4\n---\n\nMore.\n"))
+    result = case.run("check")
+    check("a `---` straight below an end mark makes no heading, so check fast-reads the pair's text",
+          result.returncode == 0 and case.calls.read_text() == "The text.\n\n", described(result))
+    case = Case(document=marks_document("#new_start_4\n---\nThe text.\n"))
+    result = case.run("check")
+    check("a `---` straight below a start mark with no end mark makes no heading, so check refuses the open pair",
+          result.returncode != 0 and "#new_end_4" in result.stdout + result.stderr, described(result))
+
+
 def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
     pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
     tail = "\n#case_against none.\n\nRecommendation: approve.\n"

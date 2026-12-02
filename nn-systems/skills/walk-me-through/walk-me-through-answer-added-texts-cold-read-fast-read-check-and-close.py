@@ -2310,7 +2310,7 @@ def item_line_ranges(walk_finder, minutes, value, numbers, total, parser, named_
         raise Failure(f"{named_by or f'the last `#next_to_present` line in {minutes}'}, `{value}`: {problem}")
     text = document.read_text(encoding="utf-8")
     tokens = parser.parse(text)
-    openings = walk_finder.item_opening_lines(text, parser, tokens)
+    openings = walk_finder.item_opening_lines(text, parser)
     lines = text.split("\n")
     ranges = []
     for unit in spans:
@@ -3635,15 +3635,13 @@ def earlier_read_texts_kept_as_withdrawn_versions(walk_finder, minutes, value, n
     return [line for _, _, _, line in kept if line is not None]
 
 
-def top_level_headings(walk_finder, tokens, lines):
-    """(first line, line after the heading, level, text, markup) of each top-level heading outside a
-    `#new_start_N`/`#new_end_N` pair, whose headings are its proposed text; a setext heading's underline is inside
-    it. tokens are the parse of lines."""
-    in_pairs = walk_finder.approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+def top_level_headings(walk_finder, tokens):
+    """(first line, line after the heading, level, text, markup) of each top-level heading; a setext heading's
+    underline is inside it. tokens are walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden's parse,
+    so a heading in a pair's proposed text is none of them."""
     return [(token.map[0], token.map[1], walk_finder.heading_level(token), tokens[index + 1].content, token.markup)
             for index, token in enumerate(tokens)
-            if token.type == "heading_open" and token.map is not None and token.level == 0
-            and walk_finder.approval_walk_token_outside_new_text_pairs(token, in_pairs)]
+            if token.type == "heading_open" and token.map is not None and token.level == 0]
 
 
 def versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number, line_count):
@@ -3682,7 +3680,8 @@ def withdrawn_versions_inserted_below_live_version(walk_finder, parser, lines, f
         body = heading_body(walk_finder, copied)
         text = "\n".join(lines)
         spans = walk_finder.item_unit_spans(text, parser)
-        headings = top_level_headings(walk_finder, parser.parse(text), lines)
+        headings = top_level_headings(
+            walk_finder, walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser))
         withdrawn, below = versions_kept_below_live_version_and_their_end(walk_finder, headings, spans, first, number,
                                                                           len(lines))
         kept_bodies = {as_written_key("\n".join(lines[found[1]:end])):
@@ -3995,7 +3994,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     text = document.read_text(encoding="utf-8")
     all_units = walk_finder.item_unit_spans(text, parser)
     unit = walk_finder.waiting_item_units(document, value, numbers, total, parser, all_units)[1][0]
-    tokens = parser.parse(text)
+    tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     heading = next((token for token in tokens if token.map is not None and token.map[0] == unit[3]
                     and token.type == "heading_open"), None)
     if heading is None or heading.markup != walk_finder.UNNUMBERED_ITEM_HEADING_MARKUP or len(unit[0]) != 1:
@@ -4003,7 +4002,7 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
     lines = text.split("\n")
     numbered = walk_finder.approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit)
     end = max([unit[4]] + [each[4] for each in numbered])
-    headings = top_level_headings(walk_finder, tokens, lines)
+    headings = top_level_headings(walk_finder, tokens)
     markups = {line: markup for line, _, _, _, markup in headings}
     readable = [each for each in all_units if each[2] is None]
     # A unit whose count the walk finder could not read is a malformed sub-step heading when it is a `###` one, an
@@ -4084,13 +4083,13 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
         unit = walk_finder.waiting_item_units(document, value, answered_numbers, total, parser, all_units)[1][0]
     except (OSError, walk_finder.UnusableRange):
         return None  # walk_document_items refuses it next, with its own message.
-    tokens = parser.parse(text)
+    tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     lines = text.split("\n")
     # A paragraph can start the next unit, so the stop is a line, not a heading.
     stop = min([start[5] for start in walk_finder.item_unit_starts(tokens, lines) if start[5] > unit[3]]
                + [len(lines)])
     following, withdrawn_level = [], None
-    for line, _, level, content, markup in top_level_headings(walk_finder, tokens, lines):
+    for line, _, level, content, markup in top_level_headings(walk_finder, tokens):
         if line <= unit[3]:
             continue
         if line >= stop or level < 3:
