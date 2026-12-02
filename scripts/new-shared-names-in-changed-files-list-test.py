@@ -434,6 +434,83 @@ def case_naming_reference_that_cannot_be_opened(root):
               f"Could not search {reference}:" in raised and "Permission denied" in raised, raised)
 
 
+def case_changed_path_whose_status_cannot_be_read(root):
+    clone = make_clone(root, BASE_MAIN_FILES)
+    write(clone, "hidden/changed.md", "A fresh-round-word here.\n")
+    write(clone, "deleted.md", "A `deleted-file-name` here.\n")
+    write(clone, "replaced/inner.md", "A `replaced-file-name` here.\n")
+    git(["add", "-A"], clone)
+    git(["commit", "-q", "-m", "branch"], clone)
+    (clone / "deleted.md").unlink()
+    (clone / "replaced/inner.md").unlink()
+    (clone / "replaced").rmdir()
+    (clone / "replaced").write_text("now a file\n")
+    lister = load_module("lister_for_unreadable_changed_path", LISTER_PATH)
+    lister.MAIN_TOKEN_CACHE_DIRECTORY = root / "token-cache"
+    unchecked = {}
+    listed = names_only(lister.new_shared_names(clone, unchecked=unchecked))
+    check("a changed path the working tree no longer has, or whose directory is now a file, is left out "
+          "and is not reported as unsearched",
+          "deleted.md" not in listed and "replaced/inner.md" not in listed and "fresh-round-word" in listed
+          and unchecked == {}, str((listed, unchecked)))
+    hidden = clone / "hidden"
+    hidden.chmod(0)
+    try:
+        if os.access(hidden, os.X_OK):
+            print("skip: a directory at mode 000 is still searchable here, as it is for root")
+            return
+        unchecked = {}
+        listed = names_only(lister.new_shared_names(clone, unchecked=unchecked))
+        try:
+            lister.new_shared_names(clone)
+            raised = ""
+        except lister.GitFailure as error:
+            raised = str(error)
+        code, _, errors = run_lister(clone)
+    finally:
+        hidden.chmod(0o755)
+    check("with a collector, a changed file whose status cannot be read is collected, not left out unseen",
+          "Permission denied" in unchecked.get("hidden/changed.md", "") and "fresh-round-word" not in listed,
+          str((listed, unchecked)))
+    check("with no collector, a changed file whose status cannot be read raises an error naming it",
+          "Could not search hidden/changed.md:" in raised and "Permission denied" in raised, raised)
+    check("the command line exits 2 and names a changed file whose status cannot be read",
+          code == 2 and "Could not search hidden/changed.md:" in errors, str((code, errors)))
+
+
+def case_naming_reference_unreadable_with_no_collector_raises(root):
+    clone = make_clone(root, BASE_MAIN_FILES)
+    lister = load_module("lister_for_naming_reference_with_no_collector", LISTER_PATH)
+    glossary = clone / "docs/project-glossary.md"
+    check("a glossary that can be read gives its terms", lister.every_glossary_term(clone) == {"agent-seat"})
+    glossary.chmod(0)
+    try:
+        if os.access(glossary, os.R_OK):
+            print("skip: a file at mode 000 is still readable here, as it is for root")
+        else:
+            try:
+                lister.every_glossary_term(clone)
+                raised = None
+            except OSError as error:
+                raised = error
+            check("with no collector, a glossary that cannot be opened raises its OSError, not an empty set",
+                  isinstance(raised, PermissionError) and raised.filename == str(glossary), repr(raised))
+    finally:
+        glossary.chmod(0o644)
+    for path, read in (("docs/project-glossary.md", lister.every_glossary_term),
+                       (EXCEPTION_LIST_PATH, lister.ordinary_hyphenated_words)):
+        (clone / path).write_bytes(bytes([255]))
+        try:
+            read(clone)
+            raised = None
+        except UnicodeDecodeError as error:
+            raised = error
+        check(f"with no collector, {path} that is not UTF-8 raises its UnicodeDecodeError", raised is not None)
+    (clone / EXCEPTION_LIST_PATH).unlink()
+    check("with no collector, a missing ordinary-hyphenated-words list gives no words and raises nothing",
+          lister.ordinary_hyphenated_words(clone) == set())
+
+
 def case_file_cache(root):
     clone = make_clone(root, BASE_MAIN_FILES)
     write(clone, "notes.md", "A `cached-name-one` here.\n")
@@ -1322,6 +1399,7 @@ def main() -> int:
              case_markdown_names, case_exemptions, case_forms_of_a_listed_word, case_new_glossary_entry, case_new_branch_name_is_not_listed,
              case_nothing_new_is_silent, case_git_failure_exits_nonzero, case_incomplete_search,
              case_names_since_a_base_commit_stop_only_for_files_they_need, case_naming_reference_that_cannot_be_opened,
+             case_changed_path_whose_status_cannot_be_read, case_naming_reference_unreadable_with_no_collector_raises,
              case_file_cache, case_file_only_main_has_counts_as_on_main,
              case_paths_git_would_quote_are_read_whole,
              case_binary_file_naming_a_candidate_does_not_hide_other_uses,
