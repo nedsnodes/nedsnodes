@@ -106,14 +106,15 @@ this script reported Time Machine UNAVAILABLE, and every one of them came back
 out of the 11:51 local snapshot with no password typed.
 
 A PATH THROUGH A SYMLINK. A relative path that starts with ./ or ../ or holds ..
-as a part, such as link/../x.md, and the scp form of a path under this machine's
-home, such as nedlern@ned-box:~/x.md run on ned-box, are placed where a symlink
-on the way leads now. When the system refuses a directory on the way, a search
-takes the path as written instead and says so; --restore, which writes, refuses
-it. Otherwise a path so placed, and any absolute or ~/ path, is searched where
-its symlinks lead now when that is inside --repo, and else as placed or given. A
-plain relative path such as a/b.md is searched as given, and another machine's
-path as written, since its symlinks cannot be read from here. Local snapshots
+as a part, such as link/../x.md, and the scp form of a ~/ or home-relative path on
+this machine, such as nedlern@ned-box:~/x.md run on ned-box, are placed where a
+symlink on the way leads now. When the operating system cannot follow the path,
+--restore, which writes, refuses it. A search then takes it as an absolute path,
+each .. removed as text, and says so; inside --repo it keeps that spelling. Any
+other path so placed, and any absolute or ~/ path, is searched where its symlinks
+lead now when that is inside --repo, and else as placed or given. A plain
+relative path such as a/b.md is searched as given. Another machine's symlinks are not read: its path
+is searched as the same absolute path given here would be. Local snapshots
 test a path where its symlinks lead now. A copy saved before the symlink was
 made sits under the spelling as written. Git and the git reflog, those of them
 not skipped, search that spelling too, when it is inside --repo and differs,
@@ -818,9 +819,8 @@ def _placed_as_the_system_places_it(path):
     except OSError as error:
         reason = "%s: %s" % (error.strerror or type(error).__name__, error.filename or path)
         raise CitedQueryCannotBeTraversed(
-            "%s cannot be placed, because the system refuses a directory on its way: %s. Give a path "
-            "the system can reach, such as the file's absolute path with no symlink to a file on the way." % (
-                path, reason), reason)
+            "The operating system cannot follow %s: %s. Give a path it can follow, such as the file's absolute "
+            "path with no symlink to a file on the way." % (path, reason), reason)
 
 
 
@@ -1545,7 +1545,8 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
 
     if not lines and already_reported:
         return SurfaceReport(surface, NOT_FOUND, [
-            "every version found under %s is one already reported above, so none is copied again" % wanted])
+            "git holds no version under %s other than those listed above, under the path searched first, so none "
+            "is copied again" % wanted])
     if not lines:
         return SurfaceReport(surface, NOT_FOUND, [none_held_line])
 
@@ -1567,16 +1568,17 @@ def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=Fa
     toplevel = os.path.realpath(toplevel)
     if spelling_as_written:
         # The outermost ancestor that leads to the top level, so that a directory inside the repository that
-        # is now a symlink to the top level, such as <repo>/a, stays in the spelling as a/b.md.
+        # is now a symlink to the top level, such as <repo>/a, stays in the spelling as a/b.md. An ancestor that
+        # a later ".." climbs out of, such as link in link/../repo/a.md, names nothing below the top level.
         ancestor = os.path.dirname(wanted)
-        outermost = None
+        below_outermost = None
         while ancestor != os.path.dirname(ancestor):
             if os.path.realpath(ancestor) == toplevel:
-                outermost = ancestor
+                below = os.path.relpath(wanted, ancestor)
+                if below.split("/")[0] != "..":
+                    below_outermost = below
             ancestor = os.path.dirname(ancestor)
-        if outermost is not None:
-            return os.path.relpath(wanted, outermost), toplevel
-        return wanted, toplevel
+        return (wanted if below_outermost is None else below_outermost), toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
         return real[len(toplevel) + 1:], toplevel
@@ -3000,15 +3002,18 @@ def main(argv=None, runner=run_command):
         except CitedQueryCannotBeTraversed as refusal:
             # A search writes nothing, and git can still hold a path the system cannot reach now; only
             # --restore, which writes, refuses it.
-            print("%s cannot be placed where its symlinks lead now, because the system refuses a directory on "
-                  "its way: %s. The search takes it as written, %s.\n" % (args.path, refusal.reason, as_written),
-                  flush=True)
+            print("The operating system cannot follow %s: %s. The search takes it as the absolute path %s%s.\n"
+                  % (args.path, refusal.reason, as_written,
+                     ", with each \"..\" removed as text" if ".." in args.path.split("/") else ""), flush=True)
             named, unreachable = as_written, True
     except CitedQueryCannotBePlaced as refusal:
         parser.error(str(refusal))
     try:
-        # A path the system cannot reach has no "where its symlinks lead now" to convert it by.
+        # A path the system cannot follow keeps its spelling inside --repo. Outside, it is converted as any
+        # absolute path is, because the git surfaces convert it so.
         wanted, top_level = _repo_relative_form(named, args.repo, runner, spelling_as_written=unreachable)
+        if unreachable and wanted.startswith("/"):
+            wanted, top_level = _repo_relative_form(named, args.repo, runner)
         written_wanted = _repo_relative_form(as_written, args.repo, runner, spelling_as_written=True)[0]
     except _GitCommandFailed as failure:
         # The git surfaces report the same failure as UNAVAILABLE; the other surfaces can still search.
@@ -3031,6 +3036,8 @@ def main(argv=None, runner=run_command):
     as_written_searched = as_written_in_repo and bool(as_written_surfaces)
     timeshift_tests_as_written = (not {"box", "timeshift"} & set(args.skip)
                                   and _ned_box_spelling(as_written) in (timeshift_wanted or ()))
+    timeshift_tests_both = timeshift_tests_as_written and sum(
+        spelling.startswith("/") for spelling in timeshift_wanted) > 1
     if as_written_searched:
         labels = [label for _, label, _ in as_written_surfaces]
         print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and %s "
@@ -3038,15 +3045,17 @@ def main(argv=None, runner=run_command):
               "the file%s. A copy that another surface saved before the symlink was made is not searched.\n"
               % (args.path, wanted, " and ".join(labels), "search" if len(labels) > 1 else "searches",
                  written_wanted,
-                 ". Timeshift tests both spellings in every snapshot" if timeshift_tests_as_written else ""),
+                 ". Timeshift tests both spellings in every snapshot" if timeshift_tests_both else ""),
               flush=True)
     elif spellings_differ:
         print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
               "before the symlink was made, under %s, is %s: git and the git reflog search the spelling as "
-              "written%s.\n"
+              "written%s.%s\n"
               % (args.path, wanted, written_wanted,
                  "searched only by Timeshift" if timeshift_tests_as_written else "not searched",
-                 ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo),
+                 ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo,
+                 "" if timeshift_tests_as_written or {"box", "timeshift"} & set(args.skip)
+                 else " Timeshift tests the spelling as written only of an absolute or ~/ path."),
               flush=True)
     reports = build_report(
         wanted,
