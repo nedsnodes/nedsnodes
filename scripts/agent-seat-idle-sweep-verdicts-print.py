@@ -586,6 +586,10 @@ def read_main_transcript(path):
                     facts.last_task_notification[task_id] = (moment, interim)
         facts.background_command_calls.read(record)
         result = record.get("toolUseResult")
+        resumed_id = result.get(threshold_hook.RESUMED_SUBAGENT_KEY) if isinstance(result, dict) else None
+        if isinstance(resumed_id, str):
+            # A resume by SendMessage restarts the subagent, so a report before it no longer decides.
+            facts.last_task_notification.pop(resumed_id, None)
         if isinstance(result, dict) and moment:
             for key in ("agentId", threshold_hook.BACKGROUND_TASK_LAUNCH_KEY):
                 launched = result.get(key)
