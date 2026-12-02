@@ -1620,7 +1620,7 @@ def waiting_pull_request_conflict_message_deliver(repo, token, pull_request, sub
             f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
 
 
-def waiting_pull_request_is_open(repo, token, number):
+def waiting_pull_request_still_open_on_github(repo, token, number):
     result = run_gh(["api", f"repos/{repo}/pulls/{number}", "--jq", ".state"], token)
     state = result.stdout.strip()
     if result.returncode != 0 or state not in ("open", "closed"):
@@ -1667,7 +1667,7 @@ def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requ
             # as when its author closes it on marking its replacement ready.
             for number in numbers:
                 if number not in open_now:
-                    open_now[number] = waiting_pull_request_is_open(repo, token, number)
+                    open_now[number] = waiting_pull_request_still_open_on_github(repo, token, number)
             if not all(open_now[number] for number in numbers):
                 continue
             deliver(repo, token, recipient, subject, text)
