@@ -830,6 +830,21 @@ def test_a_setext_heading_on_a_pair_s_start_mark_and_a_zero_led_end_number_leave
               described(result))
 
 
+def test_an_item_label_straight_above_a_start_mark_still_opens_its_item():
+    # With no blank line, the label, the start mark and the pair's first line are one paragraph.
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#new The first row's "
+                "text.\n\n**Item 4:** the second row.\n#new_start_5\nThe second row's text.\n#new_end_5\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label as its opening", openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's",
+          result.returncode == 0 and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
 def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
     pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
     tail = "\n#case_against none.\n\nRecommendation: approve.\n"
