@@ -9,8 +9,8 @@ as one.
 
 Fails, naming the hashtag and a file:
   - a hashtag used in a tracked file but not listed, searching every file but the glossary itself, docs/walk/ and
-    cold-read-records/, which quote old text, docs/issues/, whose GHI-MDs quote proposed hashtags, and test files,
-    whose fixtures hold made-up ones;
+    cold-read-records/, which quote old text, docs/issues/, whose GHI-MDs quote proposed hashtags, and test files and
+    test fixture files, which hold made-up or recorded ones;
   - a hashtag listed but used in no tracked file other than the glossary, searching every one, test files included,
     because a program may write a hashtag it builds from parts, such as `#case_against_` and a rating, that only a
     test spells whole;
@@ -35,7 +35,7 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 TOP = Path(__file__).resolve().parent.parent
 GLOSSARY = "docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md"
 NOT_SEARCHED_FOR_USES = (GLOSSARY, "docs/walk/", "cold-read-records/", "docs/issues/")
-TEST_FILE = re.compile(r"(?:^|/)tests?/|-test\.(?:py|sh)$|(?:^|/)[^/]*-test-[^/]*/")
+TEST_FILE = re.compile(r"(?:^|/)tests?/|-test\.(?:py|sh)$|-test-fixtures?(?:\.[^/]*)?$|(?:^|/)[^/]*-test-[^/]*/")
 # A link to a heading, `](#heading)`, never ends with `#`, so only an open hashtag cannot start right after `(`.
 NOT_A_CLOSED_HASHTAG_START = r"(?<![\w/.&;#\]])"
 NOT_AN_OPEN_HASHTAG_START = r"(?<![\w/.&;#(\]])"
@@ -170,7 +170,8 @@ check("a hashtag only quoted in walk files, cold-read-records, GHI-MDs or tests 
       problems_in(with_texts({"docs/walk/w-minutes.md": "#user_alert 3\n",
                               "cold-read-records/r/x.md": "#user_alert# 3\n",
                               "docs/issues/1-x.md": "#proposed_hashtag\n",
-                              "scripts/thing-test.py": "'#made_up_marker x'\n"})) == [],
+                              "scripts/thing-test.py": "'#made_up_marker x'\n",
+                              "scripts/thing-test-fixture.json": "\"#recorded_marker# x\"\n"})) == [],
       "a skipped file's hashtag was required")
 in_parentheses = problems_in(with_texts({"docs/b.md": "For example: (#made_up_marker#)\n"}))
 check("a closed hashtag right after `(` the glossary does not list fails",
