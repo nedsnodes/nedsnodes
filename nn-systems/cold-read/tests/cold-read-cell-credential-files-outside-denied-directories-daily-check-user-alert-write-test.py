@@ -183,6 +183,43 @@ try:
               (exit_code, alerts, errors.getvalue()))
         MESSAGES_NAMING_THE_PATTERNS["the user-alert saying the walk failed"] = alerts[0]["alert_text"] if alerts else ""
 
+    program.agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject = (
+        real_task_write)
+    real_table_path = program.SCHEDULED_JOBS_TABLE
+    for case, table_text in (("is not JSON", "{"), ("does not list this job", '{"jobs": []}'),
+                             ("gives this job no owner", json.dumps({"jobs": [{"name": program.JOB_NAME}]}))):
+        with scratch_home() as home, home_environment(home):
+            program.SCHEDULED_JOBS_TABLE = home / "scheduled-jobs-on-each-machine.json"
+            program.SCHEDULED_JOBS_TABLE.write_text(table_text, encoding="utf-8")
+            errors = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(errors):
+                    exit_code = program.main([])
+            finally:
+                program.SCHEDULED_JOBS_TABLE = real_table_path
+            alerts = pending_alerts(home)
+            check(f"when the walk fails and the scheduled-jobs table {case}, a user-alert says the walk failed and "
+                  "the exit is 1",
+                  exit_code == 1 and len(alerts) == 1 and alerts[0]["title"] == program.FAILED_TITLE
+                  and "no \"owner\" agent-seat" in errors.getvalue(), (exit_code, alerts, errors.getvalue()))
+
+    def task_linked_then_write_that_fails(list_directory, subject, description):
+        raise program.agent_seat_task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+            7, OSError(28, "No space left on device"))
+
+    program.agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject = (
+        task_linked_then_write_that_fails)
+    with scratch_home() as home, home_environment(home):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            exit_code = program.main([])
+        check("when the task writer puts the task on the list and then fails, no user-alert is written, the task's "
+              "number and the error are printed, and the exit is 1",
+              exit_code == 1 and pending_alerts(home) == [] and "task #7" in errors.getvalue()
+              and "No space left on device" in errors.getvalue(), (exit_code, errors.getvalue()))
+    program.agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject = (
+        task_write_that_fails)
+
     real_write = program.user_alerts.user_alert_write_to_pending
 
     def write_that_fails(title, alert_text, action):
