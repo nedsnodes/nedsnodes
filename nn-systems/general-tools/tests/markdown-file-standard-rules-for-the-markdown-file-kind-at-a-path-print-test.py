@@ -2,7 +2,8 @@
 """Tests for nn-systems/general-tools/markdown-file-standard-rules-for-the-markdown-file-kind-at-a-path-print.py.
 
 The program must pick the right section of the Markdown file standard for each kind of path,
-print the common part and its exemption rule for a record or walk-minutes path,
+print the two common-part rules a record follows and the exemption rule for a record or
+walk-minutes path, print no rule for a test fixture's path,
 print the common part alone and exit 1 for a path no section covers, and exit 2 when the
 standard is missing, lacks a heading, or the program is called wrongly. The real standard
 must hold every heading the program's constants name.
@@ -181,7 +182,12 @@ check("an uncovered path says no section covers it", "no section of the standard
 code, out, err = run(["cold-read-records/1-2026-11-12/cold-read-triage.md"])
 exemption_line = program.exemptions_and_precedence_bullet(program.markdown_file_standard_sections())
 check("a record exits 0", code == 0, (code, err))
-check("a record prints the common part first", out.startswith("## Common part\n"), out[:80])
+check("a record prints the common part's heading first", out.startswith("## Common part\n"), out[:80])
+check("a record prints the rules Write for a fresh-reader and Headings",
+      all(f"\n{prefix}" in out for prefix in program.COMMON_PART_RECORD_RULE_BULLET_PREFIXES), out)
+check("a record prints none of the other common-part rules",
+      "- **State what is" not in out and "- **One canonical location" not in out
+      and "- **A reason is one clause" not in out and "- **Kept true" not in out, out)
 check("a record prints no section", out.count("\n## ") == 0, out)
 check("a record is named as one after the common part",
       "\ncold-read-records/1-2026-11-12/cold-read-triage.md is a record" in out, out[-400:])
@@ -191,7 +197,30 @@ code, out, err = run(["docs/walk/x-2026-11-20-minutes.md"])
 check("walk-minutes exit 0 and are named as walk-minutes",
       code == 0 and "docs/walk/x-2026-11-20-minutes.md is a walk-minutes" in out, (code, out[-400:]))
 
+# A test fixture: no rule at all, only the line saying it follows none of the standard, exit 0.
+fixture = "cold-read-reviewer-test-cases/ghi-write-trio/ghi-write-defect-list-2026-09-07.md"
+code, out, err = run([fixture])
+check("a test fixture exits 0", code == 0, (code, err))
+check("a test fixture prints no rule", "- **" not in out and "## " not in out, out)
+check("a test fixture is named as one", f"{fixture} is a test fixture" in out, out)
+check("a test fixture's path, even a CLAUDE.md's, has no section",
+      program.kind_section_heading_for_path("cold-read-reviewer-test-cases/case-1/CLAUDE.md") is None)
+check("the fixture directory's README is not a fixture",
+      not program.is_test_fixture_path("cold-read-reviewer-test-cases/README.md"))
+
 with tempfile.TemporaryDirectory() as scratch:
+    # A standard whose common part lacks a rule a record follows: exit 2, naming the rule.
+    no_headings_rule = Path(scratch) / "no-headings-rule.md"
+    no_headings_rule.write_text(
+        "# Standard\n\n## Common part\n\n- **Write for a fresh-reader.** r\n"
+        f"{program.COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX} e\n\n"
+        + "".join(f"## {h}\n\nbody\n\n" for h, _ in program.KIND_SECTION_HEADING_AND_PATH_PATTERNS),
+        encoding="utf-8")
+    code, out, err = run(["README.md"], no_headings_rule)
+    check("a standard whose common part lacks the rule Headings exits 2", code == 2, code)
+    check("a standard whose common part lacks the rule Headings names it on stderr",
+          "- **Headings.**" in err, err)
+
     # A standard with no exemption rule in its common part: exit 2, naming the rule.
     no_exemption = Path(scratch) / "no-exemption.md"
     no_exemption.write_text(

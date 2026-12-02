@@ -4,10 +4,12 @@
 Usage: markdown-file-standard-rules-for-the-markdown-file-kind-at-a-path-print.py <path of a Markdown file>
 
 Exits 0 if a section of the standard covers the path, and prints the common part and that
-section, or if the path is a record's or walk-minutes', and prints the common part, the file's
-kind and the common part's rule Exemptions and precedence; 1 if neither holds, and prints the
-common part alone; 2 if the standard could not be read or lacks a heading or rule this program
-needs, or the program was called wrongly.
+section; if the path is a record's or walk-minutes', and prints the common part's heading, the
+two common-part rules a record follows, the file's kind and the common part's rule Exemptions
+and precedence; or if the path is a test fixture's, and prints only that it follows none of the
+standard. Exits 1 if none of these holds, and prints the common part alone; 2 if the standard
+could not be read or lacks a heading or rule this program needs, or the program was called
+wrongly.
 
 The kind is picked from the path, so the file need not exist yet; a GHI-MD that already exists
 and whose front matter carries `kind: design` is a design, as /ghi-write names one. The path may be
@@ -26,6 +28,12 @@ MARKDOWN_FILE_STANDARD_PATH = (
     / "nedsnodes-markdown-file-standard-common-part-and-one-section-per-kind.md")
 COMMON_PART_HEADING = "Common part"
 COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX = "- **Exemptions and precedence.**"
+# The common-part rules the rule Exemptions and precedence leaves a record to follow.
+COMMON_PART_RECORD_RULE_BULLET_PREFIXES = ["- **Write for a fresh-reader.**", "- **Headings.**"]
+
+# A test reads these files as measured input, so editing one to meet the standard would change
+# what the test measures. The directory's README is documentation, not a fixture.
+TEST_FIXTURE_PATH_PATTERNS = [r"(^|/)cold-read-reviewer-test-cases/(?!README\.md$).+\.md$"]
 
 # Each kind's name is spelled as the project glossary's "Kinds of Markdown file" spells it. The
 # standard has no section for these kinds, only the common part's exemption rule. They are asked
@@ -76,6 +84,12 @@ def normalized_path(path):
     return Path(os.path.expanduser(path)).as_posix()
 
 
+def is_test_fixture_path(path):
+    """Whether the path is a test fixture's, which follows none of the standard."""
+    normalized = normalized_path(path)
+    return any(re.search(pattern, normalized) for pattern in TEST_FIXTURE_PATH_PATTERNS)
+
+
 def record_or_walk_minutes_kind_for_path(path):
     """The kind, record or walk-minutes, whose path patterns match the path, or None."""
     normalized = normalized_path(path)
@@ -88,7 +102,7 @@ def record_or_walk_minutes_kind_for_path(path):
 def kind_section_heading_for_path(path):
     """The heading of the standard's section that covers the path, or None when none does."""
     normalized = normalized_path(path)
-    if record_or_walk_minutes_kind_for_path(normalized) is not None:
+    if is_test_fixture_path(normalized) or record_or_walk_minutes_kind_for_path(normalized) is not None:
         return None
     if any(re.search(pattern, normalized) for pattern in UNCOVERED_PATH_PATTERNS):
         return None
@@ -145,18 +159,27 @@ def markdown_file_standard_sections(standard_path=MARKDOWN_FILE_STANDARD_PATH):
             f"{standard_path} has no level-2 heading "
             + ", ".join(f'"## {heading}"' for heading in missing)
             + f", which {PROGRAM_NAME}.py's constants name")
-    if exemptions_and_precedence_bullet(sections) is None:
-        raise MarkdownFileStandardUnreadable(
-            f"{standard_path}'s \"## {COMMON_PART_HEADING}\" has no line beginning "
-            f"\"{COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX}\", which {PROGRAM_NAME}.py's "
-            "COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX names")
+    for constant_name, prefix in (
+            [("COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX",
+              COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX)]
+            + [("COMMON_PART_RECORD_RULE_BULLET_PREFIXES", prefix)
+               for prefix in COMMON_PART_RECORD_RULE_BULLET_PREFIXES]):
+        if common_part_bullet(sections, prefix) is None:
+            raise MarkdownFileStandardUnreadable(
+                f"{standard_path}'s \"## {COMMON_PART_HEADING}\" has no line beginning "
+                f"\"{prefix}\", which {PROGRAM_NAME}.py's {constant_name} names")
     return sections
 
 
-def exemptions_and_precedence_bullet(sections):
-    """The common part's rule Exemptions and precedence, found by its prefix, or None."""
+def common_part_bullet(sections, prefix):
+    """The common part's rule whose line begins with prefix, or None."""
     return next((line for line in sections.get(COMMON_PART_HEADING, "").splitlines()
-                 if line.startswith(COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX)), None)
+                 if line.startswith(prefix)), None)
+
+
+def exemptions_and_precedence_bullet(sections):
+    """The common part's rule Exemptions and precedence, or None."""
+    return common_part_bullet(sections, COMMON_PART_EXEMPTIONS_AND_PRECEDENCE_BULLET_PREFIX)
 
 
 def main(argv, standard_path=MARKDOWN_FILE_STANDARD_PATH):
@@ -174,14 +197,21 @@ def main(argv, standard_path=MARKDOWN_FILE_STANDARD_PATH):
               "Tell the user what this message says. Until the standard is fixed, write the "
               "file without it.", file=sys.stderr)
         return 2
-    heading = kind_section_heading_for_path(argv[0])
-    sys.stdout.write(sections[COMMON_PART_HEADING].rstrip("\n") + "\n")
+    if is_test_fixture_path(argv[0]):
+        print(f"{argv[0]} is a test fixture, which follows none of the Markdown file standard; "
+              "leave its text as the test that reads it needs it.")
+        return 0
     record_kind = record_or_walk_minutes_kind_for_path(argv[0])
     if record_kind is not None:
+        print(f"## {COMMON_PART_HEADING}\n")
+        for prefix in COMMON_PART_RECORD_RULE_BULLET_PREFIXES:
+            print(common_part_bullet(sections, prefix))
         print(f"\n{argv[0]} is a {record_kind} file, which the standard gives no section; "
-              "the common part's exemption rule says which of the rules above it follows:\n"
+              "the common part's exemption rule says it follows only the rules above:\n"
               + exemptions_and_precedence_bullet(sections))
         return 0
+    heading = kind_section_heading_for_path(argv[0])
+    sys.stdout.write(sections[COMMON_PART_HEADING].rstrip("\n") + "\n")
     if heading is None:
         kinds = ", ".join(heading for heading, _ in KIND_SECTION_HEADING_AND_PATH_PATTERNS)
         print(f"{PROGRAM_NAME}: no section of the standard covers {argv[0]}; "
