@@ -1315,6 +1315,25 @@ with tempfile.TemporaryDirectory() as scratch:
           and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)],
           (compared, answer, refused))
 
+    # A file the runner loads, not the runner itself: main's runner loads main's copy of it too.
+    loaded = "nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py"
+    compared.clear()
+    module.suites_selected_since = suites_selected_since_failing_after_the_first
+    try:
+        answer = module.suites_selected_since_every_commit(
+            pathlib.Path("/nowhere"), ["a-test.py"], {}, ["first-commit", "second-commit"],
+            [{loaded: "M"}, {}], {}, {}, None)
+        refused = None
+    except module.CouldNotRun as refusal:
+        answer, refused = None, str(refusal)
+    finally:
+        module.suites_selected_since = real_suites_selected_since
+    check("given two commits, when a file the test runner loads differs from the first, the "
+          "comparison with the second is not made and every suite runs, as for the runner itself",
+          refused is None and compared == ["first-commit"] and answer is not None
+          and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)],
+          (compared, answer, refused))
+
     result = run(root, CHANGED_SINCE, "no-such-commit")
     check("a commit git cannot resolve is refused, exit 2, before anything runs",
           result.returncode == 2 and CHANGED_SINCE in result.stderr, (result.returncode,
@@ -1404,6 +1423,54 @@ with tempfile.TemporaryDirectory() as scratch:
                           f"{EVERY_SUITE_JUDGED_SINCE}, and every suite runs under it" in line
                       for line in out),
               (how, ran(root), result.stdout, result.stderr))
+
+
+# Every suite runs under the files the runner reads or runs from its own checkout, and no
+# suite's recording shows them, so each must make every suite run when it changes. The
+# runner's files are found by watching it load, not from its own list, so a file loaded some
+# other way than the list's helper is caught too.
+repository_top = SCRIPTS_DIR.parent
+opened_while_loading = subprocess.run(
+    [sys.executable, "-c", """
+import importlib.util, json, sys
+opened = []
+sys.addaudithook(lambda event, arguments: opened.append(str(arguments[0]))
+                 if event == "open" and isinstance(arguments[0], str) else None)
+specification = importlib.util.spec_from_file_location("runner", sys.argv[1])
+runner = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(runner)
+print(json.dumps({"opened": opened,
+                  "every_suite_runs_when_these_change": runner.EVERY_SUITE_RUNS_WHEN_THESE_CHANGE}))
+""", str(PROGRAM)], capture_output=True, text=True)
+try:
+    loading = json.loads(opened_while_loading.stdout)
+except ValueError:
+    loading = None
+if loading is None:
+    check("the test runner loads in a subprocess that reports the files it opened", False,
+          (opened_while_loading.returncode, opened_while_loading.stdout,
+           opened_while_loading.stderr))
+else:
+    opened_in_checkout = set()
+    for opened_path in loading["opened"]:
+        opened_path = pathlib.Path(os.path.realpath(opened_path))
+        if not opened_path.is_relative_to(repository_top):
+            continue
+        relative = opened_path.relative_to(repository_top).as_posix()
+        cached = module.PYCACHE_FILE.match(relative)
+        opened_in_checkout.add(f"{cached['directory']}{cached['stem']}.py" if cached else relative)
+    missing = sorted(opened_in_checkout - set(loading["every_suite_runs_when_these_change"]))
+    check("every file in its own checkout that the test runner opens while it loads makes "
+          "every suite run when it changes",
+          opened_in_checkout and not missing,
+          (missing, sorted(opened_in_checkout), loading["every_suite_runs_when_these_change"]))
+    check("the files the test runner runs or loads later, the child subreaper launcher and the "
+          "verdict line module, make every suite run when they change",
+          {module.ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH.relative_to(repository_top).as_posix(),
+           module.TEST_SUITE_VERDICT_LINE_MODULE_PATH.relative_to(repository_top).as_posix()}
+          <= set(loading["every_suite_runs_when_these_change"]),
+          loading["every_suite_runs_when_these_change"])
+
 
 # --- Selection never trusts a recording it cannot show is complete and of ----
 # --- these files -------------------------------------------------------------

@@ -52,11 +52,11 @@ Usage:
                 and the checkout for the rest of its rules.
                 Given more than once, a suite runs only when the
                 comparison with every COMMIT selects it, except that
-                every suite runs when this program differs from the
-                first COMMIT, unless given
+                every suite runs when a file of
+                TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT
+                differs from the first COMMIT, unless given
                 --every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since,
-                since a head test run runs main's copy,
-                and one in
+                since a head test run runs main's copy, and one in
                 SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or
                 SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the first
                 COMMIT alone, the safe side, since a pull request head
@@ -709,46 +709,58 @@ SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER = "[this machine cannot run it]"
 SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN = re.compile(
     r"^SKIP\s+" + re.escape(SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER))
 
+# A head test run runs main's copy of this program, which loads main's copies of these files,
+# never the checkout's; and a suite's recording never shows them, since this program, not the
+# suite, reads or runs them. So selection treats each as part of this program.
+FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT = []
+
+
+def file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        relative_path):
+    """The path of relative_path in this program's own checkout, which every suite then runs
+    under: selection treats a change to it as a change to this program."""
+    FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT.append(relative_path)
+    return Path(__file__).resolve().parents[1] / relative_path
+
+
+def module_this_program_loads_from_its_own_checkout(name, relative_path):
+    """The module at relative_path in this program's own checkout, loaded under name."""
+    specification = importlib.util.spec_from_file_location(
+        name, file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+            relative_path))
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
 # Git redirection variables can send scratch-repository writes into a live repository.
 # The list is the shared module's; programs that load this runner read it here too.
-_git_redirecting_removal_spec = importlib.util.spec_from_file_location(
+git_redirecting_removal = module_this_program_loads_from_its_own_checkout(
     "git_redirecting_environment_variables_removal__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git_redirecting_environment_variables_removal__common.py")
-git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
-_git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
+    "nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py")
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
 
 # The daily sweep reads these names too, from the same small module.
-_test_run_log_places_spec = importlib.util.spec_from_file_location(
+test_run_log_places = module_this_program_loads_from_its_own_checkout(
     "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common.py")
-test_run_log_places = importlib.util.module_from_spec(_test_run_log_places_spec)
-_test_run_log_places_spec.loader.exec_module(test_run_log_places)
+    "nn-systems/general-tools/"
+    "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common.py")
 
-_next_step_lines_spec = importlib.util.spec_from_file_location(
+next_step_lines = module_this_program_loads_from_its_own_checkout(
     "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
-next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
-_next_step_lines_spec.loader.exec_module(next_step_lines)
+    "nn-systems/general-tools/"
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 
 # Whether a user attends the agent-session changes what some messages under test say, so a suite
 # is launched without them and each test sets them itself.
-_attendance_check_spec = importlib.util.spec_from_file_location(
+_attendance_check = module_this_program_loads_from_its_own_checkout(
     "agent_session_unattended_by_user_check__common",
-    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent_session_unattended_by_user_check__common.py")
-_attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
-_attendance_check_spec.loader.exec_module(_attendance_check)
+    "nn-systems/general-tools/agent_session_unattended_by_user_check__common.py")
 AGENT_SESSION_ATTENDANCE_ENVIRONMENT_VARIABLES = _attendance_check.AGENT_SESSION_ATTENDANCE_ENVIRONMENT_VARIABLES
 
-_path_names_spec = importlib.util.spec_from_file_location(
+_path_names = module_this_program_loads_from_its_own_checkout(
     "project_rename_path_names_before_and_after__common",
-    Path(__file__).resolve().with_name("project_rename_path_names_before_and_after__common.py"))
-_path_names = importlib.util.module_from_spec(_path_names_spec)
-_path_names_spec.loader.exec_module(_path_names)
+    "scripts/project_rename_path_names_before_and_after__common.py")
 convert_file_path_after_project_rename_to_path_before = (
     _path_names.convert_file_path_after_project_rename_to_path_before)
 
@@ -948,8 +960,8 @@ TEST_SUITE_NICE_INCREMENT = 10
 # 104 bytes; mkdtemp adds 8 characters to it.
 SUITE_OUTSIDE_NN_TEST_SANDBOX_TEMPORARY_DIRECTORY_PREFIX = "rts-"
 ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH = (
-    Path(__file__).resolve().with_name(
-        "run-all-test-suites-one-suite-child-subreaper-launcher.py"))
+    file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        "scripts/run-all-test-suites-one-suite-child-subreaper-launcher.py"))
 MACHINE_READINGS_INTERVAL_SECONDS = 1
 MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME = "machine-cpu-and-memory-readings.tsv"
 TEST_SUITE_RESOURCE_USE_FILE_NAME = "test-suite-resource-use.tsv"
@@ -1066,9 +1078,16 @@ FILES_ONLY_STRACE_SAW_FILE_SUFFIX = ".files-only-strace-saw.json"
 # The scheduled full run records them once a day; the 12 hours over cover its hour of waiting
 # for the machine's lock and its own length, so one missed scheduled run is reported.
 FILES_ONLY_STRACE_SAW_LIST_MAXIMUM_AGE_HOURS_BEFORE_NOTICE = 36
+# Loaded only when asked for: test suites copy this runner into scratch trees without it.
+TEST_SUITE_VERDICT_LINE_MODULE_PATH = (
+    file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        "nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py"))
+TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT = (
+    PROGRAM, *FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT)
 # The runner, hooks and settings can affect every suite or session a suite starts.
 EVERY_SUITE_RUNS_WHEN_THESE_CHANGE = (
-    "scripts/run-all-test-suites.py", ".claude/guard-hooks/", ".claude/settings.json")
+    *TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT, ".claude/guard-hooks/",
+    ".claude/settings.json")
 # Object-store content reads evade recorders; only metadata-only commands belong here.
 # status is excluded because stale timestamps can make it read working files. A log call given
 # any option but those GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS allows reads file contents, as
@@ -2858,15 +2877,11 @@ def skipped_case_line_text_without_skip_prefix_and_this_machine_cannot_run_marke
     return text
 
 
-TEST_SUITE_VERDICT_LINE_MODULE_PATH = (Path(__file__).resolve().parents[1] / "nn-systems"
-                                       / "general-tools"
-                                       / "nn_test_suite_verdict_line_print_and_exit__common.py")
 
 
 @functools.cache
 def test_suite_verdict_line_module():
     """The shared module that prints a suite's verdict line."""
-    # Loaded only when asked for: test suites copy this runner into scratch trees without it.
     specification = importlib.util.spec_from_file_location(
         "nn_test_suite_verdict_line_print_and_exit__common", TEST_SUITE_VERDICT_LINE_MODULE_PATH)
     module = importlib.util.module_from_spec(specification)
@@ -5209,8 +5224,8 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
                                        read_only_directory, every_suite_runs_judged_since=None):
     """[(suite, selected, why)] for every suite, in order: suites_selected_since's answer for
     each of commits, with differs[i] for commits[i], and a suite selected only when the
-    comparison with every commit selects it, except that every suite is selected when this
-    program differs from the first commit, and a suite in
+    comparison with every commit selects it, except that every suite is selected when a file of
+    TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT differs from the first commit, and a suite in
     SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the
     first commit alone.
 
@@ -5235,7 +5250,9 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
     first = selected_since(commits[0], differs[0])
     if len(commits) == 1:
         return first
-    if every_suite_runs_judged_since is None and PROGRAM in differs[0]:
+    if every_suite_runs_judged_since is None and any(
+            path in differs[0]
+            for path in TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT):
         # A pull request head test run runs main's copy of this program, never the pull
         # request's, so no suite has run under a changed copy before the after-merge test run.
         # The later comparisons are not made, so a later commit they could not read stops
