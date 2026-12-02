@@ -1322,19 +1322,21 @@ with tempfile.TemporaryDirectory() as scratch:
     compared.clear()
     module.suites_selected_since = suites_selected_since_failing_after_the_first
     try:
-        answer = module.suites_selected_since_every_commit(
+        answer, every_suite_runs_because = module.suites_selected_since_every_commit(
             pathlib.Path("/nowhere"), ["a-test.py"], {}, ["first-commit", "second-commit"],
-            [{loaded: "M"}, {}], {}, {}, None)
+            [{loaded: "M"}, {}], {}, [])
         refused = None
     except module.CouldNotRun as refusal:
-        answer, refused = None, str(refusal)
+        answer, every_suite_runs_because, refused = None, None, str(refusal)
     finally:
         module.suites_selected_since = real_suites_selected_since
     check("given two commits, when a file the test runner loads differs from the first, the "
-          "comparison with the second is not made and every suite runs, as for the runner itself",
+          "comparison with the second is not made and every suite runs, as for the runner "
+          "itself, and that file is named as the path that makes every suite run",
           refused is None and compared == ["first-commit"] and answer is not None
-          and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)],
-          (compared, answer, refused))
+          and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)]
+          and every_suite_runs_because == loaded,
+          (compared, answer, every_suite_runs_because, refused))
 
     result = run(root, CHANGED_SINCE, "no-such-commit")
     check("a commit git cannot resolve is refused, exit 2, before anything runs",
