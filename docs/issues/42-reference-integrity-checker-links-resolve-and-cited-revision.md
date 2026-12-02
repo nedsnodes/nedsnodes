@@ -49,7 +49,7 @@ Measured 2026-09-11: `scripts/md-drift-lint.py` run over the three files then in
 
 So the checker skips that directory by mechanism and says which rule fired rather than silently doing nothing, the shape GHI [Genre-suffix naming for non-reviewable documents (-log, -report, -capture), and mechanical exclusion from the review instruments](https://github.com/nedsnodes/nedsnodes/issues/152) gives the review instruments for non-reviewable documents; it may be the same mechanism. The drift lint owes the same exclusion when it is wired into something that runs. The README's side of this is https://github.com/nedsnodes/nedsnodes/pull/315.
 
-Build timing: an early addition to the check battery, the mechanical checks main-gatekeeper runs at check-in, which is build-slice 9 of `docs/issues/3-main-gatekeeper-build-slice-plan.md`; not founding work.
+Build timing: an early addition to the check battery, build-slice 9 of `docs/issues/3-main-gatekeeper-build-slice-plan.md`, whose owner is not yet ruled; not founding work.
 
 This requirement was written in agent-session bba1b075 of new-vp.
 
