@@ -63,7 +63,7 @@ the path's approved set, the blob ids its `approved` file lists, is deleted. Whe
 `log` names a version not in that set, or a copy's version is not in it, every copy of the
 path that no commit holds is kept, the approved ones too, so the change can still be shown
 against the approved version. A missing `approved` or `log` counts as empty; one that cannot be
-read keeps the path's copies, and the failure is reported. `approved` and `log` are never
+read keeps the path's copies that no commit holds, and the failure is reported. `approved` and `log` are never
 deleted: they are small, and a kept copy means nothing without them.
 
 CONCURRENCY. The hook takes no lock on the store, and none is needed: the hook writes a copy only
@@ -98,6 +98,7 @@ import argparse
 import importlib.util
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -230,7 +231,9 @@ def prune(store_directory: Path, dry_run: bool, check_ignore=git_ignores_directo
         try:
             size = copy.stat().st_size
             if dry_run:
-                print(f"would delete {copy}")
+                # Flushed, as below: the Mac's deadline child ends with os._exit, which drops
+                # what is still buffered.
+                print(f"would delete {copy}", flush=True)
             else:
                 print(f"deleting {copy}", flush=True)
                 copy.unlink()
@@ -330,6 +333,8 @@ def main(arguments=None):
                   f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')}")
     # Flushed before the Mac's deadline child is forked, so the child cannot print it again.
     print(start_line, flush=True)
+    prune_now = shlex.join(["python3", str(Path(__file__).resolve())])
+    rerun = f"{prune_now} --dry-run" if options.dry_run else prune_now
     try:
         result = run(options.dry_run)
     except (hook.StoreUnreachable, OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -340,7 +345,7 @@ def main(arguments=None):
               f"'deleting' line after that start line, the run deleted nothing. A run the "
               f"scheduled job starts appends stdout and stderr to "
               f"{Path.home() / '.claude' / Path(__file__).stem}.log on this machine.\n"
-              f"When the cause is fixed, run python3 {Path(__file__).resolve()} again, or leave it "
+              f"When the cause is fixed, run {rerun} again, or leave it "
               f"to the next daily run: a run deletes only copies that may go, so running it again "
               f"loses nothing.", file=sys.stderr)
         return EXIT_FAILED
@@ -369,8 +374,10 @@ def main(arguments=None):
     print(f"Each path a failure names kept its guarded-file copies, so nothing was lost.\n"
           f"Fix a cause you can fix; tell the user of one only he can, such as a volume to mount; a subagent tells "
           f"the agent that dispatched it instead.\n"
-          f"Once a cause is fixed, the next daily run prunes that path, or run python3 "
-          f"{Path(__file__).resolve()} to prune it now.", file=sys.stderr)
+          f"Once a cause is fixed, the next daily run prunes that path, or run {prune_now} to "
+          f"prune it now"
+          f"{f', or {rerun} to list again what it would delete' if options.dry_run else ''}.",
+          file=sys.stderr)
     return EXIT_FAILED
 
 

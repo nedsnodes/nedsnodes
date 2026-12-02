@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -638,6 +639,67 @@ def test_mac_deadline_names_what_was_deleted():
               result.stderr)
 
 
+def test_mac_dry_run_with_captured_stdout_names_each_copy():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        store, agents, _ = scratch(root)
+        mount_point = root / "mount"
+        table = root / "mount-table"
+        table.write_text(f"//nedlern@ned-box/nedlern on {mount_point} (smbfs)\n")
+        copy = add_version(store, f"{agents}/removed/CLAUDE.md", "one\n", approved=True)
+        environment = {name: value for name, value in os.environ.items()
+                       if name != "PYTHONUNBUFFERED"}
+        environment.update(GUARDED_FILE_VERSIONS_MACHINE="mac",
+                           GUARDED_FILE_VERSIONS_STORE_DIRECTORY=str(store),
+                           GUARDED_FILE_VERSIONS_MOUNT_TABLE=str(table),
+                           GUARDED_FILE_VERSIONS_MOUNT_POINT=str(mount_point))
+        result = run_in_own_process_group([sys.executable, str(PROGRAM), "--dry-run"],
+                                          environment)
+        check("a Mac --dry-run whose stdout is a pipe exits 0", result.returncode == 0,
+              result.stdout + result.stderr)
+        check("and names the copy it would delete, though its deadline child ends with os._exit",
+              f"would delete {copy}\n" in result.stdout and copy.exists(), result.stdout)
+
+
+def test_stopped_dry_run_says_to_rerun_the_dry_run():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        result = run(root / "absent", "--dry-run")
+        rerun = re.search(r"When the cause is fixed, run (.+) again,", result.stderr)
+        check("a stopped --dry-run exits 1", result.returncode == 1, result.stderr)
+        check("and says to rerun the dry run, as a command a shell splits into this program's "
+              "own path and --dry-run",
+              rerun is not None
+              and shlex.split(rerun.group(1)) == ["python3", str(PROGRAM), "--dry-run"],
+              result.stderr)
+        result = run(root / "absent")
+        rerun = re.search(r"When the cause is fixed, run (.+) again,", result.stderr)
+        check("a stopped real run says to rerun it without --dry-run",
+              rerun is not None and shlex.split(rerun.group(1)) == ["python3", str(PROGRAM)],
+              result.stderr)
+
+
+def test_dry_run_with_failures_says_to_rerun_the_dry_run():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        store, agents, _ = scratch(root)
+        copy = add_version(store, f"{agents}/removed/CLAUDE.md", "one\n", approved=True)
+        (copy.parent / hook.LOG_FILE_NAME).chmod(0)
+        try:
+            result = run(store, "--dry-run")
+        finally:
+            (copy.parent / hook.LOG_FILE_NAME).chmod(0o600)
+        commands = re.search(r"or run (.+) to prune it now, or (.+) to list again what it "
+                             r"would delete\.", result.stderr)
+        check("a --dry-run that reports a failure exits 1", result.returncode == 1,
+              result.stderr)
+        check("and names the real prune as one and the dry run as the other",
+              commands is not None
+              and shlex.split(commands.group(1)) == ["python3", str(PROGRAM)]
+              and shlex.split(commands.group(2)) == ["python3", str(PROGRAM), "--dry-run"],
+              result.stderr)
+
+
 def run_appending_to_log(store, log, **variables):
     """Run the program with stdout and stderr appended to one file, as the scheduled job runs."""
     environment = dict(os.environ, GUARDED_FILE_VERSIONS_MACHINE="ned-box",
@@ -739,6 +801,9 @@ if __name__ == "__main__":
     test_copies_only_refs_that_are_not_durable_hold_kept()
     test_repository_that_cannot_be_named_fails()
     test_mac_deadline_names_what_was_deleted()
+    test_mac_dry_run_with_captured_stdout_names_each_copy()
+    test_stopped_dry_run_says_to_rerun_the_dry_run()
+    test_dry_run_with_failures_says_to_rerun_the_dry_run()
     if failures:
         print(f"{len(failures)} case(s) failed")
         sys.exit(1)
