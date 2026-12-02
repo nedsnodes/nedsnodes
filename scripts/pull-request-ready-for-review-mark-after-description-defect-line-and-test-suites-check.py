@@ -255,28 +255,28 @@ def test_runner_stop_outcome(process):
     return outcome
 
 
-def test_runner_stop_report(outcome, pid, cwd):
+def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
     """The stderr report of a test runner's stop that may have left its suites' process groups
-    behind, or ''."""
-    stopped = (MESSAGE_PREFIX + "the test run was stopped, so the pull request was not marked "
-               f"ready. The test runner, pid {pid}, ")
+    behind, or ''. stop_opening says, for the program that ran the runner, what the stop left
+    undone; rerun_line, how to run that program again: each caller has its own."""
+    own_group = os.getpgrp()
+    stopped = f"{stop_opening} The test runner, pid {pid}, "
     late = f"did not end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM "
     confirm = ("Then repeat the search above. If a process group is still there: ask the user, "
                "in an approval-walk, to end it, naming its pgid, and stop here.\n")
-    find = ("run ps -eo pid,pgid,stat,args and look for a process {}whose current directory, "
-            f"which lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
+    find = ("run ps -eo pid,pgid,stat,args and look for a process {}whose process group is not "
+            f"{own_group}, this command's own, and whose current directory, which "
+            f"lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
     kill_groups = ("For each process group found: run kill -KILL -- -<its pgid> once.\n"
                    + confirm)
-    again = ("If none is left: to mark the pull request ready, run python3 "
-             f"scripts/{Path(__file__).name} <the pull request number> again, from the pull "
-             "request's checkout.\n")
+    again = f"If none is left: {rerun_line}\n"
     if outcome == TEST_RUNNER_KILLED:
         return (stopped + late + "and was killed, so one of its suites' process groups may be "
                 "left suspended.\n"
-                "To find one: " + find.format("whose STAT begins with T and ") + kill_groups
+                "To find one: " + find.format("whose STAT begins with T, ") + kill_groups
                 + again)
     if outcome == TEST_RUNNER_KILLED_FROM_OUTSIDE:
-        return (stopped + "was ended by a SIGKILL this ready command did not send, before it "
+        return (stopped + "was ended by a SIGKILL this command did not send, before it "
                 "could stop its suites, so their process groups may still be running or "
                 "suspended.\n"
                 "To find them: " + find.format("") + kill_groups + again)
@@ -285,15 +285,15 @@ def test_runner_stop_report(outcome, pid, cwd):
                 f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of the SIGKILL that followed, so it and "
                 "its suites' process groups may still be running.\n"
                 f"To find them: look for pid {pid} with ps -p {pid}, then "
-                + find.format("of another process group ")
+                + find.format("")
                 + f"If pid {pid} is still there: run kill -KILL {pid}; kill it by its pid, since "
-                "its process group is this ready command's own.\n"
+                "its process group is this command's own.\n"
                 "For each other process group found: run kill -KILL -- -<its pgid> once.\n"
                 + confirm + again)
     return ""
 
 
-def run_passing_on_each_output_line(command, cwd, line_received):
+def run_passing_on_each_output_line(command, cwd, line_received, stop_opening, rerun_line):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
@@ -307,14 +307,14 @@ def run_passing_on_each_output_line(command, cwd, line_received):
         process.wait()
     except BaseException:
         sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process), process.pid,
-                                                 cwd))
+                                                 cwd, stop_opening, rerun_line))
         raise
     process.stdout.close()
     return process.returncode
 
 
 def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, runner, lines_runner,
-                                                          output, retry):
+                                                          output, retry, number):
     """(the test runner's exit status, and the log directory its output names, or None) on a
     detached scratch worktree of commit, so a change to this checkout while the runner waits for
     the machine's test lock does not reach the run. Each line of the runner's output is copied to
@@ -346,7 +346,12 @@ def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, ru
                     named.append(line.split(mark, 1)[1].strip())
 
             try:
-                status = lines_runner(command, checkout, line_received)
+                status = lines_runner(
+                    command, checkout, line_received,
+                    MESSAGE_PREFIX + "the test run was stopped, so the pull request was not "
+                    "marked ready.",
+                    f"to mark the pull request ready, run python3 scripts/{Path(__file__).name} "
+                    f"{number} again, from the pull request's checkout.")
             except OSError as error:
                 raise StepFailed("running the test suites failed: python3 could not be run "
                                  f"({error}). {retry}") from None
@@ -631,7 +636,7 @@ def check_and_mark_ready(number, runner, lines_runner, output):
         + RETRY_THEN_USER_INSTRUCTION.format(number=number)).strip()
     status, log_dir = test_run_status_and_log_directory_in_scratch_worktree(
         head, merge_base, runner, lines_runner, output,
-        NOTHING_CHANGED_LINE + "\n" + RETRY_THEN_USER_INSTRUCTION.format(number=number))
+        NOTHING_CHANGED_LINE + "\n" + RETRY_THEN_USER_INSTRUCTION.format(number=number), number)
     logs_named = (f"the run's logs are in {log_dir}, which a later test run on Linux removes two "
                   "days after this one" if log_dir else "the run's output named no log directory")
     stays_a_draft = (f"so {name} stays a draft pull request: its pushed commits must pass the "

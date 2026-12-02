@@ -144,9 +144,16 @@ class FakeRunner:
         return self.behaviours[kind](command)
 
 
+STOP_OPENING = "the test run was stopped, so the step that needed it was not done."
+RERUN_LINE = "run the example command again."
+STOP_LINES_PASSED = []
+
+
 def lines_run_by(runner):
-    """The test suite run answered by runner, its whole output given line by line at its end."""
-    def lines_runner(command, cwd, line_received):
+    """The test suite run answered by runner, its whole output given line by line at its end.
+    The stop opening and rerun line it is given are kept in STOP_LINES_PASSED."""
+    def lines_runner(command, cwd, line_received, stop_opening, rerun_line):
+        STOP_LINES_PASSED.append((stop_opening, rerun_line))
         answer = runner(command, cwd=cwd)
         for line in (answer.stdout or "").splitlines(keepends=True):
             line_received(line)
@@ -343,6 +350,14 @@ def main():
           and f"#77 ({URL}) is marked ready for review." in output
           and "merge-lane-2" not in output + errors,
           (status, runner.calls, output, errors))
+    check("the ready command gives the test run its own stop opening and a rerun line naming "
+          "itself and the pull request's number, since the fix-round check runs it too",
+          STOP_LINES_PASSED[-1] == (
+              program.MESSAGE_PREFIX + "the test run was stopped, so the pull request was not "
+              "marked ready.",
+              f"to mark the pull request ready, run python3 scripts/{PROGRAM_PATH.name} 77 again, "
+              "from the pull request's checkout."),
+          STOP_LINES_PASSED[-1:])
     added = runner.commands["worktree-add"]
     scratch = added[5]
     check("the test suites run in a detached scratch worktree of the pushed nn-head-commit, with that "
@@ -475,7 +490,7 @@ def main():
              f"while not pathlib.Path({str(received)!r}).exists() and time.monotonic() < deadline:\n"
              "    time.sleep(0.01)\n"
              f"print('seen' if pathlib.Path({str(received)!r}).exists() else 'not seen')\n"
-             "sys.exit(3)\n"], scratch, first_line_marks_received)
+             "sys.exit(3)\n"], scratch, first_line_marks_received, STOP_OPENING, RERUN_LINE)
         check("each line of the test run's output is received while the run is still going, and its "
               "exit status is returned", (status, lines) == (3, ["first\n", "seen\n"]),
               (status, lines))
@@ -500,7 +515,8 @@ def main():
                  "signal.signal(signal.SIGTERM, stop)\n"
                  "print(os.getpid(), flush=True)\n"
                  "time.sleep(60)\n"
-                 f"pathlib.Path({str(ended)!r}).touch()\n"], scratch, stop_at_first_line)
+                 f"pathlib.Path({str(ended)!r}).touch()\n"], scratch, stop_at_first_line,
+                STOP_OPENING, RERUN_LINE)
             stopped = None
         except RuntimeError as error:
             stopped = str(error)
@@ -515,7 +531,7 @@ def main():
                 [sys.executable, "-c", "import os, signal, time; "
                                        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
                                        "print(os.getpid(), flush=True); time.sleep(60)"],
-                scratch, stop_at_first_line)
+                scratch, stop_at_first_line, STOP_OPENING, RERUN_LINE)
             stopped = None
         except RuntimeError as error:
             stopped = str(error)
@@ -533,7 +549,8 @@ def main():
                  "    sys.exit(1)\n"
                  "signal.signal(signal.SIGTERM, stop)\n"
                  "print(os.getpid(), flush=True)\n"
-                 "time.sleep(60)\n"], scratch, stop_at_first_line)
+                 "time.sleep(60)\n"], scratch, stop_at_first_line, STOP_OPENING,
+                RERUN_LINE)
         except RuntimeError:
             pass
         check("the test run is stopped with SIGTERM, on which the runner kills its suites",
@@ -543,7 +560,8 @@ def main():
             errors = io.StringIO()
             saved, sys.stderr = sys.stderr, errors
             try:
-                program.run_passing_on_each_output_line(command, scratch, line_received)
+                program.run_passing_on_each_output_line(command, scratch, line_received, STOP_OPENING,
+                                                       RERUN_LINE)
             except RuntimeError:
                 pass
             finally:
@@ -559,9 +577,12 @@ def main():
               "process group it left stopped",
               "did not end within 1 s of SIGTERM and was killed" in errors
               and f"is under {scratch}." in errors and "kill -KILL -- -<its pgid>" in errors, errors)
-        check("the kill report says the pull request was not marked ready, and finds a stopped "
-              "group with lsof, which the Mac has, not /proc, which it lacks",
-              "the pull request was not marked ready" in errors
+        check("the kill report opens with its caller's stop opening, ends with its caller's rerun "
+              "line, leaves this command's own process group out of the search, and finds a "
+              "stopped group with lsof, which the Mac has, not /proc, which it lacks",
+              errors.startswith(STOP_OPENING + " The test runner, pid ")
+              and errors.endswith(f"If none is left: {RERUN_LINE}\n")
+              and f"whose process group is not {os.getpgrp()}, this command's own," in errors
               and "lsof -a -d cwd -p <pid>" in errors and "/proc" not in errors, errors)
 
         ended_on_its_own = Path(scratch, "ended_on_its_own")
@@ -653,19 +674,21 @@ def main():
         os.kill(outside_killed.pid, signal.SIGKILL)
         outcome = program.test_runner_stop_outcome(outside_killed)
         outside_killed.stdout.close()
-        outside_report = program.test_runner_stop_report(outcome, outside_killed.pid, scratch)
+        outside_report = program.test_runner_stop_report(outcome, outside_killed.pid, scratch,
+                                                        STOP_OPENING, RERUN_LINE)
         check("a runner killed from outside before the grace ran out is not reported as killed "
               "by this command, and its suites' process groups are still reported as possibly "
               "left behind",
               outcome == program.TEST_RUNNER_KILLED_FROM_OUTSIDE
               and outside_killed.returncode == -signal.SIGKILL
-              and "a SIGKILL this ready command did not send" in outside_report
+              and "a SIGKILL this command did not send" in outside_report
               and "and was killed" not in outside_report
               and "did not end within" not in outside_report
               and f"is under {scratch}." in outside_report
               and "kill -KILL -- -<its pgid> once" in outside_report
               and "Then repeat the search above." in outside_report
-              and "run python3 scripts/pull-request-ready-for-review-mark-" in outside_report,
+              and f"whose process group is not {os.getpgrp()}, this command's own," in outside_report
+              and outside_report.endswith(f"If none is left: {RERUN_LINE}\n"),
               (outcome, outside_killed.returncode, outside_report))
 
         # A runner still alive after SIGKILL keeps its stdout open, so the reader thread never
@@ -702,7 +725,8 @@ def main():
 
         def run_and_record():
             try:
-                program.run_passing_on_each_output_line(["runner"], scratch, stop_at_first_line)
+                program.run_passing_on_each_output_line(["runner"], scratch, stop_at_first_line,
+                                                       STOP_OPENING, RERUN_LINE)
             except RuntimeError as error:
                 stop_result.append(str(error))
 
@@ -746,15 +770,16 @@ def main():
         finally:
             program.os.waitpid = saved_waitpid
             program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
-        report = program.test_runner_stop_report(outcome, stuck.pid, scratch)
+        report = program.test_runner_stop_report(outcome, stuck.pid, scratch, STOP_OPENING,
+                                                 RERUN_LINE)
         check("a runner not seen to end after SIGKILL is reported as possibly still running, "
               "naming its pid, how to kill it by pid, and how to find its suites' process groups",
               outcome == program.TEST_RUNNER_NOT_CONFIRMED_ENDED
               and f"The test runner, pid {stuck.pid}, did not end within" in report
               and "was not seen to end" in report and "may still be running" in report
-              and f"run kill -KILL {stuck.pid};" in report and "this ready command's own" in report
+              and f"run kill -KILL {stuck.pid};" in report and "this command's own" in report
               and f"is under {scratch}." in report and "kill -KILL -- -<its pgid> once" in report
-              and "the pull request was not marked ready" in report
+              and report.startswith(STOP_OPENING) and report.endswith(f"If none is left: {RERUN_LINE}\n")
               and stuck.signals == ["SIGTERM", "SIGKILL"],
               (outcome, report, stuck.signals))
 
