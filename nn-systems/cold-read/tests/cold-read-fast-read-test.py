@@ -3731,6 +3731,24 @@ sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_na
           and "SIGKILL" not in two_stops.stderr and two_stops_finished.exists(),
           f"exit {two_stops.returncode}; finished={two_stops_finished.exists()}; stderr={two_stops.stderr[-800:]!r}")
 
+# --- The word checks' deadline under a caller's time limit, such as /explain's ---------------------------------
+_now = time.monotonic()
+check("with no caller time limit, the word checks keep their own limit",
+      _fast_read.new_words_meaning_checks_end_time_from_read_start_and_caller_time_limit(_now, None) is None)
+_deadline = _fast_read.new_words_meaning_checks_end_time_from_read_start_and_caller_time_limit(_now - 100, 540)
+check("a caller that stops the read 540 s after it started gets word checks that end the allowance before that",
+      abs(_deadline - (_now - 100 + 540 - _fast_read.COLD_READ_FAST_READ_FINISH_AFTER_NEW_WORDS_MEANING_CHECKS_ALLOWANCE_SECONDS)) < 1,
+      repr(_deadline - _now))
+_deadline = _fast_read.new_words_meaning_checks_end_time_from_read_start_and_caller_time_limit(_now, 100000)
+check("a caller limit longer than the word checks' own leaves their own limit",
+      abs(_deadline - (_now + _fast_read.new_words.NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS)) < 5,
+      repr(_deadline - _now))
+import argparse as _argparse
+_options = _fast_read.cold_read_fast_read_options_every_target_is_read_with(_argparse.Namespace(
+    without_question_4=False, caller_time_limit_seconds=540, text_intended_reader_category=None))
+check("a caller time limit is passed on to each target's read and to a read run on ned-box",
+      _options == ("--caller-time-limit-seconds", "540"), repr(_options))
+
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
