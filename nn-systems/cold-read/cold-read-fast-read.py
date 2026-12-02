@@ -1630,7 +1630,7 @@ def cold_read_cell_reviewer_launcher_failure_cause_line(
     if gemini_monthly_spending_cap_reached(launcher, output):
         return (f"exit {exit_code}: Gemini's monthly spending cap is reached; the "
                 f"user can raise it at {GEMINI_SPENDING_CAP_PAGE}")
-    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output)
+    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
                   if launcher == AGY_CELL_LAUNCHER else "")
     if quota_line:
         return f"exit {exit_code}: {gemini_quota_refusal(quota_line)}"
@@ -2083,7 +2083,7 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
                           "retried, because a retry cannot pass a monthly cap.",
                           file=sys.stderr)
                     break
-                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output)
+                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
                 if quota_error_line:
                     print(f"{PROGRAM}: {gemini_quota_not_retried_message(quota_error_line)}",
                           file=sys.stderr)
