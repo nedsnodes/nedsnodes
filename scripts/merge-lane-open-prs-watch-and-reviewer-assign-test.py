@@ -3314,8 +3314,16 @@ def run_waiting_pull_request_conflict_message_cases():
             "head": mine, "main": repositories.main(), "files": []}}}}
         try:
             failures = conflicts_sent(world, [conflict_pull_request(7, mine, "seat-b")], old_format_cache)
+            before = len(seat_tasks(scratch, "seat-b"))
+            world["closed"] = {7}
+            closed_failures = conflicts_sent(world, [conflict_pull_request(7, mine, "seat-b")], {})
+            world["closed"] = set()
         finally:
             watcher_module.waiting_pull_request_merge_tree = original_merge_tree
+        check("a pull request that conflicts with main, which GitHub says is closed when its message is due "
+              "to be sent, gets no conflict-with-main message",
+              closed_failures == [] and len(seat_tasks(scratch, "seat-b")) == before,
+              f"{closed_failures} {seat_tasks(scratch, 'seat-b')[before:]}")
         newest = seat_tasks(scratch, "seat-b")[-1]
         check("a merge-tree that reports a conflict with main but names no file, as for some directory "
               "renames, still sends the conflict-with-main message, saying git named no file, and a cache "
