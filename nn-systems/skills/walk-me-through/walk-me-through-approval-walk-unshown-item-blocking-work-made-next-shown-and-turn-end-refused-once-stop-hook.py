@@ -20,7 +20,7 @@ NOTHING IS BUMPED, and the hook is silent:
 - while the agent answers a Stop hook (stop_hook_active set), as the Stop-hook
   silence rule's module requires;
 - in an agent-session the user does not attend, as
-  agent-session-unattended-by-user-check-common.py decides;
+  agent_session_unattended_by_user_check__common.py decides;
 - during an emergency stop, while the emergency-stop file is in force or cannot
   be read, since no approval-walk item is shown then;
 - when the cwd is not in a git checkout, no approval-walk is open, the open one
@@ -37,6 +37,12 @@ NOTHING IS BUMPED, and the hook is silent:
   tell, because the payload names no transcript that exists or a letter's
   record has no time, it bumps nothing either;
 - when the check program prints NOTHING_TO_BUMP or HELD.
+
+When the check program prints HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER, the
+blocking item waits behind an item the user put next: the hook refuses once,
+telling the agent to give the user the line the check program printed. The
+check program writes a walk-minutes line that first time, so later turns get
+plain HELD.
 
 OUTPUT: {"decision": "block", "reason": <message>} when the check program
 prints BUMPED, the message naming the bumped item and what the check program
@@ -58,25 +64,26 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 _walk_finder_spec = importlib.util.spec_from_file_location(
-    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", WALK_FINDER_FILE)
+    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common", WALK_FINDER_FILE)
 walk_finder = importlib.util.module_from_spec(_walk_finder_spec)
 _walk_finder_spec.loader.exec_module(walk_finder)
 CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 ANSWER_HOOK_FILE = HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py"
 REPLY_HOOK_FILE = HERE / "walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py"
-EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency-stop-file-in-force-read-common.py"
+EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency_stop_file_in_force_read__common.py"
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (
     walk_finder.REPOSITORY_TOP / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 ATTENDANCE_CHECK_FILE = (walk_finder.REPOSITORY_TOP / "nn-systems" / "general-tools"
-                         / "agent-session-unattended-by-user-check-common.py")
+                         / "agent_session_unattended_by_user_check__common.py")
 BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
 # Codes the short-answer hook reads that record nothing in the walk-minutes.
 CODES_RECORDING_NOTHING = ("R", "E", "O", "M")
 CHECK_TIMEOUT_SECONDS = 50  # under the 60 seconds .claude/settings.json gives this hook
 STATE_BUMPED, STATE_NOTHING, STATE_HELD = "BUMPED", "NOTHING_TO_BUMP", "HELD"
+STATE_HELD_TELL_USER = "HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER"
 
 ITEM_BLOCKING_WORK_BUMPED_REASON = (
     "[rule walk-me-through-agent-turn-end-refused-once-to-show-approval-walk-item-blocking-work-next] approval-walk "
@@ -87,6 +94,13 @@ ITEM_BLOCKING_WORK_BUMPED_REASON = (
     "the reply with {bumped}'s closing line, since it is now the waiting item.\n"
     "If your reply already showed another item, tell the user in one line that {bumped} comes first because it "
     "stops work, and that the other item comes right after it.")
+ITEM_BLOCKING_WORK_HELD_BEHIND_PUT_NEXT_REASON = (
+    "[rule walk-me-through-agent-turn-end-refused-once-to-tell-user-blocking-item-waits-behind-item-he-put-next] "
+    "approval-walk item blocking work held back: an unshown item of the open approval-walk {walk} holds an `"
+    + BLOCKS_WORK_TAG + "` line, but the waiting item is one the user put next, so the walk check program keeps "
+    "it ahead and shows the blocking item right after it. The user is told once which work waits.\n"
+    "Give the user this line, word for word, in this reply, then end the reply with the waiting item's closing "
+    "line as usual:\n{line}")
 CHECK_REFUSED_REASON = (
     "[rule walk-me-through-agent-turn-end-refused-once-to-show-approval-walk-item-blocking-work-next] approval-walk "
     "item blocking work: the walk check program could not look for an item that blocks work, so none was shown "
@@ -173,14 +187,14 @@ def block(reason):
 def run(stdin_text, environment, check_program=CHECK_PROGRAM):
     """Return the text to print, or None."""
     payload = json.loads(stdin_text)
-    rule = load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    rule = load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
                        STOP_HOOKS_STAY_SILENT_RULE_FILE)
     if rule.stop_hook_stays_silent_while_agent_answers_a_stop_hook(payload):
         return None
-    if load_module("agent_session_unattended_by_user_check_common",
+    if load_module("agent_session_unattended_by_user_check__common",
                    ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment):
         return None
-    emergency_stop = load_module("emergency_stop_file_in_force_read_common", EMERGENCY_STOP_READER_FILE)
+    emergency_stop = load_module("emergency_stop_file_in_force_read__common", EMERGENCY_STOP_READER_FILE)
     stop_state = emergency_stop.emergency_stop_file_state_read(emergency_stop.emergency_stop_folder(environment))
     if isinstance(stop_state, (emergency_stop.InForce, emergency_stop.Unreadable)):
         return None
@@ -216,6 +230,8 @@ def run(stdin_text, environment, check_program=CHECK_PROGRAM):
     if state == STATE_BUMPED:
         return block(ITEM_BLOCKING_WORK_BUMPED_REASON.format(bumped=first.split(" ", 1)[1], walk=name,
                                                              printed=printed.strip()))
+    if state == STATE_HELD_TELL_USER:
+        return block(ITEM_BLOCKING_WORK_HELD_BEHIND_PUT_NEXT_REASON.format(walk=name, line=printed.strip()))
     if state in (STATE_NOTHING, STATE_HELD):
         return None
     if finished.returncode == 1 and finished.stderr.strip():

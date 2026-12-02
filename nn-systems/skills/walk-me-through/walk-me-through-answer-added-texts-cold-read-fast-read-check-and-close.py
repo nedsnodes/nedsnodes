@@ -85,7 +85,16 @@ one of these output states, and the hook branches on it: `BUMPED <item>`, then
 what --bump prints; `NOTHING_TO_BUMP` when no unshown item holds the line; or
 `HELD <reason>`, bumping nothing, while close has not yet recorded the last
 answer check wrote, or while a waiting item, or the item a waiting sub-step
-belongs to, holds the line itself. An item the user deferred is numbered, so it is never bumped.
+belongs to, holds the line itself, or while the waiting item is one the
+walk-minutes' last bump line says the user put next and a held-behind line for
+the oldest blocking item is already written; or
+`HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER`, then the line the agent gives the
+user, bumping nothing, the first time a blocking item waits behind the item the
+user put next, which it records in the walk-minutes with a "Held behind the item
+the user put next:" line. Once he answers that item, the waiting item is no
+longer the one he put next, so the next run bumps the blocking item. When
+--bump puts an item next ahead of a waiting item that holds the line, it also
+prints the line the agent gives the user. An item the user deferred is numbered, so it is never bumped.
 --moved-on-no-decision records that the user moved on from an
 item that asks for no decision, such as a summary item: it needs no
 `#case_against` line, runs no fast read, and close records the item as `<moved on, no
@@ -1232,6 +1241,16 @@ BLOCKING_BUMP_NOTHING_STATE = "NOTHING_TO_BUMP"
 BLOCKING_BUMP_HELD_UNCLOSED_STATE = ("HELD the walk-minutes {minutes} hold the user's answer to {item}, which check "
                                      "wrote and close has not yet recorded")
 BLOCKING_BUMP_HELD_ON_SCREEN_STATE = "HELD {waiting}, the waiting item, blocks work itself"
+BLOCKING_BUMP_HELD_BEHIND_PUT_NEXT_STATE = "HELD {waiting}, the waiting item, is one the user put next"
+BLOCKING_BUMP_HELD_BEHIND_PUT_NEXT_TOLD_STATE = "HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER"
+HELD_BEHIND_PUT_NEXT_USER_LINE = ("{blocked}, which stops {stopped}, waits until you have answered {put_next}, which "
+                                  "you put next; it is shown right after that.")
+HELD_BEHIND_PUT_NEXT_MINUTES = ("Held behind the item the user put next: {blocked}, which stops {stopped}, waits "
+                                "until {put_next} is answered; the agent was told to tell the user.")
+HELD_BEHIND_PUT_NEXT_MINUTES_OPENING = "Held behind the item the user put next: {blocked}, which stops "
+BUMP_SETS_ASIDE_BLOCKING_ITEM = (
+    "{waiting}, which you set aside, holds an `#approval_walk_item_blocks_work` line. In the message that shows "
+    "{bumped}, give the user this line, word for word:\n{line}")
 BLOCKING_BUMP_WITH_USER_WORDS = (
     "check " + BLOCKING_BUMP_FLAG + " refused: it takes no --user-reply-as-typed, since the bump it makes is no "
     "answer of the user's; nothing was bumped and nothing was written.\n"
@@ -1516,7 +1535,7 @@ WALK_BLOCKS_WORK_LINE = re.compile(LINE_OPENING_MARKERS + re.escape(WALK_BLOCKS_
 APPROVAL_WALK_ITEM_BLOCKS_WORK_HASHTAG_LINE_POSSIBLE_AGENT_SEAT_PREFIX_PATTERN = re.compile(
     r"(?P<seat>[^\s:]+):\s+(?P<stopped>.*)")
 USER_ALERTS_COMMON_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
-                           / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                           / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
 # `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
 NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
@@ -5636,6 +5655,9 @@ def bump(arguments):
         example = next((lines[first].strip().lstrip("#").strip() for first in placing), "the point of the item")
         raise Failure(BUMP_NOT_FOUND.format(document=document, title=arguments.bump.strip(),
                                             command=check_command_with_cwd(top, "--bump", example)))
+    prose = walk_finder.prose_lines("\n".join(lines), parser)
+    set_aside = next(filter(None, (unit_blocks_work_line(prose, unit)
+                                   for unit in units_holding_items(units, numbers))), None)
     bumped = unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, lines, value, numbers, total,
                                                                 parser, units, unshown[0], count)
     words = " ".join((arguments.user_reply_as_typed or "").split())
@@ -5643,7 +5665,29 @@ def bump(arguments):
                                                     words=USER_WORDS.format(words=words) if words else ""),
                                 NEXT_MARKER_LINE.format(value=bumped)])
     print(BUMP_DONE.format(bumped=bumped, waiting=waiting, command=read_step_command_with_cwd(top)))
+    if set_aside:
+        print(BUMP_SETS_ASIDE_BLOCKING_ITEM.format(
+            waiting=waiting, bumped=bumped,
+            line=HELD_BEHIND_PUT_NEXT_USER_LINE.format(blocked=waiting, stopped=what_is_stopped(set_aside),
+                                                       put_next=bumped)))
     return 0
+
+
+def what_is_stopped(line):
+    """The words for what an `#approval_walk_item_blocks_work` line stops, naming the agent-seat when it does."""
+    what = f"{line['seat']}'s work: {line['stopped']}" if line["seat"] else line["stopped"]
+    return what.rstrip(".")
+
+
+def waiting_item_put_next_by_user(minutes_text, numbers):
+    """Whether the walk-minutes' last bump line is the user's and bumped the item whose numbers are numbers."""
+    for line in reversed(minutes_text.split("\n")):
+        match = BUMP_MINUTES_LINE.match(line.strip())
+        if match:
+            bumped = re.match(r"items? (?P<numbers>.+?) of ", match["bumped"])
+            return (line.strip().startswith("Bumped by the user:") and bumped is not None
+                    and bumped["numbers"].split(" and ") == list(numbers))
+    return False
 
 
 def unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, lines, value, numbers, total, parser,
@@ -5667,7 +5711,7 @@ def unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, l
 def agent_home_on_ned_box_check_reading_agent_homes_directory_override(agent_seat):
     """Whether agent_seat has an agent-home on ned-box, in the agent-homes directory the title search's override
     names when it is set."""
-    alerts = load_module("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+    alerts = load_module("user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
                          USER_ALERTS_COMMON_FILE)
     override = load_module("title_search", TITLE_SEARCH_PROGRAM).AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE
     return alerts.agent_home_on_ned_box_found(agent_seat, os.environ.get(override))
@@ -5727,11 +5771,23 @@ def bump_oldest_unshown_item_blocking_work(arguments):
         return 0
     unit = blocking[0][1]
     stopped = unit_blocks_work_line(prose, unit)
+    minutes_text = minutes.read_text(encoding="utf-8")
+    if waiting_item_put_next_by_user(minutes_text, numbers):
+        blocked = text.split("\n")[unit[3]].strip().lstrip("#").strip()
+        opening = HELD_BEHIND_PUT_NEXT_MINUTES_OPENING.format(blocked=blocked)
+        if any(line.strip().startswith(opening) for line in minutes_text.split("\n")):
+            print(BLOCKING_BUMP_HELD_BEHIND_PUT_NEXT_STATE.format(waiting=waiting))
+            return 0
+        append_to_minutes(minutes, [HELD_BEHIND_PUT_NEXT_MINUTES.format(
+            blocked=blocked, stopped=what_is_stopped(stopped), put_next=waiting)])
+        print(BLOCKING_BUMP_HELD_BEHIND_PUT_NEXT_TOLD_STATE)
+        print(HELD_BEHIND_PUT_NEXT_USER_LINE.format(blocked=blocked, stopped=what_is_stopped(stopped),
+                                                    put_next=waiting))
+        return 0
     bumped = unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, text.split("\n"), value,
                                                                 numbers, total, parser, units, unit, count)
-    what = f"{stopped['seat']}'s work: {stopped['stopped']}" if stopped["seat"] else stopped["stopped"]
     append_to_minutes(minutes, [BUMP_BLOCKS_WORK_MINUTES.format(bumped=bumped, waiting=waiting,
-                                                                stopped=what.rstrip(".")),
+                                                                stopped=what_is_stopped(stopped)),
                                 NEXT_MARKER_LINE.format(value=bumped)])
     print(BLOCKING_BUMP_BUMPED_STATE.format(bumped=bumped))
     print(BUMP_DONE.format(bumped=bumped, waiting=waiting, command=read_step_command_with_cwd(top)))

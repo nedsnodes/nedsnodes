@@ -35,8 +35,8 @@ _hook_spec = importlib.util.spec_from_file_location("blocking_item_stop_hook", H
 hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(hook)
 _attendance_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
-    HERE.parents[2] / "general-tools" / "agent-session-unattended-by-user-check-common.py")
+    "agent_session_unattended_by_user_check__common",
+    HERE.parents[2] / "general-tools" / "agent_session_unattended_by_user_check__common.py")
 attendance = importlib.util.module_from_spec(_attendance_spec)
 _attendance_spec.loader.exec_module(attendance)
 
@@ -231,6 +231,14 @@ def test_the_hook_branches_on_the_check_programs_output_state():
     case.prompts(opening("next?"))
     check("NOTHING_TO_BUMP is silent", case.run(check_program=case.stand_in("NOTHING_TO_BUMP\n")) is None)
     check("HELD is silent", case.run(check_program=case.stand_in("HELD item 2 of 9, the waiting item\n")) is None)
+    told = reason(case.run(check_program=case.stand_in(
+        "HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER\nblocks, which stops a merge, waits until you have answered item 3 "
+        "of 9, which you put next; it is shown right after that.\n")))
+    check("HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER refuses the turn's end once, carrying the line for the user",
+          told is not None and told.startswith("[rule walk-me-through-agent-turn-end-refused-once-to-tell-user-"
+                                               "blocking-item-waits-behind-item-he-put-next]")
+          and "blocks, which stops a merge, waits until you have answered item 3 of 9, which you put next" in told,
+          told)
     bumped = reason(case.run(check_program=case.stand_in("BUMPED item 7 of 9\nread it\n", exit_code=2)))
     check("BUMPED refuses the turn's end even when the check program exits 2 for an unsaved copy",
           bumped is not None and "item 7 of 9 of the open approval-walk" in bumped and "read it" in bumped, bumped)
