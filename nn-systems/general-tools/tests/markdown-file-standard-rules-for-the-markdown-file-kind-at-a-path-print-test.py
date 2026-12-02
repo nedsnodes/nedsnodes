@@ -64,6 +64,7 @@ expected_kinds = {
     ".claude/skills/cold-read/prompts/defect-hunt.prompt-template.md": "prompt",
     ".claude/skills/ghi-write/SKILL.md": "skill",
     "nn-systems/skills/explain/explain-how-to-write-an-identifier-instructions.md": "skill",
+    "nn-systems/skills/cold-read/docs/x.md": "skill",
     "/home/nedlern/.claude/handoffs/merge-lane-2-next-step-20261117-133829.md": "session-handoff or next step file",
     "/Volumes/nedhome/.claude/handoffs/reboot-test-next-step-20261117-105148.md": "session-handoff or next step file",
     "docs/nedsnodes-wiki/nedsnodes-glossary.md": "glossary",
@@ -80,6 +81,7 @@ expected_kinds = {
     "/Volumes/nedhome/Projects/nedsnodes/docs/nedsnodes-wiki/nedsnodes-agent-seat-model.md": "wiki page",
     "docs/issues/1080-type-definitions-for-the-project-s-kinds-of.md": "GHI-MD",
     "docs/issues/queue/the-signal-sandbox-test-fails.md": "GHI-MD",
+    "nn-systems/handoff/1234-some-slug.md": "GHI-MD",
 }
 for path, kind in expected_kinds.items():
     got = program.kind_section_heading_for_path(path)

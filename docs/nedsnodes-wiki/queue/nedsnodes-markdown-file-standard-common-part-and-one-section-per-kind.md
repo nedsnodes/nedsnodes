@@ -83,7 +83,7 @@ A prompt or prompt template holds no step that needs no judgment; such a step be
 
 ## skill
 
-A skill is a skill's `SKILL.md` in `.claude/skills/<name>/`, which Claude Code loads when the skill is invoked, or a Markdown file beside it or in `nn-systems/skills/<name>/` that the `SKILL.md` tells the agent to read; a prompt or prompt template among them follows the prompt section. The `description` in a `SKILL.md`'s front matter is in context in every Claude Code agent-session, which reads it to decide when to invoke the skill, so each of its words costs every such agent-session.
+A skill is a skill's `SKILL.md` in `.claude/skills/<name>/`, which Claude Code loads when the skill is invoked, or a Markdown file beside it, or in `nn-systems/skills/<name>/` or its `docs/`, that the `SKILL.md` tells the agent to read; a prompt or prompt template among them follows the prompt section. The `description` in a `SKILL.md`'s front matter is in context in every Claude Code agent-session, which reads it to decide when to invoke the skill, so each of its words costs every such agent-session.
 
 It contains, in this order:
 
@@ -158,7 +158,7 @@ A design holds one design, no detail that belongs in the design-contract or the 
 
 ## GHI-MD
 
-This section covers each GHI-MD in `docs/issues/`, and each MD in `docs/issues/queue/` on its way to becoming one. `.claude/skills/ghi-write/SKILL.md` says how it is routed, titled, filed and edited; this section says what it holds. A GHI-MD that is a design, whose name ends `.design.md` or whose front matter carries `kind: design`, follows the design section instead. The program prints the design section for it by that name, or, once the file exists, by that line; for a new design GHI-MD whose name does not end `.design.md`, such as one `scripts/ghi-issue-write.py` names from its title, it prints this section, so read the design section on this page and follow it instead.
+This section covers each GHI-MD in `docs/issues/`, or directly in its system's folder under `nn-systems/` once that system's code has started, and each MD in `docs/issues/queue/` on its way to becoming one. `.claude/skills/ghi-write/SKILL.md` says how it is routed, titled, filed and edited; this section says what it holds. A GHI-MD that is a design, whose name ends `.design.md` or whose front matter carries `kind: design`, follows the design section instead. The program prints the design section for it by that name, or, once the file exists, by that line; for a new design GHI-MD whose name does not end `.design.md`, such as one `scripts/ghi-issue-write.py` names from its title, it prints this section, so read the design section on this page and follow it instead.
 
 Its GHI is of one of the five kinds of work the project glossary lists under "Kinds of GHI". A bug whose fault turns out to be in its design is a feature, because the fix changes what the design promises.
 

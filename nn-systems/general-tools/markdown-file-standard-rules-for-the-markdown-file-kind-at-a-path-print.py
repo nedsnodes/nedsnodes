@@ -64,11 +64,11 @@ KIND_SECTION_HEADING_AND_PATH_PATTERNS = [
     # design-to-main's -agent-instructions.md files; an agent reads other -instructions.md
     # files, so their path does not say their kind.
     ("prompt", r"(^|/)[^/]+(\.prompt|\.prompt-template|-prompt|-agent-instructions)\.md$"),
-    ("skill", r"(^|/)(\.claude|nn-systems)/skills/[^/]+/[^/]+\.md$"),
+    ("skill", r"(^|/)(\.claude/skills/[^/]+|nn-systems/skills/[^/]+(/docs)?)/[^/]+\.md$"),
     ("session-handoff or next step file", r"(^|/)\.claude/handoffs/[^/]+-next-step-[^/]*\.md$"),
     ("glossary", r"(^|/)([^/]+-glossary|nedsnodes-sdlc-terms)\.md$"),
     ("design", r"(^|/)[^/]+\.design\.md$"),
-    ("GHI-MD", r"(^|/)docs/issues/(queue/[^/]+|\d+-[^/]+)\.md$"),
+    ("GHI-MD", r"(^|/)(docs/issues/(queue/[^/]+|\d+-[^/]+)|nn-systems/[^/]+/\d+-[^/]+)\.md$"),
     # A claim-check's proposed-improvements-or-changes-file sits beside its overview but is a
     # record of what the claim-check found, not a page.
     ("wiki page",
