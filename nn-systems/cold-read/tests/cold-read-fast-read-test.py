@@ -459,17 +459,40 @@ def shorten_question_4_time_limit_once_stub_runs(repository, seconds, stub_pid_f
     copied_fast_read.write_text(text, encoding="utf-8")
 
 
+# Runs the read as __main__ with Popen wrapped, so a stop lands at the point
+# Python can run a handler inside Popen once the launcher has started: the
+# window between the launcher's start and the read binding its handle.
+SIGNAL_INSIDE_LAUNCH_PROGRAM_RUNNER = """
+import importlib.util, os, subprocess, sys
+program, launcher_name, signal_number, pid_file = sys.argv[1:5]
+sys.argv = [program, *sys.argv[5:]]
+real_init = subprocess.Popen.__init__
+def init_then_signal_inside_launch(self, *arguments, **keywords):
+    real_init(self, *arguments, **keywords)
+    command = arguments[0] if arguments else keywords["args"]
+    if any(launcher_name in str(part) for part in command) and not os.path.exists(pid_file):
+        open(pid_file, "w").write(str(self.pid))
+        os.kill(os.getpid(), int(signal_number))
+subprocess.Popen.__init__ = init_then_signal_inside_launch
+spec = importlib.util.spec_from_file_location("__main__", program)
+spec.loader.exec_module(importlib.util.module_from_spec(spec))
+"""
+
+
 def run_fast_read(repository, stub_directory, plan, expected_report, target_argument,
                   counter_path, ship_destination=None,
                   record_clock=FIXED_RECORD_CLOCK_FOR_TESTS, agent_session_id=None,
                   current_directory=None, claude_plan=None, question_4_plan=None,
                   environment_overrides=None, signal_once_file_exists=None,
-                  stop_signal=signal.SIGTERM, options=()):
+                  stop_signal=signal.SIGTERM, options=(), signal_inside_launch=None):
     """The read as a subprocess, with the stub agy first on PATH, run from
     `current_directory`, by default `repository`, with `options` after
     --target. With
     `signal_once_file_exists`, a path or a tuple of paths, the read is sent
     `stop_signal` once every one of them exists, or after 60 s if one never does.
+    With `signal_inside_launch`, (a launcher's file name, a pid file), the read
+    sends itself `stop_signal` inside the Popen call that starts that launcher,
+    once the launcher has started and its pid is written to the pid file.
 
     `expected_report` is where the stub writes -- the path the case expects
     the rule to choose. If the read chooses another, the cell finds no report
@@ -509,8 +532,12 @@ def run_fast_read(repository, stub_directory, plan, expected_report, target_argu
     if agent_session_id is not None:
         environment[AGENT_SESSION_ID_VARIABLE] = agent_session_id
     environment.update(environment_overrides or {})
-    command = [sys.executable, str(repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"),
-               "--target", str(target_argument), *options]
+    program = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
+    command = [sys.executable, str(program), "--target", str(target_argument), *options]
+    if signal_inside_launch is not None:
+        launcher_name, pid_file = signal_inside_launch
+        command = [sys.executable, "-c", SIGNAL_INSIDE_LAUNCH_PROGRAM_RUNNER, str(program),
+                   launcher_name, str(int(stop_signal)), str(pid_file), *command[2:]]
     if signal_once_file_exists is None:
         return subprocess.run(command, capture_output=True, text=True, check=False,
                               env=environment, cwd=current_directory or repository)
@@ -1642,6 +1669,45 @@ with tempfile.TemporaryDirectory() as scratch:
               f"cell's launcher with SIGTERM, so the launcher stops the reviewer it started",
               fast_clarify_stub_pid is not None and not fast_clarify_reviewer_left_running,
               f"exit {result.returncode}; pid {fast_clarify_stub_pid}; stderr={result.stderr!r}")
+
+    # A stop that lands after Popen has started a launcher in a session of its
+    # own, but before the read has bound its handle, must still stop it.
+    # Oracle: the launcher's own process. Red: a read that raises the stop
+    # inside Popen, before `process` is bound, leaves it running.
+    # The launcher run as a program only sleeps, as the read still loads it for
+    # its constants: the real one can die of a closed pipe once the read has
+    # exited, which would hide a launcher left running.
+    for launcher_name, cell_name in (("cold-read-agy-cell.py", "fast-clarify"),
+                                     ("cold-read-claude-cell.py", "Question 4")):
+        for stop_signal in (signal.SIGTERM, signal.SIGHUP):
+            repository = build_scratch_repository(scratch)
+            launcher = repository / "nn-systems" / "cold-read" / launcher_name
+            launcher.write_text(
+                "import sys, time\n"
+                "if __name__ == '__main__':\n"
+                "    time.sleep(60)\n"
+                "    sys.exit(0)\n" + launcher.read_text(encoding="utf-8"), encoding="utf-8")
+            suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+            launcher_pid_file = scratch / "signalled-inside-launch-launcher.pid"
+            launcher_pid_file.unlink(missing_ok=True)
+            result = run_fast_read(
+                repository, stubs, {"*": {"hang": True}}, suggestions, walk_draft_relative, counter,
+                question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER},
+                stop_signal=stop_signal, signal_inside_launch=(launcher_name, launcher_pid_file))
+            launcher_pid = (int(launcher_pid_file.read_text())
+                            if launcher_pid_file.is_file() else None)
+            for _ in range(50):
+                if launcher_pid is None or not process_is_running(launcher_pid):
+                    break
+                time.sleep(0.1)
+            launcher_left_running = launcher_pid is not None and process_is_running(launcher_pid)
+            if launcher_left_running:
+                os.killpg(launcher_pid, signal.SIGKILL)
+            check(f"a read sent {stop_signal.name} while Popen starts the {cell_name} cell's "
+                  f"launcher exits 128 plus that signal's number and stops the launcher",
+                  result.returncode == 128 + stop_signal
+                  and launcher_pid is not None and not launcher_left_running,
+                  f"exit {result.returncode}; pid {launcher_pid}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
     records_report = (repository / "cold-read-records" / f"a-design-{record_stamp}"

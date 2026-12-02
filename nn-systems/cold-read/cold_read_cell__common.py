@@ -681,6 +681,32 @@ def exit_on_sigterm(signal_number, _frame):
     raise SystemExit(128 + signal_number)
 
 
+class StopSignalsHeldWhileProcessStarts:
+    """Record `signal_numbers` instead of acting on them, from construction
+    until release(), which sets each to exit_on_sigterm and raises its
+    SystemExit at once if one came while held.
+
+    For a start of a process in a session of its own, which a stop sent to
+    this program's group does not reach: raised inside Popen after the fork,
+    the stop would leave the started process running with nothing bound to
+    stop it. Call release() first thing inside the try whose handler stops
+    the started process, and in the handler of a failed start. A Python
+    handler is reset at exec, unlike SIG_IGN or a blocked signal, so the
+    started process keeps each signal's default action."""
+
+    def __init__(self, signal_numbers: tuple):
+        self.signal_numbers = signal_numbers
+        self.held = []
+        for signal_number in signal_numbers:
+            signal.signal(signal_number, lambda number, _frame: self.held.append(number))
+
+    def release(self) -> None:
+        for signal_number in self.signal_numbers:
+            signal.signal(signal_number, exit_on_sigterm)
+        if self.held:
+            exit_on_sigterm(self.held[0], None)
+
+
 class ReviewerRunEndedByResultLine(subprocess.CompletedProcess):
     """A run the cell ended after the reviewer program's result line by
     killing its process group, because the program had not exited."""
@@ -731,19 +757,8 @@ def run_reviewer_program_in_own_process_group_until_timeout(
     holds them past that loses what it printed after, and stderr says so."""
     # The reviewer's own session puts it outside the group the grid stops, so
     # SIGTERM must reach the except BaseException handler below that stops
-    # the reviewer's group. Until `process` is bound inside that try, SIGTERM
-    # is only recorded: raised inside Popen after the fork, it would leave the
-    # started reviewer running with nothing to stop it. A Python handler is
-    # reset at exec, unlike SIG_IGN or a blocked signal, so the reviewer still
-    # starts with SIGTERM's default action.
-    sigterm_during_launch = []
-    signal.signal(signal.SIGTERM, lambda number, _frame: sigterm_during_launch.append(number))
-
-    def exit_on_sigterm_from_now_and_now_if_one_came_during_launch():
-        signal.signal(signal.SIGTERM, exit_on_sigterm)
-        if sigterm_during_launch:
-            exit_on_sigterm(sigterm_during_launch[0], None)
-
+    # the reviewer's group.
+    sigterm_held = StopSignalsHeldWhileProcessStarts((signal.SIGTERM,))
     try:
         process = subprocess.Popen(
             command,
@@ -751,10 +766,10 @@ def run_reviewer_program_in_own_process_group_until_timeout(
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             cwd=REPO_ROOT, env=child_environment, text=True, start_new_session=True, pass_fds=pass_fds)
     except BaseException:
-        exit_on_sigterm_from_now_and_now_if_one_came_during_launch()
+        sigterm_held.release()
         raise
     try:
-        exit_on_sigterm_from_now_and_now_if_one_came_during_launch()
+        sigterm_held.release()
         if parse_agent_binary_final_result_from_stdout_line is not None:
             return run_reviewer_program_until_its_result_line(
                 process, command, stdin_text, timeout_seconds,

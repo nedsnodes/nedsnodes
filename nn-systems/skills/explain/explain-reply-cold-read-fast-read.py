@@ -33,11 +33,12 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent.parent
 FAST_READ_PROGRAM = REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
 FAST_READ_PROGRAM_OVERRIDE_VARIABLE = "EXPLAIN_REPLY_COLD_READ_FAST_READ_PROGRAM_OVERRIDE"
 FAST_READ_TIMEOUT_SECONDS = 540
-# The fast read stops a cell launcher it started in a session of its own, which
-# a signal to the read's group does not reach, with SIGTERM and then SIGKILL 5 s
-# later; the grace must outlast that, or SIGKILL ends the read first and the
-# launcher runs on.
-EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL = 10
+# On a stop, the fast read stops each cell launcher it started in a session of
+# its own, which a signal to the read's group does not reach, with SIGTERM and
+# then SIGKILL 5 s later. It stops two in turn, the fast-clarify cell's and
+# then the Question 4 cell's, so the grace must outlast both, or SIGKILL ends
+# the read first and the second launcher runs on.
+EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL = 2 * 5 + 5
 # An /explain reply is written for the user.
 FAST_READ_TEXT_INTENDED_READER_CATEGORY_ARGUMENTS = ("--text-intended-reader-category", "human-readable")
 DRAFT_FILE_STEM = "explain-reply-draft"
@@ -119,7 +120,11 @@ def report_from_question_2(report_text: str) -> str:
 
 
 def run_fast_read(draft_path: pathlib.Path):
-    """Return (exit code or None on timeout, stdout, stderr)."""
+    """Return (exit code or None on timeout, stdout, stderr).
+
+    Not handled: a descendant left in the read's own process group that
+    ignores SIGTERM and does not hold the read's output open outlives a
+    timed-out read, because SIGKILL is sent only while the read runs."""
     program = os.environ.get(FAST_READ_PROGRAM_OVERRIDE_VARIABLE) or str(FAST_READ_PROGRAM)
     try:
         process = subprocess.Popen(
