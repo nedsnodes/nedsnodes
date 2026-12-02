@@ -663,9 +663,15 @@ TIMED_OUT_CAUSE_CLASS = "timed-out"
 REVIEWER_PROCESS_GROUP_STOP_GRACE_SECONDS = 1.0
 
 
-def stop_process_tree(process: subprocess.Popen, grace_seconds: float = 5.0) -> None:
+# How long stop_process_tree() gives a process group to end after SIGTERM, before SIGKILL, when its caller names no grace.
+PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 5.0
+
+
+def stop_process_tree(process: subprocess.Popen, grace_seconds: float | None = None) -> None:
     """Stop the process group led by `process`, started with
     start_new_session=True, and reap `process`."""
+    if grace_seconds is None:
+        grace_seconds = PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS
     # macOS answers EPERM, not ESRCH, for a group whose members have all exited.
     try:
         os.killpg(process.pid, signal.SIGTERM)
