@@ -97,13 +97,17 @@ def decisions_section_lines(parser, text):
 
 def malformed_deferred_and_rejected_decisions_lines(parser, text, earlier_text=None):
     """Return (line number, heading, line's first source line, problem) for each malformed line.
-    When earlier_text is given, leave out each line whose text it holds under the same heading."""
-    earlier = (set() if earlier_text is None else
-               {(heading, item_text) for _number, heading, _source, item_text
-                in decisions_section_lines(parser, earlier_text)})
+    When earlier_text is given, leave out each line whose text it holds word for word anywhere,
+    whatever heading it sits under there."""
+    earlier = set()
+    if earlier_text is not None:
+        earlier = {item_text for _number, _heading, _source, item_text
+                   in decisions_section_lines(parser, earlier_text)}
+        earlier.update(LIST_ITEM_MARKER.sub("", line.strip(), count=1)
+                       for line in earlier_text.split("\n"))
     found = []
     for number, heading, source, item_text in decisions_section_lines(parser, text):
-        if (heading, item_text) in earlier:
+        if item_text in earlier:
             continue
         problem = line_problem(heading, item_text)
         if problem:
