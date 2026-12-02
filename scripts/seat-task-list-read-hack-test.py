@@ -1334,7 +1334,8 @@ for arguments, code, named in (
                         ("2.json", tarfile.SYMTYPE, "/elsewhere/2.json")])))
     said = other_out + other_message
     under_its_own_list = (
-        said.index(SYMLINK_IN_THE_OTHER_LIST_SAYS) > said.index(OTHER_BOX_LIST)
+        said.find(OTHER_BOX_LIST) < said.find(SYMLINK_IN_THE_OTHER_LIST_SAYS)
+        < said.find(BOX_LIST, said.find(SYMLINK_IN_THE_OTHER_LIST_SAYS))
         if arguments == ["--seats"] else True)
     check(f"{' '.join(arguments)} reports a copied symlinked task file only with "
           f"its own list",
