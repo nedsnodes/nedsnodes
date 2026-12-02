@@ -120,3 +120,11 @@ Open questions for the user; each goes to him as an approval-walk item, from the
 ## Next action
 
 Put the Deferred-decisions not yet answered to the user in an approval-walk, starting from the item texts at `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/ned-box-helper/tool-design-hub-ghi-md-2026-11-11/walk-items-draft.md`, which date from 2026-11-11: leave out its items for questions answered since, and first bring each other item into line with What is decided as it now stands, such as its item on moving tools that parse `sys.argv` by hand, which entry 7 now orders and paces. Record each answer under What is decided; then step 2.
+
+## Provisional additions (not yet vetted by the user)
+
+**Task #194 of agent-seat overall-cleanup: GHI 3065: after PR 6027 merges, run ghi-issue-write.py edit for the suffix-order ruling (E1 settled)**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    Edit written, uncommitted, in worktree /home/nedlern/Projects/nedsnodes/.claude/worktrees/worktree-agent-a8d6c1a08914d2888 (step 5 sentence + Deferred-decision 2 line 103). ghi-issue-write.py edit refused: changed line 103 under Deferred-decisions must start #not_in_this_run or #rejected with #reason. Needs a user ruling (walk item, after item 35): propose "#not_in_this_run which git hooks and which programs only another program starts are in-house tools, and which of them entry 6's contract module covers. #reason <...>." Then rerun the edit from that worktree.

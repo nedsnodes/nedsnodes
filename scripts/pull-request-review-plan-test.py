@@ -1386,6 +1386,24 @@ def run_repository_and_output_cases(fixture):
           subdirectory_result.stdout or subdirectory_result.stderr)
 
 
+    # Under the double-underscore naming a changed x__common.py has its suite in x__common__test.py,
+    # and a part of a split suite is x__common_<topic>__test.py.
+    fixture.reset_fixture_to_base()
+    fixture.write_fixture_file("scripts/a__common.py", "VALUE = 1\n")
+    for path in ("scripts/a__common__test.py", "scripts/a__common_parsing__test.py",
+                 "scripts/tests/a__common__test.py", "scripts/a__commoner__test.py"):
+        fixture.write_fixture_file(path, "assert True\n")
+    main_with_double_underscore_suites = fixture.commit_fixture_changes("double-underscore suites land on main")
+    fixture.git_command("update-ref", "refs/remotes/origin/main", main_with_double_underscore_suites)
+    fixture.write_fixture_file("scripts/a__common.py", "VALUE = 2\n")
+    head = fixture.commit_fixture_changes("change the shared module")
+    fixture.configure_github_answers(head, live_base=main_with_double_underscore_suites)
+    plan = fixture.read_review_plan()
+    check("a changed __common.py module discovers its __test.py suite, each part of its split suite and its tests "
+          "directory's suite, and no file that only shares the name's start",
+          plan["test_files_to_run"] == ["scripts/a__common__test.py", "scripts/a__common_parsing__test.py",
+                                        "scripts/tests/a__common__test.py"], plan)
+
 def run_several_pull_requests_cases(fixture):
     other_number = FIXTURE_PULL_REQUEST_NUMBER + 1
     first_header = f"==> --pull-request {FIXTURE_PULL_REQUEST_NUMBER} <==\n"
