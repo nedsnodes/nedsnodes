@@ -6941,8 +6941,25 @@ def process_is_running(pid):
     """Whether pid names a process that has not ended; a zombie, ended but not yet reaped, has ended."""
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+    # The second when the process is reaped between the open and the read.
+    except (FileNotFoundError, ProcessLookupError):
         return False
+
+
+def test_process_is_running_counts_a_process_gone_before_or_during_the_stat_read_as_ended():
+    read_text = Path.read_text
+    for error in (FileNotFoundError, ProcessLookupError):
+        def raise_error(path, *arguments, **keywords):
+            raise error(errno.ENOENT if error is FileNotFoundError else errno.ESRCH, "injected", str(path))
+        Path.read_text = raise_error
+        try:
+            answer = process_is_running(os.getpid())
+        except OSError as raised:
+            answer = raised
+        finally:
+            Path.read_text = read_text
+        check(f"a /proc/<pid>/stat read that raises {error.__name__} counts as a process that has ended",
+              answer is False, repr(answer))
 
 
 def test_an_existence_check_stops_at_the_first_named_branch_that_holds_the_file():
