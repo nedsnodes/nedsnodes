@@ -166,6 +166,7 @@ item's running count, so none is an answer line or a line that decides an item.
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 """
+import functools
 import hashlib
 import importlib.util
 import re
@@ -370,25 +371,82 @@ def prose_lines(text, parser, tokens=None):
     return lines
 
 
+@functools.cache
+def code_span_recording_parser():
+    """Return (a Markdown parser, the list it adds the (text parsed, start, end) of each code span to)."""
+    from markdown_it.rules_inline import backtick
+    parser, spans = markdown_parser(), []
+
+    def backtick_recording_code_spans(state, silent):
+        start, token_count = state.pos, len(state.tokens)
+        matched = backtick(state, silent)
+        if len(state.tokens) > token_count and state.tokens[-1].type == "code_inline":
+            spans.append((state.src, start, state.pos))
+        return matched
+
+    parser.inline.ruler.at("backticks", backtick_recording_code_spans)
+    return parser, spans
+
+
+def text_with_code_spans_masked(text, tokens):
+    """Return text with each character of the code spans the Markdown parser reads in it, line breaks left out, made
+    a space, so that a span over several lines is masked on each and the words around a span stay apart. A line the
+    parser does not give as written, such as a table row with an escaped pipe, has its code spans masked line by
+    line."""
+    parser, spans = code_span_recording_parser()
+    lines = text.split("\n")
+    for token in tokens:
+        if token.type != "inline" or token.map is None or "`" not in token.content:
+            continue
+        spans.clear()
+        parser.parseInline(token.content)
+        content = list(token.content)
+        for source, start, end in spans:
+            # An image's alternative text is parsed as a text of its own, whose positions are not the paragraph's.
+            if source == token.content:
+                content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
+        for number, (written, hidden) in enumerate(zip(token.content.split("\n"), "".join(content).split("\n")),
+                                                   start=token.map[0]):
+            column = lines[number].find(written)
+            if column >= 0:
+                lines[number] = lines[number][:column] + hidden + lines[number][column + len(written):]
+            else:
+                lines[number] = CODE_SPAN.sub(" ", lines[number])
+    return "\n".join(lines)
+
+
+def approval_walk_document_new_text_pair_mark_line_matches(text, parser, tokens=None):
+    """Return, for each of text's lines, its NEW_TEXT_PAIR_MARK_LINE match, or None: a pair mark is a line that holds
+    the mark alone outside code, an HTML comment and a code span, so a start mark alone on a line inside a code
+    span that runs over several lines is an example, not a mark. The finder and the check step both read marks here;
+    tokens are parser.parse(text) when the caller has them already."""
+    tokens = parser.parse(text) if tokens is None else tokens
+    return [NEW_TEXT_PAIR_MARK_LINE.match(line)
+            for line in prose_lines(text_with_code_spans_masked(text, tokens), None, tokens)]
+
+
 def approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
         text, parser, tokens=None):
-    """Return the 0-based numbers of the walk-document's lines between a numbered start mark outside code and the next
-    mark of its kind and number, when that mark is an end mark: they are a proposed text, so their headings and
-    hashtag lines are not the item's. Pair numbers compare as whole numbers, as the check step reads them, so a start
-    mark numbered 3 pairs with an end mark numbered 03. A start mark with no end mark makes no lines inside, and hides
-    no later pair; the check step refuses it. Marks with an item heading between them, one with a running count or a
-    Withdrawn one, are no pair, so that a forgotten end mark never hides an item; any other heading, such as a drafted
-    SKILL.md's `## When to load it`, is the pair's text."""
-    if not re.search(r"#new(?:_if_d)?_start_\d", text):
-        return set()
+    """Return the 0-based numbers of the walk-document's lines between a numbered start mark and the next mark of its
+    kind and number, as approval_walk_document_new_text_pair_mark_line_matches reads marks, when that mark is an end
+    mark: they are a proposed text, so their headings and hashtag lines are not the item's. Pair numbers compare as
+    whole numbers, as the check step reads them, so a start mark numbered 3 pairs with an end mark numbered 03. A
+    start mark with no end mark makes no lines inside, and hides no later pair; the check step refuses it. Marks with
+    an item's start between them are no pair, so that a forgotten end mark never hides an item: a running count that
+    item_unit_starts reads as starting a unit, on a heading or on a paragraph opening with `**`, or a Withdrawn
+    heading. Any other heading, such as a drafted SKILL.md's `## When to load it`, is the pair's text, and so is an
+    unnumbered item's heading, which nothing tells apart from such a heading."""
     tokens = parser.parse(text) if tokens is None else tokens
-    boundaries = [token.map[0] for index, token in enumerate(tokens)
-                  if token.type == "heading_open" and token.map is not None and token.level == 0
-                  and (HEADING_COUNT.match(tokens[index + 1].content)
-                       or WITHDRAWN_HEADING.match(tokens[index + 1].content))]
     marks = [(number, match[1], match[2], int(match[3]))
-             for number, match in enumerate(map(NEW_TEXT_PAIR_MARK_LINE.match, prose_lines(text, parser, tokens)))
+             for number, match in enumerate(approval_walk_document_new_text_pair_mark_line_matches(text, parser, tokens))
              if match]
+    if not any(kind == "start" for _, _, kind, _ in marks):
+        return set()
+    unnumbered = (lambda start: not start[1] and start[3] is None)
+    boundaries = ([start[5] for start in item_unit_starts(tokens, text.split("\n")) if not unnumbered(start)]
+                  + [token.map[0] for index, token in enumerate(tokens)
+                     if token.type == "heading_open" and token.map is not None and token.level == 0
+                     and WITHDRAWN_HEADING.match(tokens[index + 1].content)])
     inside = set()
     for position, (first, mark, kind, number) in enumerate(marks):
         if kind != "start" or first in inside:
@@ -400,27 +458,34 @@ def approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_headi
     return inside
 
 
-def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser):
+def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, tokens=None):
     """Return the parse that every reader of a walk-document's items, sub-steps and headings reads: the parse of
     text with each line between a `#new_start_N` and `#new_end_N` mark, or a `#new_if_d_start_N` and
-    `#new_if_d_end_N` mark, made empty, and each such mark line outside code too, closed or not, keeping the line
-    count; with no mark line it is text's own parse. A pair's text is a proposed text, so a heading in it, such as
-    a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines never
-    join the line above the start mark: an item label straight above a start mark whose text opens with `---` front
-    matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading underline.
-    The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
-    tokens = parser.parse(text)
+    `#new_if_d_end_N` mark, made empty, and each such mark line, closed or not, made an empty HTML comment at the
+    mark's indentation, keeping the line count; with no mark line it is text's own parse; tokens are
+    parser.parse(text) when the caller has them already. A pair's text is a proposed text, so a heading in it, such
+    as a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines
+    never join the line above the start mark: an item label straight above a start mark whose text opens with `---`
+    front matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading
+    underline. The blocks above and below a pair stay apart, so a heading indented below a pair that follows a list
+    is no part of the list, and a comment whose `-->` stands on a mark's line, before the mark, still closes
+    there. The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
+    tokens = parser.parse(text) if tokens is None else tokens
     lines = text.split("\n")
-    marks = {number for number, line in enumerate(prose_lines(text, parser, tokens))
-             if NEW_TEXT_PAIR_MARK_LINE.match(line)}
+    marks = {number for number, match in enumerate(
+        approval_walk_document_new_text_pair_mark_line_matches(text, parser, tokens)) if match}
     if not marks:
         return tokens
-    hidden = marks | approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+    inside = approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
         text, parser, tokens)
-    return parser.parse("\n".join("" if number in hidden else line for number, line in enumerate(lines)))
+    # An empty line in a mark's place would let the blocks on either side join, and would drop a `-->` that
+    # closes a comment on the mark's line; an HTML comment ends a list and a paragraph, and holds its own `-->`.
+    hidden = [line[:len(line) - len(line.lstrip())] + "<!-- -->" if number in marks
+              else "" if number in inside else line for number, line in enumerate(lines)]
+    return parser.parse("\n".join(hidden))
 
 
-def item_opening_lines(text, parser):
+def item_opening_lines(text, parser, structure_tokens=None):
     """Return {line: (item numbers, M or None)} for each opening the module docstring lists: on the first line
     of a top-level paragraph, a label ITEM_LABEL reads or a running count `Item N of M` after any emphasis; on
     the first line of an item of a top-level list, a label in bold; on a top-level heading, a label
@@ -429,9 +494,12 @@ def item_opening_lines(text, parser):
     it falls in. A label or count after it, before the next running count that starts a unit as
     item_unit_spans reads them, is the Withdrawn version's own, and no opening, when it names only items a
     Withdrawn heading since that start names; after a Withdrawn heading that names no item, every label and
-    count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them."""
+    count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them.
+    structure_tokens are approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser) when the caller
+    has them already."""
     openings = {}
-    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
+    tokens = (approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
+              if structure_tokens is None else structure_tokens)
     unit_starts = {start[0] for start in item_unit_starts(tokens, text.split("\n"))}
     # The items the Withdrawn headings since the last unit start name.
     withdrawn_items = set()
@@ -705,7 +773,7 @@ def open_walk(walk_directory, parser):
     return walk[:3]
 
 
-def item_unit_spans(document_text, parser):
+def item_unit_spans(document_text, parser, structure_tokens=None):
     """Return [(item numbers, M, problem, first line, end line)] for each running count that starts an item.
 
     The lines are 0-based; a unit runs from its first line up to, not including, its end
@@ -725,10 +793,13 @@ def item_unit_spans(document_text, parser):
     says why. An unnumbered item, as the module docstring says, starts a unit with no numbers, M None and
     problem None; approval_walk_unit_is_unnumbered_item tells it apart. problem is None for every other
     unit. A unit is left out when a later heading that says `revised` right after its `of M` names all of its
-    items, whatever M either heading gives.
+    items, whatever M either heading gives. structure_tokens are
+    approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser) when the caller has them
+    already.
     """
     lines = document_text.split("\n")
-    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
+    tokens = (approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
+              if structure_tokens is None else structure_tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
                  and WITHDRAWN_HEADING.match(tokens[index + 1].content)]

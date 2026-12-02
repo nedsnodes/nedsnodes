@@ -899,6 +899,41 @@ def test_a_rule_straight_below_a_mark_line_is_no_heading():
           result.returncode != 0 and "#new_end_4" in result.stdout + result.stderr, described(result))
 
 
+def test_a_pair_between_a_list_and_an_indented_item_heading_keeps_the_heading_out_of_the_list():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n- a\n- b\n\n#new_start_1\nThe first text.\n#new_end_1\n"
+                "  ## Item 2 of 2: two\n\nSecond text.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("  ## Item 2 of 2: two")
+    check("the walk finder starts item 2's unit on its indented heading below the pair, not inside the list",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
+def test_a_pair_between_a_list_and_an_indented_bold_list_label_keeps_each_item_s_text_its_own():
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n- **Item 3:** the first row.\n\n#new_start_5\n"
+                "The first row's text.\n#new_end_5\n  - **Item 4:** the second row.\n\n#new_start_6\n"
+                "The second row's text.\n#new_end_6\n\n#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("  - **Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's list label below item 3's pair as item 4's opening",
+          openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's", result.returncode == 0
+          and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_a_comment_that_closes_on_a_start_mark_s_line_still_closes_there():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n<!-- a note\nthat ends here --> #new_start_1\nThe first text.\n"
+                "#new_end_1\n\n## Item 2 of 2: two\n\nSecond text.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("## Item 2 of 2: two")
+    check("the walk finder still reads item 2's heading after a comment that closes on the start mark's line",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
 def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
     pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
     tail = "\n#case_against none.\n\nRecommendation: approve.\n"
@@ -1020,6 +1055,62 @@ def test_a_number_a_withdrawn_version_also_uses_is_not_a_reuse():
           in result.stderr, described(result))
 
 
+def test_a_withdrawn_section_ends_at_the_next_live_item_opening_on_a_bold_paragraph():
+    pair = "#new_start_3\nOne row.\n#new_end_3\n"
+    document = (marks_document(pair) + "\n## Withdrawn: Item 2 of 9: the old one\n\nOld.\n\n"
+                + f"**Item 4 of 9: four**\n\n{pair}")
+    case = Case(document=document)
+    result = case.run("check", expected_exit=1)
+    reused = walk_document_line(document, "**Item 4 of 9: four**") + 2
+    check("a number a live item below a Withdrawn section also uses is refused, the item opening on a bold paragraph",
+          f"- line 5: `#new_start_3` uses number 3, which another pair in the walk-document also uses, on line {reused}."
+          in result.stderr, described(result))
+
+
+def test_a_heading_in_a_withdrawn_version_s_pair_ends_no_withdrawn_section():
+    pair = "#new_start_3\nOne row.\n#new_end_3\n"
+    document = (marks_document(pair) + "\n## Withdrawn: Item 3 of 9: the first\n\nOld.\n\n"
+                "#new_start_5\n## Draft instructions\n\nDo it.\n#new_end_5\n\n#new_start_3\nOld row.\n#new_end_3\n")
+    case = Case(document=document)
+    result = case.run("check")
+    check("a pair number the Withdrawn version reuses after a `##` heading in its own pair's text is not a reuse",
+          result.returncode == 0 and case.calls.read_text() == "One row.\n", described(result))
+
+
+def test_the_withdrawn_sections_are_read_once_however_many_numbers_are_reused():
+    program = load_program()
+    walk_finder = program.load_walk_finder()
+    pairs = "".join(f"#new_start_{number}\nRow {number}.\n#new_end_{number}\n\n" for number in (3, 4))
+    text = marks_document(pairs) + f"\n#### Withdrawn version 1 of item 3\n\n{pairs}"
+    tokens = walk_finder.markdown_parser().parse(text)
+    calls = []
+    original = walk_finder.item_unit_spans
+    walk_finder.item_unit_spans = lambda *arguments: calls.append(1) or original(*arguments)
+    try:
+        program.new_text_pairs(text, tokens, [(0, len(text.split("\n")))])
+    finally:
+        walk_finder.item_unit_spans = original
+    check("two reused numbers read the walk-document's Withdrawn sections once", len(calls) == 1, repr(calls))
+
+
+def test_a_start_mark_split_by_a_comment_still_starts_a_pair():
+    walk_finder = load_program().load_walk_finder()
+    document = ("# A walk\n\n## Item 3 of 9: three\n\n#new_start_<!--note-->3\n## When to load it\n\nLoad it.\n"
+                "#new_end_3\n")
+    check("a start mark whose number follows a comment pairs with its end mark, so the draft heading is its text",
+          walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser()) == {5, 6, 7})
+
+
+def test_parts_and_options_inside_a_numbered_pair_do_not_stop_a_now_over_later_settling():
+    case = Case(document=marks_document(
+        "#new_start_3\nPart 1. Rename it.\n\nPart 2. Move it.\n\nOption 2: keep both.\n#new_end_3\n"))
+    result = case.run("check", NOW_OVER_LATER)
+    check("check --now-over-later-already-decided settles an item whose parts and options are only in a pair's text",
+          result.returncode == 0 and "settled without asking the user" in case.minutes.read_text(),
+          described(result) + case.minutes.read_text())
+
+
 def test_a_line_inside_a_pair_is_not_read_as_the_item_s_own_metadata():
     for rating in ("none", "very strong"):
         text = f"#case_against {rating}: a quoted line.\nRecommendation: the pair's own.\n"
@@ -1092,6 +1183,32 @@ def test_a_pair_s_level_2_heading_is_its_text_and_its_end_number_is_compared_as_
     check("a `##` heading with no running count between a start mark 3 and an end mark 03 is the pair's text",
           walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
               document, walk_finder.markdown_parser()) == {5, 6, 7})
+
+
+def test_an_end_mark_misplaced_below_an_item_opening_on_a_bold_paragraph_hides_neither_item():
+    walk_finder = load_program().load_walk_finder()
+    document = ("# A walk\n\n**Item 1 of 2: one**\n\n#new_start_1\nThe first text.\n\nRecommendation: approve.\n\n"
+                "**Item 2 of 2: two**\n\nSecond text.\n#new_end_1\n")
+    check("an item that opens on a bold paragraph between a start mark and its end mark breaks the pair",
+          walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser()) == set())
+    case = Case(next_to_present="item 1 of 2", document=document)
+    result = case.run("check", "--moved-on-no-decision", reply="n")
+    check("check refuses to move on from item 1 with no decision, since its recommendation is its own",
+          result.returncode != 0, described(result))
+
+
+def test_a_mark_alone_on_a_line_inside_a_code_span_is_no_pair_mark():
+    walk_finder = load_program().load_walk_finder()
+    document = ("# A walk\n\n## Item 3 of 9: three\n\nThe span `first\n#new_start_3\nends` here.\n\n"
+                "Recommendation: approve.\n\nThe span `second\n#new_end_3\nends` here.\n")
+    check("marks alone on their lines inside two code spans make no pair",
+          walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+              document, walk_finder.markdown_parser()) == set())
+    case = Case(document=document)
+    result = case.run("check", "--moved-on-no-decision", reply="n")
+    check("check refuses to move on from item 3 with no decision, since its recommendation is between no marks",
+          result.returncode != 0, described(result))
 
 
 def test_an_end_mark_s_number_is_compared_as_a_whole_number():
