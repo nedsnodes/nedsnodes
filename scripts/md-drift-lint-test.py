@@ -716,7 +716,13 @@ with tempfile.TemporaryDirectory() as overview_workspace:
             ("a Python file passed to a hook as an argument",
              'python3 "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.py scripts/unregistered-hook.py',
              "scripts/unregistered-hook.py",
-             ["hook scripts/unregistered-hook.py is not registered under Stop in .claude/settings.json"])):
+             ["hook scripts/unregistered-hook.py is not registered under Stop in .claude/settings.json"]),
+            ("a Python file under the project directory passed to a hook as an argument",
+             'python3 "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.py "$CLAUDE_PROJECT_DIR"/scripts/unregistered-hook.py',
+             "scripts/unregistered-hook.py",
+             ["hook scripts/unregistered-hook.py is not registered under Stop in .claude/settings.json"]),
+            ("a hook whose path after the prefix is in single quotes",
+             'python3 "$CLAUDE_PROJECT_DIR"/\'scripts/registered-hook.py\'', "scripts/registered-hook.py", [])):
         (root / ".claude" / "settings.json").write_text(
             json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}),
             encoding="utf-8")
@@ -728,7 +734,7 @@ with tempfile.TemporaryDirectory() as overview_workspace:
         rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH, ".claude/guard-hooks/no-such-dispatcher.py")
     loaded_dispatcher, rule_ids._bash_guard_hooks_dispatcher = rule_ids._bash_guard_hooks_dispatcher, None
     try:
-        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, {})
+        lint.settings_registered_hook_paths_by_hook_event_read(root, {})
         raised = None
     except Exception as error:
         raised = error
@@ -739,9 +745,12 @@ with tempfile.TemporaryDirectory() as overview_workspace:
           isinstance(raised, json.JSONDecodeError), repr(raised))
     overview_settings_restored(root)
     rule_ids._bash_guard_hooks_dispatcher = None
-    check("the rule-ID module names the dispatcher by the path the dispatcher gives itself",
-          rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH
-          == rule_ids.bash_guard_hooks_dispatcher().BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+    # If the dispatcher moved and this copy of its path did not, the module would add no guard to any event.
+    real_root = LINT_SCRIPT.resolve().parents[1]
+    real_hook_paths = rule_ids.registered_hook_paths_by_hook_event(
+        json.loads((real_root / ".claude" / "settings.json").read_text(encoding="utf-8")), real_root)
+    check("the dispatcher path the rule-ID module names is one this checkout's settings register",
+          any(rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in paths for paths in real_hook_paths.values()),
           rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
     overview_settings_restored(root)
     dispatcher = lint.registered_hook_rule_ids().bash_guard_hooks_dispatcher()
@@ -780,13 +789,17 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     check("a guard path that only ends with the claimed path does not register it",
           findings == ["hook scripts/unregistered-hook.py is not registered under PreToolUse in .claude/settings.json"],
           str(findings))
+    guard_list.write_text('{"guards": [{"path": "scripts/plain-guard", "timeout_seconds": 30}]}', encoding="utf-8")
+    hook_paths = rule_ids.registered_hook_paths(root / ".claude" / "settings.json")
+    check("a guard the dispatcher runs is a registered hook file whatever its name ends with",
+          "scripts/plain-guard" in hook_paths, str(hook_paths))
     guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py"}]}', encoding="utf-8")
     unchecked = {}
     check("a guard list the dispatcher refuses: the hook's registration is unchecked, with the dispatcher's refusal",
-          lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, unchecked) is None
+          lint.settings_registered_hook_paths_by_hook_event_read(root, unchecked) is None
           and "holds the entry" in unchecked.get(guard_list, ""), str(unchecked))
     try:
-        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, None)
+        lint.settings_registered_hook_paths_by_hook_event_read(root, None)
         raised = None
     except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
         raised = error
