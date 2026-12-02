@@ -1350,6 +1350,12 @@ with tempfile.TemporaryDirectory() as scratch:
           ran(root) == sorted(RECORDING_SUITES), (ran(root), result.stdout, result.stderr))
     for since in ((main_passed,), (main_passed, other_pull_request)):
         (root / "ran.txt").unlink(missing_ok=True)
+        # A passing recording that matches the checkout leaves a suite out whatever differs, and
+        # the run above recorded every suite at this checkout; with none for this suite, only a
+        # file that runs every suite would run the suite that reads nothing else.
+        for recording_file in (module.recordings_directory_for(root / "recordings", repo)
+                               / "reads-a-file-test.py").glob("*.json"):
+            recording_file.unlink()
         result = run(root, *[argument for commit in since for argument in (CHANGED_SINCE, commit)],
                      EVERY_SUITE_JUDGED_SINCE, other_pull_request)
         out = lines(result.stdout)
