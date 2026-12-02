@@ -235,7 +235,7 @@ def looks_like_repo_path(token: str) -> bool:
     # Only known repo-root components make an absolute-looking path this repository's concern.
     if token.startswith("/"):
         first = token.lstrip("/").split("/", 1)[0]
-        if not (REPO_ROOT / first).exists():
+        if not os.path.exists(REPO_ROOT / first):
             return False
     return token.endswith(PATH_EXTENSIONS) and not token.startswith("-")
 
@@ -255,7 +255,8 @@ def resolve(token: str, md_path: Path, repo_root: Path):
     token = token.lstrip("/") or token
     candidates = [repo_root / token, md_path.parent / token]
     for candidate in candidates:
-        if candidate.exists():
+        # Path.exists raises for a name too long for the file system before Python 3.14.
+        if os.path.exists(candidate):
             return candidate
     # Prose may cite a basename without its directory.
     if "/" not in token and token in basename_index(repo_root):
@@ -295,11 +296,13 @@ def files_that_could_not_be_checked_and_reasons_print(unchecked):
         print(f"Could not check {path}: {reason}", file=sys.stderr)
 
 
-def check_backtick_paths(line: str, md_path: Path, repo_root: Path, unchecked):
+def words_of_backtick_token(token: str) -> list:
+    return PLACEHOLDER_SPAN.sub("<placeholder>", token).split()
+
+
+def check_backtick_paths(line: str, md_path: Path, repo_root: Path):
     for match in BACKTICK_TOKEN.finditer(line):
-        token = match.group(1).strip()
-        words = PLACEHOLDER_SPAN.sub("<placeholder>", token).split()
-        for word in words:
+        for word in words_of_backtick_token(match.group(1).strip()):
             # A bare filename makes no claim about location and may describe a generated file.
             if "/" not in word:
                 continue
@@ -309,6 +312,12 @@ def check_backtick_paths(line: str, md_path: Path, repo_root: Path, unchecked):
                     and resolve(path, md_path, repo_root) is None
                     and not ignored_by_git(path, md_path, repo_root)):
                 yield f"path does not exist: {word}"
+
+
+def check_backtick_command_flags(line: str, md_path: Path, repo_root: Path, unchecked):
+    for match in BACKTICK_TOKEN.finditer(line):
+        token = match.group(1).strip()
+        words = words_of_backtick_token(token)
         # Only the command's script owns its flags; a script path in git arguments does not.
         first = words[0] if words else ""
         if first in ("python", "python3", "python3.13") and len(words) > 1:
@@ -672,6 +681,26 @@ def in_frozen_measured_data(path: Path, repo_root: Path) -> bool:
                for frozen in map(Path, FROZEN_MEASURED_DATA_DIRECTORIES))
 
 
+def check_cited_paths(line: str, md_path: Path, repo_root: Path):
+    yield from check_backtick_paths(line, md_path, repo_root)
+    yield from check_markdown_links(line, md_path, repo_root)
+
+
+def citations_not_checked_on_line(line: str) -> bool:
+    return any(marker in line for marker in HISTORY_MARKERS + FOREIGN_ROOT_MARKERS)
+
+
+def yield_line_number_and_problem_for_each_nonexistent_path_cited_in_markdown_file(path: Path, repo_root: Path, unchecked):
+    """Yield (line number, problem) for each cited path that does not exist, reading no file but path."""
+    text = read_text_or_record_file_as_could_not_be_checked(path, unchecked)
+    if text is None:
+        return
+    for line_number, line in lines_outside_fenced_code_blocks(text.splitlines()):
+        if not citations_not_checked_on_line(line):
+            for problem in check_cited_paths(line, path, repo_root):
+                yield line_number, problem
+
+
 def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=False, unchecked=None):
     """Yield (line number, problem). The nn-architecture-overview checks, one of
     which queries GitHub, run only when architecture_overview_checks is true."""
@@ -684,13 +713,13 @@ def lint_markdown(path: Path, repo_root: Path, architecture_overview_checks=Fals
     overview = (architecture_overview_checks
                 and architecture_overview_system(path, repo_root) is not None)
     for line_number, line in lines_outside_fenced_code_blocks(lines):
-        if any(marker in line for marker in HISTORY_MARKERS + FOREIGN_ROOT_MARKERS):
+        if citations_not_checked_on_line(line):
             checks = (check_dates(line),)
         else:
             checks = (
                 check_dates(line),
-                check_backtick_paths(line, path, repo_root, unchecked),
-                check_markdown_links(line, path, repo_root),
+                check_cited_paths(line, path, repo_root),
+                check_backtick_command_flags(line, path, repo_root, unchecked),
                 check_code_numbers(line, path, repo_root, unchecked),
             )
             if overview:

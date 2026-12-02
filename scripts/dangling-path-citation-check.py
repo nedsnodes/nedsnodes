@@ -258,13 +258,10 @@ def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: 
     if is_project_test_file(path, REPOSITORY_ROOT, lint):
         return
     if path.suffix == ".md":
-        # The linter also reads the scripts the file cites, for findings dropped here; only the file's own read counts.
-        linter_unchecked = {}
-        for line_number, problem in lint.lint_markdown(path, REPOSITORY_ROOT, unchecked=linter_unchecked):
-            if line_number in changed and ("does not exist" in problem):
+        for line_number, problem in lint.yield_line_number_and_problem_for_each_nonexistent_path_cited_in_markdown_file(
+                path, REPOSITORY_ROOT, unchecked):
+            if line_number in changed:
                 yield line_number, problem
-        if path in linter_unchecked:
-            unchecked[path] = linter_unchecked[path]
         return
     text = lint.read_text_or_record_file_as_could_not_be_checked(path, unchecked, skip_binary=True)
     if text is None:
@@ -275,7 +272,7 @@ def findings_for_file(path: pathlib.Path, changed: set, lint, root_directories: 
         for token in plain_path_citations(line, root_directories, lint):
             if lint.ignored_by_git(token, path, REPOSITORY_ROOT):
                 continue
-            if not (REPOSITORY_ROOT / token).exists():
+            if not os.path.exists(REPOSITORY_ROOT / token):
                 yield line_number, f"path does not exist: {token}"
 
 
