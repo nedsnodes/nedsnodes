@@ -549,14 +549,17 @@ def main():
             try:
                 program.run_passing_on_each_output_line(
                     [sys.executable, "-c",
-                     "import os, signal, sys, time\n"
+                     # os.write, not sys.stdout: a SIGTERM landing while the first write still
+                     # holds stdout's buffer makes the handler's write a reentrant call that
+                     # raises, and the runner's stderr is this test's captured file descriptor 2.
+                     "import os, signal, time\n"
                      "def stopped(*_):\n"
-                     "    sys.stdout.buffer.write(b'x' * 1000000)\n"
-                     "    sys.stdout.flush()\n"
+                     "    left = memoryview(b'x' * 1000000)\n"
+                     "    while left:\n"
+                     "        left = left[os.write(1, left):]\n"
                      "    os._exit(0)\n"
                      "signal.signal(signal.SIGTERM, stopped)\n"
-                     "sys.stdout.buffer.write(b'\\xff\\n')\n"
-                     "sys.stdout.flush()\n"
+                     "os.write(1, b'\\xff\\n')\n"
                      "time.sleep(60)\n"], scratch, lambda line: None, STOP_OPENING, RERUN_LINE)
                 raised = None
             except UnicodeDecodeError as error:
