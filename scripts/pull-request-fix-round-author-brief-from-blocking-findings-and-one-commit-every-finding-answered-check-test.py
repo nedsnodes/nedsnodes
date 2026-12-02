@@ -172,7 +172,8 @@ exec REAL_GIT "$@"
 # FAKE_RUNNER_SILENT_SECONDS it first writes its process id and start time to the file
 # FAKE_RUNNER_SILENT_STARTED names, then prints nothing more and ends after that many seconds, as a runner
 # waiting for a suite or the machine's test lock.
-FAKE_SUITE_RUNNER = r'''import fcntl, json, os, sys, time
+# FAKE_RUNNER_IGNORES_SIGTERM makes it ignore SIGTERM, as a runner slow to stop does, so only SIGKILL ends it.
+FAKE_SUITE_RUNNER = r'''import fcntl, json, os, signal, sys, time
 from pathlib import Path
 checkout = Path(__file__).resolve().parents[1]
 arguments = sys.argv[1:]
@@ -193,6 +194,8 @@ if os.environ.get("FAKE_RUNNER_LOCK_FILE"):
                 print("run-all-test-suites: not run \u2014 another run holds the lock", file=sys.stderr)
                 sys.exit(3)
             time.sleep(0.05)
+if os.environ.get("FAKE_RUNNER_IGNORES_SIGTERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if os.environ.get("FAKE_RUNNER_WAITS_TO_BE_STOPPED"):
     if os.environ.get("FAKE_RUNNER_SILENT_SECONDS"):
         Path(os.environ["FAKE_RUNNER_SILENT_STARTED"]).write_text(f"{os.getpid()} {time.time()}")
@@ -2905,6 +2908,28 @@ def stop_signal_cases(root, repository, _base, frozen_head):
               and len(worktrees) == 1 and list(temporary_directory.iterdir()) == [],
               f"exit {code}, runner {runner} left running: {runner_left_running}, {worktrees}, "
               f"{list(temporary_directory.iterdir())}\n{out}{err}")
+
+    command, environment = program_command_and_environment(
+        root, routes_for(frozen_head, [review(commit_id=frozen_head)]),
+        ["--check", "--answers", answers_file(root, GOOD_ANSWERS)], True,
+        {"FAKE_RUNNER_WAITS_TO_BE_STOPPED": FAKE_RUNNER_WAITING_LINE_START, "FAKE_RUNNER_IGNORES_SIGTERM": "1",
+         "TMPDIR": str(temporary_directory)}, PROGRAM)
+    program = subprocess.Popen(command, cwd=repository, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, env=environment)
+    out = ""
+    for line in program.stdout:
+        out += line
+        if line.startswith(FAKE_RUNNER_WAITING_LINE_START):
+            break
+    program.send_signal(signal.SIGTERM)
+    rest, err = program.communicate(timeout=120)
+    check("stop signal: a suite runner killed after the grace is reported with the rerun line of this --check, "
+          "not of the ready command",
+          "fix-round --check: its test run was stopped before its end, so the check did not finish." in err
+          and "and was killed" in err and f"If none is left: run python3 {PROGRAM}" in err
+          and " --check " in err.split("If none is left:", 1)[-1]
+          and "pull-request-ready-for-review-mark" not in err and "marked ready" not in err,
+          f"{out}{rest}{err}")
 
 
 

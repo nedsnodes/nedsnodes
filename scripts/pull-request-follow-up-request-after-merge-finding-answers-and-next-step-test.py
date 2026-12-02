@@ -1554,7 +1554,7 @@ def test_open_prints_the_ready_for_review_program_messages_without_its_test_runn
     ready = program.load_script_beside_this_one(Path(READY_PROGRAM_PATH).name)
     written = io.StringIO()
 
-    def lines_runner(command, cwd, line_received):
+    def lines_runner(command, cwd, line_received, stop_opening, rerun_line):
         for line in ("SELECTED scripts/suite-test.py\n", "PASS scripts/suite-test.py (1.0s)\n", "FAIL scripts/mains-test.py\n"):
             line_received(line)
         return 0
@@ -1562,7 +1562,7 @@ def test_open_prints_the_ready_for_review_program_messages_without_its_test_runn
     ready.test_run_status_and_log_directory_in_scratch_worktree(
         "0" * 40, "1" * 40, lambda argv, **options: subprocess.CompletedProcess(
             argv, 1 if "remove" in argv else 0, "", "busy" if "remove" in argv else ""),
-        lines_runner, written, "retry")
+        lines_runner, written, "retry", 77)
     mains = (ready.MESSAGE_PREFIX + "every failing test case is main's:\n  scripts/mains-test.py: a case\n"
              + ready.MESSAGE_PREFIX + "marked ready for review.")
     printed = written.getvalue()
