@@ -14,8 +14,9 @@ that line and what to do about it, and this program exits 0.
 
 Every output line requiring action must carry its own instruction, because
 the explain skill delegates output handling to this program.
-The timeout stays below the skill's ten-minute limit so failure instructions
-reach the caller before the caller's tool times out.
+The timeout and the stop's grace together stay below the skill's ten-minute
+limit so failure instructions reach the caller before the caller's tool times
+out.
 """
 
 import datetime
@@ -32,6 +33,11 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent.parent
 FAST_READ_PROGRAM = REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
 FAST_READ_PROGRAM_OVERRIDE_VARIABLE = "EXPLAIN_REPLY_COLD_READ_FAST_READ_PROGRAM_OVERRIDE"
 FAST_READ_TIMEOUT_SECONDS = 540
+# The fast read stops a cell launcher it started in a session of its own, which
+# a signal to the read's group does not reach, with SIGTERM and then SIGKILL 5 s
+# later; the grace must outlast that, or SIGKILL ends the read first and the
+# launcher runs on.
+EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL = 10
 # An /explain reply is written for the user.
 FAST_READ_TEXT_INTENDED_READER_CATEGORY_ARGUMENTS = ("--text-intended-reader-category", "human-readable")
 DRAFT_FILE_STEM = "explain-reply-draft"
@@ -113,7 +119,8 @@ def report_from_question_2(report_text: str) -> str:
 
 
 def run_fast_read(draft_path: pathlib.Path):
-    """Return (exit code or None on timeout, stdout, stderr)."""
+    """Return (exit code or None on timeout, stdout, stderr, the stderr printed
+    before the timeout's SIGTERM, or None when there was no timeout)."""
     program = os.environ.get(FAST_READ_PROGRAM_OVERRIDE_VARIABLE) or str(FAST_READ_PROGRAM)
     try:
         process = subprocess.Popen(
@@ -121,17 +128,26 @@ def run_fast_read(draft_path: pathlib.Path):
             cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as error:
-        return EXIT_FAST_READ_FAILED, "", f"could not start {program}: {error.strerror}"
+        return EXIT_FAST_READ_FAILED, "", f"could not start {program}: {error.strerror}", None
     try:
         stdout, stderr = process.communicate(timeout=FAST_READ_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout:
+        # communicate() hands the text read so far to the exception as undecoded bytes.
+        stderr_before_stop = (timeout.stderr or b"").decode("utf-8", errors="replace")
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-        stdout, stderr = process.communicate()
-        return None, stdout, stderr
-    return process.returncode, stdout, stderr
+        try:
+            stdout, stderr = process.communicate(timeout=EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+        return None, stdout, stderr, stderr_before_stop
+    return process.returncode, stdout, stderr, None
 
 
 def record_ship_lines(stderr: str) -> list:
@@ -149,11 +165,13 @@ def last_nonempty_line(text: str) -> str:
     return lines[-1].strip() if lines else ""
 
 
-def print_failure(cause: str, stderr: str = "") -> int:
+def print_failure(cause: str, stderr: str = "", stopped_while_printing: str = "") -> int:
     for line in FAILURE_INSTRUCTIONS:
         print(line)
     if cause:
         print(f"The fast read's last line: {cause}")
+    if stopped_while_printing:
+        print(f"The last line it had printed on standard error: {stopped_while_printing}")
     launcher_lines = cell_launcher_lines(stderr)
     for line in launcher_lines:
         print(line)
@@ -183,13 +201,15 @@ def main() -> int:
         draft_path = directory / draft_file_name(
             seat_name_from_environment(), datetime.datetime.now())
         draft_path.write_text(text if text.endswith("\n") else text + "\n")
-        exit_code, stdout, stderr = run_fast_read(draft_path)
+        exit_code, stdout, stderr, stderr_before_stop = run_fast_read(draft_path)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
     if exit_code is None:
         return print_failure(
-            f"none; stopped after {FAST_READ_TIMEOUT_SECONDS} seconds", stderr)
+            f"none; stopped after {FAST_READ_TIMEOUT_SECONDS} seconds", stderr,
+            # Not the whole stderr: the read's cleanup after SIGTERM prints its own last line.
+            stopped_while_printing=last_nonempty_line(stderr_before_stop))
     report_line = last_nonempty_line(stdout)
     # Exit 1 means other failures too, so only the record line says the record was all that failed.
     only_the_record_not_shipped = exit_code == 1 and any(

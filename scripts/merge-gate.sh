@@ -191,7 +191,7 @@ command -v jq >/dev/null 2>&1 || cannot "jq is not on PATH. Put jq on PATH, then
 command -v gh >/dev/null 2>&1 || cannot "gh is not on PATH. Put gh on PATH, then rerun the gate." \
   "If gh is not installed on this machine, tell the user this message."
 # The old name is read too: GitHub redirects it, and descriptions written before the rename still link with it.
-REPOSITORY_NAMES_MODULE="$(dirname "${BASH_SOURCE[0]}")/../nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py"
+REPOSITORY_NAMES_MODULE="$(dirname "${BASH_SOURCE[0]}")/../nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py"
 REPOSITORY_NAMES_UNREADABLE="could not read the repository's names, REPOSITORY and OLD_REPOSITORY, from $REPOSITORY_NAMES_MODULE"
 repository_names=$(python3 -c '
 import importlib.util, sys
@@ -234,6 +234,9 @@ gh_read() { python3 "$GH_READ_COMMAND_PROGRAM" "$@"; }
 read_review_channel() {
 reviews_raw=$(gh_read api "repos/$REPO/pulls/$PR/reviews" --paginate)
 [ $? -eq 0 ] || cannot "could not read the reviews of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
+# A PENDING row is the merge account's own draft, which GitHub shows only to it; it has no submitted_at and is no review yet.
+reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]' <<<"$reviews_raw")
+[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 }
 
 read_latest_approval() {
@@ -252,10 +255,9 @@ approver=$(jq -r '.user.login' <<<"$approval")       || cannot "$APPROVAL_UNPARS
 }
 
 # Sets SINCE, reviewed-since: the later of the pin and the merge account's own latest submitted review.
-# A PENDING review has no submitted_at and is left out.
 read_reviewed_since() {
 SINCE=$(jq -s -r --arg merge_account "$MERGE_ACCOUNT" --arg approved "$approval_at" \
-  '[$approved] + [.[][] | select(.user.login == $merge_account and .submitted_at != null)
+  '[$approved] + [.[][] | select(.user.login == $merge_account)
                           | .submitted_at]
    | max_by(fromdateiso8601)' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -273,8 +275,7 @@ issue_raw=$(gh_read api "repos/$REPO/issues/$PR/comments" --paginate)
 # INLINE COMMENT POSTED WITH THE PIN OR A MERGE-ACCOUNT REVIEW".
 review_submitted_time_by_id_for_inline_comments_read_at_review_time=$(jq -s -c --arg merge_account "$MERGE_ACCOUNT" \
     --argjson approval_id "$approval_id" \
-  '[.[][] | select((.id == $approval_id or .user.login == $merge_account)
-                   and .submitted_at != null)
+  '[.[][] | select(.id == $approval_id or .user.login == $merge_account)
           | {key: (.id | tostring), value: (.submitted_at | fromdateiso8601)}]
    | from_entries' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -375,7 +376,7 @@ if [ -n "$verdict_review" ]; then
        fi
        marks_refused="$MERGE_ACCOUNT's latest review with a verdict, https://github.com/$REPO/pull/$PR#pullrequestreview-$verdict_review_id ($verdict_review_state), lacks the marks scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes: $marks_missing."
        marks_unread="It was posted some other way, such as by hand with gh pr review, so $unread."
-       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, one of must-fix-now, fix-next, fix-in-maintenance or file-for-later: must-fix-now only for a finding that blocks the merge, since the posting program posts a review with a must-fix-now comment as a request for changes and refuses an approval that has one."
+       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or \"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses an approval that has one."
        marks_rerun="run the gate again: scripts/merge-gate.sh $PR $head"
        # The posting program records a review on the --head-commit it is given, so reposting an older
        # commit's verdict on the head would let the stale-approval check below pass unreviewed commits.
@@ -448,8 +449,8 @@ esac
 reviews_raw_read_before_state=$reviews_raw
 read_review_channel
 REVIEW_CHANNEL_FINGERPRINT='[.[][] | [.id, .state, .submitted_at, .body]] | sort'
+# read_latest_approval has already parsed this same input with jq -s, so this parse cannot fail.
 reviews_before_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw_read_before_state")
-[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 reviews_after_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 [ "$reviews_before_state" = "$reviews_after_state" ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \

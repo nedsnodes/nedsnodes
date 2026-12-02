@@ -2708,17 +2708,23 @@ check("no running agent-session, and a garbled lock, so whether the handoff-supe
       and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
       (code, machine.events(), machine.owner_tasks(), machine.alerts()))
 
-# The supervisor state becomes unreadable after the verdicts read it.
+# The supervisor state becomes unreadable after the verdicts read it. The read fails by
+# injection, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
 STATE_UNREADABLE_AFTER_VERDICT = """
-import importlib.util, os, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)
 read = sweep.verdicts_print.verdict_for_seat
+read_text = pathlib.Path.read_text
+def read_text_denied_for_state(path, *arguments, **keywords):
+    if str(path) == state:
+        raise PermissionError(13, "Permission denied", state)
+    return read_text(path, *arguments, **keywords)
 def read_then_make_unreadable(seat, *arguments):
     verdict = read(seat, *arguments)
     if seat == "alpha":
-        os.chmod(state, 0)
+        pathlib.Path.read_text = read_text_denied_for_state
     return verdict
 sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
 sys.exit(sweep.main(sys.argv[2:]))
@@ -2734,7 +2740,6 @@ state_path = machine.handoffs / "alpha-supervisor-state.json"
 with handoff_supervisor_running(machine, "alpha"):
     code, output = machine.run(0, runner_source=(
         f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
-state_path.chmod(0o600)
 check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
       "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
       code == 1 and "Traceback" not in output and not machine.alerts()
@@ -3541,6 +3546,9 @@ def log_status_and_read_denied(log):
 
 
 machine = Machine()
+# No logged-in account, so a sweep that took the denied log as empty would append nothing: the
+# case then fails on the skipped read itself, not on an append that also fails.
+machine.claude_json.write_text("{}")
 machine.log.parent.mkdir(parents=True)
 machine.log.write_text('{"event": "account_seen", "account": "account-1", "at": "' + at(-5) + '"}\n')
 denied_stat, denied_read_bytes = log_status_and_read_denied(machine.log)
@@ -4205,30 +4213,71 @@ for case, description in (("names only a walk item", "walk item 1: present it"),
           [event["text"].startswith("Task 1 on your task list")
            for event in machine.events("message_sent")] == [True], machine.events("message_sent"))
 
+def events_seat_subagent_with_running_command(machine, subagent_description, command_description,
+                                              stopped):
+    """merge-lane-2 idle beside a subagent started 60 minutes ago with this description, whose own
+    background command, launched 50 minutes ago with this description, still runs; when stopped,
+    the subagent reported, interim, 40 minutes ago. Open events task 1."""
+    stop = [user("<task-notification>\n<task-id>a1b2</task-id>\n<status>completed</status>\n"
+                 "<note>the result below may be interim.</note>\n<result>Started it.</result>\n"
+                 "</task-notification>", when=at(-40))] if stopped else []
+    transcript = machine.seat(EVENTS_SEAT, [
+        user("go"),
+        assistant(tool=("Agent", {"description": subagent_description, "prompt": "p",
+                                  "run_in_background": True}), when=at(-60), tool_id="ta1"),
+        dict(task_result("ta1", "Async agent launched", at(-60)),
+             toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+        *stop, assistant("Waiting on the subagent."), turn_end()])
+    (transcript.with_suffix("") / "subagents").mkdir(parents=True)
+    (transcript.with_suffix("") / "subagents" / "agent-a1b2.jsonl").write_text("".join(
+        json.dumps(record) + "\n" for record in [
+            *background_bash_launch("b3c4", "python3 scripts/x.py", at(-50), "tb1",
+                                    description=command_description),
+            assistant("Started it.", when=at(-41))]))
+    events_task(machine)
+
+
+def code_written_events_wakes(machine):
+    return [event for event in machine.events("judge_answer")
+            if event.get("pull_request_events_task_id")]
+
+
 machine = Machine()
-transcript = machine.seat(EVENTS_SEAT, [
-    user("go"),
-    assistant(tool=("Agent", {"description": "Read the new events", "prompt": "p",
-                              "run_in_background": True}), when=at(-60), tool_id="ta1"),
-    dict(task_result("ta1", "Async agent launched", at(-60)),
-         toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
-    user("<task-notification>\n<task-id>a1b2</task-id>\n<status>completed</status>\n<note>the "
-         "result below may be interim.</note>\n<result>Started it.</result>\n"
-         "</task-notification>", when=at(-40)),
-    assistant("Waiting on the subagent."), turn_end()])
-(transcript.with_suffix("") / "subagents").mkdir(parents=True)
-(transcript.with_suffix("") / "subagents" / "agent-a1b2.jsonl").write_text("".join(
-    json.dumps(record) + "\n" for record in [
-        *background_bash_launch("b3c4", "python3 scripts/x.py", at(-50), "tb1",
-                                description="task #1: read the new events"),
-        assistant("Started it.", when=at(-41))]))
-events_task(machine)
+events_seat_subagent_with_running_command(machine, "Read the new events",
+                                          "task #1: read the new events", stopped=True)
 machine.script(judged(False, reason="its command still runs"))
 machine.run(0)
 check("a stopped subagent's running command whose description opening names the events task "
       "holds it: no code-written wake",
-      not machine.events("message_sent") and len(machine.claude_calls()) == 1,
+      not machine.events("message_sent") and not code_written_events_wakes(machine)
+      and len(machine.claude_calls()) == 1, machine.events())
+
+machine = Machine()
+events_seat_subagent_with_running_command(machine, "task #1: read the new events",
+                                          "python3 scripts/x.py", stopped=True)
+machine.script(sent_ok(EVENTS_SEAT), judged(False, reason="its command still runs"))
+machine.run(0)
+check("a stopped subagent whose own description names the events task, beside a running command "
+      "that names none, holds nothing: merge-lane-2 is woken in code",
+      [event["pull_request_events_task_id"] for event in code_written_events_wakes(machine)] == ["1"],
       machine.events())
+
+machine = Machine()
+events_seat_subagent_with_running_command(machine, "Read the new events",
+                                          "task #1: read the new events", stopped=False)
+machine.script(judged(False, reason="the subagent still runs"))
+machine.run(0)
+calls = machine.claude_calls()
+try:
+    judge_facts = rule_five_judge_facts(machine)[1]
+except ValueError:  # the one call is the code-written wake's sender, whose prompt holds no facts
+    judge_facts = {}
+check("a running subagent's running command whose description opening names the events task "
+      "holds it: no code-written wake, and the judge is asked about the subagent alone, with "
+      "no list of its commands",
+      not code_written_events_wakes(machine)
+      and [sorted(entry) for entry in judge_facts.get("running_subagents", [])]
+      == [["description", "id", "minutes_running", "started"]], (calls, machine.events()))
 
 
 machine = Machine()

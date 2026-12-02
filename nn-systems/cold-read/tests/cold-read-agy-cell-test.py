@@ -80,9 +80,13 @@ WHAT IS PINNED HERE.
     for the sandbox program on PATH. With no sandbox program on PATH the
     launcher refuses, exit 64, and never starts agy.
 
-  - The real agy, run in the launcher's real sandbox, reports the version
-    AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION names, so an agy upgrade
-    fails this suite until agy's prompt limit is measured again. It runs
+  - The real agy, run in the launcher's real sandbox, reads a prompt of
+    AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES whole and cuts one a byte
+    longer. agy updates itself, so only a change in that behaviour fails
+    this suite, not a new version: a version not yet known to hold is
+    probed with two real prompts at each size, once per machine, and
+    recorded when the limit holds. Runs that neither confirm nor contradict
+    the limit, such as an agy logged out, make the suite NOT RUN. It runs
     only with --real-sandbox-cases-only, and not on a machine with no agy
     on PATH.
 
@@ -96,7 +100,7 @@ WHAT IS PINNED HERE.
     of this suite masks the real home's credential files.
 
 Each case builds a throwaway git repository holding a copy of the cell
-scripts, as nn-systems/cold-read/tests/cold-read-cell-common-test.py does, and runs the launcher
+scripts, as nn-systems/cold-read/tests/cold_read_cell__common__test.py does, and runs the launcher
 inside it with the stub first on PATH. The stub is driven by
 COLD_READ_AGY_CELL_TEST_STUB_PLAN, a JSON map from model id to what that
 attempt should do.
@@ -133,7 +137,7 @@ _scratch_repository_fixture_spec.loader.exec_module(scratch_repository_fixture)
 
 # The shared cell module, whose own suite pins its wording; the cases here take that wording from it.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell__common", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 
@@ -141,6 +145,12 @@ _agy_cell_spec = importlib.util.spec_from_file_location(
     "cold_read_agy_cell", SYSTEM_DIRECTORY / "cold-read-agy-cell.py")
 agy_cell = importlib.util.module_from_spec(_agy_cell_spec)
 _agy_cell_spec.loader.exec_module(agy_cell)
+
+# For its NOT RUN exit code, which a suite exits when a cause outside this repository kept a case from deciding.
+_test_suite_runner_spec = importlib.util.spec_from_file_location(
+    "run_all_test_suites", REPO_ROOT / "scripts" / "run-all-test-suites.py")
+test_suite_runner = importlib.util.module_from_spec(_test_suite_runner_spec)
+_test_suite_runner_spec.loader.exec_module(test_suite_runner)
 
 STDOUT_RECOVERY_PHRASE = cell_common.STDOUT_RECOVERY_PHRASE
 
@@ -191,7 +201,7 @@ SHORT_CHAT_REMARK = "I have written the report to the path you gave me.\n"
 # outside the stub's process group, that holds the stub's stdout and stderr
 # open for that many seconds,
 # and "exit" is the code to exit with. `agy --version` prints the plan's
-# "--version" step's "stdout", 1.5.20 by default, and exits with its "exit".
+# "--version" step's "stdout", by default the version agy's prompt limit was measured on, and exits with its "exit".
 # The report path arrives by
 # environment, as in the other cell tests, so a reworded template cannot
 # unhook the stub.
@@ -203,7 +213,7 @@ plan = json.loads(os.environ["COLD_READ_AGY_CELL_TEST_STUB_PLAN"])
 step = plan.get(model, plan.get("*", {}))
 if argv[1:] == ["--version"]:
     version_step = plan.get("--version", {})
-    sys.stdout.write(version_step.get("stdout", "1.5.20\\n"))
+    sys.stdout.write(version_step.get("stdout", "MEASURED_ON_AGY_VERSION\\n"))
     sys.exit(version_step.get("exit", 0))
 prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
 stdin_line = ""
@@ -295,7 +305,7 @@ if "exit_leaving_child_writing_pid_to" in step:
     with open(step["exit_leaving_child_writing_pid_to"] + ".stub", "a", encoding="utf-8") as handle:
         handle.write("%d\\n" % os.getpid())
 sys.exit(step.get("exit", 0))
-"""
+""".replace("MEASURED_ON_AGY_VERSION", agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
 
 failures = []
 
@@ -373,7 +383,7 @@ def scratch_home_for(stub_directory):
 
 def run_agy_cell(repository, stub_directory, plan, report_path, *arguments,
                  tier="fast", path_override=None, gemini_api_key=None, pass_fds=(),
-                 github_token=None):
+                 github_token=None, extra_environment=None):
     install_stub_agy(stub_directory)
     environment = dict(os.environ)
     environment.pop("GEMINI_API_KEY", None)
@@ -388,6 +398,7 @@ def run_agy_cell(repository, stub_directory, plan, report_path, *arguments,
                            path_with_stub_agy_first(stub_directory, environment))
     environment["COLD_READ_AGY_CELL_TEST_STUB_PLAN"] = json.dumps(plan)
     environment["COLD_READ_AGY_CELL_TEST_STUB_REPORT_PATH"] = str(report_path)
+    environment.update(extra_environment or {})
     return subprocess.run(
         [sys.executable, str(repository / "nn-systems" / "cold-read" / "cold-read-agy-cell.py"),
          "--cell", "fast-clarify", "--tier", tier,
@@ -579,50 +590,178 @@ def credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs):
           cell_reads.get(str(agy_login_canary)) == canary_text, repr(cell_reads))
 
 
-AGY_PROMPT_LIMIT_PROBE = ("/home/nedlern/nedsnodes-logs/seats/prime-intellect/"
-                          "agy-user-message-cut-size-bisect-2026-11-24/agy-user-message-cut-exact-size-probe.py")
+AGY_PROMPT_LIMIT_PROBE_MODEL = "gemini-4-hydrogen-low"
+AGY_PROMPT_LIMIT_PROBE_CANARY = "ZEBRA-TAIL-7731"
+AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE = 2
+AGY_PROMPT_LIMIT_PROBE_TIMEOUT_SECONDS = 600
 
 
-def installed_agy_is_the_version_its_prompt_limit_was_measured_on_case():
-    """The real agy, in the launcher's real sandbox: its version must be the one
-    AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES was measured on, since an agy that cuts
-    at a lower size would cut a prompt the launchers let through, and exit 0."""
+def agy_prompt_limit_probe_prompt_of_utf8_bytes(size):
+    """A prompt of exactly size UTF-8 bytes whose last bytes are the canary, so a cut of even its last byte shows."""
+    head = ("Ignore the filler below. The message ends with a canary word; reply with that word only, exactly as "
+            "written, or, if the message looks cut short, reply TRUNCATED and the last 30 characters you can see. "
+            "Do not run any tool.\n")
+    tail = f"\nThe canary word is {AGY_PROMPT_LIMIT_PROBE_CANARY}"
+    filler = "".join(f"Line {i}: this is filler text to make the prompt large; ignore it.\n" for i in range(4000))
+    return head + filler[:size - len(head) - len(tail)] + tail
+
+
+def agy_prompt_limit_probe_run_real_agy(size):
+    """Send the real agy, in the launchers' real sandbox, one probe prompt of size bytes the way the launchers
+    send a prompt; return (agy's exit code, whether the model repeated the canary whole)."""
+    prompt = agy_prompt_limit_probe_prompt_of_utf8_bytes(size)
+    completed = subprocess.run(
+        [*agy_cell.credential_sandbox_prefix(), "agy", "--add-dir", str(REPO_ROOT), "--dangerously-skip-permissions",
+         "--model", AGY_PROMPT_LIMIT_PROBE_MODEL, "--effort", "low", "--input-format", "stream-json",
+         "--output-format", "stream-json", "--print", ""],
+        input=json.dumps({"event": "user", "message": {"content": prompt}}) + "\n", capture_output=True, text=True,
+        timeout=AGY_PROMPT_LIMIT_PROBE_TIMEOUT_SECONDS, check=False, cwd=REPO_ROOT,
+        env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+    results = [parsed for parsed in map(
+        agy_cell.agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
+        completed.stdout.splitlines()) if parsed]
+    return completed.returncode, bool(results) and AGY_PROMPT_LIMIT_PROBE_CANARY in results[0][1]
+
+
+def agy_prompt_limit_probe_verdict(runs, limit):
+    """HOLDS, CHANGED or DISAGREE from runs, each (size, exit code, canary whole), at limit and limit + 1.
+
+    HOLDS: every run at the limit read whole and every run one byte over cut. CHANGED: the runs at one size all
+    contradict that. DISAGREE: anything else, such as a run that exited nonzero or runs at one size that differ."""
+    if any(exit_code != 0 for _, exit_code, _ in runs):
+        return "DISAGREE"
+    at_limit = [whole for size, _, whole in runs if size == limit]
+    over = [whole for size, _, whole in runs if size == limit + 1]
+    if at_limit and over and all(at_limit) and not any(over):
+        return "HOLDS"
+    if (at_limit and not any(at_limit)) or (over and all(over)):
+        return "CHANGED"
+    return "DISAGREE"
+
+
+def installed_agy_prompt_limit_check(installed_version, versions_limit_holds_on, run_probe, record_path, limit):
+    """Return (outcome, detail): PASS, FAIL or NOT RUN for the installed agy against the launchers' limit.
+
+    A version the limit is known to hold on passes without a model call. Otherwise run_probe(size) sends real
+    prompts at the limit and one byte over; HOLDS is appended to record_path, so the next run on this version calls
+    no model, and passes; CHANGED fails; DISAGREE is NOT RUN, because it shows no change in agy, and is not
+    recorded, so the next run probes again."""
+    if installed_version in versions_limit_holds_on:
+        return "PASS", f"the limit is known to hold on agy {installed_version}; no model was called"
+    runs = [(size, *run_probe(size))
+            for size in (limit, limit + 1) for _ in range(AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE)]
+    verdict = agy_prompt_limit_probe_verdict(runs, limit)
+    runs_text = "; ".join(f"{size:,} bytes: exit {exit_code}, {'whole' if whole else 'cut'}"
+                          for size, exit_code, whole in runs)
+    if verdict == "HOLDS":
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        with record_path.open("a", encoding="utf-8") as record:
+            record.write(json.dumps({"agy_version": installed_version, "verdict": verdict, "limit": limit,
+                                     "model": AGY_PROMPT_LIMIT_PROBE_MODEL,
+                                     "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                     "runs": runs}) + "\n")
+        return "PASS", f"HOLDS on agy {installed_version} ({runs_text}); recorded in {record_path}"
+    if verdict == "CHANGED":
+        return "FAIL", (
+            f"CHANGED: agy {installed_version} no longer reads exactly {limit:,} bytes whole ({runs_text}), so the "
+            f"launchers' limit is wrong. Find the new limit with agy-user-message-cut-size-bisect-probe.py in "
+            f"nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/prime-intellect/"
+            f"agy-user-message-cut-size-bisect-2026-11-24/, then set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES and "
+            f"AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in nn-systems/cold-read/cold-read-agy-cell.py, on a topic "
+            f"branch of its own, and add the result to GHI 5841's Evidence section.")
+    return "NOT RUN", (f"DISAGREE: the probe of agy {installed_version} neither confirmed nor contradicted the "
+                       f"{limit:,}-byte limit ({runs_text}); the next run probes again")
+
+
+def installed_agy_prompt_limit_holds_case():
+    """The real agy, in the launcher's real sandbox, reads a prompt of AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
+    whole and cuts one a byte longer, since an agy that cuts at a lower size would cut a prompt the launchers let
+    through, and exit 0. Returns a cause for NOT RUN, or None."""
     if shutil.which("agy") is None:
         print("Not run here: agy is not on PATH, so no launcher on this machine hands agy a prompt")
-        return
+        return None
     completed = subprocess.run(
         [*agy_cell.credential_sandbox_prefix(), "agy", "--version"], capture_output=True, text=True,
         stdin=subprocess.DEVNULL, timeout=agy_cell.AGY_VERSION_QUERY_TIMEOUT_SECONDS, check=False,
         env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
     installed = completed.stdout.strip()
-    measured = agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION
-    limit = agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES
-    check(f"the installed agy's version is {measured}, the version agy's prompt limit was measured on",
-          completed.returncode == 0 and installed == measured,
-          f"agy --version exited {completed.returncode} and printed {installed!r}, not {measured!r}; "
-          f"stderr={completed.stderr!r}. The launchers' prompt limit, {limit} bytes, may not hold for this agy.\n"
-          f"On ned-box, measure it again: python3 {AGY_PROMPT_LIMIT_PROBE} <this checkout> gemini-4-hydrogen-low "
-          f"<new log file under your agent-seat's folder in the log-store> {limit} {limit} {limit + 1} {limit + 1}\n"
-          f"Each run prints canary_answered_whole. If both runs at {limit} are whole and both at {limit + 1} are "
-          f"not, the limit holds: set AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in "
-          f"nn-systems/cold-read/cold-read-agy-cell.py to {installed!r}, and change the stubs that print "
-          f"{measured!r} in this suite, scripts/run-gemini-task-from-brief-test.py and "
-          f"nn-systems/general-tools/tests/agy-print-prompt-run-in-empty-home-sandbox-test.py to match.\n"
-          f"If the runs say otherwise, or disagree, do not change the constants: report these lines and the probe's "
-          f"output to the agent or user who asked for this test run.\n"
-          f"Make the change on a topic branch of its own, not on the branch under test.")
+    if completed.returncode != 0 or not installed:
+        return f"agy --version exited {completed.returncode} and printed {installed!r}; stderr={completed.stderr!r}"
+    outcome, detail = installed_agy_prompt_limit_check(
+        installed, agy_cell.agy_versions_the_prompt_limit_holds_on(), agy_prompt_limit_probe_run_real_agy,
+        Path.home() / agy_cell.AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME,
+        agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES)
+    if outcome == "NOT RUN":
+        return detail
+    check(f"the installed agy reads {agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:,} bytes whole and cuts "
+          f"one byte more", outcome == "PASS", detail)
+    if outcome == "PASS":
+        print(f"      {detail}")
+    return None
+
+
+def installed_agy_prompt_limit_check_cases(scratch):
+    """The check's verdicts and what each does, with run_probe standing in for the real agy."""
+    limit = 100
+    record = scratch / "limit-check-record" / "holds.jsonl"
+    calls = []
+
+    def probe_that_fails(_size):
+        raise AssertionError("a known version called the model")
+    outcome, _ = installed_agy_prompt_limit_check("9.9.9", {"9.9.9"}, probe_that_fails, record, limit)
+    check("a version the limit is known to hold on passes without calling the model",
+          outcome == "PASS" and not record.exists(), outcome)
+
+    def probe_as_measured(size):
+        calls.append(size)
+        return 0, size <= limit
+    outcome, detail = installed_agy_prompt_limit_check("9.9.10", {"9.9.9"}, probe_as_measured, record, limit)
+    entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()] if record.exists() else []
+    check("a new version on which the limit holds passes after two runs at each size, and is recorded as HOLDS",
+          outcome == "PASS" and calls == [limit, limit, limit + 1, limit + 1]
+          and [(entry["agy_version"], entry["verdict"]) for entry in entries] == [("9.9.10", "HOLDS")],
+          f"{outcome}; calls={calls}; entries={entries}")
+    original_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(scratch / "limit-check-home")
+    try:
+        home_record = Path.home() / agy_cell.AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME
+        home_record.parent.mkdir(parents=True)
+        home_record.write_text(record.read_text(encoding="utf-8") + "not json\n", encoding="utf-8")
+        versions = agy_cell.agy_versions_the_prompt_limit_holds_on()
+    finally:
+        os.environ["HOME"] = original_home
+    check("the launchers read a recorded HOLDS version back, beside the measured one, past a line that is no record",
+          versions == {"9.9.10", agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}, repr(versions))
+
+    for name, probe, expected_outcome, expected_text in (
+            ("a version that cuts at the limit fails as CHANGED, naming what to change",
+             lambda size: (0, False), "FAIL", "CHANGED: agy 9.9.11 no longer reads exactly 100 bytes whole"),
+            ("a version that reads one byte over whole fails as CHANGED",
+             lambda size: (0, True), "FAIL", "set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES"),
+            ("runs that differ at one size are NOT RUN as DISAGREE, not recorded",
+             lambda size, seen=[]: (0, size <= limit and not seen.append(size) and len(seen) < 2),
+             "NOT RUN", "DISAGREE"),
+            ("a probe run that exits nonzero, such as agy logged out, is NOT RUN as DISAGREE, not recorded",
+             lambda size: (1, False), "NOT RUN", "exit 1")):
+        before = record.read_text(encoding="utf-8")
+        outcome, detail = installed_agy_prompt_limit_check("9.9.11", {"9.9.9"}, probe, record, limit)
+        check(name, outcome == expected_outcome and expected_text in detail
+              and record.read_text(encoding="utf-8") == before, f"{outcome}: {detail}")
 
 
 with tempfile.TemporaryDirectory() as scratch:
     scratch = Path(scratch).resolve()  # macOS: /var is a link to /private/var, and the scripts resolve
     stubs = scratch / "stub-bin"
     if REAL_SANDBOX_CASES_ONLY:
-        installed_agy_is_the_version_its_prompt_limit_was_measured_on_case()
+        not_run_cause = installed_agy_prompt_limit_holds_case()
         credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs)
         print()
         if failures:
             print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
             sys.exit(1)
+        if not_run_cause:
+            print(f"NOT RUN: whether agy's prompt limit holds on the installed agy: {not_run_cause}")
+            sys.exit(test_suite_runner.NN_TEST_SUITE_EXIT_CODE_FOR_NOT_RUN_BECAUSE_A_CAUSE_OUTSIDE_THIS_REPOSITORY_STOPPED_ITS_CASES)
         print("all cases passed")
         sys.exit(0)
 
@@ -742,9 +881,10 @@ with tempfile.TemporaryDirectory() as scratch:
                   f"exit {result.returncode}; stderr={result.stderr[-400:]!r}")
             check("the refusal names the prompt's size, the limit, the installed agy's version and what to do",
                   f"is {limit + 1:,} bytes of UTF-8, over {limit:,}" in result.stderr
-                  and "the installed agy is version 1.5.20." in result.stderr
+                  and f"the installed agy is version {agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}." in result.stderr
                   and "If you may edit that input and can cut it by 1 bytes or more" in result.stderr
                   and "Otherwise: if you ran this cell yourself, run nn-systems/cold-read/cold-read-codex-cell.py with the same arguments, but --tier deep" in result.stderr
+                  and "no --model, --effort or --per-model-run-timeout-seconds" in result.stderr
                   and "also tell the user" not in result.stderr
                   and "cut prompt" in result.stderr
                   and all(line.startswith(f"{agy_cell.PROGRAM}: ") for line in result.stderr.splitlines()),
@@ -759,7 +899,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
           result.returncode == 64
           and "the installed agy is version unknown: agy --version exited 3." in result.stderr
-          and "Whichever you do, also tell the user: \"agy's prompt limit was measured on agy 1.5.20, and the installed agy is version unknown: agy --version exited 3; the limit needs measuring again" in result.stderr,
+          and "Whichever you do, also tell the user: \"agy's prompt limit has not been checked on the installed agy, version unknown: agy --version exited 3; on this machine, run python3 nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which checks it.\"" in result.stderr,
           repr(result.stderr))
     saved_run = agy_cell.subprocess.run
 
@@ -774,6 +914,59 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version unable to start, the refusal says so in place of the version",
           "the installed agy is version unknown: agy --version could not be run: "
           "[Errno 2] No such file or directory: 'bwrap'." in message, repr(message))
+
+    undecodable_agy_directory = scratch / "undecodable-version-agy"
+    undecodable_agy_directory.mkdir()
+    undecodable_agy = undecodable_agy_directory / "agy"
+    undecodable_agy.write_text("#!/bin/sh\nprintf '\\377\\n'\n", encoding="utf-8")
+    undecodable_agy.chmod(0o755)
+    saved_prefix, saved_path = agy_cell.credential_sandbox_prefix, os.environ["PATH"]
+    agy_cell.credential_sandbox_prefix = lambda: []
+    os.environ["PATH"] = f"{undecodable_agy_directory}{os.pathsep}{saved_path}"
+    try:
+        message = agy_cell.agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
+            limit + 1, "the prompt file", "run something else.")
+    except UnicodeDecodeError as error:
+        message = f"raised {error!r}"
+    finally:
+        agy_cell.credential_sandbox_prefix, os.environ["PATH"] = saved_prefix, saved_path
+    check("with agy --version printing bytes that are not text, the refusal names the version unknown",
+          "the installed agy is version unknown: agy --version printed bytes that are not text: " in message,
+          repr(message))
+
+    # The refusal comes before the run slot is taken and before the previous report is removed: a home whose
+    # slot directory is a file makes taking a slot fail.
+    slot_blocked_home = scratch / "slot-blocked-home"
+    (slot_blocked_home / ".local" / "state" / "nedsnodes").mkdir(parents=True)
+    (slot_blocked_home / ".local" / "state" / "nedsnodes" / "agy-run-slots").write_text("not a directory\n")
+    report = report_path_for(repository, "prompt-over-limit-slot-blocked")
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("EARLIER REPORT\n", encoding="utf-8")
+    result = run_agy_cell(
+        repository, stubs, {"*": {"report": "STUB REVIEW\n"}}, report,
+        "--prompt-file", "docs/drafts/agy-cell-test-prompt-one-byte-over.md",
+        extra_environment={"HOME": str(slot_blocked_home)})
+    check("with no run slot to be had, an oversize prompt is still refused with exit 64 and the marker first, "
+          "and the earlier report is left in place",
+          result.returncode == 64 and result.stderr
+          and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER in result.stderr.splitlines()[0]
+          and "slot" not in result.stderr
+          and report.read_text(encoding="utf-8") == "EARLIER REPORT\n",
+          f"exit {result.returncode}; stderr={result.stderr[-600:]!r}")
+
+    report = report_path_for(repository, "prompt-over-limit-snapshot-fails")
+    result = run_agy_cell(
+        repository, stubs, {"*": {"report": "STUB REVIEW\n"}}, report,
+        "--prompt-file", "docs/drafts/agy-cell-test-prompt-one-byte-over.md",
+        extra_environment={"GIT_DIR": str(scratch / "no-such-git-directory")})
+    check("with git status failing, an oversize prompt's refusal marker is still on the first stderr line",
+          result.returncode == 64 and result.stderr
+          and agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER in result.stderr.splitlines()[0]
+          and "could not snapshot the working tree" not in result.stderr
+          and agy_cell.common.STRAY_WRITE_CHECK_SKIPPED_PHRASE in result.stderr,
+          f"exit {result.returncode}; stderr={result.stderr[-600:]!r}")
+
+    installed_agy_prompt_limit_check_cases(scratch)
 
     # The fast read on the Mac sizes its ssh time limit from the per-model
     # constant, so --print-timeout must follow it, not a literal that happens
@@ -907,13 +1100,13 @@ with tempfile.TemporaryDirectory() as scratch:
     report = report_path_for(repository, "override")
     result = run_agy_cell(
         repository, stubs,
-        {"gemini-3.8-flash-high": {"report": "STUB AGY REVIEW: at high\n"}},
-        report, "--model", "gemini-3.8-flash-high", "--effort", "high",
+        {"gemini-4-neon-high": {"report": "STUB AGY REVIEW: at high\n"}},
+        report, "--model", "gemini-4-neon-high", "--effort", "high",
     )
     stamp = provenance_stamp_of(report)
     check("--model and --effort are honored and stamped",
           result.returncode == 0
-          and " model=gemini-3.8-flash-high " in stamp and " effort=high " in stamp,
+          and " model=gemini-4-neon-high " in stamp and " effort=high " in stamp,
           f"exit {result.returncode}; stamp={stamp!r}; stderr={result.stderr!r}")
 
     print("Not run here: the credential-file cases need the real sandbox program, "
@@ -1244,7 +1437,7 @@ with tempfile.TemporaryDirectory() as scratch:
             "        lambda line: None)\n"
             "except OSError as error:\n"
             "    print(error, signal.getsignal(signal.SIGTERM) is cell_common.exit_on_sigterm)\n"),
-            str(SYSTEM_DIRECTORY / "cold-read-cell-common.py"), mode, str(pid_file)],
+            str(SYSTEM_DIRECTORY / "cold_read_cell__common.py"), mode, str(pid_file)],
             capture_output=True, text=True, check=False, timeout=60)
 
     pid_file = scratch / "sigterm-during-launch-agy-pid"

@@ -30,9 +30,9 @@ _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixt
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 _attendance_check_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
+    / "agent_session_unattended_by_user_check__common.py")
 attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(attendance_check)
 
@@ -410,12 +410,12 @@ def main():
            case.run("Read .claude/skills/handoff/SKILL.md."), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=2_000_000)
+    draft = case.document("docs/walk/naming-rules__draft.md", modified=2_000_000)
     expect("a walk-document without a suggestions file is reported",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules__draft.md."), [draft])
     case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=3_000_000)
     expect("a walk-document with a newer suggestions file is silent, and the suggestions file is skipped",
-           case.run("See docs/walk/naming-rules-draft.md and docs/walk/naming-rules-cold-read-fast-read.md."),
+           case.run("See docs/walk/naming-rules__draft.md and docs/walk/naming-rules-cold-read-fast-read.md."),
            None)
 
     case = Case()
@@ -443,11 +443,11 @@ def main():
            case.run("", {"transcript_path": str(case.root / "absent.jsonl")}), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", text="walk\n", modified=3_000_000)
-    case.record("naming-rules-draft-2026-10-08", 2_000_000,
+    draft = case.document("docs/walk/naming-rules__draft.md", text="walk\n", modified=3_000_000)
+    case.record("naming-rules__draft-2026-10-08", 2_000_000,
                 Path(*draft.resolve().parts[1:]), "walk\n")
     expect("a walk-document read from another checkout, into a cold-read-record, is silent",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), None)
+           case.run("The walk-document is docs/walk/naming-rules__draft.md."), None)
 
     case = Case()
     document = case.document("docs/plan-of-record.md", text="same\n", modified=3_000_000)
@@ -500,12 +500,12 @@ def main():
            [document])
 
     case = Case()
-    draft = case.document("docs/walk/claude-notes-draft.md", text="walk\n", modified=3_000_000)
-    record = case.record("claude-notes-draft-2026-10-08", 2_000_000,
+    draft = case.document("docs/walk/claude-notes__draft.md", text="walk\n", modified=3_000_000)
+    record = case.record("claude-notes__draft-2026-10-08", 2_000_000,
                          Path(*draft.resolve().parts[1:]), "walk\n",
-                         report_name="claude-notes-draft-with-sentence-ids.md")
+                         report_name="claude-notes__draft-with-sentence-ids.md")
     expect("a failed cross-checkout walk read that left only its marked input copy does not count",
-           case.run("The walk-document is docs/walk/claude-notes-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/claude-notes__draft.md."), [draft])
 
     case = Case()
     document = case.document("docs/plan-of-record.md", modified=1_000_000)
@@ -592,20 +592,20 @@ def main():
           f"exit {completed.returncode}, stderr {completed.stderr!r}")
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=5_000_000)
+    draft = case.document("docs/walk/naming-rules__draft.md", modified=5_000_000)
     suggestions = case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=4_000_000)
     expect("a walk-document changed after another agent-session's read is raised",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules__draft.md."), [draft])
     name_agent_session(suggestions, "s1", draft)
     expect("a walk-document this agent-session fast-read, then changed, is not raised again",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), None)
+           case.run("The walk-document is docs/walk/naming-rules__draft.md."), None)
 
     case = Case()
-    draft = case.document("docs/walk/naming-rules-draft.md", modified=4_000_000)
+    draft = case.document("docs/walk/naming-rules__draft.md", modified=4_000_000)
     suggestions = case.document("docs/walk/naming-rules-cold-read-fast-read.md", modified=5_000_000)
     malformed = suggestions.parent / (suggestions.name + ".agent-session.json")
     malformed.write_text("not json\n")
-    completed = case.run("The walk-document is docs/walk/naming-rules-draft.md.")
+    completed = case.run("The walk-document is docs/walk/naming-rules__draft.md.")
     check("a malformed agent-session file beside suggestions newer than the walk-document is a fault naming the file",
           completed.returncode == 1 and completed.stdout == ""
           and str(malformed.resolve()) in completed.stderr,
@@ -674,12 +674,12 @@ def main():
     case = Case()
     (case.checkout / ".gitignore").write_text("docs/walk/\n")
     commit_to_main(case.checkout, ".gitignore")
-    draft = case.document("docs/walk/naming-rules-draft.md")
+    draft = case.document("docs/walk/naming-rules__draft.md")
     check("the walk-document is ignored by git",
           git(case.checkout, "status", "--porcelain", "--ignored", "docs/walk/").startswith("!! "),
           git(case.checkout, "status", "--porcelain", "--ignored"))
     expect("a git-ignored walk-document, not on main, is reported",
-           case.run("The walk-document is docs/walk/naming-rules-draft.md."), [draft])
+           case.run("The walk-document is docs/walk/naming-rules__draft.md."), [draft])
 
     case = Case()
     other = case.root / "other-agent-checkout"
@@ -833,12 +833,12 @@ def main():
     (scratch_root / "scripts").mkdir(parents=True)
     (scratch_root / "nn-systems" / "general-tools").mkdir(parents=True)
     shutil.copy(HOOK_SCRIPT, scratch_root / "scripts" / HOOK_SCRIPT.name)
-    rule_module = "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py"
+    rule_module = "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py"
     shutil.copy(HOOK_SCRIPT.resolve().parents[1] / "nn-systems" / "general-tools" / rule_module,
                 scratch_root / "nn-systems" / "general-tools" / rule_module)
     completed = run_hook(scratch_root / "scripts" / HOOK_SCRIPT.name, "{}")
     home_module_path = (scratch_root / "nn-systems" / "general-tools"
-                        / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+                        / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
     check("a shared module that is missing is a fault naming its path: exit 1, one stderr line, no output",
           completed.returncode == 1 and completed.stdout == ""
           and "made no check" in completed.stderr
@@ -859,11 +859,11 @@ def main():
     # A module loaded by run(), after the import-time ones, is reported the same way.
     shutil.copy(HOOK_SCRIPT.resolve().parents[1] / "nn-systems" / "general-tools"
                 / home_module_path.name, home_module_path)
-    for module in ("agent-session-unattended-by-user-check-common.py",
-                   "git-machine-readable-output-runner-and-parser-common.py"):
+    for module in ("agent_session_unattended_by_user_check__common.py",
+                   "git_machine_readable_output_runner_and_parser__common.py"):
         shutil.copy(HOOK_SCRIPT.resolve().parents[1] / "nn-systems" / "general-tools" / module,
                     scratch_root / "nn-systems" / "general-tools" / module)
-    record_names_path = scratch_root / "nn-systems" / "cold-read" / "cold-read-record-names-common.py"
+    record_names_path = scratch_root / "nn-systems" / "cold-read" / "cold_read_record_names__common.py"
     case = Case()
     case.transcript.write_text("")
     completed = run_hook(

@@ -30,7 +30,7 @@ Each invocation, under a lock that keeps two from overlapping:
    decide whether to message it, and write the message, except that an open
    pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
    task, except while a running subagent's or background command's description opening, as
-   nn-systems/general-tools/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py
+   nn-systems/general-tools/claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common.py
    reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
    command whose verdict gives a `timeout_ends_at` not yet reached, since such work ends by itself, nor of a background command, subagent or workflow a rule 5 message
    has already named, since the sweep asks once about each; when something runs and all of it is
@@ -104,9 +104,10 @@ with a tool call and a fresh promise is escalated, unless the re-check finds eve
 backed, because a tool call that ended a promise wait
 would let an agent-seat that makes a fresh promise at each rule 2 message be nudged again forever
 and never escalated. An agent-seat whose agent-session runs on after its handoff-supervisor ended,
-with no session record or with one that names no socket, is taken for down, so the missed send is
-only logged. A run that meets a handoff-supervisor between two launches opens a task, though the next
-agent-session is about to start.
+with no session record or with one that names no socket, is taken for down when the
+handoff-supervisor is known not to run, so the missed send is only logged. A run that tries to reach
+an agent-seat while its handoff-supervisor is between two launches, and finds no entry, opens a task,
+though the next agent-session is about to start.
 
 How it fails, and who hears: each failure of this program goes to the agent-seat that owns it,
 OWNING_AGENT_SEAT, as a task on its task list, one open task for each subject; the agent-seat
@@ -163,20 +164,20 @@ _SCRIPTS = Path(__file__).resolve().parent
 verdicts_print = _load("agent_seat_idle_sweep_verdicts_print",
                        _SCRIPTS / "agent-seat-idle-sweep-verdicts-print.py")
 fields = verdicts_print.fields
-user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
                     _SCRIPTS.parent / "nn-systems" / "general-tools"
-                    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 agent_seat_task_list = _load(
-    "agent_seat_task_list_new_pending_task_write_common",
-    _SCRIPTS.parent / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    "agent_seat_task_list_new_pending_task_write__common",
+    _SCRIPTS.parent / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
 headless_command_line = _load(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 description_opening = _load(
-    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse_common",
+    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
-    / "claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py")
+    / "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common.py")
 
 LOG_FILE = (Path.home() / "nedsnodes-logs" / "agent-seat-idle-sweep"
             / "agent-seat-idle-sweep-messages-sent-and-verdicts.jsonl")
@@ -454,7 +455,7 @@ something, by a text message in the same turn or a later one that tells it; and 
 agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the \
 action waits on.
 - A promise to act after an event, such as "I'll report when PR 927 merges", is backed by a task \
-whose prerequisites or blockedBy name the event, so the idle check raises it.
+whose prerequisites or blockedBy name the event, so the due-task Stop hook raises it.
 - A standing rule, such as "from now on" or "Noted", is backed by the hook or test that enforces \
 it, or by a task to build one together with a proposal to the user; a memory never backs it.
 - A hold, such as "I'll hold", is backed by a task whose prerequisites name what releases the hold.
@@ -1707,7 +1708,8 @@ class Sweep:
         """The open events task no agent-session of the agent-seat was woken for, or None. When
         nothing runs, the verdict lists the open tasks nothing holds, prerequisites included, and
         the task must be among them; while something runs the verdict asks GitHub nothing, so only
-        the task's blockers are checked."""
+        the task's blockers are checked. Running work whose description opening names the task
+        holds it too, whether or not anything else runs."""
         task = open_pull_request_events_task(seat, self.paths.tasks_root)
         if (not task or self.woken_for_pull_request_events_task(seat, task)
                 or task["id"] in tasks_named_by_running_work(verdict)):
@@ -1816,7 +1818,9 @@ class Sweep:
         the delivery check looks for, compared as that check compares. Only the entries are
         compared, not the rest of the text: a sender that rewords the judge's words, or drops the
         closing sentence, still counts for every entry it keeps, and one that drops or changes an
-        entry counts for that task alone, so a later rule 5 message may name it again."""
+        entry loses the credit for that task alone, so a later rule 5 message may name it again.
+        Not handled: a subject that holds another task's whole entry, `#<id> "<subject>"`, also
+        counts that other task as reminded when only this one is sent."""
         if not sent:
             return
         sent_text = " ".join(sent["text"].split())
@@ -1839,7 +1843,9 @@ class Sweep:
         running = verdict.get(fields.RUNNING) or {}
         def with_minutes(items):
             own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
-            return [{**item, "minutes_running": int(seconds_between(item["started"], self.now) // 60)
+            running_own = fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS
+            return [{**{key: value for key, value in item.items() if key != running_own},
+                     "minutes_running": int(seconds_between(item["started"], self.now) // 60)
                      if item.get("started") else None,
                      **({own: with_minutes(item[own])} if own in item else {})} for item in items]
         last_message = dict(verdict.get(fields.LAST_TURN_ENDING_MESSAGE) or {})
@@ -2055,15 +2061,23 @@ def sentence_answer_problem(answer, count):
 
 
 def tasks_named_by_running_work(verdict):
-    """The task ids the description openings of the verdict's running subagents and background
-    commands name, those a stopped subagent's commands name included: the work holds them."""
+    """The task ids the description openings of the verdict's running work name: each running
+    background command, each subagent still running and the commands it launched that still run,
+    and the commands a stopped subagent launched that still run, but not that stopped subagent's
+    own description, since nothing of it runs but those commands. The work holds them."""
     own = fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS
+    running_own = fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS
     running = verdict.get(fields.RUNNING) or {}
-    entries = [*running.get("subagents", []), *running.get("background_commands", [])]
-    entries += [command for entry in running.get("subagents", []) for command in entry.get(own, [])]
-    return {task for entry in entries for task in (
+    subagents = running.get("subagents", [])
+    descriptions = [entry.get(fields.BACKGROUND_COMMAND_DESCRIPTION)
+                    for entry in running.get("background_commands", [])]
+    descriptions += [entry.get(fields.SUBAGENT_DESCRIPTION) for entry in subagents if own not in entry]
+    descriptions += [description for entry in subagents for description in entry.get(running_own, [])]
+    descriptions += [command.get(fields.BACKGROUND_COMMAND_DESCRIPTION)
+                     for entry in subagents for command in entry.get(own, [])]
+    return {task for description in descriptions for task in (
         description_opening.claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse(
-            entry.get("description")) or ([], []))[0]}
+            description) or ([], []))[0]}
 
 
 def running_work_named_in(facts, message):
@@ -2099,9 +2113,11 @@ def open_tasks_raised_listing(tasks):
 def open_tasks_listing_entries(text, task_ids):
     """Each listed task's entry as text holds it, by task id: the listing is found by its opening
     and its first task's entry, each entry runs to the next task's, and the last to its closing
-    quote and full stop. An entry text does not hold is left out. A subject that holds the next
-    task's entry opening, or a quote and full stop, cuts an entry short, which still matches a
-    send that kept it."""
+    quote and full stop. An entry text does not hold is left out. Not handled: a subject that
+    holds the listing's delimiters, the next task's entry opening or a quote and full stop, cuts
+    its entry short, so a send that drops the rest of that subject still counts it as reminded;
+    and the first listing in text is taken, so when the judge's prose quotes an earlier listing
+    for the same task, that one is read in place of the listing code appended."""
     if not task_ids:
         return {}
     start = text.find(f'{OPEN_TASKS_LISTING_OPENING}#{task_ids[0]} "')

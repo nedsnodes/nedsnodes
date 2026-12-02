@@ -64,4 +64,4 @@ The Codex review cell's report on pull request 4559, `nedlern@ned-box:/home/nedl
 
 ## Search receipt
 
-`scripts/ghi-guide-agent-ask.py`, asked on 2026-11-24 whether an open issue covers this, answered that none does and named GHI 4644 as the nearest. `gh issue list --repo nedsnodes/nedsnodes --state open --search "\"already decided\""` returned no issue.
+`scripts/ghi-guide-ask.py`, asked on 2026-11-24 whether an open issue covers this, answered that none does and named GHI 4644 as the nearest. `gh issue list --repo nedsnodes/nedsnodes --state open --search "\"already decided\""` returned no issue.

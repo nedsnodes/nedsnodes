@@ -72,9 +72,9 @@ _common_spec = importlib.util.spec_from_file_location(
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 _repository_names_spec = importlib.util.spec_from_file_location(
-    "github_repository_name_and_name_before_project_rename_common",
+    "github_repository_name_and_name_before_project_rename__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "github-repository-name-and-name-before-project-rename-common.py")
+    / "github_repository_name_and_name_before_project_rename__common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
 _gh_read_command_spec = importlib.util.spec_from_file_location(
@@ -85,9 +85,9 @@ gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
 _gh_read_command_spec.loader.exec_module(gh_read_command)
 run_all_test_suites = common.run_all_test_suites
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 _defect_line_reader_spec = importlib.util.spec_from_file_location(
@@ -131,7 +131,7 @@ def parse_arguments(argv):
                              f"(default: {DEFAULT_NED_BOX_REVIEWER_BRIEF_ENVIRONMENT_ADDENDUM_FILE})")
     parser.add_argument("--instructions-file", type=Path,
                         help="the reviewing instructions inserted into the standing text "
-                             "(default: <review-tools-worktree-at-main>/docs/agents/pr-reviewer-instructions.md)")
+                             "(default: <review-tools-worktree-at-main>/docs/agents/pr-reviewer.prompt.md)")
     parser.add_argument("--merge-lane-pull-request-reviewer-scratch-directories-parent-directory", type=Path,
                         default=DEFAULT_MERGE_LANE_PULL_REQUEST_REVIEWER_SCRATCH_DIRECTORIES_PARENT_DIRECTORY,
                         help=f"the directory in which each reviewer's scratch directory rv<tag>/ is made, "
@@ -300,20 +300,23 @@ def check_reviewed_before_names_a_commit(review_tools_worktree, tag, reviewed_be
     field = (f"field `reviewed_before` (the nn-head-commit reviewed in the earlier round) of entry `{tag}` in the "
              "brief specifications file")
     if not isinstance(reviewed_before, str):
-        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, that commit's name")
+        raise StepFailed(f"{field} is {json.dumps(reviewed_before)}; set it to a string, the SHA of the "
+                         "nn-head-commit reviewed in the earlier round")
     try:
         found = common.commit_full_sha_or_none(review_tools_worktree, reviewed_before)
     except common.git_output.GitCommandFailed as failure:
         raise StepFailed(
             f"{field} is {json.dumps(reviewed_before)}, and git could not check it: {failure}",
-            instruction="If git's error says the value is not a commit, set the field to that commit's name and run "
+            instruction="If git's error says the value is not a commit, set the field to the SHA of the "
+                        "nn-head-commit reviewed in the earlier round, and run "
                         "this again.\n"
                         f"If it says anything else, leave the field as it is and tell the user: \"The reviewer brief "
                         f"for entry {tag} is not composed, because git cannot check a commit: <git's error>\"; a "
                         "subagent tells the agent that dispatched it.") from None
     if found is None:
         raise StepFailed(f"{field} is {json.dumps(reviewed_before)}, which names no commit in "
-                         f"{review_tools_worktree}; set it to that commit's name")
+                         f"{review_tools_worktree}; set it to the SHA of the nn-head-commit reviewed in the "
+                         "earlier round")
 
 
 def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pull_requests):
@@ -386,7 +389,7 @@ def main(argv=None):
     arguments = parse_arguments(argv)
     review_tools_worktree = arguments.review_tools_worktree_at_main
     instructions_file = (arguments.instructions_file
-                         or review_tools_worktree / "docs" / "agents" / "pr-reviewer-instructions.md")
+                         or review_tools_worktree / "docs" / "agents" / "pr-reviewer.prompt.md")
     try:
         merged_pull_requests = MergedPullRequests(common.read_merge_account_token())
         specs = json.loads(arguments.brief_specifications_file.read_text())

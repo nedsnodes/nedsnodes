@@ -434,7 +434,7 @@ def test_reader_command_gives_each_runtime_nothing_but_the_name():
     expect(argv[argv.index("-s") + 1] == "read-only" and "--ephemeral" in argv and argv[-1] == "-"
            and stdin_text == "P" and answer == folder / "answer.txt",
            "codex reader is read-only, ephemeral, in the empty folder, prompt on stdin")
-    argv, stdin_text, _ = check.reader_command("agy", "gemini-3.8-flash-low", None, "P", folder)
+    argv, stdin_text, _ = check.reader_command("agy", "gemini-4-neon-low", None, "P", folder)
     expect(argv[-1] == "-" and "P" not in argv and stdin_text == "P",
            "agy reader asks the agy runner to read the prompt from stdin")
 
@@ -451,7 +451,14 @@ def test_run_reader_reports_nonzero_exit_and_timeout():
             result = check.run_reader("claude", "m", "low", "name")
             stub.write_text("#!/bin/sh\nexit 0\n")
             empty = check.run_reader("claude", "m", "low", "name")
-            stub.write_text("#!/bin/sh\nsleep 5\n")
+            stub.write_text("#!/bin/sh\nexec sleep 5\n")
+            old_timeout = check.READER_TIMEOUT_SECONDS
+            check.READER_TIMEOUT_SECONDS = 1
+            try:
+                silent = check.run_reader("claude", "m", "low", "name")
+            finally:
+                check.READER_TIMEOUT_SECONDS = old_timeout
+            stub.write_text("#!/bin/sh\necho 'waiting for a slot' >&2\nexec sleep 5\n")
             old_timeout = check.READER_TIMEOUT_SECONDS
             check.READER_TIMEOUT_SECONDS = 1
             try:
@@ -462,7 +469,9 @@ def test_run_reader_reports_nonzero_exit_and_timeout():
             os.environ["PATH"] = old_path
         expect(result["error"] == "exit 3: rate limited" and result["account"] is None, "a nonzero exit is a failed reader")
         expect(empty["error"] == "printed nothing", "an empty answer is a failed reader")
-        expect(slow["error"].startswith("timed out"), "a reader past the timeout is a failed reader")
+        expect(silent["error"] == "timed out after 1 s", "a reader past the timeout that printed nothing is a failed reader")
+        expect(slow["error"] == "timed out after 1 s; its last line: waiting for a slot",
+               "a reader past the timeout is a failed reader whose error gives the last line it printed")
 
 
 for test in [value for key, value in list(globals().items()) if key.startswith("test_")]:

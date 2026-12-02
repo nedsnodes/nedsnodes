@@ -79,7 +79,7 @@ cold-read-cell whose attempt ends without a landed report is retried once,
 at once, with the same model, and the first attempt's log is kept as
 `<report file name>.attempt-1.stderr.log`. Each failed attempt is reported
 with its CAUSE, the `cause:` line the cold-read-cell program prints
-(nn-systems/cold-read/cold-read-cell-common.py, classify_failed_attempt) or, when it left
+(nn-systems/cold-read/cold_read_cell__common.py, classify_failed_attempt) or, when it left
 none, one the cold-read-grid names itself: `RETRYING:` at the first failure,
 `FAILED (exit N):` at the second, after which the report is ABSENT. Two
 first failures are not retried and go straight to `FAILED` and absence: a
@@ -87,8 +87,9 @@ cause the user can clear (cell_common.USER_CLEARABLE_CAUSE_CLASSES), which a
 retry would only meet again, and an attempt stopped at the time limit.
 One failure is neither retried nor absent: when Gemini refuses the Gemini
 Neon defect-hunt cell because its quota is used up, which a retry would only
-meet again, on its first attempt or its retry, the cell is skipped, its log is kept, the run counts as complete
-without its report, and the closing text says the cell was skipped because
+meet again, on its first attempt or its retry, the cell is skipped, its log is kept, its
+report is not counted as absent, so it alone puts no INCOMPLETE SET marker on
+the run, and the closing text says the cell was skipped because
 Gemini's quota was used up. The grid knows that refusal by agy's own error
 line, which cell_common.gemini_ultra_quota_error_line finds in
 the attempt's log. The
@@ -192,7 +193,7 @@ import urllib.parse
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names__common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 RECORDS_DIR = record_names.RECORDS_DIR
@@ -211,32 +212,32 @@ record_shipper = importlib.util.module_from_spec(_record_shipper_spec)
 _record_shipper_spec.loader.exec_module(record_shipper)
 # Import shared status phrases so launcher output and grid parsing cannot drift.
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py")
+    "cold_read_cell__common", pathlib.Path(__file__).with_name("cold_read_cell__common.py")
 )
 cell_common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(cell_common)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 _ned_box_home_spec = importlib.util.spec_from_file_location(
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 ned_box_home_path_constants = importlib.util.module_from_spec(_ned_box_home_spec)
 _ned_box_home_spec.loader.exec_module(ned_box_home_path_constants)
 _git_machine_readable_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_machine_readable_output = importlib.util.module_from_spec(_git_machine_readable_output_spec)
 _git_machine_readable_output_spec.loader.exec_module(git_machine_readable_output)
 _left_running_kill_spec = importlib.util.spec_from_file_location(
-    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
 left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
 _left_running_kill_spec.loader.exec_module(left_running_kill)
 # Loaded only for the Question 4 prompt, heading, model and effort, so the
@@ -280,8 +281,6 @@ GEMINI_NEON_DEFECT_HUNT_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS = 40 * 60
 GEMINI_NEON_DEFECT_HUNT_CELL = GridCell(
     "agy", "defect-hunt", "fast", "gemini-4-neon-high", "high",
     GEMINI_NEON_DEFECT_HUNT_CELL_PER_MODEL_RUN_TIMEOUT_SECONDS)
-GEMINI_NEON_DEFECT_HUNT_CELL_NAME = (f"{GEMINI_NEON_DEFECT_HUNT_CELL.runtime}-hunt-"
-                                     f"{GEMINI_NEON_DEFECT_HUNT_CELL.model}")
 GRID_CELLS = tuple(
     GridCell(runtime, cell_pass, tier, None, effort)
     for runtime in ("claude", "codex")
@@ -920,6 +919,11 @@ def cell_name_of(report_path: pathlib.Path) -> str:
     return report_path.stem
 
 
+GEMINI_NEON_DEFECT_HUNT_CELL_NAME = cell_name_of(cell_report_path(
+    pathlib.Path(), GEMINI_NEON_DEFECT_HUNT_CELL.runtime,
+    GEMINI_NEON_DEFECT_HUNT_CELL.cell_pass, GEMINI_NEON_DEFECT_HUNT_CELL.model))
+
+
 def runtime_of(cell_name: str) -> str:
     return cell_name.split("-", 1)[0]
 
@@ -1261,8 +1265,7 @@ def wait_for_cells(running: dict,
                                        else cause_of_failed_attempt(attempt, code, log_lines))
                 cause = f"{cause_class}{cell_common.CAUSE_SEPARATOR}{detail}"
                 if (name == GEMINI_NEON_DEFECT_HUNT_CELL_NAME and not timed_out
-                        and cell_common.gemini_ultra_quota_error_line(
-                            "\n".join(log_lines))):
+                        and cell_common.gemini_ultra_quota_error_line(log_lines)):
                     outcome = outcome._replace(gemini_quota_skipped_log=attempt.stderr_path)
                 elif (attempt.attempt == 1 and not timed_out
                         and cause_class not in cell_common.USER_CLEARABLE_CAUSE_CLASSES):

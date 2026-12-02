@@ -54,7 +54,7 @@ def main():
         check("lift with no stop: FAILED, exit 1", status == 1 and out.startswith("FAILED"), out)
 
         status, out = run(folder, "start", "--words", "stop everyone")
-        state = common.read_state(folder)
+        state = common.emergency_stop_file_state_read(folder)
         check("start creates a stop file in force", status == 0 and isinstance(state, common.InForce), (status, out))
         text = state.text
         check("new file names the starter as coordinating agent-seat",
@@ -91,13 +91,13 @@ def main():
 
         def no_stop_then_real(f):
             reads.append(f)
-            return common.NoStop(f) if len(reads) == 1 else _real_read_state(f)
+            return common.NoStop(f) if len(reads) == 1 else _real_emergency_stop_file_state_read(f)
 
-        program.common.read_state = no_stop_then_real
+        program.common.emergency_stop_file_state_read = no_stop_then_real
         try:
             message = program.start(folder, "md-skills", "words", "same second", program.SCHEDULED_JOBS_FILE, moment)
         finally:
-            program.common.read_state = _real_read_state
+            program.common.emergency_stop_file_state_read = _real_emergency_stop_file_state_read
         check("exclusive create lost at the same second: appends",
               "same second" in message and "words added by md-skills: same second" in clash.read_text(), message)
         clash.unlink()
@@ -111,12 +111,12 @@ def main():
               status == 0 and "push notification: failed at" in state.path.read_text())
 
         status, out = run(folder, "hand-over-lift", "--agent-seat", "merge-lane-2", "--words", "you may lift it")
-        check("hand-over-lift does not lift", status == 0 and isinstance(common.read_state(folder), common.InForce)
+        check("hand-over-lift does not lift", status == 0 and isinstance(common.emergency_stop_file_state_read(folder), common.InForce)
               and out.startswith("hand-over-lift: written to")
               and "#emergency_stop_lift_handed_over merge-lane-2 you may lift it" in state.path.read_text(), out)
 
         status, _ = run(folder, "lift", "--words", "all clear")
-        lifted = common.read_state(folder)
+        lifted = common.emergency_stop_file_state_read(folder)
         check("lift writes the lift line last", status == 0 and isinstance(lifted, common.Lifted)
               and lifted.lift_line == "#emergency_stop_lifted all clear", lifted)
 
@@ -127,7 +127,7 @@ def main():
         program.append(skewed / program.stop_file_name(lifted_at), "#emergency_stop_lifted all clear")
         behind = datetime(2026, 11, 14, 12, 0, 7, tzinfo=timezone.utc)
         message = program.start(skewed, "mac-claude", "words", "clock behind", program.SCHEDULED_JOBS_FILE, behind)
-        skew_state = common.read_state(skewed)
+        skew_state = common.emergency_stop_file_state_read(skewed)
         check("start on a clock behind the lifted newest stop file's: the new stop is named after it and is in force",
               isinstance(skew_state, common.InForce) and skew_state.path.name == "2026-11-14T12-00-11Z.md"
               and message == f"started the emergency stop {skew_state.path}"
@@ -135,13 +135,13 @@ def main():
 
         written_but_lifted = root / "read-back" / "emergency-stop"
         written_but_lifted.parent.mkdir()
-        program.common.read_state = lambda f: (common.NoStop(f) if not f.exists() or not any(f.iterdir())
+        program.common.emergency_stop_file_state_read = lambda f: (common.NoStop(f) if not f.exists() or not any(f.iterdir())
                                                else common.Lifted(f / "2099-01-01T00-00-00Z.md", "#emergency_stop_lifted x"))
         program.now_utc = lambda: datetime(2026, 11, 14, 12, 0, 0, tzinfo=timezone.utc)
         try:
             status, out = run(written_but_lifted, "start", "--words", "stop")
         finally:
-            program.common.read_state = _real_read_state
+            program.common.emergency_stop_file_state_read = _real_emergency_stop_file_state_read
             program.now_utc = _real_now_utc
         check("start whose stop is not the one in force when read back: FAILED, and says pushes are not refused",
               status == 1 and out.startswith("FAILED") and "not the one in force" in out
@@ -150,13 +150,13 @@ def main():
         another_in_force = root / "read-back-another" / "emergency-stop"
         another_in_force.parent.mkdir()
         other_file = another_in_force / "2099-01-01T00-00-00Z.md"
-        program.common.read_state = lambda f: (common.NoStop(f) if not f.exists() or not any(f.iterdir())
+        program.common.emergency_stop_file_state_read = lambda f: (common.NoStop(f) if not f.exists() or not any(f.iterdir())
                                                else common.InForce(other_file, "someone else's stop\n"))
         program.now_utc = lambda: datetime(2026, 11, 14, 12, 0, 0, tzinfo=timezone.utc)
         try:
             status, out = run(another_in_force, "start", "--words", "stop")
         finally:
-            program.common.read_state = _real_read_state
+            program.common.emergency_stop_file_state_read = _real_emergency_stop_file_state_read
             program.now_utc = _real_now_utc
         check("start whose read-back finds another stop file in force: FAILED, naming that file",
               status == 1 and out.startswith("FAILED") and "not the one in force" in out
@@ -229,7 +229,7 @@ def main():
     return 1 if failures else 0
 
 
-_real_read_state = common.read_state
+_real_emergency_stop_file_state_read = common.emergency_stop_file_state_read
 _real_now_utc = program.now_utc
 
 

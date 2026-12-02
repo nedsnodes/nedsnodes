@@ -30,10 +30,10 @@ Its output, with the script saved as `repro.py` and run as `python3 repro.py <wo
 ```
 Python suites: 250
 no list: nn-systems/cold-read/tests/cold-read-agy-cell-test.py
-no list: nn-systems/general-tools/tests/agent-seat-task-list-task-file-rewrite-common-test.py
+no list: nn-systems/general-tools/tests/agent_seat_task_list_task_file_rewrite__common__test.py
 no list: nn-systems/general-tools/tests/install-scheduled-jobs-on-this-machine-after-reference-checkout-merge-and-report-install-failure-as-task-for-installer-owner-agent-seat-test.py
 no list: nn-systems/handoff/tests/handoff-write-and-check-supervisor-test.py
-no list: scripts/claude-code-session-transcript-records-read-backward-common-test.py
+no list: scripts/claude_code_session_transcript_records_read_backward__common__test.py
 no list: scripts/design-ghi-md-approval-walk-minutes-and-cold-read-records-user-turns-with-file-and-line-extract-test.py
 scripts/run-all-test-suites.py: 6 of 250 suites have no list of the files only strace saw them read from the last 36 hours in /home/nedlern/.cache/nedsnodes-test-suite-recorded-inputs/c8652c93ef1c27e3, so this selective run does not select such a suite when the change edits a file the suite reads only through git or a shell script. scripts/scheduled-full-test-run-of-main.py makes those lists once a day on ned-box, so it has not recorded every suite at all. The verdicts of the suites this run ran stand; carry on with your work.
 If you have not yet told the user in this agent-session that the scheduled full test run's lists are stale: tell him "The scheduled full test run on ned-box has not recorded every suite at all, so selective test runs there can miss a suite whose git or shell reads changed. The scheduled run's records are in nedlern@ned-box:/home/nedlern/nedsnodes-logs/scheduled-full-test-runs-of-main/ned-box/." A subagent passes that sentence to the agent that dispatched it instead.
@@ -46,7 +46,7 @@ The other three were in that run, and each skipped a case with a reason that doe
 ```
 nn-systems/cold-read/tests/cold-read-agy-cell-test.py: SKIP  the credential-file cases: they need the real sandbox program, which cannot start in the nc-test-sandbox; nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py runs them
 nn-systems/handoff/tests/handoff-write-and-check-supervisor-test.py: SKIP  a running Claude Code session sets CLAUDE_CODE_SESSION_ID: this run is not inside a Claude Code session
-scripts/claude-code-session-transcript-records-read-backward-common-test.py: SKIP  no real transcripts under ~/.claude/projects/ to compare
+scripts/claude_code_session_transcript_records_read_backward__common__test.py: SKIP  no real transcripts under ~/.claude/projects/ to compare
 ```
 
 ## Why the notice fires on every selective test run
@@ -63,7 +63,7 @@ The notice has become noise. Reviewers relayed it on pull requests 3792, 3793 an
 
 From reading `selection_reason` in `scripts/run-all-test-suites.py` and the recordings on ned-box on 2026-11-16, the answer differs between the three suites:
 
-- `selection_reason` selects a suite whenever its own recording, the one the last run on that recorded-inputs directory saved, skipped an unmarked case. The recordings of `nn-systems/cold-read/tests/cold-read-agy-cell-test.py` and `scripts/claude-code-session-transcript-records-read-backward-common-test.py`, in both `~/.cache/nedsnodes-test-suite-recorded-inputs/c8652c93ef1c27e3/` and merge-lane-2's head test run directory `/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/store/c8652c93ef1c27e3/`, each record one skipped case and no marked one, so every selective test run selects them, and the missing list costs nothing for them today.
+- `selection_reason` selects a suite whenever its own recording, the one the last run on that recorded-inputs directory saved, skipped an unmarked case. The recordings of `nn-systems/cold-read/tests/cold-read-agy-cell-test.py` and `scripts/claude_code_session_transcript_records_read_backward__common__test.py`, in both `~/.cache/nedsnodes-test-suite-recorded-inputs/c8652c93ef1c27e3/` and merge-lane-2's head test run directory `/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/hr/store/c8652c93ef1c27e3/`, each record one skipped case and no marked one, so every selective test run selects them, and the missing list costs nothing for them today.
 - `nn-systems/handoff/tests/handoff-write-and-check-supervisor-test.py` skips its case only outside a Claude Code session. Its recordings in both directories were made inside one and record no skipped case, so a selective test run can leave it unselected, and with no list it is not selected when a file it reads only through git or a shell script changes. For this suite the notice reports a real gap (unverified whether the suite reads any file only that way).
 
 ## What to do
@@ -73,3 +73,7 @@ The owner, reboot-test, which wrote this code in pull request 2607 (commits 10e0
 1. Make the three suites get a list, or stop the notice counting a suite that a selective test run selects every time anyway. The mark `[this machine cannot run it]` does not fit these skips: the runner's docstring, section on skipped cases, reserves it for a skip "whose cause is the machine itself, its platform or what is installed on it", and none of the three skips has that cause; GHI [The daily full test runs tell the user about failures and about test cases that run nowhere or lack a tool, and every test suite prints a skipped test case in one format](https://github.com/nedsnodes/nedsnodes/issues/1206) lists the handoff suite's skip as "a test case skipped on both machines", which the daily full test runs never run. Options include: leaving out of the notice's count each suite whose recording skipped an unmarked case, since `selection_reason` already selects such a suite every time, so the notice counts only suites a selective test run can really miss; running the skipped cases in the scheduled full test run where that can be arranged; or keeping a list from a run whose unmarked skips are declared, in code with a test, to read nothing the other cases do not.
 2. Make the notice's "at all", in both its sentence to the agent and its sentence for the user, say how many suites lack a list when other suites have one, instead of saying the scheduled run has recorded no suite.
 3. Settle whether `nn-systems/handoff/tests/handoff-write-and-check-supervisor-test.py` reads any file only through git or a shell script, for example by running it under the test runner with `--record-inputs-with-strace` inside a Claude Code session and reading the list it saves; if it does, its missing list is a real selection gap today.
+
+## Outcome
+
+Fixed, and merged on 2026-11-16 (UTC) by PR [Strace lists: a partial strace run adds to the kept list, and the notice tells missing lists from old ones](https://github.com/nedsnodes/nedsnodes/pull/3801), merge commit f0c49920. Part 1: `save_files_only_strace_saw` in `scripts/run-all-test-suites.py` now adds the files a strace run saw, when its suite failed or skipped a case without the mark, to the last kept list instead of dropping the run, so the three suites that always skip an unmarked case get a list. Part 2: the notice counts missing lists and old lists apart, names the oldest list's time, and asks the agent to tell the user only when a list is older than 36 hours or no suite has one. Part 3 no longer needs settling: with a list kept for `nn-systems/handoff/tests/handoff-write-and-check-supervisor-test.py`, a selective test run selects it when a file on that list changes, whichever way the suite reads it. Tests in `scripts/run-all-test-suites-test.py` fail on the runner before the fix and pass after it.

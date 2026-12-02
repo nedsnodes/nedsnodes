@@ -232,8 +232,8 @@ def main():
             str(review_worktrees_directory(helpers) / "pr7-merged"),
             str(review_worktrees_directory(helpers) / "pr8-merged")], detail)
         check("the run gets the paths under the worktrees and outputs directory, selecting by "
-              "hr/store and, read-only, by the after-merge test run's recordings directory, "
-              "and saving its recordings under hr/pr<n>",
+              "hr/store and, read-only, by the after-merge test run's recordings directory and "
+              "by the recordings already under hr/pr<n>, and saving its recordings there",
               calls and calls[0]["argv"] == [
                   "--checkout", str(review_worktrees_directory(helpers) / "pr7-merged"),
                   "--log-store-root", str(helpers / "hr" / "pr7" / "log-store"),
@@ -243,7 +243,8 @@ def main():
                   "--save-recorded-inputs-to-directory",
                   str(helpers / "hr" / "pr7" / "recorded-inputs"),
                   "--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout",
-                  str(Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs")],
+                  str(Path.home() / ".cache" / "nedsnodes-test-suite-recorded-inputs"),
+                  "--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout"],
               json.dumps(calls))
         check("the log-store root and temporary directory are made",
               (helpers / "hr" / "pr7" / "log-store").is_dir()

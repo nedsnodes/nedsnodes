@@ -24,7 +24,9 @@ THE ANSWERS, one line per task in the answers file; a line that opens with `#` i
 
 A task that is a question waiting on the user, a commitment to him, or a user-ruling not yet
 carried out is answered CLOSE only when its work is done. The program refuses `CLOSE
-not-needed` for a task whose subject marks it as an approval-walk's unanswered question.
+not-needed` for a task whose subject marks it as an approval-walk's unanswered question, and
+refuses MOVE for a task `uncommitted-work-snapshots.py restore` opened, because
+scripts/clean-worktrees.py closes that task on the task list and would never close a GHI.
 
 WHAT EACH ANSWER DOES. CLOSE marks the task completed, recording the answer in its metadata, so
 the writer's prune copies it to the log-store and removes it. KEEP changes nothing. MOVE groups
@@ -80,11 +82,13 @@ def _load_module_by_path(module_name: str, path: Path):
 due_task_hook = _load_module_by_path(
     "agent_seat_due_task_raise_hook", REPOSITORY_ROOT / "scripts" / "agent-seat-due-task-raise-hook.py")
 new_task_write = _load_module_by_path(
-    "agent_seat_task_list_new_pending_task_write_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    "agent_seat_task_list_new_pending_task_write__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
+work_snapshots = _load_module_by_path(
+    "uncommitted_work_snapshots", REPOSITORY_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py")
 task_file_rewrite = _load_module_by_path(
-    "agent_seat_task_list_task_file_rewrite_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+    "agent_seat_task_list_task_file_rewrite__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_task_file_rewrite__common.py")
 # The section's bounds come from the merge-lane's own check, so the tasks land where it looks for them.
 provisional_additions_check = _load_module_by_path(
     "merge_lane_ghi_md_edit_provisional_additions_only_check",
@@ -102,7 +106,10 @@ ANSWER_METADATA_KEY = "handoff_task_list_answer"
 RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
 # The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
 RULING_QUESTION_BLOCK_FIRST_LINE = re.compile(
-    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks |could not read ghi-guide-agent's questions)")
+    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks "
+    r"|GHI \d+ was not fully (?:filed|edited): |This run filed no GHI: "
+    r"|Whether this run filed a GHI is unknown: "
+    r"|could not read ghi-guide-agent's questions)")
 # walk-me-through SKILL.md files an unanswered question as a task under this subject.
 UNANSWERED_WALK_QUESTION_SUBJECT = re.compile(r"^Open Walk .*\bQuestion:")
 
@@ -249,6 +256,15 @@ def parse_answers(text: str, tasks: dict, needing: list) -> "tuple[dict, list, l
                             "answered it, and until then KEEP or MOVE")
             refused_ids.add(task_id)
             continue
+        if (parsed.word == MOVE and str(tasks[task_id].get("subject", "")).startswith(
+                work_snapshots.RESTORED_BRANCH_TASK_SUBJECT_PREFIX)):
+            problems.append(f"line {line_number} of the answers file was refused, because task {task_id} "
+                            "is a restored branch's task, which scripts/clean-worktrees.py closes on "
+                            "this task list once its restore commit is on main or on no branch, and a "
+                            "GHI it would never close: answer it KEEP, or CLOSE done if its branch is "
+                            "already merged or deleted")
+            refused_ids.add(task_id)
+            continue
         answers[task_id] = parsed
     for task_id in needing:
         if task_id not in answers and task_id not in refused_ids:
@@ -301,6 +317,10 @@ def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_lev
     provisional-additions check refuses any added heading or link reference definition, and a
     description may hold either."""
     description = str(task.get("description") or "")
+    # A new GHI's description is trimmed whole, because its text sets the filing's pairing key,
+    # and a retried filing must make the key its first run made.
+    if heading_level:
+        description = description.strip()
     description = description.strip("\n") if description.strip() else ""
     name = f"Task #{task_id} of agent-seat {agent_seat}: {single_line(task.get('subject', ''))}"
     if description and not heading_level:
@@ -312,23 +332,29 @@ def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_lev
 
 def ghi_md_with_tasks_added(text: str, sections: list) -> str:
     """The GHI-MD with each task section added at the end of its provisional additions section, as
-    the merge-lane's provisional-additions check bounds it. Raises MoveFailed when that check cannot
-    parse the GHI-MD or finds the heading more than once."""
-    body = text.rstrip("\n") + "\n"
-    insertion = "".join("\n" + section for section in sections)
+    the merge-lane's provisional-additions check bounds it. Every line of `text` is kept as it is,
+    blank lines included, because that check refuses an edit that changes a line outside the
+    section. Raises MoveFailed when that check cannot parse the GHI-MD or finds the heading more
+    than once."""
+    insertion = "".join("\n" + section for section in sections).split("\n")
+    # The check counts blank lines at the insertion's end as outside the section, and a section
+    # whose description is empty ends in one.
+    while insertion and not insertion[-1].strip(" \t"):
+        insertion.pop()
     try:
         section = provisional_additions_check.provisional_section(
-            provisional_additions_check.markdown_parser(), body, "tip of main")
+            provisional_additions_check.markdown_parser(), text, "tip of main")
     except provisional_additions_check.Stopped as error:
         raise MoveFailed(str(error)) from error
     if isinstance(section, str):
         raise MoveFailed(section)
     lines, _headings, _definitions, start, end = section
     if start is None:
-        return body + "\n" + PROVISIONAL_ADDITIONS_HEADING + "\n" + insertion
-    before = "\n".join(lines[:end]) + "\n"
-    after = "\n".join(lines[end:]).lstrip("\n")
-    return before + insertion + ("\n" + after if after.strip() else "")
+        # The new section goes before the file's trailing blank lines, which the check counts
+        # as outside it.
+        end = next((index + 1 for index in range(len(lines) - 1, -1, -1) if lines[index].strip(" \t")), 0)
+        insertion = ["", PROVISIONAL_ADDITIONS_HEADING] + insertion
+    return "\n".join(lines[:end] + insertion + lines[end:])
 
 
 def new_ghi_md(title: str, sections: list, agent_seat: str) -> str:

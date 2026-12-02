@@ -28,7 +28,9 @@ pull request that does not merge, or merges onto a newer main, never replaces a 
 of main's; the merge program adopts into hr/store those that match the merge commit. It
 also selects, read-only, by the runner's default recordings directory, where a running
 after-merge test run saves each suite's recording as the suite passes: the merge program
-adopts those into hr/store only when that test run ends. It writes its output to hr/pr<n>/stdout and
+adopts those into hr/store only when that test run ends. Last, it selects, read-only, by
+the recordings already in hr/pr<n>/recorded-inputs, so a suite that passed in an earlier head
+test run of the same pull request, on files that all still match, does not run again. It writes its output to hr/pr<n>/stdout and
 hr/pr<n>/stderr; each line of the run's stderr, where it copies the
 runner's progress, is also printed on this program's stderr as it arrives,
 so a run stopped before it ends has shown how far it got. tripwire-bin/ goes first on PATH: its claude and codex log
@@ -229,7 +231,8 @@ def main(argv=None):
                  str(common.pull_request_head_test_run_saved_recorded_inputs_directory(
                      arguments, number)),
                  "--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout",
-                 str(run_all_test_suites.DEFAULT_RECORDED_INPUTS_DIRECTORY)],
+                 str(run_all_test_suites.DEFAULT_RECORDED_INPUTS_DIRECTORY),
+                 "--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout"],
                 cwd=helpers, env=environment, stdin=subprocess.DEVNULL,
                 stdout=stdout, stderr=subprocess.PIPE, text=True, errors="replace")
             copy_failures = {}

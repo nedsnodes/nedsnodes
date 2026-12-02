@@ -11,8 +11,8 @@ The seams are flags the tests use; cron passes none, so each takes its default:
   --state-file                  ~/.local/state/nedsnodes/no-sandbox-test-suites-run-on-main-in-a-quiet-gap.json
   --log-store-root              /home/nedlern/nedsnodes-logs
   --temporary-directory         holds the directory, named in step 6, of the worktree of
-                                main and the logs: TMPDIR when set, else ~/.cache/run-all-test-suites-temporary-log-directories,
-                                on disk, since ned-box's /tmp is a tmpfs that holds RAM
+                                main and the logs: where the runner makes its own log directories,
+                                as its --log-dir help says
   --runner-lock-file            ~/.claude/.run-all-test-suites.lock, the runner's own default
   --test-suite-runner-program   scripts/run-all-test-suites.py in the worktree of step 6
 
@@ -171,13 +171,13 @@ def module_loaded_by_path(name, path):
 
 
 git_redirecting_environment = module_loaded_by_path(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_output = module_loaded_by_path(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 
 
 def runner_module():

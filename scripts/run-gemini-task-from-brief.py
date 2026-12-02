@@ -28,7 +28,7 @@ agy runs on its own Google login, never on a Gemini API key: the launcher
 removes GEMINI_API_KEY from agy's environment, because a key is billed per
 call. It also removes GH_TOKEN and GITHUB_TOKEN, and leaves GH_ENTERPRISE_TOKEN
 and GITHUB_ENTERPRISE_TOKEN in place; how gh behaves inside the macOS sandbox is
-said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold-read-cell-common.py.
+said beside CREDENTIAL_DIRECTORIES in nn-systems/cold-read/cold_read_cell__common.py.
 When agy has no login, its "Authentication required." message is in
 the log.
 
@@ -46,7 +46,7 @@ A deadline longer than the selector's millisecond timeout can hold, about
 OverflowError.
 
 On ned-box, before its first agy starts, the run takes one of the agy run slots
-of nn-systems/general-tools/agy-runs-at-most-twelve-at-once-on-ned-box-slot-take-and-release-common.py,
+of nn-systems/general-tools/agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common.py,
 waiting while all are taken, and keeps it to its end. The deadline starts after
 the wait.
 
@@ -144,7 +144,10 @@ def main(argv=None):
                 prompt + f"\n\nWrite the task's report to this exact file: {report}\n",
                 prompt_source=f"the --brief file {brief} and one line naming the report",
                 instead="run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o, giving it a "
-                        "codex model with -m in place of any Gemini one.")
+                        "codex model with -m in place of any Gemini one"
+                        + ("" if subprocess.run(["git", "-C", str(checkout), "rev-parse", "--is-inside-work-tree"],
+                                                capture_output=True, check=False).returncode == 0 else
+                           ", and --outside-git-checkout, because -C is not a git checkout") + ".")
         except agy_cell.AgyPromptOverUserMessageLimitRefusal as refusal:
             print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
             return refusal.exit_code
