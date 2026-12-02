@@ -526,6 +526,32 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           result.returncode == 0 and result.stdout.startswith(f"shipped: {hyphen_draft} "),
           result.stdout + result.stderr)
 
+    # A <name>-draft.md is not walk <name>'s draft when <name>__draft.md holds
+    # the draft, nor when <name>-draft-minutes.md makes it walk <name>-draft's
+    # text; taking it as <name>'s add-only draft would REFUSE <name> once the
+    # store holds another copy of it.
+    both_drafts = "both-drafts-walk"
+    write_walk(walks, both_drafts, {"__draft": "# new draft\n", "-draft": "# old draft\n",
+                                    "": "# walk\n", "-minutes": "# minutes\n"})
+    result = ship(local_destination, str(walks / f"{both_drafts}.md"))
+    check("beside <name>__draft.md, <name>-draft.md is not shipped as the draft",
+          result.returncode == 0
+          and f"3 file(s) added ({both_drafts}__draft.md, {both_drafts}.md, "
+              f"{both_drafts}-minutes.md)" in result.stdout
+          and not (store_walk / f"{both_drafts}-draft.md").exists(),
+          result.stdout + result.stderr)
+    shorter = "shorter-name-walk"
+    write_walk(walks, shorter, {"": "# walk\n", "-minutes": "# minutes\n"})
+    write_walk(walks, f"{shorter}-draft", {"": "# the other walk, older\n", "-minutes": "# its minutes\n"})
+    ship(local_destination, str(walks / f"{shorter}-draft.md"))
+    (walks / f"{shorter}-draft.md").write_text("# the other walk, rewritten\n", encoding="utf-8")
+    result = ship(local_destination, str(walks / f"{shorter}.md"))
+    check("walk <name>-draft's text, named by its own minutes, is not walk <name>'s draft, "
+          "so a different copy of it in the store does not REFUSE walk <name>",
+          result.returncode == 0 and result.stdout.startswith(f"shipped: {shorter} ")
+          and f"{shorter}-draft.md" not in result.stdout,
+          result.stdout + result.stderr)
+
     # --- The store cannot be written: FAILED, exit 1 --------------------------
     result = ship(str(scratch / "no-store" / "cold-read-records"), str(walk_document),
                   extra_env={"PATH": str(scratch / "empty-bin")})

@@ -419,6 +419,15 @@ def main():
            None)
 
     case = Case()
+    draft = case.document("docs/walk/old-rules-draft.md", modified=2_000_000)
+    case.document("docs/walk/old-rules-cold-read-fast-read.md", modified=3_000_000)
+    expect("a walk started before the __draft name: a suggestions file newer than its <name>-draft.md is that read",
+           case.run("The walk-document is docs/walk/old-rules-draft.md."), None)
+    case.document("docs/walk/old-rules-draft-minutes.md", modified=1_000_000)
+    expect("a <name>-draft.md that its own minutes make a walk text is not read through <name>'s suggestions file",
+           case.run("The walk-document is docs/walk/old-rules-draft.md."), [draft])
+
+    case = Case()
     document = case.document("docs/plan-of-record.md")
     expect("an absolute file:// link is found",
            case.run(f"Open [plan](file://{document})."), [document])
