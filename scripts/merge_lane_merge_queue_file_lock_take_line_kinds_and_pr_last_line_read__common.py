@@ -42,6 +42,14 @@ def last_line(lines, number):
 
 
 def merge_queue_file_pull_request_last_line_and_its_place_read_under_lock(merge_queue_file, number):
-    """Return last_line() for the merge queue file as it is under its lock."""
+    """Return last_line() for the merge queue file as it is under its lock.
+
+    Raises OSError when the file cannot be read, a file that is not UTF-8 included, so a caller
+    that handles an unreadable file handles both.
+    """
     with merge_queue_file_exclusive_lock_take(merge_queue_file):
-        return last_line(Path(merge_queue_file).read_text().splitlines(), number)
+        try:
+            text = Path(merge_queue_file).read_text()
+        except UnicodeDecodeError as error:
+            raise OSError(f"{merge_queue_file} is not UTF-8: {error}") from error
+        return last_line(text.splitlines(), number)

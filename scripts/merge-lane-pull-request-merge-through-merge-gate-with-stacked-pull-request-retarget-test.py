@@ -478,8 +478,9 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
 
     def wait(seconds):
         if not waits and first_wait_appends_to_merge_queue:
-            with open(merge_queue_file, "a") as queue:
-                queue.writelines(text + "\n" for text in first_wait_appends_to_merge_queue)
+            with open(merge_queue_file, "ab") as queue:
+                queue.writelines(text if isinstance(text, bytes) else (text + "\n").encode()
+                                 for text in first_wait_appends_to_merge_queue)
         waits.append(seconds)
     saved_path, saved_home = os.environ["PATH"], os.environ.get("HOME")
     os.environ["PATH"] = f"{bin_directory}{os.pathsep}{saved_path}"
@@ -2893,6 +2894,23 @@ def merge_queue_line_cases(scratch):
           and f"Set it back by hand: gh pr edit 20 --repo nedsnodes/nedsnodes --base {BRANCH}\n"
               f"Then resume the merge queue as its STOPPED notice for pull request 10 says."
               in output and "Nothing needs doing" not in output, f"exit {exit_code}\n{output}")
+
+    routes = default_routes(STACKED_AND_NOT)
+    routes["pr merge"] = [base_modified, {}]
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-not-utf-8-after-the-retarget", [(GATE_PASSED, 0)], routes,
+        merge_queue=queued, first_wait_appends_to_merge_queue=[b"\xff\n"])
+    calls = argvs(gh_calls)
+    edits = [argv for argv in calls if argv[:2] == ["pr", "edit"]]
+    check("a merge queue file that is not UTF-8 when read after the retarget is unreadable: the "
+          "retargeted pull request is set back onto the branch, exit 6",
+          exit_code == 6 and [argv[:2] for argv in calls].count(["pr", "merge"]) == 1
+          and edits == [["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", "main"],
+                        ["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", BRANCH]]
+          and "merge-queue.txt could not be read, so whether a lane held the pull request after "
+              "the merge queue program chose it is unknown: " in output
+          and "is not UTF-8" in output and MERGE_QUEUE_LINE_CHANGED_STOP in output,
+          f"exit {exit_code}\n{json.dumps(calls)}\n{output}")
 
     exit_code, output, gh_calls, _, _ = run_case(
         scratch, "merge-queue-line-gone", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
