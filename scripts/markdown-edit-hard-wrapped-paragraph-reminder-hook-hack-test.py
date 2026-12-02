@@ -20,6 +20,7 @@ repository at its own path before any case writes to it.
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -842,6 +843,41 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     result = run_hook(payload_for(checkout, "Write", vanished_file, {"content": BROKEN_TEXT}))
     check("a written file that cannot be read is reported on stderr, exit 1",
           reported(result, "FileNotFoundError"), result.stdout + result.stderr)
+
+# The hook may wait on the install lock through another run's install of the Markdown parser's libraries,
+# then run its own; both must finish inside its registered timeout, or Claude Code kills it first.
+REPOSITORY_ROOT = HOOK_PATH.resolve().parents[1]
+
+
+def timeouts_of_registrations_running_the_hook(settings):
+    """The timeout of each hook registration whose command runs this hook: the first project path in the
+    command, as the shell splits it, is the hook's own, so a command that only passes its path as an argument
+    does not count."""
+    project_prefix = "$CLAUDE_PROJECT_DIR/"
+    timeouts = []
+    for groups in settings["hooks"].values():
+        for group in groups:
+            for hook_entry in group["hooks"]:
+                words = shlex.split(hook_entry.get("command", ""))
+                script = next((word for word in words if word.startswith(project_prefix)), None)
+                if script == f"{project_prefix}scripts/{HOOK_PATH.name}":
+                    timeouts.append(hook_entry.get("timeout"))
+    return timeouts
+
+
+argument_only_settings = {"hooks": {"PostToolUse": [{"hooks": [{
+    "command": f'python3 "$CLAUDE_PROJECT_DIR"/scripts/other-hook.py "$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name}',
+    "timeout": 999}]}]}}
+check("a hook that only passes this hook's path as an argument is not counted as running it",
+      timeouts_of_registrations_running_the_hook(argument_only_settings) == [],
+      timeouts_of_registrations_running_the_hook(argument_only_settings))
+registered_timeouts = timeouts_of_registrations_running_the_hook(
+    json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")))
+check("the hook is registered, with a timeout longer than two installs of the Markdown parser's libraries",
+      len(registered_timeouts) >= 1 and all(
+          isinstance(timeout, (int, float)) and timeout > 2 * parser_common.INSTALL_TIMEOUT_SECONDS
+          for timeout in registered_timeouts),
+      (registered_timeouts, parser_common.INSTALL_TIMEOUT_SECONDS))
 
 if failures:
     print(f"\n{len(failures)} case(s) failed")
