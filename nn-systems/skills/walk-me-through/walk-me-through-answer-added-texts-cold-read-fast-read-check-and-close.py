@@ -306,7 +306,7 @@ Withdrawn version 1 of item 3`, which ends at the next heading above `###`; so t
 added after the item was first shown is not passed over. It then works out once which held
 answers this close releases, as it records them below, and does the same after each released
 held sub-step, finding its heading by that sub-step's own M. It refuses when another heading already holds one of those counts or the
-walk-minutes record an answer to one, writing nothing in that pass; the headings an earlier pass
+walk-minutes record an answer to one, a held answer included, writing nothing in that pass; the headings an earlier pass
 of the same close numbered stay numbered, as a successful close writes them, and the refusal
 names them. A later check that refuses before the walk-minutes take the answer leaves them
 numbered too, and says so; a rerun of close does not number them again. It then writes a `#next_to_present` line as the
@@ -4229,7 +4229,10 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
             following.append((line, parts))
     if not following:
         return None
-    answered_in_minutes = set().union(*minutes_record(walk_finder, minutes.read_text(encoding="utf-8"), parser))
+    minutes_text = minutes.read_text(encoding="utf-8")
+    # An answer held for a later item is in no deciding line, yet that item's close records it under this number.
+    answered_in_minutes = (set().union(*minutes_record(walk_finder, minutes_text, parser))
+                           | held_answers_unresolved(walk_finder, minutes_text, parser))
     item, _, last = answered_numbers[0].rpartition(".")
     # A heading such as `### Items 2.2 and 2.3 of 4` holds counts after the answered one; numbering starts after them.
     last = max([int(number.rpartition(".")[2]) for number in unit[0] if number.rpartition(".")[0] == item]
