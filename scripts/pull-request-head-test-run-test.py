@@ -1105,6 +1105,16 @@ def run_cases_on_ned_box(workspace: Path):
           result.code == 0 and result.runner_calls[0]["argv"][-4:-2]
           == ["--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout", str(read_only_inputs)]
           and not read_only_inputs.exists(), repr(result))
+    save_directory_flag = ("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-"
+                           "match-checkout")
+    check("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout is "
+          "not passed to the runner unless given",
+          save_directory_flag not in result.runner_calls[0]["argv"], repr(result))
+    result = fixture.run(extra_arguments=[save_directory_flag])
+    check("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout is "
+          "passed through to the runner",
+          result.code == 0 and save_directory_flag in result.runner_calls[0]["argv"],
+          repr(result))
     commands_run = []
 
     def runner_that_is_not_started(command, run_from, monotonic, stream_to=None):
