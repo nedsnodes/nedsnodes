@@ -19,8 +19,13 @@ Usage:
 This is the lookup of the ruling-guide design, docs/issues/2118-ruling-agent-keeps-user-rulings-checks-approval-
 walk.md, section "The store, the lookup and the index file": tags and key phrases in, standing entries out, newest
 first. It opens the store read-only and needs no model; judging whether an entry bears on a question is
-ruling-guide's prompt's work, not this program's. The write commands and the approval-walk item check that the
-design gives this file are later parts of its build order.
+ruling-guide's prompt's work, not this program's. The approval-walk item check that the design gives this file is
+a later part of its build order.
+
+WRITES. The functions under "Writes" below are the store's writes besides the index program's: a note he approved,
+a finished search for stale sentences, and a request for a stale sentence delivered. They have no command line,
+because only scripts/ruling-guide-ask.py, ruling-guide's code, writes to the store; it calls them, each in its own
+transaction, on a connection from the index program's open_store.
 
 An entry matches when it carries any given tag or contains any given phrase. Only standing entries are returned.
 When an entry found is in a pair that ruling-guide's prompt linked, the other entry of every such pair is returned
@@ -54,6 +59,7 @@ index_program = importlib.util.module_from_spec(_index_program_spec)
 _index_program_spec.loader.exec_module(index_program)
 
 EXIT_OK, EXIT_COULD_NOT_RUN = 0, 2
+APPROVED_NOTE_ADDED_BY = "ruling-guide"
 
 NOTHING_TO_LOOK_UP_INSTRUCTIONS = (
     "Run it again with one or more --tag or --phrase options, each repeatable, for example:\n"
@@ -178,6 +184,71 @@ def lookup(connection, tags, phrases, tag_now):
                       for pair_id, state, other in pairs.get(entry_id, [])],
             "text": text, "agent_message_answered": answered})
     return entries
+
+
+# Writes. Each caller commits; see WRITES in the module docstring.
+
+def approved_note_add(connection, note):
+    """Store a note he approved as one standing approved-note entry, with its tags and triggers; return its entry id.
+
+    note holds text, tags, triggers, walk_minutes_path, walk_minutes_line, approved_at_utc and agent_seat, already
+    checked by the caller. The note is keyed by its walk-minutes file's name, its line and its text, so sending
+    the same note again stores it once and returns the id it already has. A note has no review date."""
+    walk_minutes_path = Path(note["walk_minutes_path"])
+    key = index_program.duplicate_key(index_program.KIND_APPROVED_NOTE, walk_minutes_path.name,
+                                      str(note["walk_minutes_line"]), note["text"])
+    entry = {
+        "kind": index_program.KIND_APPROVED_NOTE, "said_at_utc": note["approved_at_utc"], "text": note["text"],
+        "agent_message_answered": None, "source_machine": "ned-box", "source_path": str(walk_minutes_path),
+        "source_line": note["walk_minutes_line"], "agent_seat": note["agent_seat"], "session_id": None,
+        "added_at_utc": index_program.utc_now_text(), "added_by": APPROVED_NOTE_ADDED_BY, "duplicate_key": key,
+    }
+    # The note's tags were approved with it in the approval-walk item its walk-minutes line records.
+    index_program.add_entry(connection, entry, [("walk-minutes-line", set(note["tags"]))])
+    (entry_id,) = connection.execute("SELECT entry_id FROM entries WHERE duplicate_key = ?", (key,)).fetchone()
+    connection.executemany("INSERT OR IGNORE INTO approved_note_triggers (entry_id, note_trigger) VALUES (?, ?)",
+                           [(entry_id, note_trigger) for note_trigger in note["triggers"]])
+    return entry_id
+
+
+def stale_sentence_search_finished_entry_ids(connection, entry_ids):
+    """Return the set of entry_ids whose search for stale sentences has finished."""
+    marks = ",".join("?" * len(entry_ids))
+    return {entry_id for (entry_id,) in connection.execute(
+        f"SELECT entry_id FROM stale_sentence_searches_finished WHERE entry_id IN ({marks})", tuple(entry_ids))}
+
+
+def entry_ids_in_an_unreviewed_pair(connection, entry_ids):
+    """Return the set of entry_ids that are one entry of a pair still in the state unreviewed."""
+    found = set()
+    for first, second in connection.execute(
+            "SELECT first_entry_id, second_entry_id FROM entry_pairs WHERE state = 'unreviewed'"):
+        found |= {first, second} & set(entry_ids)
+    return found
+
+
+def stale_sentence_search_finished_record(connection, entry_id, key_phrases, paragraphs_kept, requests_delivered,
+                                          model):
+    connection.execute(
+        "INSERT OR REPLACE INTO stale_sentence_searches_finished (entry_id, finished_at_utc, key_phrases, "
+        "paragraphs_kept, requests_delivered, model) VALUES (?, ?, ?, ?, ?, ?)",
+        (entry_id, index_program.utc_now_text(), json.dumps(key_phrases, ensure_ascii=False), paragraphs_kept,
+         requests_delivered, model))
+
+
+def stale_sentence_request_already_delivered(connection, entry_id, machine, live_path, sentence):
+    return connection.execute(
+        "SELECT 1 FROM stale_sentence_requests_delivered WHERE entry_id = ? AND machine = ? AND live_path = ? "
+        "AND sentence = ?", (entry_id, machine, live_path, sentence)).fetchone() is not None
+
+
+def stale_sentence_request_delivered_record(connection, request, task_list, task_id):
+    """Record request, a dict of entry_id, machine, live_path, line, sentence and paragraph_sha256, as delivered."""
+    connection.execute(
+        "INSERT INTO stale_sentence_requests_delivered (entry_id, machine, live_path, line, sentence, "
+        "paragraph_sha256, task_list, task_id, delivered_at_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (request["entry_id"], request["machine"], request["live_path"], request["line"], request["sentence"],
+         request["paragraph_sha256"], str(task_list), task_id, index_program.utc_now_text()))
 
 
 def run_lookup(arguments):

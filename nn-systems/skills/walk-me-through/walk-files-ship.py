@@ -228,15 +228,36 @@ both 1 and 2 apply, 1 wins and the line opens `FAILED:`. A `FAILED:` line
 that carries the citation lists the refused files after what failed; an
 earlier `FAILED:` line names no refused file.
 
+RULING-GUIDE. Once a run leaves the minutes in the store, shipped or with
+another file REFUSED, it sends the walk's user-rulings to ruling-guide with
+`scripts/ruling-guide-ask.py --walk-closed <name>`, which stores each one it
+does not hold and runs the search for stale sentences
+(docs/issues/2118-ruling-agent-keeps-user-rulings-checks-approval-walk.md,
+section "Agent-instructions a new user-ruling makes stale"). Its lines go to
+stderr, among them a `delivered:` line for each task it wrote on
+agent-instructions-editor's task list. When the send fails or outlasts
+RULING_GUIDE_WALK_CLOSED_SEND_TIMEOUT_SECONDS, this program writes a task on
+the closing agent-seat's task list, the agent-seat whose ~/agents/<seat>
+checkout holds the walk, to run it again once the cause is fixed, and the
+stdout line opens FAILED, says what failed and where that task went, and
+keeps the shipment's summary and the minutes' citation; exit 1. A rerun
+searches only the user-rulings whose search did not finish. A run whose
+destination is overridden sends nothing, so a test never reaches the store
+ruling-guide reads, unless
+WALK_FILES_SHIP_RULING_GUIDE_ASK_PROGRAM_OVERRIDE names a program to run in
+its place.
+
 THE DESTINATION is the record shipper's one constant with the kind swapped to
 `walk/`. Its environment override, COLD_READ_RECORD_SHIP_DESTINATION, moves this
 kind with it, which is how the tests point at a scratch directory.
 """
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import importlib.util
+import io
 import os
 import pathlib
 import re
@@ -249,6 +270,14 @@ import typing
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 PROGRAM = "walk-files-ship"
+RULING_GUIDE_ASK_PROGRAM = REPO_ROOT / "scripts" / "ruling-guide-ask.py"
+RULING_GUIDE_ASK_PROGRAM_OVERRIDE_ENVIRONMENT_VARIABLE = "WALK_FILES_SHIP_RULING_GUIDE_ASK_PROGRAM_OVERRIDE"
+# ruling-guide-ask.py's own --walk-closed timeout, with room for its ssh hop from the Mac.
+RULING_GUIDE_WALK_CLOSED_SEND_TIMEOUT_SECONDS = 1500 + 180
+AGENT_SEAT_CHECKOUT = re.compile(r"/agents/(?P<seat>[^/]+)$")
+AGENT_SEAT_TASK_LISTS_DIRECTORY = pathlib.Path(
+    os.environ.get("WALK_FILES_SHIP_TASK_LISTS_DIRECTORY_OVERRIDE")
+    or pathlib.Path.home() / ".claude" / "tasks")
 WALK_DIRECTORY = REPO_ROOT / "docs" / "walk"
 WALK_KIND_DIRECTORY = "walk"
 
@@ -259,6 +288,11 @@ _shipper_spec = importlib.util.spec_from_file_location(
     "cold_read_record_ship", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-record-ship.py")
 shipper = importlib.util.module_from_spec(_shipper_spec)
 _shipper_spec.loader.exec_module(shipper)
+_task_write_spec = importlib.util.spec_from_file_location(
+    "agent_seat_task_list_new_pending_task_write__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
+task_write = importlib.util.module_from_spec(_task_write_spec)
+_task_write_spec.loader.exec_module(task_write)
 
 EXIT_SHIPPED = shipper.EXIT_SHIPPED
 EXIT_FAILED = shipper.EXIT_FAILED
@@ -628,15 +662,100 @@ def walk_files_ship_copy_or_place_step_failed_line_with_shipment_rerun_command_b
     return f"FAILED: {name} — {what_failed}. Rerun: `{rerun}`"
 
 
+def ruling_guide_walk_closed_send_program(destination: WalkStoreDestination):
+    """The program the send runs, or None when this run sends nothing: a
+    shipment to a destination other than the log-store's reaches no store
+    ruling-guide reads, unless a test names the program to run instead."""
+    override = os.environ.get(RULING_GUIDE_ASK_PROGRAM_OVERRIDE_ENVIRONMENT_VARIABLE)
+    if override:
+        return pathlib.Path(override)
+    log_store_walk_path = (shipper.split_destination(
+        shipper.LOG_STORE_RECORDS_DESTINATION)[1].parent / WALK_KIND_DIRECTORY)
+    if (os.environ.get(shipper.DESTINATION_ENVIRONMENT_VARIABLE)
+            or destination.walk_path != log_store_walk_path):
+        return None
+    return RULING_GUIDE_ASK_PROGRAM
+
+
+def closing_agent_seat_of_walk_directory(directory: pathlib.Path):
+    """The agent-seat whose checkout holds the walk's directory, or None."""
+    match = AGENT_SEAT_CHECKOUT.search(str(directory.resolve().parent.parent))
+    return match.group("seat") if match else None
+
+
+def ruling_guide_walk_closed_send(program: pathlib.Path, name: str):
+    """Send the walk's user-rulings to ruling-guide; return None when it
+    finished, else what failed. Its lines, each request it wrote among them,
+    go to stderr, so stdout keeps its one line."""
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(program), "--walk-closed", name],
+            capture_output=True, text=True, check=False,
+            timeout=RULING_GUIDE_WALK_CLOSED_SEND_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return (f"{program.name} did not finish within "
+                f"{RULING_GUIDE_WALK_CLOSED_SEND_TIMEOUT_SECONDS}s and was stopped")
+    except OSError as error:
+        return f"{program.name} could not be run: {error}"
+    sys.stderr.write(completed.stdout)
+    sys.stderr.write(completed.stderr)
+    if completed.returncode:
+        failed = [line for line in completed.stderr.splitlines() if line.startswith("FAILED")]
+        return (f"{program.name} exited {completed.returncode}"
+                + (f": {failed[0]}" if failed else ""))
+    return None
+
+
+def ruling_guide_send_retry_task_write(name: str, directory: pathlib.Path,
+                                       what_failed: str):
+    """Write the task to send again onto the closing agent-seat's task list;
+    return a sentence saying where it went, or what to do instead."""
+    rerun = walk_files_ship_rerun_command(name, directory)
+    seat = closing_agent_seat_of_walk_directory(directory)
+    if seat is None:
+        return (f"No task to rerun it was written, because {directory} is in "
+                f"no agent-seat's checkout: keep a task yourself to run `{rerun}` "
+                f"again once the cause is fixed.")
+    task_list = AGENT_SEAT_TASK_LISTS_DIRECTORY / f"nedsnodes-{seat}-tasks"
+    try:
+        task_list.mkdir(parents=True, exist_ok=True)
+        task_id = task_write.agent_seat_task_list_new_pending_task_write(
+            task_list, f"Run walk-files-ship.py {name} again once ruling-guide's send is fixed",
+            f"ruling-guide did not store approval-walk {name}'s user-rulings or finish "
+            f"their search for stale sentences: {what_failed}. Once the cause is fixed, "
+            f"run `{rerun}`; it searches only the user-rulings whose search did not finish.")
+    except OSError as error:
+        return (f"The task to rerun it could not be written to {task_list} ({error}): "
+                f"keep a task yourself to run `{rerun}` again once the cause is fixed.")
+    return f"Task #{task_id} on {seat}'s task list reruns it once the cause is fixed."
+
+
 def ship_walk(destination: WalkStoreDestination, name: str,
               directory: pathlib.Path) -> int:
     """One walk, one stdout line, one exit code. A new revised copy of the
     walk text is copied from a file of its own name in a temporary
     directory, because the store's add-only placing links a staged file
-    under the name it was staged with."""
+    under the name it was staged with. Once the minutes are in the store,
+    the walk's user-rulings are sent to ruling-guide (RULING-GUIDE in the
+    module docstring)."""
+    line = io.StringIO()
     with tempfile.TemporaryDirectory(prefix=f"{PROGRAM}-") as revised_copies:
-        return ship_walk_with_revised_copies_directory(
-            destination, name, directory, pathlib.Path(revised_copies))
+        with contextlib.redirect_stdout(line):
+            status = ship_walk_with_revised_copies_directory(
+                destination, name, directory, pathlib.Path(revised_copies))
+    line = line.getvalue().rstrip("\n")
+    program = ruling_guide_walk_closed_send_program(destination)
+    if status in (EXIT_SHIPPED, EXIT_REFUSED) and program is not None:
+        what_failed = ruling_guide_walk_closed_send(program, name)
+        if what_failed is not None:
+            retry = ruling_guide_send_retry_task_write(name, directory, what_failed)
+            line = (f"FAILED: {name} — ruling-guide did not store this approval-walk's "
+                    f"user-rulings or finish their search for stale sentences: "
+                    f"{what_failed}. Tell the user what failed. {retry} The shipment: "
+                    + (line.split(" — ", 1)[1] if " — " in line else line))
+            status = EXIT_FAILED
+    print(line)
+    return status
 
 
 def ship_walk_with_revised_copies_directory(destination: WalkStoreDestination,

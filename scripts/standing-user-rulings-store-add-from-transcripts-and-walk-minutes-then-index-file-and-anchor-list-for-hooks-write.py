@@ -53,8 +53,10 @@ program's prompt goes from standing to the status not-the-user's-words, which th
 leave out, and one marked so whose text the reader no longer tells is a prompt goes back to standing. So a prompt
 stored before the reader knew it drops out once the reader learns it, and fixing a reader that recognized too
 much clears the wrong marks at the next run. Pairs are not
-made: the design links two entries as a pair only when ruling-guide's prompt judges that they conflict, and
-that prompt is part 2, so entry_pairs stays empty, ready, with its unreviewed state.
+made: the design links two entries as a pair only when ruling-guide's prompt judges that they conflict, and no
+program judges that yet, so entry_pairs stays empty, ready, with its unreviewed state. The tables
+approved_note_triggers, stale_sentence_searches_finished and stale_sentence_requests_delivered are created here,
+with the rest of the store's schema, and written only by scripts/ruling-guide-ask.py.
 
 TAGS. From his own words: each GHI, pull request, task, system and repository file he names. From the
 agent message he answered: each GHI, pull request, task and system it names; a file it names is tagged by
@@ -161,6 +163,7 @@ ADDED_BY = "standing-user-rulings index program"
 
 KIND_USER_WORDS = "user-words"
 KIND_WALK_MINUTES_USER_RULING = "walk-minutes-user-ruling"
+KIND_APPROVED_NOTE = "approved-note"
 STATE_STANDING = "standing"
 STATE_NOT_THE_USERS_WORDS = "not-the-user's-words"
 # Each is the first prompt of an agent-session, passed with --first-prompt-file before the handoff-supervisor marked
@@ -239,6 +242,32 @@ CREATE TABLE IF NOT EXISTS index_program_runs (
     user_words_added INTEGER,
     walk_minutes_user_rulings_added INTEGER,
     failures TEXT
+);
+CREATE TABLE IF NOT EXISTS approved_note_triggers (
+    entry_id INTEGER NOT NULL REFERENCES entries (entry_id),
+    note_trigger TEXT NOT NULL CHECK (note_trigger IN ('read', 'edit', 'approval-walk-item-written')),
+    PRIMARY KEY (entry_id, note_trigger)
+);
+CREATE TABLE IF NOT EXISTS stale_sentence_searches_finished (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries (entry_id),
+    finished_at_utc TEXT NOT NULL,
+    key_phrases TEXT NOT NULL,
+    paragraphs_kept INTEGER NOT NULL,
+    requests_delivered INTEGER NOT NULL,
+    model TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stale_sentence_requests_delivered (
+    request_id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES entries (entry_id),
+    machine TEXT NOT NULL,
+    live_path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    sentence TEXT NOT NULL,
+    paragraph_sha256 TEXT NOT NULL,
+    task_list TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    delivered_at_utc TEXT NOT NULL,
+    UNIQUE (entry_id, machine, live_path, sentence)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_full_text USING fts5 (
     text, agent_message_answered, content='entries', content_rowid='entry_id');

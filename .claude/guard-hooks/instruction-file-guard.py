@@ -124,6 +124,8 @@ def guarded_write_deny_message(guarded_kind: str, draft_lines: str = "") -> str:
         "If the change needs his approval and he has approved this exact change, quote his exact "
         "approval words into {marker} at the root of your session's own checkout, then resubmit; "
         "the marker is used up by the one call it approves.\n"
+        "If he gave that approval in another agent-session, find his words with the /find-info skill, "
+        "section \"An approval\".\n"
         + PRE_APPROVED_CHANGE_MARKER_STEP + "\n"
         + COLD_READ_BEFORE_ASKING_SENTENCES + "\n"
         "If the change needs his approval, or you cannot tell whether it does, and he has not "
