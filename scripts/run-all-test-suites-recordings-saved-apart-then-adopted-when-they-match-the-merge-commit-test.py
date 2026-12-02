@@ -102,6 +102,42 @@ os.listdir = listdir_refusing_under_unreadable
 sys.exit(program.main(arguments))
 '''
 
+# Runs the runner with every file creation and removal under UNWRITABLE refused, as a
+# read-only directory refuses them; mode bits would not, for a process that writes through
+# them, such as root's.
+WRITES_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE = r'''
+import importlib.util, os, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+unwritable = os.path.realpath(UNWRITABLE)
+real_open, real_unlink = os.open, os.unlink
+
+def under_unwritable(path):
+    resolved = os.path.realpath(path)
+    return resolved == unwritable or resolved.startswith(unwritable + os.sep)
+
+def refused(kind, path):
+    print(f"injected {kind} refusal: {path}", file=sys.stderr)
+    return PermissionError(13, "Permission denied", str(path))
+
+def open_refusing_creation_under_unwritable(path, flags, *rest, **keywords):
+    if flags & os.O_CREAT and under_unwritable(path):
+        raise refused("creation", path)
+    return real_open(path, flags, *rest, **keywords)
+
+def unlink_refusing_under_unwritable(path, *rest, **keywords):
+    if under_unwritable(path):
+        raise refused("removal", path)
+    return real_unlink(path, *rest, **keywords)
+
+os.open = open_refusing_creation_under_unwritable
+os.unlink = unlink_refusing_under_unwritable
+sys.exit(program.main(arguments))
+'''
+
 # Runs the runner with its save failing and, right after the run reads a recording, another
 # run's save replacing that file.
 SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER = r'''
@@ -703,18 +739,18 @@ def main():
             next((scratch.root / save_to).glob("*")), SUITE)
         earlier = next(saved_apart.glob("*.json"))
         store_before = scratch.recording("store")
-        saved_apart.chmod(0o555)
-        try:
-            result = scratch.run(main_checkout, save_to=save_to)
-        finally:
-            saved_apart.chmod(0o755)
+        result = scratch.run(main_checkout, save_to=save_to,
+                             driver=WRITES_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE.replace(
+                                 "UNWRITABLE", repr(str(saved_apart))))
         check(f"a recording that cannot be saved apart, in {save_to}, leaves the store as it "
               f"was, and says the earlier recording where saves go could not be removed either",
-              f"inputs of {SUITE} not recorded: " in result.stdout
+              "injected creation refusal: " in result.stderr
+              and "injected removal refusal: " in result.stderr
+              and f"inputs of {SUITE} not recorded: " in result.stdout
               and f"Its earlier recordings on this checkout could not all be removed: {earlier} "
                   f"could not be removed: " in result.stdout
               and "Delete them before the next run" in result.stdout
-              and scratch.recording("store") == store_before, result.stdout)
+              and scratch.recording("store") == store_before, result.stdout + result.stderr)
 
     result = scratch.run(main_checkout, save_to="store",
                          driver=SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER)
