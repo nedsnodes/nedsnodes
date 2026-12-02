@@ -1674,8 +1674,8 @@ def main(argv=None, wait=time.sleep):
             if merge_queue_stop_printed(outputs, arguments.pull_request):
                 return EXIT_COULD_NOT_RUN
             if not_passed:
-                print("STOP: not merged: an after-merge test run in the background did not "
-                      "pass:\n" + "".join(f"- {line}\n" for line in not_passed) + "\n"
+                print("STOP: not merged: these after-merge test runs of earlier merges, run in "
+                      "the background, ended without passing, so main may be failing:\n" + "".join(f"- {line}\n" for line in not_passed) + "\n"
                       + merge_lane_2_next_step(outputs, arguments.pull_request))
                 return EXIT_COULD_NOT_RUN
         exit_code = merged_and_main_tested(arguments, wait, lock)
@@ -1815,10 +1815,10 @@ def after_merge_test_run_started_in_background(record_file, pull_request, merge_
               f"background: {what_failed}: {error}\n"
               f"This program runs it itself instead, below, and exits 3 even when it passes, so "
               f"that the merge queue stops and the error is seen. If the error names a cause "
-              f"you can fix, fix it; the merge needs nothing more, and the test run below "
-              f"reports its own result as a run in the background would. Otherwise, "
-              f"tell the user this message as printed, from its STOP line, which quotes the "
-              f"error, through this line.", flush=True)
+              f"you can fix, fix it. If it does not, tell the user this whole message as "
+              f"printed, which quotes the error. Either way, the "
+              f"merge needs nothing more, and if the test run below fails, its own lines say "
+              f"so and what to do.", flush=True)
         exit_code = steps_from_the_test_run_on()
         return (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE if exit_code == EXIT_MERGED
                 else exit_code)
