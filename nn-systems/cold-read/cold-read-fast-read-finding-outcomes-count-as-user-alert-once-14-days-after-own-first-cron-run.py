@@ -169,7 +169,7 @@ def failed_count_task_or_user_alert_write(text):
                   f"no user-alert is written and nothing needs doing about the failed update.", file=sys.stderr)
         else:
             print(f"Wrote task #{task_id} in {list_directory} for agent-seat {OWNING_AGENT_SEAT}.", file=sys.stderr)
-    except (OSError, UnicodeDecodeError) as task_error:
+    except OSError as task_error:
         print(f"The task for {OWNING_AGENT_SEAT} saying so could not be written, so a user-alert is written "
               f"instead: {task_error!r}", file=sys.stderr)
         try:
