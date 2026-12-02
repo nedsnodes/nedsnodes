@@ -403,16 +403,16 @@ locator = importlib.util.module_from_spec(_locator_spec)
 _locator_spec.loader.exec_module(locator)
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
@@ -422,9 +422,9 @@ transcript_mirror = importlib.util.module_from_spec(_transcript_mirror_spec)
 _transcript_mirror_spec.loader.exec_module(transcript_mirror)
 
 _saved_copy_put_back_spec = importlib.util.spec_from_file_location(
-    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+    / "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common.py")
 saved_copy_put_back = importlib.util.module_from_spec(_saved_copy_put_back_spec)
 _saved_copy_put_back_spec.loader.exec_module(saved_copy_put_back)
 

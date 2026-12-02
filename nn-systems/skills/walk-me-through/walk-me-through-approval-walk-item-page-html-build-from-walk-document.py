@@ -13,7 +13,7 @@ N and M are the running count of the item's heading; the walk name is the walk-d
 
 The item is found as the walk-me-through hooks and the walk check program,
 walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py, find it, through
-walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py: its unit runs from the heading that
+walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py: its unit runs from the heading that
 names it to the next item, a sub-step such as `### Item 4.1 of 9` being an item of its own. An item that shares a
 heading with others keeps only its own lines, from its opening, such as `**Item 12:**`, to the next opening; with
 no opening of its own, it keeps the heading's lines. A `Withdrawn` heading ends the item it falls in, and a
@@ -34,7 +34,7 @@ own, such as `**Item 12.1:**`, and leaves off a sub-step with none; it puts thes
 order, each line once, so a sub-step's lines that item 12's own already hold are not repeated.
 
 The text is rendered with the shared
-CommonMark parser, nn-systems/general-tools/markdown-commonmark-parser-with-tables-common.py, each line break kept, as the walk-document shows it. A paragraph that opens with
+CommonMark parser, nn-systems/general-tools/markdown_commonmark_parser_with_tables__common.py, each line break kept, as the walk-document shows it. A paragraph that opens with
 `Recommendation:` gets the class `rec`, and one that opens with `#approval_walk_`, such as `#approval_walk_item_waits_on`, gets the class `tag`.
 
 LINKS BETWEEN PAGES. The walk-minutes, the walk-document's sibling `<walk name>-minutes.md`, record each page's link
@@ -79,7 +79,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HEAD_STYLES_AND_FONTS_FILE = HERE / "walk-me-through-approval-walk-item-page-html-head-styles-and-fonts.html"
-FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 RECOMMENDATION_CLASS = "rec"
 TAG_CLASS = "tag"
 UNSAFE_LINK_SCHEMES = ("javascript:", "vbscript:", "data:")
@@ -140,8 +140,8 @@ def load_module(name, path):
 
 
 def walk_finder_and_parser_module():
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", FINDER_FILE)
-    return walk_finder, load_module("markdown_commonmark_parser_with_tables_common",
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common", FINDER_FILE)
+    return walk_finder, load_module("markdown_commonmark_parser_with_tables__common",
                                     walk_finder.MARKDOWN_PARSER_MODULE_FILE)
 
 

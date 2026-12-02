@@ -41,12 +41,12 @@ THIS_SCRIPT = "scripts/glossary-term-agent-facing-message-replaced-by-tool-messa
 # fails on such a citation.
 MOVED_FILES_NEW_PATHS = (
     "docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md",
-    "nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
-    "nn-systems/general-tools/tests/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common-test.py",
+    "nn-systems/general-tools/failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py",
+    "nn-systems/general-tools/tests/failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common__test.py",
     "nn-systems/general-tools/python-edit-changed-tool-message-to-agent-strings-check-reminder-hook.py",
     "nn-systems/general-tools/tests/python-edit-changed-tool-message-to-agent-strings-check-reminder-hook-test.py",
-    "nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py",
-    "nn-systems/general-tools/tests/python-source-tool-message-to-agent-string-collector-common-test.py",
+    "nn-systems/general-tools/python_source_tool_message_to_agent_string_collector__common.py",
+    "nn-systems/general-tools/tests/python_source_tool_message_to_agent_string_collector__common__test.py",
     "scripts/tool-message-to-agent-ask-two-fresh-agents-next-step-and-check-named-script-flags.py",
     "scripts/tool-message-to-agent-ask-two-fresh-agents-next-step-and-check-named-script-flags-test.py",
 )
@@ -159,7 +159,9 @@ def main() -> int:
         old = new
         for new_part, old_part in OLD_NAME_PARTS:
             old = old.replace(new_part, old_part)
-        if Path(old).exists():
+        # A snake_case path, which a later rename gave the file, holds no part OLD_NAME_PARTS
+        # matches, so its derived old path is the path itself and there is nothing to move.
+        if old != new and Path(old).exists():
             git("mv", old, new)
     leftovers = []
     for path in git("ls-files", "-z").split("\0"):

@@ -56,15 +56,7 @@ A spelling, grammar or punctuation fix is an obvious-error-fix, which the projec
 
 ## Prose, code and data
 
-Each change is judged by the kind of text it changes. A file can hold more than one kind, and each part of it is judged by its own kind. A rule on this page that names no kind covers every kind.
-
-Prose is text that people or agents read: Markdown, the commands and code examples inside it included; every comment other than one that says what a piece of code does or why or tells a program what to do; and the English of a message a program prints or a prompt a program hands to an agent, even when it sits inside a program's source.
-
-Code is text that a program runs: source code, a test, a hook, a shell script, and a docstring or comment that says what a piece of code does or why or tells a program what to do. A program includes the operating system, a shell, git and Claude Code.
-
-Data is text that a program reads for its values rather than runs: a settings file such as `.claude/settings.json`, a JSON or YAML file, an environment variable, a crontab entry, and a part of a Markdown file that a program reads, such as a GHI-MD's first heading or a table row a script parses. A part that people read and a program also reads is prose and data at once, and a rule that covers prose only, such as obvious-error-fix or cosmetic-change, does not cover it. `CLAUDE.md`'s rule for reviewing a pull request reviews data as it reviews code; this page treats data as a kind of its own only to decide what needs approval.
-
-obvious-error-fix and cosmetic-change cover prose only, never code or data: a broken path in a script is a bug, fixed as any code change is, not an obvious-error. When it is unclear which kind a text is, ask the user. Logs are kept outside the repository, in the log-store, and this page does not cover them.
+Each part of a change is judged by its text-kind, which the project glossary defines. A rule on this page that names no text-kind covers every text-kind. When it is unclear which text-kind a part is, ask the user. Logs are kept outside the repository, in the log-store, and this page does not cover them.
 
 ## How to ask, and how to make a change
 

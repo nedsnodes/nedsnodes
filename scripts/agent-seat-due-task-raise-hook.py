@@ -204,7 +204,7 @@ child an agent-seat's program starts. A child inherits the agent-seat's
 environment, CLAUDE_CODE_TASK_LIST_ID included, and the raise text would be
 the last thing the child says, which its caller reads as the answer. The
 hook stays silent when
-nn-systems/general-tools/agent-session-unattended-by-user-check-common.py
+nn-systems/general-tools/agent_session_unattended_by_user_check__common.py
 says no user attends the agent-session; the Stop payload carries no field
 that tells an attended agent-session from a headless child.
 
@@ -227,20 +227,20 @@ from pathlib import Path
 
 # Every Stop hook obeys this rule first: see the module's docstring.
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
 _agent_session_unattended_by_user_check_common_specification = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
-agent_session_unattended_by_user_check_common = importlib.util.module_from_spec(
+    / "agent_session_unattended_by_user_check__common.py")
+agent_session_unattended_by_user_check__common = importlib.util.module_from_spec(
     _agent_session_unattended_by_user_check_common_specification)
 _agent_session_unattended_by_user_check_common_specification.loader.exec_module(
-    agent_session_unattended_by_user_check_common)
+    agent_session_unattended_by_user_check__common)
 
 _HOOK_DIRECTORY = Path(__file__).resolve().parent
 
@@ -448,7 +448,7 @@ def walk_finder_and_answer_program():
     if not _walk_modules:
         _walk_modules.extend((
             _load_module_by_path(
-                "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+                "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                 WALK_FINDER_FILE),
             _load_module_by_path(
                 "walk_me_through_answer_added_texts_cold_read_fast_read_check_and_close",
@@ -986,11 +986,11 @@ def due_task_lines(tasks: dict, directory: Path, state: dict,
 
 
 WALK_FINDER_FILE = (_HOOK_DIRECTORY.parent / "nn-systems" / "skills" / "walk-me-through"
-                    / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+                    / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 WALK_ANSWER_PROGRAM_FILE = WALK_FINDER_FILE.with_name(
     "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
 HANDOFF_THRESHOLD_HOOK_FILE = _HOOK_DIRECTORY / "handoff-context-threshold-hook.py"
-TRANSCRIPT_RECORDS_FILE = _HOOK_DIRECTORY / "claude-code-session-transcript-records-read-backward-common.py"
+TRANSCRIPT_RECORDS_FILE = _HOOK_DIRECTORY / "claude_code_session_transcript_records_read_backward__common.py"
 NEXT_ACTION_STATE_KEY = "next_action_prompt"
 OPEN_OUTCOME_MARK = "<open>"
 NEXT_ACTION_LISTED_TASKS_LIMIT = 40
@@ -1147,7 +1147,7 @@ def next_action_prompt_lines(payload: dict, tasks: dict, directory: Path, state:
     if not transcript.is_file():
         return None
     walk_finder = _load_module_by_path(
-        "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+        "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
         WALK_FINDER_FILE)
     top = walk_finder.checkout_top(Path(cwd))
     if top is None or not (top / walk_finder.WALK_DIRECTORY).is_dir():
@@ -1171,7 +1171,7 @@ def next_action_prompt_lines(payload: dict, tasks: dict, directory: Path, state:
             return None
     except handoff.TranscriptCouldNotBeFullyRead:
         return None  # running work that cannot be counted is not idleness
-    records = _load_module_by_path("claude_code_session_transcript_records_read_backward_common",
+    records = _load_module_by_path("claude_code_session_transcript_records_read_backward__common",
                                    TRANSCRIPT_RECORDS_FILE).records_newest_first(transcript)
     tool_use_id = newest_tool_use_id(records)
     recorded = state.get(NEXT_ACTION_STATE_KEY)
@@ -1205,7 +1205,7 @@ def run(stdin_text: str, environment, home: Path, now: datetime) -> "str | None"
                         "so no task was checked")
     if stop_hooks_stay_silent_rule.stop_hook_stays_silent_while_agent_answers_a_stop_hook(payload):
         return None
-    if agent_session_unattended_by_user_check_common.agent_session_unattended_by_user(environment):
+    if agent_session_unattended_by_user_check__common.agent_session_unattended_by_user(environment):
         return None  # a headless child: the raise would replace the answer its caller reads
     directory = task_list_directory(home, environment)
     if directory is None:

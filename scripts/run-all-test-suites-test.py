@@ -133,7 +133,7 @@ git("commit", "-q", "-m", "the suite's own commit")
 
 # A child this suite gives GIT_DIR of its own must still get it: that is the
 # fixture pattern nn-systems/cold-read/tests/cold-read-grid-test.py and
-# nn-systems/cold-read/tests/cold-read-cell-common-test.py are built on.
+# nn-systems/cold-read/tests/cold_read_cell__common__test.py are built on.
 child = dict(os.environ)
 child["GIT_DIR"] = str(here / "the-child-s-own-git-directory")
 child_saw = subprocess.run(
@@ -383,6 +383,21 @@ with tempfile.TemporaryDirectory() as scratch:
           "SELECTED passes-test.sh: no recording of its inputs on this machine yet"
           in result.stdout and "passes-test.sh" in ran(root),
           (result.stdout, ran(root)))
+
+# --- A suite whose name sets its kind off with a double underscore runs too ----
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {"a-test.py": PASSES, "b__common__test.py": PASSES,
+                            "c_test.py": PASSES})
+    (repo / "d__test.sh").write_text(SHELL_SUITE_PREAMBLE + "exit 0\n")
+    git(repo, "add", "--", "d__test.sh")
+    git(repo, "commit", "-q", "-m", "double-underscore suites")
+    result = run(root)
+    check("a tracked *__test.py and *__test.sh run beside the *-test.py suites, "
+          "and a *_test.py with one underscore does not",
+          ran(root) == ["a-test.py", "b__common__test.py", "d__test.sh"], ran(root))
+    check("a *__test.sh suite runs under sh",
+          "PASS d__test.sh" in result.stdout, (result.stdout, result.stderr))
 
 # --- A suite's raw traces go once its recording is saved -----------------------
 with tempfile.TemporaryDirectory() as scratch:

@@ -11,7 +11,7 @@ Usage:
   --check       compare what this machine has installed with the table; exit 1
                 when any job differs, or when this machine runs a job the
                 table does not name; exit 2 when a job or a crontab line is
-                #scheduled_job_state_could_not_be_checked#. Changes nothing.
+                #scheduled_job_state_could_not_be_checked. Changes nothing.
   --install     make this machine's crontab and launchd jobs what the table
                 says. A job already installed as the table says is left alone.
   --start-once  with --install: after installing, ask launchd to run each
@@ -22,7 +22,7 @@ Usage:
                 take off every job.
   --remove-not-in-table
                 take off this machine every job --check marks
-                #scheduled_job_not_in_table#. Takes no --job. Exits 1 when it leaves a line KEPT.
+                #scheduled_job_not_in_table. Takes no --job. Exits 1 when it leaves a line KEPT.
   --job NAME    limit the run to this job of the table; repeat for several.
                 Without it --print, --check and --install take every job the
                 table places on this machine.
@@ -131,7 +131,7 @@ from its entry, in a pull request: at the next pull into each machine's
 reference-checkout, --remove-not-in-table takes it off that machine. Do not
 run --remove --job NAME first: while the job's entry is still in the table,
 the --install after the next pull, whatever it merges, installs the job
-again. --check, run without --job, marks #scheduled_job_not_in_table# each job this machine runs that no job of the table names for it:
+again. --check, run without --job, marks #scheduled_job_not_in_table each job this machine runs that no job of the table names for it:
 a cron line whose command runs a program from the machine's clone, directly or
 through an interpreter, and is no cron job's line of the table — not a
 comment, not a line that sets a variable, and not a line that only reads or
@@ -140,9 +140,9 @@ label is no launchd job's of the table.
 A plist written before that line existed is not found. A cron line whose
 programs this program cannot tell, because it gives an interpreter or env an
 option, defines a function, or names no program after its interpreter or env,
-is marked #scheduled_job_state_could_not_be_checked# instead, with which of these it does, and
+is marked #scheduled_job_state_could_not_be_checked instead, with which of these it does, and
 --remove-not-in-table leaves it in place.
---remove-not-in-table takes exactly the #scheduled_job_not_in_table# jobs off, except a cron line that also
+--remove-not-in-table takes exactly the #scheduled_job_not_in_table jobs off, except a cron line that also
 runs a job that is not a program of the clone: it reports that line as KEPT
 and leaves it for a person to edit, since removing it would stop the other
 job too. A later pipeline stage, such as the logger of `job | logger`, only
@@ -184,21 +184,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _shell_reader_spec = importlib.util.spec_from_file_location(
-    "shell_command_tree_sitter_bash_reader_common",
-    Path(__file__).resolve().with_name("shell-command-tree-sitter-bash-reader-common.py"))
+    "shell_command_tree_sitter_bash_reader__common",
+    Path(__file__).resolve().with_name("shell_command_tree_sitter_bash_reader__common.py"))
 shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
 _shell_reader_spec.loader.exec_module(shell_reader)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
-    Path(__file__).resolve().with_name("failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py"))
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
+    Path(__file__).resolve().with_name("failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py"))
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
 PROGRAM = "install-scheduled-jobs-on-this-machine"
-DIFFERS_HASHTAG = "#scheduled_job_differs_from_table#"
-NOT_IN_TABLE_HASHTAG = "#scheduled_job_not_in_table#"
-NOT_CHECKED_HASHTAG = "#scheduled_job_state_could_not_be_checked#"
+DIFFERS_HASHTAG = "#scheduled_job_differs_from_table"
+NOT_IN_TABLE_HASHTAG = "#scheduled_job_not_in_table"
+NOT_CHECKED_HASHTAG = "#scheduled_job_state_could_not_be_checked"
 TABLE_FILE_NAME = "scheduled-jobs-on-each-machine.json"
 SCHEDULERS = ("cron", "launchd")
 # Reject table overrides of program-owned plist keys to avoid conflicting definitions.
@@ -1130,7 +1130,7 @@ def main(argv=None, platform: str = sys.platform, home: Path = None, table_path:
                       help="take the jobs named by --job off this machine")
     mode.add_argument("--remove-not-in-table", action="store_true",
                       help="take off this machine every job --check marks "
-                           "#scheduled_job_not_in_table#")
+                           "#scheduled_job_not_in_table")
     parser.add_argument("--job", action="append", metavar="NAME",
                         help="limit the run to this job; repeat for several")
     parser.add_argument("--start-once", action="store_true",
@@ -1142,7 +1142,7 @@ def main(argv=None, platform: str = sys.platform, home: Path = None, table_path:
         parser.error("--remove needs --job: name each job to take off this machine")
     if arguments.remove_not_in_table and arguments.job:
         parser.error("--remove-not-in-table takes no --job: it removes every job --check "
-                     "marks #scheduled_job_not_in_table#")
+                     "marks #scheduled_job_not_in_table")
 
     home = Path(home) if home is not None else Path.home()
     table_path = Path(table_path) if table_path is not None \

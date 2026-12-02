@@ -138,7 +138,7 @@ hook's exit 1 as a non-blocking error and still ends the turn.
 DURING AN EMERGENCY STOP, while the emergency-stop file is in force or cannot
 be read, this hook is silent: an agent-seat shows no approval-walk item then,
 and every reply goes through. The stop is read by
-nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py."""
+nn-systems/skills/emergency-stop/emergency_stop_file_in_force_read__common.py."""
 import importlib.util
 import json
 import os
@@ -146,20 +146,20 @@ import sys
 from pathlib import Path
 
 WALK_FINDER_FILE = (Path(__file__).resolve().parent
-                    / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+                    / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 _walk_finder_spec = importlib.util.spec_from_file_location(
-    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", WALK_FINDER_FILE)
+    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common", WALK_FINDER_FILE)
 walk_finder = importlib.util.module_from_spec(_walk_finder_spec)
 _walk_finder_spec.loader.exec_module(walk_finder)
 EMERGENCY_STOP_READER_FILE = (Path(__file__).resolve().parent.parent / "emergency-stop"
-                              / "emergency-stop-file-in-force-read-common.py")
+                              / "emergency_stop_file_in_force_read__common.py")
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (
     walk_finder.REPOSITORY_TOP / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 ATTENDANCE_CHECK_FILE = (walk_finder.REPOSITORY_TOP / "nn-systems" / "general-tools"
-                         / "agent-session-unattended-by-user-check-common.py")
+                         / "agent_session_unattended_by_user_check__common.py")
 TRANSCRIPT_READER_FILE = (walk_finder.REPOSITORY_TOP / "scripts"
-                          / "claude-code-session-transcript-records-read-backward-common.py")
+                          / "claude_code_session_transcript_records_read_backward__common.py")
 # The answer hook holds the closing line's answer letters, which its test checks against the walk-me-through skill.
 ANSWER_HOOK_FILE = (Path(__file__).resolve().parent / "walk-me-through-user-short-answer-to-approval-walk-item-"
                     "expanded-into-instructions-user-prompt-submit-hook.py")
@@ -261,7 +261,7 @@ OLD_MARKER_INSTRUCTIONS = (
 def transcript_records(transcript_path):
     """The records from the newest one that opens a turn, and the newest one holding a
     `turnOrigin`, to the transcript's end: all that turn_reply_text and turn_answers_user read."""
-    reader = walk_finder.load_module("claude_code_session_transcript_records_read_backward_common",
+    reader = walk_finder.load_module("claude_code_session_transcript_records_read_backward__common",
                          TRANSCRIPT_READER_FILE)
     return reader.records_from_newest_boundary_to_end(transcript_path, is_turn_start, lambda record: "turnOrigin" in record)
 
@@ -404,7 +404,7 @@ def block_output(opening, instructions, **values):
 def run(stdin_text, environment):
     """Return the text to print, or None."""
     payload = json.loads(stdin_text)
-    rule = walk_finder.load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    rule = walk_finder.load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
                        STOP_HOOKS_STAY_SILENT_RULE_FILE)
     if rule.stop_hook_stays_silent_while_agent_answers_a_stop_hook(payload):
         return None
@@ -413,10 +413,10 @@ def run(stdin_text, environment):
 
 def output_for(payload, environment):
     """A block naming the waiting items the reply leaves out, or why they are unknown; or None."""
-    if walk_finder.load_module("agent_session_unattended_by_user_check_common",
+    if walk_finder.load_module("agent_session_unattended_by_user_check__common",
                                ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment):
         return None
-    emergency_stop = walk_finder.load_module("emergency_stop_file_in_force_read_common", EMERGENCY_STOP_READER_FILE)
+    emergency_stop = walk_finder.load_module("emergency_stop_file_in_force_read__common", EMERGENCY_STOP_READER_FILE)
     stop_state = emergency_stop.emergency_stop_file_state_read(emergency_stop.emergency_stop_folder(environment))
     if isinstance(stop_state, (emergency_stop.InForce, emergency_stop.Unreadable)):
         return None

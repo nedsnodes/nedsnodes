@@ -20,7 +20,7 @@ The read step also never reads some of an item's text in this layout: `## Item 2
 
 The cause is in the walk-document item finder. `item_unit_spans` takes the malformed heading as the start of a unit that names no item, so item 2's unit ends there. `approval_walk_item_sub_step_units_below_item_in_walk_document` then passes over `### Item 2.2 of 3`: a sub-step that comes after a unit naming no item is taken only when it gives the item's total. So the item has no numbered sub-steps, and its unit holds only its introduction.
 
-Run on ned-box on 2026-11-29 in a worktree of main at commit `a13cd7883`, the script `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/MD-skills/ghi-drafts/walk-finder-malformed-sub-step-heading-before-numbered-sub-step-with-other-total-repro/repro.py` calls the finder on that layout. Run it from the root of a checkout of main as `python3 -B <script> nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`. It printed:
+Run on ned-box on 2026-11-29 in a worktree of main at commit `a13cd7883`, the script `nedlern@ned-box:/home/nedlern/nedsnodes-logs/seats/MD-skills/ghi-drafts/walk-finder-malformed-sub-step-heading-before-numbered-sub-step-with-other-total-repro/repro.py` calls the finder on that layout. Run it from the root of a checkout of main as `python3 -B <script> nn-systems/skills/walk-me-through/walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py`. It printed:
 
 ```
 (['1'], '4', None, 2, 6)
@@ -42,7 +42,7 @@ The function `approval_walk_item_unnumbered_sub_step_headings_numbered`, in the 
 
 ## Why it happens
 
-`item_unit_spans`, in the walk-document item finder `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`, ends a numbered sub-step's unit at the next `###` heading. So the trailing unnumbered heading belongs to no numbered sub-step. The answer program's `approval_walk_item_first_numbered_sub_step_without_answer` picks only from numbered sub-steps, so it never picks the trailing heading either. When `#next_to_present` names a sub-step number such as 3.2, that function looks only for sub-steps below 3.2, so it returns None.
+`item_unit_spans`, in the walk-document item finder `nn-systems/skills/walk-me-through/walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py`, ends a numbered sub-step's unit at the next `###` heading. So the trailing unnumbered heading belongs to no numbered sub-step. The answer program's `approval_walk_item_first_numbered_sub_step_without_answer` picks only from numbered sub-steps, so it never picks the trailing heading either. When `#next_to_present` names a sub-step number such as 3.2, that function looks only for sub-steps below 3.2, so it returns None.
 
 ## Reproduction
 

@@ -21,7 +21,7 @@ from pathlib import Path
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 MARKDOWN_PARSER_MODULE = (CHECKOUT / "nn-systems" / "general-tools"
-                          / "markdown-commonmark-parser-with-tables-common.py")
+                          / "markdown_commonmark_parser_with_tables__common.py")
 DESIGN_WRITING_AGENT_INSTRUCTIONS_PATH = "docs/agents/queue/design-to-main-design-writing-agent-instructions.md"
 
 DECISIONS_SECTION_HEADING_TO_HASHTAGS_A_LINE_UNDER_IT_MAY_BEGIN_WITH = {
@@ -44,7 +44,7 @@ def markdown_parser():
     """Return the project's CommonMark parser; raise CouldNotRun when it cannot be loaded."""
     try:
         specification = importlib.util.spec_from_file_location(
-            "markdown_commonmark_parser_with_tables_common", MARKDOWN_PARSER_MODULE)
+            "markdown_commonmark_parser_with_tables__common", MARKDOWN_PARSER_MODULE)
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
         return module.markdown_parser()

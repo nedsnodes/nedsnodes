@@ -36,24 +36,24 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 _crash_notice_spec = importlib.util.spec_from_file_location(
-    "guard_hook_crash_fail_open_with_notice_common",
-    Path(__file__).resolve().parent / "guard-hook-crash-fail-open-with-notice-common.py")
+    "guard_hook_crash_fail_open_with_notice__common",
+    Path(__file__).resolve().parent / "guard_hook_crash_fail_open_with_notice__common.py")
 _crash_notice = importlib.util.module_from_spec(_crash_notice_spec)
 _crash_notice_spec.loader.exec_module(_crash_notice)
 
 with _crash_notice.guard_hook_crash_fail_open_with_notice_context_manager(
         __file__, __name__ == "__main__"):
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common",
-        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell-command-tree-sitter-bash-reader-common.py")
+        "shell_command_tree_sitter_bash_reader__common",
+        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell_command_tree_sitter_bash_reader__common.py")
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
 
     _deferred_marker_file_spec = importlib.util.spec_from_file_location(
-        "handoff_deferred_marker_and_refused_commands_files_common",
-        REPOSITORY_ROOT / "nn-systems" / "handoff" / "handoff-deferred-marker-and-refused-commands-files-common.py")
-    handoff_deferred_marker_and_refused_commands_files_common = importlib.util.module_from_spec(_deferred_marker_file_spec)
-    _deferred_marker_file_spec.loader.exec_module(handoff_deferred_marker_and_refused_commands_files_common)
+        "handoff_deferred_marker_and_refused_commands_files__common",
+        REPOSITORY_ROOT / "nn-systems" / "handoff" / "handoff_deferred_marker_and_refused_commands_files__common.py")
+    handoff_deferred_marker_and_refused_commands_files__common = importlib.util.module_from_spec(_deferred_marker_file_spec)
+    _deferred_marker_file_spec.loader.exec_module(handoff_deferred_marker_and_refused_commands_files__common)
 is_program = shell_reader.is_program
 
 COLD_READ_GRID_PROGRAM = "cold-read-grid.py"
@@ -190,13 +190,13 @@ def main(stdin=sys.stdin, handoff_directory=None) -> int:
         return 0
     working_directory = str(payload.get("cwd") or "")
     filled = {"working_directory": working_directory or "not given", "command_json": json.dumps(command)}
-    handoff_directory = handoff_directory or handoff_deferred_marker_and_refused_commands_files_common.default_handoff_directory()
+    handoff_directory = handoff_directory or handoff_deferred_marker_and_refused_commands_files__common.default_handoff_directory()
     try:
         runs_grid = command_runs_cold_read_grid_script(command)
     except shell_reader.ShellParserUnavailable as error:
         # Unparsed, the command may start a grid; that matters only during a deferral.
         try:
-            deferral_is_on = handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_exists(handoff_directory, session_id)
+            deferral_is_on = handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_exists(handoff_directory, session_id)
         except OSError:
             deferral_is_on = True
         if deferral_is_on:
@@ -207,13 +207,13 @@ def main(stdin=sys.stdin, handoff_directory=None) -> int:
     if not runs_grid:
         return 0
     try:
-        if not handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_exists(handoff_directory, session_id):
+        if not handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_exists(handoff_directory, session_id):
             return 0
     except OSError as problem:
         add_context(MARKER_LOOKUP_FAILED_CONTEXT.format(problem=problem, **filled))
         return 0
     try:
-        handoff_deferred_marker_and_refused_commands_files_common.cold_read_full_run_command_refused_during_handoff_deferral_append(
+        handoff_deferred_marker_and_refused_commands_files__common.cold_read_full_run_command_refused_during_handoff_deferral_append(
             handoff_directory, session_id, command, working_directory)
     except OSError as problem:
         deny(COLD_READ_FULL_RUN_REFUSED_NOT_SAVED_REASON.format(
