@@ -398,7 +398,7 @@ def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, toke
     never join the line above the start mark: an item label straight above a start mark whose text opens with `---`
     front matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading
     underline. The blocks above and below a pair stay apart, so a heading indented below a pair that follows a list
-    is no part of the list, and a comment that closes on a mark's line, as in `--> #new_start_1`, still closes
+    is no part of the list, and a comment whose `-->` stands on a mark's line, before the mark, still closes
     there. The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
     tokens = parser.parse(text) if tokens is None else tokens
     lines = text.split("\n")
