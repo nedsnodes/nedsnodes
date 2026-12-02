@@ -298,12 +298,19 @@ END_OF_OUTPUT = object()
 
 
 def output_lines_put_on_queue_then_end(stream, lines):
-    """Put each line read from stream on lines, then END_OF_OUTPUT, or the exception reading raised."""
+    """Put each line read from stream on lines, then END_OF_OUTPUT, or the exception reading raised.
+    After that exception, such as a decode error, read the rest without decoding and drop it: the
+    runner, stopped, writes its report, and blocks writing it when nothing reads the pipe."""
     try:
         for line in stream:
             lines.put(line)
     except Exception as error:
         lines.put(error)
+        try:
+            while stream.buffer.read1():
+                pass
+        except (OSError, ValueError):
+            pass
     else:
         lines.put(END_OF_OUTPUT)
 
@@ -337,6 +344,15 @@ def run_passing_on_each_output_line(command, cwd, line_received, stop_opening, r
         while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
             pass
     except BaseException:
+        # A line read before the stop, such as the runner's first, naming its log directory, is
+        # still passed on.
+        try:
+            while True:
+                line = lines.get_nowait()
+                if isinstance(line, str):
+                    line_received(line)
+        except Exception:
+            pass
         sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
                                                  process.pid, cwd, stop_opening, rerun_line))
         raise

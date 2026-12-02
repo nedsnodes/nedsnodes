@@ -523,6 +523,68 @@ def main():
               "exit status is returned", (status, lines) == (3, ["first\n", "seen\n"]),
               (status, lines))
 
+        # A runner line that is not UTF-8 stops the run; the runner, stopped, then writes more
+        # than a pipeful, which is still read, so it ends of the SIGTERM and is not killed.
+        stderr_before = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c",
+                     "import os, signal, sys, time\n"
+                     "def stopped(*_):\n"
+                     "    sys.stdout.buffer.write(b'x' * 1000000)\n"
+                     "    sys.stdout.flush()\n"
+                     "    os._exit(0)\n"
+                     "signal.signal(signal.SIGTERM, stopped)\n"
+                     "sys.stdout.buffer.write(b'\\xff\\n')\n"
+                     "sys.stdout.flush()\n"
+                     "time.sleep(60)\n"], scratch, lambda line: None, STOP_OPENING, RERUN_LINE)
+                raised = None
+            except UnicodeDecodeError as error:
+                raised = error
+            report = sys.stderr.getvalue()
+        finally:
+            sys.stderr = stderr_before
+        check("after a runner line that is not UTF-8, the rest of its output is still read, so "
+              "the runner writing more than a pipeful as it stops ends of SIGTERM and no stop "
+              "report is written", raised is not None and report == "", (raised, report))
+
+        # A stop that lands after the reader queued a line, before this thread passed it on,
+        # still passes it on: the runner's first line names its log directory.
+        class QueueStoppedAtFirstLine(queue.SimpleQueue):
+            stopped = False
+
+            def get(self, block=True, timeout=None):
+                if not QueueStoppedAtFirstLine.stopped:
+                    QueueStoppedAtFirstLine.stopped = True
+                    deadline = time.monotonic() + 30
+                    while self.empty() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    raise SystemExit(128 + signal.SIGTERM)
+                return super().get(block, timeout)
+
+        queued_lines = []
+        saved_queue = program.queue.SimpleQueue
+        program.queue.SimpleQueue = QueueStoppedAtFirstLine
+        stderr_before = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c",
+                     "import time\nprint('log directory line', flush=True)\ntime.sleep(60)\n"],
+                    scratch, queued_lines.append, STOP_OPENING, RERUN_LINE)
+                stop = None
+            except SystemExit as error:
+                stop = error
+        finally:
+            program.queue.SimpleQueue = saved_queue
+            sys.stderr = stderr_before
+        check("a stop landing after the reader queued the runner's first line, before it was "
+              "passed on, still passes that line on",
+              stop is not None and queued_lines == ["log directory line\n"], (stop, queued_lines))
+
         # After the runner's last line, a stop signal landing inside Popen.wait can leave its
         # waitpid lock held, so the end of the run is waited for without Popen.wait.
         class PopenWaitRefused(subprocess.Popen):
