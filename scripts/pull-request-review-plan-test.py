@@ -742,7 +742,7 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
               and expected in result.stderr and "Traceback" not in result.stderr
               and "Send agent-controls-master, which owns the Bash guards, an agent message with SendMessage holding "
                   "this whole message." in result.stderr.splitlines()
-              and "author" not in result.stderr and "run `" in result.stderr,
+              and "Send the pull request's author" not in result.stderr and "run `" in result.stderr,
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
     main_head = dispatcher_base(json.dumps(
@@ -755,7 +755,7 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
           "author only",
           result.returncode == 1 and head in result.stderr and "holds the entry" in result.stderr
           and "Send the pull request's author an agent message with SendMessage holding this whole message, asking "
-              "the author to fix that file, or to merge main on the pull request's branch." in result.stderr.splitlines()
+              "the author to fix that file, or to merge main into the pull request's branch." in result.stderr.splitlines()
           and "agent-controls-master" not in result.stderr and "Traceback" not in result.stderr,
           (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
@@ -843,7 +843,7 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
           "list could not be checked, and sends no one to fix the list",
           isinstance(raised, review_plan_module.BashGuardHooksDispatcherGuardListUnreadableAtRevision)
           and "injected git failure" in message and "could not be checked" in message
-          and "agent-controls-master" not in message and "author" not in message
+          and "agent-controls-master" not in message and "Send the pull request's author" not in message
           and "runs no Bash guard" not in message,
           (type(raised).__name__, str(raised), message))
 

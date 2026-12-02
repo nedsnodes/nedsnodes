@@ -325,7 +325,7 @@ class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
             f"{self.reason}\nTo learn who fixes the list: run "
             f"`{shlex.join(['python3', str(Path(__file__).resolve()), '--pull-request'])} <the pull request's number> "
             f"--repository {shlex.quote(str(Path(repository).resolve()))}`; its refusal names who fixes it.\n"
-            "Once the list is fixed: run that command again.")
+            "Once the list is fixed: run that pull-request-review-plan.py command again.")
 
 
 class RefusingArgumentParser(argparse.ArgumentParser):
@@ -722,12 +722,14 @@ def pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dis
             "dispatcher on origin/main runs no Bash guard.\n"
             "Send agent-controls-master, which owns the Bash guards, an agent message with SendMessage holding this "
             "whole message.\n"
-            f"Once its fix is on origin/main, and main is merged into the pull request's branch: run `{rerun}` again.")
+            "Once its fix is on origin/main and the pull request's author has merged main into the pull request's "
+            f"branch: run `{rerun}` again.")
     else:
         next_step = (
-            f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds this list.\n"
+            f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds the unreadable "
+            "list.\n"
             "Send the pull request's author an agent message with SendMessage holding this whole message, asking the "
-            "author to fix that file, or to merge main on the pull request's branch.\n"
+            "author to fix that file, or to merge main into the pull request's branch.\n"
             f"Once the author has pushed the new head: run `{rerun}` again.")
     return f"{error.reason}\n{next_step}"
 
