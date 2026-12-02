@@ -372,9 +372,9 @@ AGY_ERROR_LINE_PREFIX = "AGY_ERROR:"
 GEMINI_ULTRA_QUOTA_TEXT = "Individual quota reached"
 
 
-def gemini_ultra_quota_error_line(output: str) -> str:
-    """agy's own error line in `output` when it names the Ultra sign-in's quota, else ""."""
-    return next((line for line in output.splitlines()
+def gemini_ultra_quota_error_line(output_lines: typing.Iterable[str]) -> str:
+    """agy's own error line among `output_lines` when it names the Ultra sign-in's quota, else ""."""
+    return next((line for line in output_lines
                  if line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_ULTRA_QUOTA_TEXT in line), "")
 
 
