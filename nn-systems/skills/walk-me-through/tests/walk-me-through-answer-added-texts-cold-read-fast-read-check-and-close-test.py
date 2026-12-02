@@ -789,6 +789,140 @@ def test_a_mark_whose_text_would_not_be_read_whole_is_refused_for_every_answer_t
               result.returncode == 0 and "item 3 of 9: " in case.minutes.read_text(), described(result))
 
 
+def test_headings_inside_a_numbered_pair_are_the_pair_s_text_and_no_item():
+    # A drafted SKILL.md's `##` sections, proposed whole inside a pair.
+    pair = "#new_start_4\n## When to load it\n\nLoad it at once.\n\n## What to do\n\nRun the program.\n#new_end_4\n"
+    document = (marks_document(pair) + "\n## A later unnumbered item\n\n#approval_walk_item_first_entered 2026-11-30\n\n"
+                "#approval_walk_item_in_category_fix_next\n\n#case_against none.\n\nThe alternative: x.\n\n"
+                "Recommendation: y.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    starts = [span[3] for span in spans]
+    later = document.split("\n").index("## A later unnumbered item")
+    check("the walk finder starts no unit on a `##` heading inside a pair, so item 3 runs on to the later item",
+          starts == [2, later], repr(spans))
+    case = Case(document=document)
+    result = case.run("check")
+    check("check reads the pair's `##` lines as its text, not as unnumbered items without a category line",
+          result.returncode == 0 and case.calls.read_text() == pair.split("\n", 1)[1].rsplit("#new_end_4", 1)[0],
+          described(result))
+
+
+def test_a_setext_heading_on_a_pair_s_start_mark_and_a_zero_led_end_number_leave_the_pair_s_text_whole():
+    # A drafted SKILL.md opens with `---`, which makes the start mark above it a setext heading.
+    pairs = {"front matter": ("#new_start_4\n---\nname: arbitrate\ndescription: x\n---\n\n## When to load it\n\n"
+                              "Load it.\n#new_end_4\n", "#new_end_4"),
+             "an end number led by a zero": ("#new_start_3\n## When to load it\n\nLoad it.\n#new_end_03\n",
+                                             "#new_end_03")}
+    for name, (pair, end_mark) in pairs.items():
+        document = (marks_document(pair) + "\n## A later unnumbered item\n\n#approval_walk_item_first_entered "
+                    "2026-11-30\n\n#approval_walk_item_in_category_fix_next\n\n#case_against none.\n\n"
+                    "The alternative: x.\n\nRecommendation: y.\n")
+        finder = load_program().load_walk_finder()
+        spans = finder.item_unit_spans(document, finder.markdown_parser())
+        later = document.split("\n").index("## A later unnumbered item")
+        check(f"with {name}, the walk finder starts no unit inside the pair, so item 3 runs on to the later item",
+              [span[3] for span in spans] == [2, later], repr(spans))
+        case = Case(document=document)
+        result = case.run("check")
+        check(f"with {name}, check fast-reads the pair's whole text",
+              result.returncode == 0 and case.calls.read_text() == pair.split("\n", 1)[1].rsplit(end_mark, 1)[0],
+              described(result))
+
+
+def test_an_item_label_straight_above_a_start_mark_still_opens_its_item():
+    # With no blank line, the label, the start mark and the pair's first line are one paragraph.
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#new The first row's "
+                "text.\n\n**Item 4:** the second row.\n#new_start_5\nThe second row's text.\n#new_end_5\n\n"
+                "#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label as its opening", openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's",
+          result.returncode == 0 and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_an_item_label_straight_above_a_pair_whose_text_opens_with_front_matter_still_opens_its_item():
+    # With no blank line, the label, the start mark and the front matter's first lines are one setext heading.
+    for mark, flags in (("new", ()), ("new_if_d", ("--disapproved",))):
+        text = "---\nname: arbitrate\ndescription: x\n---\n\nBody.\n"
+        document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n\n#" + mark
+                    + " The first row's text.\n\n**Item 4:** the second row.\n#" + mark + "_start_5\n" + text + "#"
+                    + mark + "_end_5\n\n#case_against none.\n\nRecommendation: approve.\n")
+        finder = load_program().load_walk_finder()
+        label = document.split("\n").index("**Item 4:** the second row.")
+        openings = finder.item_opening_lines(document, finder.markdown_parser())
+        check(f"with a #{mark} pair, the walk finder reads item 4's label as its opening",
+              openings.get(label) == (["4"], None), repr(openings))
+        case = Case(next_to_present="item 4 of 9", document=document)
+        result = case.run("check", *flags)
+        check(f"with a #{mark} pair, check on item 4 fast-reads its own text whole, front matter included",
+              result.returncode == 0 and case.calls.read_text() == text, described(result))
+
+
+def test_a_bold_count_item_straight_above_a_start_mark_starts_its_own_unit():
+    document = ("# A walk\n\n**Item 1 of 2: one**\n\nRecommendation: a.\n\n**Item 2 of 2: two**\n#new_start_1\n"
+                "Title\n---\n#new_end_1\n\nRecommendation: b.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("**Item 2 of 2: two**")
+    check("the walk finder starts item 2's unit on its bold count, though a pair's setext heading follows it",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
+def test_an_item_label_straight_below_an_end_mark_opens_its_item():
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n**Item 3:** the first row.\n#new_start_5\n"
+                "The first row's text.\n#new_end_5\n**Item 4:** the second row.\n#new_start_6\nThe second row's text.\n"
+                "#new_end_6\n\n#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("**Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's label straight below item 3's end mark as item 4's opening",
+          openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's", result.returncode == 0
+          and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_a_rule_straight_below_a_mark_line_is_no_heading():
+    case = Case(document=marks_document("#new_start_4\nThe text.\n\n#new_end_4\n---\n\nMore.\n"))
+    result = case.run("check")
+    check("a `---` straight below an end mark makes no heading, so check fast-reads the pair's text",
+          result.returncode == 0 and case.calls.read_text() == "The text.\n\n", described(result))
+    case = Case(document=marks_document("#new_start_4\n---\nThe text.\n"))
+    result = case.run("check")
+    check("a `---` straight below a start mark with no end mark makes no heading, so check refuses the open pair",
+          result.returncode != 0 and "#new_end_4" in result.stdout + result.stderr, described(result))
+
+
+def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
+    pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
+    tail = "\n#case_against none.\n\nRecommendation: approve.\n"
+    read_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                     "## Item 2 of 2: two\n\nAdd this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2 of 2", document=read_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2") + "#next_to_present item 2 of 2\n")
+    result = case.run(WAITING_ITEM_READ_STEP_NAME)
+    check("the read step leaves a `###` heading inside a pair unnumbered and reads item 2 whole",
+          walk_document(case) == read_document and marker(case) == "#next_to_present item 2 of 2", described(result))
+    close_document = ("# A walk\n\n## Item 1 of 2: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
+                      "## Item 2 of 2: two\n\n### Item 2.1 of 2: first\n\nWhy.\n\n### Item 2.2 of 2: second\n\n"
+                      "Add this SKILL.md:\n\n" + pair + tail)
+    case = Case(next_to_present="item 2.2 of 2", document=close_document)
+    case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                            + "item 2.1 of 2: moved on; the item asked for no decision. <moved on, no decision>\n"
+                            + "#next_to_present item 2.2 of 2\n")
+    checked = case.run("check", reply="A")
+    closed = case.run("close")
+    check("close on sub-step 2.2 writes no `Item 2.3 of 2: ` into the `###` heading of the pair's proposed text",
+          checked.returncode == 0 and closed.returncode == 0 and walk_document(case) == close_document,
+          described(checked) + described(closed) + walk_document(case))
+
+
 def test_a_numbered_pair_marks_every_line_between_its_marks_as_one_text_kept_as_written():
     body = "#new_start_3\n```\nif a:\n    b\n\nelse:\n    c\n```\n#new_end_3\n\nThe end.\n"
     case = Case(document=marks_document(body))

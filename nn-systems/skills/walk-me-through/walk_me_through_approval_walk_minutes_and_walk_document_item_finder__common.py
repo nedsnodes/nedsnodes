@@ -184,6 +184,10 @@ MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT = r"(?:(?:[-*+]|\d+[.)
 APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
     rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b#?[:\s]*(.*)$")
 
+# A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
+APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+
 
 def load_module(name, path):
     specification = importlib.util.spec_from_file_location(name, path)
@@ -365,7 +369,45 @@ def prose_lines(text, parser, tokens=None):
     return lines
 
 
-def item_opening_lines(text, parser, tokens=None):
+def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
+    """Return the 0-based numbers of the lines between each pair's start mark and its end mark, marks in code
+    left out; tokens are the parse of the lines. Pair numbers compare as whole numbers, as the check step reads them,
+    so a start mark numbered 3 pairs with an end mark numbered 03. A start mark with no matching end mark makes no
+    lines inside; the check step refuses it."""
+    shown = prose_lines("\n".join(lines), None, tokens)
+    inside, open_pair = set(), None
+    for number, line in enumerate(shown):
+        mark = APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)
+        if not mark:
+            continue
+        if mark[2] == "start" and open_pair is None:
+            open_pair = (mark[1], int(mark[3]), number)
+        elif mark[2] == "end" and open_pair and open_pair[:2] == (mark[1], int(mark[3])):
+            inside.update(range(open_pair[2] + 1, number))
+            open_pair = None
+    return inside
+
+
+def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser):
+    """Return the parse that every reader of a walk-document's items, sub-steps and headings reads: the parse of
+    text with each line between a `#new_start_N` and `#new_end_N` mark, or a `#new_if_d_start_N` and
+    `#new_if_d_end_N` mark, made empty, and each such mark line outside code too, closed or not, keeping the line
+    count; with no mark line it is text's own parse. A pair's text is a proposed text, so a heading in it, such as
+    a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines never
+    join the line above the start mark: an item label straight above a start mark whose text opens with `---` front
+    matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading underline.
+    The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
+    tokens = parser.parse(text)
+    lines = text.split("\n")
+    marks = {number for number, line in enumerate(prose_lines(text, parser, tokens))
+             if APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)}
+    if not marks:
+        return tokens
+    hidden = marks | approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+    return parser.parse("\n".join("" if number in hidden else line for number, line in enumerate(lines)))
+
+
+def item_opening_lines(text, parser):
     """Return {line: (item numbers, M or None)} for each opening the module docstring lists: on the first line
     of a top-level paragraph, a label ITEM_LABEL reads or a running count `Item N of M` after any emphasis; on
     the first line of an item of a top-level list, a label in bold; on a top-level heading, a label
@@ -376,7 +418,7 @@ def item_opening_lines(text, parser, tokens=None):
     Withdrawn heading since that start names; after a Withdrawn heading that names no item, every label and
     count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them."""
     openings = {}
-    tokens = parser.parse(text) if tokens is None else tokens
+    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
     unit_starts = {start[0] for start in item_unit_starts(tokens, text.split("\n"))}
     # The items the Withdrawn headings since the last unit start name.
     withdrawn_items = set()
@@ -672,7 +714,7 @@ def item_unit_spans(document_text, parser):
     items, whatever M either heading gives.
     """
     lines = document_text.split("\n")
-    tokens = parser.parse(document_text)
+    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
                  and WITHDRAWN_HEADING.match(tokens[index + 1].content)]
@@ -727,7 +769,8 @@ def item_unit_starts(tokens, lines):
     replaces; a Withdrawn heading starts none, and neither does a heading below it in its section, one deeper than it
     before the next heading as high or higher, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
     withdrawn version's own and no live item's sub-step. item_opening_lines reads the same starts, so a Withdrawn
-    version's labels stop being dropped exactly where a unit starts."""
+    version's labels stop being dropped exactly where a unit starts. tokens are
+    approval_walk_structure_tokens_with_new_text_pairs_hidden's parse of lines."""
     starts = []
     group = None
     # A walk-document with `##` part or section headings over `###` items: its `##` headings are not items.
@@ -892,7 +935,7 @@ def approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(text,
     program's marks both read these ranges, so that a `#new` line the user is shown is a line the check reads.
     Below a setext heading, the heading's further lines, up to its underline, come first, whatever own is."""
     numbers, total, _, first, end = unit
-    opening = parser.parse("\n".join(lines[first:end]))
+    opening = approval_walk_structure_tokens_with_new_text_pairs_hidden("\n".join(lines[first:end]), parser)
     heading_end = first + 1
     if (opening and opening[0].type == "heading_open"
             and opening[0].markup in ("=", "-") and opening[0].map[0] == 0):
