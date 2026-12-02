@@ -110,6 +110,7 @@ Run: python3 nn-systems/cold-read/tests/cold-read-agy-cell-test.py
 
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -431,6 +432,28 @@ def wait_for_pids_written_to(pid_file, seconds):
     deadline = time.monotonic() + seconds
     while not pids_written_to(pid_file) and time.monotonic() < deadline:
         time.sleep(0.1)
+
+
+# Headroom for load that rises between the timing run and the case it sizes.
+PAST_DEADLINE_CASE_DEADLINE_PER_SECOND_OF_STUB_AGY_START = 3
+
+
+def seconds_from_agy_cell_start_until_stub_agy_hangs(scratch, stub_directory):
+    """How long the cell, on this machine at its present load, takes from its
+    start until the stub agy has printed, started its child and hung."""
+    repository = build_scratch_repository(scratch)
+    pid_file = scratch / "stub-agy-start-timing-child-pids"
+    started = time.monotonic()
+    launcher = start_agy_cell_in_own_session(
+        repository, stub_directory,
+        {"*": {"hang_writing_child_pid_to": str(pid_file),
+               "stdout": "stub agy: words before the hang\n"}},
+        report_path_for(repository, "stub-agy-start-timing"))
+    wait_for_pids_written_to(pid_file, 60)
+    elapsed = time.monotonic() - started
+    cell_common.stop_process_tree(launcher)
+    kill_left_over_processes(pids_written_to(pid_file))
+    return elapsed
 
 
 def process_exited_within(pid, seconds):
@@ -1170,8 +1193,13 @@ with tempfile.TemporaryDirectory() as scratch:
           expected_cause_line in result.stderr.splitlines(), repr(result.stderr))
 
     # --- An agy that runs past its deadline is killed with its children ------
+    # The cell's deadline runs from agy's start, so it must outlast the stub's
+    # start, print and child start, which a loaded machine stretches past 2 s.
+    deadline_seconds = max(2, math.ceil(
+        PAST_DEADLINE_CASE_DEADLINE_PER_SECOND_OF_STUB_AGY_START
+        * seconds_from_agy_cell_start_until_stub_agy_hangs(scratch, stubs)))
     repository = build_scratch_repository(scratch)
-    agy_cell_copy_killing_agy_after_seconds(repository, 1, 1)
+    agy_cell_copy_killing_agy_after_seconds(repository, deadline_seconds - 1, 1)
     report = report_path_for(repository, "agy-past-its-deadline")
     pid_file = scratch / "agy-past-its-deadline-child-pids"
     started = time.monotonic()
@@ -1182,10 +1210,10 @@ with tempfile.TemporaryDirectory() as scratch:
     child_pids = pids_written_to(pid_file)
     check("an agy that runs past its deadline fails the cell with exit 1 and no report, "
           "within seconds of the deadline",
-          result.returncode == 1 and not report.exists() and elapsed < 60,
+          result.returncode == 1 and not report.exists() and elapsed < deadline_seconds + 60,
           f"exit {result.returncode}; {elapsed:.0f} s; stderr={result.stderr!r}")
     check("the cell reports the attempt as timed out, on the cause line callers read",
-          "cold-read-agy-cell: cause: timed-out — no result within 2 seconds"
+          f"cold-read-agy-cell: cause: timed-out — no result within {deadline_seconds} seconds"
           in result.stderr.splitlines()
           and "gemini-4-neon-low(timed-out)" in result.stderr,
           repr(result.stderr))
