@@ -642,8 +642,9 @@ check("--help ends with the docstring's exit-codes paragraph and prints nothing 
           "program began changing the machine, or for --check a job differs or is not in the "
           "table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad "
           "invocation, a table this program cannot use, a machine the table does not name, a "
-          "job's program missing, a crontab that could not be read, or a shell parser that "
-          "could not be installed; or for --check, a job not checked because `launchctl print` "
+          "job's program missing, a crontab that could not be read, or a missing "
+          "tree-sitter-bash (the shell parser that reads the crontab's commands) that could not "
+          "be installed; or for --check, a job not checked because `launchctl print` "
           "could not report it, or a crontab line or plist it could not read.")
       and "WHY THIS EXISTS" not in help_text and "THE TABLE is " not in help_text
       and "user-ruled" not in help_text, help_text)
@@ -1712,14 +1713,22 @@ with tempfile.TemporaryDirectory() as temporary:
           installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == ([], []))
 
     unreadable_plist = marked_dir / "unreadable.plist"
+    not_read_next_steps = (
+        "Tell the user each path above that could not be read, with its error, and leave the path "
+        "as it is: a file in LaunchAgents may be another program's.\n"
+        f"When the user says he has fixed them, run `{Path(installer.__file__).resolve()} --check` "
+        "again on this machine; it exits 2 again while any of them still cannot be read.\n")
     unreadable_plist.symlink_to(marked_dir / "missing-target")
     LAUNCH_AGENTS = marked_dir
     try:
         for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
             code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
-            check(f"{mode} names an unreadable plist and leaves it alone",
-                  code == expected_code and str(unreadable_plist) in errors
-                  and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors)
+            check(f"{mode} names an unreadable plist by its path and leaves it alone",
+                  code == expected_code
+                  and (f"{installer.NOT_CHECKED_HASHTAG} {unreadable_plist} — could not be read: "
+                       f"No such file or directory;" in errors if mode == "--check"
+                       else f"KEPT: could not read {unreadable_plist}: No such file or directory\n" in errors)
+                  and (mode != "--check" or not_read_next_steps in errors)
                   and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
                   (code, output, errors))
     finally:
@@ -1742,7 +1751,9 @@ with tempfile.TemporaryDirectory() as temporary:
                 check(f"{mode} reports that LaunchAgents could not be listed",
                       code == expected_code and str(blocked_dir) in errors
                       and "Permission denied" in errors and "absent: no crontab line" not in output
-                      and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors),
+                      and (mode != "--check" or (
+                          f"{installer.NOT_CHECKED_HASHTAG} {blocked_dir} — could not be read: "
+                          f"Permission denied;" in errors and not_read_next_steps in errors)),
                       (code, output, errors))
     finally:
         LAUNCH_AGENTS = saved_launch_agents
