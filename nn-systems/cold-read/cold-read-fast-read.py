@@ -24,7 +24,8 @@ cold-read-tier, through nn-systems/cold-read/cold-read-claude-cell.py, the
 Sonnet backup. It then prints exactly one line on stdout:
 the report's absolute path on success, or, when both the Gemini cell and the
 Sonnet backup failed, a line opening `FAILED` that names both causes. Exit 0 on success, 1 on failure, 64 when
-the invocation itself was wrong (a --target that is not a file) and nothing
+the invocation itself was wrong (a --target that is not a file, or one whose
+frontmatter names a category THE READER below refuses) and nothing
 was launched. A read that wrote its report but whose record did not reach the
 log-store also exits 1, with the report's path still the line on stdout and
 the shipper's `record:` line on stderr, FAILED or REFUSED; that is the one
@@ -162,7 +163,15 @@ two are kept in step by hand.
 
 THE READER. --text-intended-reader-category names the cold-read-target's
 text-intended-reader-category: human-readable, human-and-agent-readable or
-agent-readable, and human-and-agent-readable when the option is not given.
+agent-readable. When the option is not given, the category is the one a
+top-level `text-intended-reader-category:` line in the cold-read-target's
+YAML frontmatter names, such as `text-intended-reader-category: agent-readable`,
+and human-and-agent-readable when the file has no such line. The field's
+value must be one of the five categories the project glossary lists, even
+when the option is given; any other value stops the read before it creates a
+record or launches a cell, with FAILED on stdout and exit code 64. So does a
+field naming self-readable or machine-readable when the option is not given,
+because the fast read reads for neither.
 The template's {TEXT_INTENDED_READER_CATEGORY} placeholder becomes that
 category, so the reviewer judges the text for the reader that the glossary
 entry of the category names, and the report's provenance stamp gets a
@@ -513,6 +522,12 @@ TEXT_INTENDED_READER_CATEGORY_OPTION = "--text-intended-reader-category"
 TEXT_INTENDED_READER_CATEGORIES = ("human-readable", "human-and-agent-readable", "agent-readable")
 TEXT_INTENDED_READER_CATEGORY_DEFAULT = "human-and-agent-readable"
 TEXT_INTENDED_READER_CATEGORY_STAMP_FIELD = "text_intended_reader_category"
+TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY = "text-intended-reader-category"
+# A frontmatter value is checked against all five, so a misspelling is refused
+# even where the reader category does not decide the read.
+TEXT_INTENDED_READER_CATEGORIES_VALID_IN_FRONTMATTER = (
+    "self-readable", "agent-readable", "human-readable", "human-and-agent-readable", "machine-readable")
+FRONTMATTER_FENCE = "---"
 WALK_DRAFT_SUFFIX = "-draft.md"
 # Both endings are the walk-me-through skill's to name; this program only
 # follows them, and nn-systems/skills/walk-me-through/tests/walk-file-endings-match-the-skill-test.py fails
@@ -1086,7 +1101,7 @@ def sentence_id_markup(text: str, units: dict = None):
     sentences = {}
     counter = 0
     index = 0
-    in_frontmatter = bool(lines) and lines[0].strip() == "---"
+    in_frontmatter = bool(lines) and lines[0].strip() == FRONTMATTER_FENCE
     continues_previous = False
     unit_pieces = {}
     code_units = set()
@@ -1159,7 +1174,7 @@ def sentence_id_markup(text: str, units: dict = None):
         stripped = line.strip()
 
         if in_frontmatter:
-            if index > 0 and stripped == "---":
+            if index > 0 and stripped == FRONTMATTER_FENCE:
                 in_frontmatter = False
                 marked.append(line)
             elif index == 0:
@@ -1407,6 +1422,33 @@ class ColdReadCellReportHasNoProvenanceStamp(Exception):
     """The cell's report does not open with a provenance stamp, which
     `stamp_provenance` in nn-systems/cold-read/cold_read_cell__common.py writes
     on every report a cell finishes, so the launcher is broken."""
+
+
+class TextIntendedReaderCategoryInFrontmatterNotInGlossary(ValueError):
+    """The frontmatter field names no category the glossary lists."""
+
+
+def text_intended_reader_category_in_frontmatter_or_none(text: str):
+    """The value of the cold-read-target's top-level
+    `text-intended-reader-category:` frontmatter line, or None when its
+    frontmatter has none or it has no frontmatter. Raises
+    TextIntendedReaderCategoryInFrontmatterNotInGlossary for a value not one
+    of the five categories."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != FRONTMATTER_FENCE:
+        return None
+    for line in lines[1:]:
+        if line.strip() == FRONTMATTER_FENCE:
+            return None
+        key, colon, value = line.partition(":")
+        if colon and key == TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY:
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            if value not in TEXT_INTENDED_READER_CATEGORIES_VALID_IN_FRONTMATTER:
+                raise TextIntendedReaderCategoryInFrontmatterNotInGlossary(value)
+            return value
+    return None
 
 
 def with_text_intended_reader_category_in_provenance_stamp(report_text: str, category: str) -> str:
@@ -1927,7 +1969,9 @@ def main() -> int:
         help="ask Questions 1 to 3 only; start no Question 4 cell")
     parser.add_argument(
         TEXT_INTENDED_READER_CATEGORY_OPTION, choices=TEXT_INTENDED_READER_CATEGORIES,
-        help="the reader the text is written for; human-and-agent-readable when not given.")
+        help="the reader the text is written for; when not given, the category the target's "
+             f"{TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY} frontmatter field names, "
+             "or else human-and-agent-readable.")
     parser.add_argument(
         finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION, metavar="COLD_READ_RECORD", type=pathlib.Path,
         help="instead of reading a document, record the outcome of every finding of the cold-read-fast-read report "
@@ -1977,7 +2021,41 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
         # Before the report path, which creates and claims the record: a
         # comparison that fails leaves no record behind.
         base_text = cold_read_target_text_at_merge_base_with_origin_main_or_none(target)
+        frontmatter_category = text_intended_reader_category_in_frontmatter_or_none(
+            target.read_text(encoding="utf-8"))
+        if (args.text_intended_reader_category is None and frontmatter_category is not None
+                and frontmatter_category not in TEXT_INTENDED_READER_CATEGORIES):
+            print(f"{PROGRAM}: no fast read ran and no report was written: the frontmatter of "
+                  f"{target} names its {TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY} as "
+                  f"{frontmatter_category}, and the fast read reads only for "
+                  f"{', '.join(TEXT_INTENDED_READER_CATEGORIES)}: the glossary gives "
+                  f"self-readable text no check, and machine-readable text a test instead.\n"
+                  f"If the field is wrong, change it to the category the file is written for, then "
+                  f"run the same command again.\n"
+                  f"If the field is right but the user, an agent or both also read the text, as "
+                  f"they read a GHI-MD heading a program parses, leave the field as it is and run "
+                  f"the same command again with {TEXT_INTENDED_READER_CATEGORY_OPTION} "
+                  f"human-readable, agent-readable or human-and-agent-readable, whichever names "
+                  f"those readers.\n"
+                  f"If the field is right and only its writer or a program reads the text, it "
+                  f"needs no fast read: run none, and treat this read as done; a machine-readable "
+                  f"text's check is its test.",
+                  file=sys.stderr)
+            print(f"FAILED (no fast read ran: {target} is {frontmatter_category}, a category "
+                  f"the fast read does not read for)")
+            return EXIT_BAD_INVOCATION
         report = fast_read_report_path_for_target(target, record_clock_reading())
+    except TextIntendedReaderCategoryInFrontmatterNotInGlossary as error:
+        print(f"{PROGRAM}: no fast read ran and no report was written: the frontmatter of "
+              f"{target} gives {TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY} the value "
+              f"{str(error)!r}, which is none of the five the project glossary lists: "
+              f"{', '.join(TEXT_INTENDED_READER_CATEGORIES_VALID_IN_FRONTMATTER)}.\n"
+              f"Correct the value in the file's frontmatter to the category the text is written "
+              f"for, then run the same command again.", file=sys.stderr)
+        print(f"FAILED (no fast read ran: {target}'s frontmatter names "
+              f"{TEXT_INTENDED_READER_CATEGORY_FRONTMATTER_KEY} {str(error)!r}, not a category "
+              f"the glossary lists)")
+        return EXIT_BAD_INVOCATION
     except MergeBaseWithOriginMainTextNotFound as error:
         print(f"{PROGRAM}: no cold-read-fast-read ran and no report was written: the read tells "
               f"the reviewer what the edit changed by comparing the cold-read-target "
@@ -2021,7 +2099,8 @@ def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
     bare_references = (None if on_records_route
                        else bare_references_in(target.read_text(encoding="utf-8")))
 
-    text_intended_reader_category = args.text_intended_reader_category or TEXT_INTENDED_READER_CATEGORY_DEFAULT
+    text_intended_reader_category = (args.text_intended_reader_category or frontmatter_category
+                                     or TEXT_INTENDED_READER_CATEGORY_DEFAULT)
     edit_changed_ids, edit_removed_units = (
         ([], []) if base_text is None
         else cold_read_target_compare_with_base_text_returning_added_or_changed_sentence_ids_and_removed_text_units(

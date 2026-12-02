@@ -1777,6 +1777,83 @@ with tempfile.TemporaryDirectory() as scratch:
     # all, so the case above also proves the read did not need the skill's
     # prompt file to run.
 
+    # --- The frontmatter field names the reader ---------------------------
+    def fast_read_of_walk_draft_with_frontmatter(frontmatter_value, options=()):
+        repository = build_scratch_repository(scratch)
+        (repository / walk_draft_relative).write_text(
+            f"---\ntext-intended-reader-category: {frontmatter_value}\n---\n"
+            "# A walk item\n\nOne committed line.\n", encoding="utf-8")
+        suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+        prompt_dump.unlink(missing_ok=True)
+        result = run_fast_read(
+            repository, stubs,
+            {"*": {"report": "STUB FAST READ\n", "dump_prompt": str(prompt_dump)}},
+            suggestions, walk_draft_relative, counter,
+            options=(*options, "--without-question-4"))
+        received_prompt = prompt_dump.read_text(encoding="utf-8") if prompt_dump.is_file() else ""
+        return result, suggestions, received_prompt
+
+    for frontmatter_value, category in (("agent-readable", "agent-readable"),
+                                        ('"human-readable"', "human-readable")):
+        result, suggestions, received_prompt = fast_read_of_walk_draft_with_frontmatter(frontmatter_value)
+        check(f"with no option, the frontmatter value {frontmatter_value} names the reader in the prompt "
+              "and the provenance stamp",
+              result.returncode == 0
+              and f" is {category}: judge the text for the reader" in received_prompt
+              and f" text_intended_reader_category={category} target_sha256="
+                  in provenance_stamp_of(suggestions),
+              f"exit {result.returncode}; stderr={result.stderr[-300:]!r}")
+
+    for frontmatter_value in ("human-readable", "self-readable"):
+        result, suggestions, received_prompt = fast_read_of_walk_draft_with_frontmatter(
+            frontmatter_value, options=("--text-intended-reader-category", "agent-readable"))
+        check(f"a caller's --text-intended-reader-category wins over the frontmatter's {frontmatter_value}",
+              result.returncode == 0
+              and " is agent-readable: judge the text for the reader" in received_prompt
+              and " text_intended_reader_category=agent-readable target_sha256="
+                  in provenance_stamp_of(suggestions),
+              f"exit {result.returncode}; stderr={result.stderr[-300:]!r}")
+
+    for frontmatter_value in ("self-readable", "machine-readable"):
+        result, suggestions, _ = fast_read_of_walk_draft_with_frontmatter(frontmatter_value)
+        check(f"with no option, a frontmatter value of {frontmatter_value} stops the read: exit 64, "
+              "one FAILED line, the option named as the way on, no cell launched and no report",
+              result.returncode == 64 and launches_counted(counter) == 0
+              and result.stdout.startswith("FAILED (no fast read ran: ")
+              and len(result.stdout.splitlines()) == 1
+              and f"names its text-intended-reader-category as {frontmatter_value}" in result.stderr
+              and "--text-intended-reader-category" in result.stderr
+              and not suggestions.exists(),
+              f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
+    for options in ((), ("--text-intended-reader-category", "agent-readable")):
+        result, suggestions, _ = fast_read_of_walk_draft_with_frontmatter("agent-readible", options=options)
+        check("a frontmatter value none of the five categories stops the read"
+              f"{' even with the option' if options else ''}: "
+              "exit 64, one FAILED line naming the value, no cell launched and no report",
+              result.returncode == 64 and launches_counted(counter) == 0
+              and result.stdout.startswith("FAILED (no fast read ran: ")
+              and "'agent-readible'" in result.stdout
+              and len(result.stdout.splitlines()) == 1
+              and all(category in result.stderr
+                      for category in script_under_test_module().TEXT_INTENDED_READER_CATEGORIES_VALID_IN_FRONTMATTER)
+              and not suggestions.exists(),
+              f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
+    for frontmatter_value in ("agent-readible", "machine-readable"):
+        repository = build_scratch_repository(scratch)
+        (repository / "docs" / "drafts" / "a-design.md").write_text(
+            f"---\ntext-intended-reader-category: {frontmatter_value}\n---\n# A design\n", encoding="utf-8")
+        records_report = (repository / "cold-read-records" / f"a-design-{record_stamp}"
+                          / "cold-read-fast-read.md")
+        result = run_fast_read(repository, stubs, {"*": {"report": "STUB FAST READ\n"}},
+                               records_report, "docs/drafts/a-design.md", counter)
+        check(f"a frontmatter value of {frontmatter_value} on the records route stops the read "
+              "before it creates a cold-read-record",
+              result.returncode == 64 and launches_counted(counter) == 0
+              and not (repository / "cold-read-records").exists(),
+              f"exit {result.returncode}; stdout={result.stdout!r}; stderr={result.stderr!r}")
+
     # --- The embedded instructions are current ----------------------------
     # This case reads the real checkout, not a scratch one, because both
     # files it compares live there. REPO_ROOT comes from this test file's own
@@ -3433,6 +3510,24 @@ for worded_document, worded_sentence in (("---\ndescription: |\n  Warning:\n---\
     check(f"a frontmatter-only document whose only words look like a key, {worded_document!r}, "
           "makes one unit",
           worded_found[1] == {"s1": worded_sentence}, repr(worded_found))
+
+for frontmatter_text, expected_category in (
+        ("# No frontmatter\n\ntext-intended-reader-category: agent-readable\n", None),
+        ("---\nname: x\n---\ntext-intended-reader-category: agent-readable\n", None),
+        ("---\ndescription: |\n  text-intended-reader-category: agent-readable\n---\n", None),
+        ("---\nname: x\ntext-intended-reader-category: 'human-readable'\n---\nBody.\n", "human-readable"),
+        ("---\ntext-intended-reader-category:   machine-readable  \n---\n", "machine-readable")):
+    found_category = _fast_read.text_intended_reader_category_in_frontmatter_or_none(frontmatter_text)
+    check(f"the frontmatter field of {frontmatter_text!r} reads as {expected_category!r}",
+          found_category == expected_category, repr(found_category))
+try:
+    unknown_category = _fast_read.text_intended_reader_category_in_frontmatter_or_none(
+        "---\ntext-intended-reader-category:\n---\n")
+except _fast_read.TextIntendedReaderCategoryInFrontmatterNotInGlossary as not_in_glossary:
+    unknown_category = not_in_glossary
+check("an empty frontmatter value is refused as not one of the five categories",
+      isinstance(unknown_category, _fast_read.TextIntendedReaderCategoryInFrontmatterNotInGlossary)
+      and str(unknown_category) == "", repr(unknown_category))
 
 stamped_with_category = _fast_read.with_text_intended_reader_category_in_provenance_stamp(
     "<!-- provenance: runtime=agy cell=fast-clarify target_sha256=ab target=/a b.md -->\n\nbody\n",
