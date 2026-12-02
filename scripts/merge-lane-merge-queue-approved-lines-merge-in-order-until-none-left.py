@@ -8,8 +8,10 @@ Usage:
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-run-in-queue-order [--merge-only <pull request>]
   Each takes --merge-queue-file, --merge-batches-directory, --merge-program-outputs-directory,
   --merge-program, --follow-up-program and --gh, which only tests change. The two directories
-  are given together or not at all, and when given are both other than their defaults, since
-  each one's default belongs with the other's.
+  are given together or not at all, and are both their defaults or both other than their
+  defaults: the in-progress file is in the first and the stop file in the second, so a default
+  paired with another directory would let a default run read one of a batch's two files
+  without the other.
 
 merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
