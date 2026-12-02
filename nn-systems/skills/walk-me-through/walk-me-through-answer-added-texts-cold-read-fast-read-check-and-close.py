@@ -4014,7 +4014,8 @@ def approval_walk_item_user_words_in_minutes(walk_finder, parser, minutes_text, 
     for line in walk_finder.prose_lines(minutes_text, parser):
         match = BUMP_MINUTES_LINE.match(line)
         with contextlib.suppress(walk_finder.UnusableRange):
-            if match:
+            # A bump for blocked work is no reply of his on the item that waited.
+            if match and line.startswith("Bumped by the user:"):
                 raisers.append(({number.split(".")[0] for number in walk_finder.parse_items(match["waiting"])[0]},
                                 {number.split(".")[0] for number in walk_finder.parse_items(match["bumped"])[0]}))
     while True:
@@ -5781,7 +5782,7 @@ def bump(arguments):
         example = next((lines[first].strip().lstrip("#").strip() for first in placing), "the point of the item")
         raise Failure(BUMP_NOT_FOUND.format(document=document, title=arguments.bump.strip(),
                                             command=check_command_with_cwd(top, "--bump", example)))
-    prose = walk_finder.prose_lines("\n".join(lines), parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, "\n".join(lines), parser)
     set_aside = next(filter(None, (unit_blocks_work_line(prose, unit)
                                    for unit in units_holding_items(units, numbers))), None)
     bumped = unshown_unit_moved_before_waiting_item_and_numbered(walk_finder, document, lines, value, numbers, total,
@@ -5855,7 +5856,8 @@ def approval_walk_item_blocks_work_hashtag_line_split_into_agent_seat_and_what_i
 def unit_blocks_work_line(prose, unit,
                           agent_seat_found=agent_home_on_ned_box_check_reading_agent_homes_directory_override):
     """approval_walk_item_blocks_work_hashtag_line_split_into_agent_seat_and_what_is_stopped of the first
-    WALK_BLOCKS_WORK_LINE among unit's own lines, prose as the walk finder's prose_lines gives them, or None."""
+    WALK_BLOCKS_WORK_LINE among unit's own lines, prose as prose_lines_outside_numbered_new_text_pairs gives them, so
+    a proposed text quoting the tag is no metadata, or None."""
     match = next(filter(None, map(WALK_BLOCKS_WORK_LINE.match, prose[unit[3] + 1:unit[4]])), None)
     return (approval_walk_item_blocks_work_hashtag_line_split_into_agent_seat_and_what_is_stopped(match, agent_seat_found)
             if match else None)
@@ -5885,7 +5887,7 @@ def bump_oldest_unshown_item_blocking_work(arguments):
                                                       "check " + BLOCKING_BUMP_FLAG, top, stamp=False)
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     text = document.read_text(encoding="utf-8")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     if any(unit_blocks_work_line(prose, unit) for unit in units_holding_items(units, numbers)):
         print(BLOCKING_BUMP_HELD_ON_SCREEN_STATE.format(waiting=waiting))
         return 0
@@ -5925,7 +5927,7 @@ def blocked_agent_seat_messages(walk_finder, minutes, parser, numbers, total):
     `#approval_walk_item_blocks_work` line naming an agent-seat, quoting the walk-minutes' last answer line."""
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     text = document.read_text(encoding="utf-8")
-    prose = walk_finder.prose_lines(text, parser)
+    prose = prose_lines_outside_numbered_new_text_pairs(walk_finder, text, parser)
     units = walk_finder.item_unit_spans(text, parser)
     found = last_answer_line(walk_finder, minutes, parser)
     answer = ANSWER_LINE_TRAILER.sub(".", found[0].string.strip()) if found else ""

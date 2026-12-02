@@ -29,9 +29,11 @@ NOTHING IS BUMPED, and the hook is silent:
 - while the user's letter for the item on screen is not yet recorded: a prompt
   he typed in this turn, at its start or while it ran, is a short answer that
   records something, as the short-answer hook's parsed_answer reads it (R, E, O,
-  M and bump record nothing), and the walk-minutes' last answer line is older.
-  The answer line gives its time to the minute, so a line of the prompt's own
-  minute counts as recording it only when it holds his words as typed, squeezed;
+  M and bump record nothing), and has no answer line of its own.
+  Each letter of the turn, oldest first, pairs with one of the walk-minutes'
+  last answer lines, oldest first, and the answer line gives its time to the
+  minute, so a line of the prompt's own minute counts as recording it only when
+  it holds his words as typed, squeezed;
   otherwise the bump waits for a later turn, since a letter taken for the
   blocking item would answer a question he has not seen. When the hook cannot
   tell, because the payload names no transcript that exists or a letter's
@@ -147,8 +149,10 @@ def records_something(answer):
 
 
 def letter_not_yet_recorded(records, minutes, parser):
-    """Whether a short answer the user typed in this turn, one that records something, is newer than the walk-minutes'
-    last answer line."""
+    """Whether a short answer the user typed in this turn, one that records something, has no answer line of its own
+    in the walk-minutes. Each check run records one letter on one item, so the turn's letters, oldest first, pair with
+    the walk-minutes' last answer lines, oldest first; two letters of one minute in the same words cannot both rest on
+    one line."""
     answer_hook = load_module("walk_me_through_short_answer_hook_for_blocking_bump", ANSWER_HOOK_FILE)
     letters = [(text, time) for text, time in typed_prompts(records)
                if records_something(answer_hook.parsed_answer(text))]
@@ -156,22 +160,31 @@ def letter_not_yet_recorded(records, minutes, parser):
         return False
     if any(time is None for _, time in letters):
         return True
-    text, typed = max(letters, key=lambda letter: letter[1])
-    line = last_answer_line_text(minutes, parser)
+    letters.sort(key=lambda letter: letter[1])
+    lines = last_answer_lines_text(minutes, parser, len(letters))
+    if len(lines) < len(letters):
+        return True
+    return any(not answer_line_records_letter(line, text, typed) for (text, typed), line in zip(letters, lines))
+
+
+def answer_line_records_letter(line, text, typed):
+    """Whether an answer line is the record of the letter text typed at the datetime typed."""
     stamp = answer_line_minute(line)
     if stamp is None:
-        return True
+        return False
     typed_minute = typed.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
     if stamp != typed_minute:
-        return stamp < typed_minute
+        return stamp > typed_minute
     words = " ".join(text.split())
-    return f"in his words \"{walk_finder.text_wrapped_as_markdown_code_span(words)}\"" not in line
+    return f"in his words \"{walk_finder.text_wrapped_as_markdown_code_span(words)}\"" in line
 
 
-def last_answer_line_text(minutes, parser):
+def last_answer_lines_text(minutes, parser, count):
+    """The walk-minutes' last count answer lines, oldest first; fewer when the walk-minutes hold fewer."""
     check = load_module("walk_me_through_check_program_for_blocking_bump", CHECK_PROGRAM)
-    found = check.last_answer_line(walk_finder, minutes, parser)
-    return found[0].string if found else ""
+    lines = [line for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
+             if check.ANSWER_LINE.match(line)]
+    return lines[-count:] if count else []
 
 
 def answer_line_minute(line):

@@ -9632,6 +9632,18 @@ def test_the_blocking_bump_bumps_nothing_when_no_unshown_item_blocks_work():
           and (walk_document(case), case.minutes.read_text()) == before, described(result))
 
 
+def test_the_blocking_bump_reads_no_blocks_work_line_inside_a_proposed_text():
+    case = agent_home(Case(next_to_present="item 1 of 9", document=ordered_walk(
+        unshown_item("quotes the tag", f"{CATEGORY_TAG}fix_next", "#approval_walk_item_first_entered 2026-11-10",
+                     "#new_start_1", f"{BLOCKS_WORK_TAG} merge-lane-2: about 90 merges on main.", "#new_end_1"))),
+        "merge-lane-2")
+    before = walk_document(case), case.minutes.read_text()
+    result = case.run("check", BLOCKING_BUMP, reply=None)
+    check("a blocks-work line inside a numbered pair is proposed text, so the blocking bump bumps nothing",
+          result.returncode == 0 and result.stdout == "NOTHING_TO_BUMP\n"
+          and (walk_document(case), case.minutes.read_text()) == before, described(result) + walk_document(case))
+
+
 def test_the_blocking_bump_holds_while_close_has_not_recorded_the_last_answer():
     case = Case(next_to_present="item 1 of 9", document=blocking_walk())
     case.run("check")
@@ -11369,6 +11381,32 @@ def test_the_fresh_agent_brief_holds_the_bumped_item_s_raising_reply_and_not_a_n
           f"- {agent_record}" in brief, brief)
     check("the brief leaves out his reply on item 5, which raised no bumped item", "a word on item 5" not in brief,
           brief)
+
+
+def test_the_fresh_agent_brief_leaves_out_the_waiting_item_s_reply_when_a_blocks_work_bump_raised_the_item():
+    """Item 3 was bumped because it blocks work, not by the user, while item 2, holding his words, waited."""
+    reply = COPIED_USER_MESSAGE_LINE.format(
+        date_and_time="2026-11-25T16:32:00Z", item="item 2 of 8", words="`a word on item 2`")
+    bump = ("Bumped because it blocks work: item 3 of 9 is shown next, before item 2 of 9, which waits again after "
+            "it.")
+    original = revised_item_case
+
+    def bumped_item_case():
+        case = original()
+        case.minutes.write_text("# Minutes\n\n" + "\n".join((reply, bump, "#next_to_present item 3 of 9", "")))
+        return case
+    globals()["revised_item_case"] = bumped_item_case
+    try:
+        case, results, _ = revised_item_case_revised_three_times_across_a_split()
+    finally:
+        globals()["revised_item_case"] = original
+    last = results[4]
+    brief = last.stdout.split("----- brief for the fresh-agent: start -----\n")[-1].split(
+        "----- brief for the fresh-agent: end -----")[0]
+    check("at the third revision the read step prints the brief", "has been revised three "
+          "times" in last.stdout, "".join(described(result) for result in results))
+    check("the brief leaves out his reply on item 2, which only waited when a blocks-work bump raised item 3",
+          "a word on item 2" not in brief, brief)
 
 
 def test_the_printed_fresh_agent_rewrite_command_leaves_out_the_status_claims_rechecked_evidence():
