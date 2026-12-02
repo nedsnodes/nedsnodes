@@ -2341,6 +2341,51 @@ def test_print_block_leaves_out_findings_a_fix_round_settled():
     check(f"{PRINT_BLOCK} leaves out a carried finding the replacement's record settles, and one a replaced pull "
           "request's own record settles",
           code == 0 and out == "" and err == "", out + err)
+    # 51 replaces 41 and has no merge-lane-2 comment of its own, but its round settles the finding carried from 41.
+    chain = {41: ("", [merge_lane_review(5, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**")],
+                  [merge_lane_comment(50, 5, "**fix-later** Settled by the middle pull request's round.")]),
+             51: ("#replaces https://github.com/nedsnodes/nedsnodes/pull/41", [], [])}
+    code, out, err = print_block(reviews, comments[:1], replaced=chain,
+                                 description="#replaces https://github.com/nedsnodes/nedsnodes/pull/51",
+                                 issue_comments={NUMBER: [round_record_comment([1], [10])],
+                                                 51: [round_record_comment([7], [50])]})
+    check(f"{PRINT_BLOCK} reads the round records of a replaced pull request that has no merge-lane-2 comment",
+          code == 0 and out == "" and err == "", out + err)
+
+
+def test_print_block_applies_a_settlement_after_pairing_restatements_and_drops():
+    reviews = [merge_lane_review(1, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+               merge_lane_review(2, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+               merge_lane_review(3)]
+    blocker = merge_lane_comment(9, 1, "**Blocks** Fix the false success.", line=1)
+    restated = [blocker, merge_lane_comment(10, 1, "**fix-later** (Codex finding 3dd98a751719.) Cache the result."),
+                merge_lane_comment(20, 2, "**fix-later** (Codex finding 3dd98a751719.) Cache the result.")]
+    code, out, err = print_block(reviews, restated, issue_comments={NUMBER: [round_record_comment([2], [20])]})
+    check(f"{PRINT_BLOCK} leaves out a finding whose restatement in a later round the fix-round settled",
+          code == 0 and out == "" and err == "", out + err)
+    reposted = [blocker, merge_lane_comment(10, 1, "**fix-later** Cache the result."),
+                merge_lane_comment(20, 2, "**fix-later** Cache the result.")]
+    code, out, err = print_block(reviews, reposted, issue_comments={NUMBER: [round_record_comment([1, 2], [10])]})
+    check(f"{PRINT_BLOCK} leaves out a finding settled by its first copy when the settling round's other review "
+          "posted it again",
+          code == 0 and out == "" and err == "", out + err)
+    code, out, err = print_block(reviews, reposted, issue_comments={NUMBER: [round_record_comment([1], [10])]})
+    check(f"{PRINT_BLOCK} still prints a settled finding a review after the settling round posts again",
+          code == 0 and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                "1. fix-later: `scripts/thing.py:3`: Cache the result.\n"), out + err)
+    # Two comments alike but for one's Codex finding id; the round settles the one with the id, and a later review
+    # drops it by that id: the other, unsettled, finding stays.
+    twins = [blocker, merge_lane_comment(10, 1, "**fix-later** Rename it (Codex finding 415046b93328)."),
+             merge_lane_comment(11, 1, "**fix-later** Rename it.", line=7),
+             merge_lane_comment(20, 2, "**dropped** Rename it (Codex finding 415046b93328).")]
+    code, out, err = print_block(reviews, twins, issue_comments={NUMBER: [round_record_comment([1], [10])]})
+    check(f"{PRINT_BLOCK} pairs a drop with the settled finding it names, so the unsettled twin stays in the block",
+          code == 0 and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                "1. fix-later: `scripts/thing.py:7`: Rename it.\n"), out + err)
+    code, out, err = print_block(reviews, twins, issue_comments={NUMBER: ["not a comment object"]})
+    check(f"{PRINT_BLOCK} reports a conversation comment that is not a JSON object as FAILED with exit 2",
+          code == 2 and out == "" and err.startswith(f"FAILED: GitHub's comments on pull request {NUMBER} were not "
+                                                     "in the expected shape: AttributeError"), out + err)
 
 
 NEW_ID_REFUSAL = "worded as 1 earlier finding(s) but with new Codex finding ids"
@@ -3177,6 +3222,7 @@ def test_tick_and_file():
 
 for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
              test_print_block_leaves_out_findings_a_fix_round_settled,
+             test_print_block_applies_a_settlement_after_pairing_restatements_and_drops,
              test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
              test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
              test_new_shared_names_wait_for_the_dispatching_agent,
