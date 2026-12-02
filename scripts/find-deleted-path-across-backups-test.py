@@ -1130,8 +1130,8 @@ check("git records the last date it HELD the file, not the last date it modified
       "got %r; 2026-08-12 is the modification date, and a backup candidate chosen from it is one snapshot too old"
       % getattr(report, "newest_date_held", None))
 
-# Codex finding d6e71ac99c39 on pull request 6597: git holds no x.md, only an unrelated docs/x.md that matches by its
-# last component. The git report keeps it, but its date says nothing of x.md, so none is handed to Time Machine.
+# git holds no x.md, only an unrelated docs/x.md that matches by its last component. The git report keeps it, but
+# its date says nothing of x.md, so none is handed to Time Machine.
 git_suffix_only = FakeRunner([
     ("rev-parse --git-dir", (0, ".git\n", "")),
     ("rev-parse --show-toplevel", top_level_is_the_directory_given),
@@ -3098,7 +3098,6 @@ check("it hands over the exact sudo command to run",
 check("the first snapshot not searched is the newest one at or before git's date",
       "first snapshot not searched: com.apple.TimeMachine.2026-08-13-183101.backup" in report.lines,
       str(report.lines))
-# Codex finding 48c665e7fc8f on pull request 6597: the next to try follows the search's own order.
 check("with a git date, the next to try is the next in the search's order, the next older one before any newer",
       "next to try, in the same order: com.apple.TimeMachine.2026-08-12-202035.backup" in report.lines,
       str(report.lines))
@@ -3355,8 +3354,8 @@ check("git's date Aug 10, snapshots of Aug 9 and Aug 12, the copy only in Aug 12
       == ["com.apple.TimeMachine.2026-08-09-101500.backup", "com.apple.TimeMachine.2026-08-12-101500.backup"],
       "%s %s %s" % (report.status, report.lines, tm_codex_newer_copy.calls))
 
-# Codex finding 1d00a0156003 on pull request 6597: with every snapshot newer than git's date, the newer ones still go
-# oldest first, as the docstring says; a snapshot whose name holds no date goes last, not first.
+# With every snapshot newer than git's date, the newer ones still go oldest first, as the docstring says; a snapshot
+# whose name holds no date goes last, not first.
 ordered, order_line = finder._time_machine_candidates(
     ["com.apple.TimeMachine.2026-08-25-101500.backup", "com.apple.TimeMachine.2026-08-11-101500.backup",
      "undated.backup"], "2026-08-10")
@@ -3369,8 +3368,8 @@ ordered, _ = finder._time_machine_candidates(
 check("... and a snapshot whose date cannot be read from its name never counts as one before git's date",
       ordered == ["com.apple.TimeMachine.2026-08-09-101500.backup", "undated.backup"], str(ordered))
 
-# Codex finding 5e705a4c1d31 on pull request 6597: git's date Aug 10, the copy in Aug 9, and sudo refusing the Aug 12
-# mount for want of a password, as when a warm credential runs out partway through the run.
+# git's date Aug 10, the copy in Aug 9, and sudo refusing the Aug 12 mount for want of a password, as when a warm
+# credential runs out partway through the run.
 def late_refusal(argv):
     if "com.apple.TimeMachine.2026-08-12-101500.backup" in argv:
         return 1, "", "sudo: a password is required\n"
@@ -3404,7 +3403,7 @@ check("... and no snapshot is mounted after the refusal",
       str(tm_late_refusal.calls))
 
 # The same refusal after a miss: the wall names the refused snapshot, not the one already searched, and its next to
-# try is the next in the search's order (Codex finding 48c665e7fc8f).
+# try is the next in the search's order.
 tm_late_refusal_after_miss = FakeRunner([(needle, answer) for needle, answer in tm_late_refusal.table
                                          if not needle.startswith("test -e " + TM_MOUNT)])
 report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-10",
