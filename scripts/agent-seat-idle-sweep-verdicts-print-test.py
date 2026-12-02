@@ -972,6 +972,35 @@ try:
           code == 1 and verdicts["alpha"]["rule"] is None
           and "still being written" in verdicts["alpha"]["errors"][0], verdicts["alpha"])
 
+    # SendMessage resumes a stopped subagent; until it spends a token, only the resume record says so.
+    machine = Machine()
+    subagent_with_own_background_command(machine, last_spend_at="2026-11-02T09:19:59Z")
+    _, transcript = machine.seat("alpha", None)
+    with transcript.open("a") as handle:
+        for record in (user("", at="2026-11-02T09:30:00Z",
+                            tool_result={"success": True, "resumedAgentId": "a1b2"}),
+                       assistant("Resumed it."), turn_end()):
+            handle.write(json.dumps(record) + "\n")
+    _, verdicts, _ = machine.run()
+    check("a subagent resumed with SendMessage after its interim report, with no token spent since: "
+          "reported running, not stopped at that report",
+          [fields.SUBAGENT_STOPPED_AT in entry for entry in verdicts["alpha"]["running"]["subagents"]]
+          == [False], verdicts["alpha"])
+
+    # A running subagent's last line, still being written, can name the launch key in its text.
+    machine = Machine()
+    subagent_with_own_background_command(machine, last_spend_at="2026-11-02T09:30:00Z")
+    project, _ = machine.seat("alpha", None)
+    with (project / "s-1" / "subagents" / "agent-a1b2.jsonl").open("a") as handle:
+        handle.write(json.dumps(assistant('The record holds "backgroundTaskId": "bash-9", so it',
+                                          at="2026-11-02T11:58:00Z"))[:-10])
+    code, verdicts, _ = machine.run()
+    check("a running subagent whose own transcript's last line, still being written, holds the "
+          "background-command launch key only inside its text: reported running, no error",
+          code == 0 and verdicts["alpha"]["errors"] == []
+          and [entry["id"] for entry in verdicts["alpha"]["running"]["subagents"]] == ["a1b2"],
+          verdicts["alpha"])
+
     # --- rule 4 against rule 5: open tasks and their prerequisites -------------------------------
     machine = Machine()
     machine.seat("alpha", [user("go"), assistant("Done."), turn_end()])
