@@ -1756,11 +1756,13 @@ def background_after_merge_test_runs_waited_for(records_directory, lock_path):
 
 
 def merge_queue_stopped(stop_file, pull_request, exit_code):
-    """Write the stop file, which the merge queue program reads before each merge."""
+    """Append the reason to the stop file, which the merge queue program reads before each
+    merge; appended, since the merge queue program may be writing its own reason to it."""
     reason = (f"pull request {pull_request}'s merge program exited {exit_code}, "
               f"{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
     try:
-        stop_file.write_text(reason + "\n")
+        with open(stop_file, "a") as stop:
+            stop.write(reason + "\n")
     except OSError as error:
         print(f"could not write {stop_file}, so the merge queue does not stop for this outcome: "
               f"{error}\n"

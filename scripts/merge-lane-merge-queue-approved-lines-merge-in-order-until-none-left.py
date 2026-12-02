@@ -537,7 +537,10 @@ class MergeQueuePullRequestMergeBatchRunner:
         try:
             self.stop_file.parent.mkdir(parents=True, exist_ok=True)
             try:
-                with open(self.stop_file, "x") as stop:
+                # Appending, as the merge program does, so a reason it writes between this
+                # create and this write is kept beside this one.
+                with os.fdopen(os.open(self.stop_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                       | os.O_APPEND, 0o666), "w") as stop:
                     stop.write(stop_text + "\n")
             except FileExistsError:
                 kept = self.stop_file.read_text().strip()
