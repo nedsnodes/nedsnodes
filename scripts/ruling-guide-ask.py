@@ -61,7 +61,6 @@ no finished search. Exit 2 for input this program refuses: a bad argument, or a 
 
 import argparse
 import contextlib
-import datetime
 import hashlib
 import importlib.util
 import json
