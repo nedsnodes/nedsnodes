@@ -104,6 +104,8 @@ class Scratch:
         (self.lanes / "tripwire-bin").mkdir(parents=True)
         (self.lanes / "hr" / "store").mkdir(parents=True)
         self.runner_lock = root / "runner" / "run.lock"
+        self.task_list = root / "tasks"
+        self.task_list.mkdir()
         self.calls = root / "calls.jsonl"
         os.environ["AHEAD_TEST_CALLS"] = str(self.calls)
         os.environ["AHEAD_TEST_MODE"] = "pass"
@@ -127,7 +129,8 @@ class Scratch:
                 "--outputs-directory", str(self.outputs),
                 "--review-worktrees-directory", str(self.review),
                 "--merge-lane-worktrees-and-outputs-directory", str(self.lanes),
-                "--runner-lock-file", str(self.runner_lock)]
+                "--runner-lock-file", str(self.runner_lock),
+                "--task-list-directory", str(self.task_list)]
 
     def run(self):
         output = io.StringIO()
@@ -139,6 +142,9 @@ class Scratch:
         if not self.calls.exists():
             return []
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def tasks(self):
+        return [json.loads(path.read_text()) for path in sorted(self.task_list.glob("*.json"))]
 
     def state(self):
         return json.loads((self.state_directory / "state.json").read_text())
@@ -363,9 +369,44 @@ def case_github_failures_stop_the_run():
         with scratch_case() as (scratch, github):
             arrange(github)
             code, output = scratch.run()
-            check(f"{name} stops the run with exit 4 and names what to do",
-                  code == 4 and "stopped:" in output and "test-systems-master" in output
-                  and not scratch.calls_made(), (code, output))
+            check(f"{name} stops the run with exit 4 and says why",
+                  code == 4 and "stopped:" in output and not scratch.calls_made(), (code, output))
+
+
+def case_repeated_stops_open_one_task_and_a_run_that_does_not_stop_resets_the_count():
+    with scratch_case() as (scratch, github):
+        github.open_pull_requests_failure = "HTTP 502"
+        for _ in range(program.STOPPED_RUNS_IN_A_ROW_BEFORE_TASK - 1):
+            scratch.run()
+        check("stops fewer than the limit in a row open no task", scratch.tasks() == [],
+              scratch.tasks())
+        code, _ = scratch.run()
+        tasks = scratch.tasks()
+        check("the stop that reaches the limit opens one task naming the last reason",
+              code == 4 and len(tasks) == 1 and tasks[0]["subject"] == program.STOPPED_TASK_SUBJECT
+              and "HTTP 502" in tasks[0]["description"], tasks)
+        scratch.run()
+        check("a further stop opens no second task", len(scratch.tasks()) == 1, scratch.tasks())
+        github.open_pull_requests_failure = None
+        code, _ = scratch.run()
+        check("a run that does not stop removes the count",
+              code == 0 and not (scratch.state_directory / "stopped-runs-in-a-row.json").exists())
+
+    with scratch_case() as (scratch, github):
+        github.open_pull_requests_failure = "HTTP 502"
+        scratch.task_list.rmdir()
+        for _ in range(program.STOPPED_RUNS_IN_A_ROW_BEFORE_TASK):
+            code, output = scratch.run()
+        check("a task that cannot be opened is reported, and the run still exits 4",
+              code == 4 and "could not be opened" in output, (code, output))
+
+    with scratch_case() as (scratch, github):
+        github.open_pull_requests_failure = "HTTP 502"
+        scratch.state_directory.mkdir()
+        (scratch.state_directory / "stopped-runs-in-a-row.json").mkdir()
+        code, output = scratch.run()
+        check("a count that cannot be written is reported, and the run still exits 4",
+              code == 4 and "cannot be written" in output, (code, output))
 
 
 def case_git_failures_stop_the_run():
@@ -455,6 +496,7 @@ for case in (case_runs_the_first_waiting_pull_request_in_review_order,
              case_a_run_past_its_time_limit_is_stopped,
              case_a_failing_head_test_run_still_exits_0_and_a_leftover_directory_is_reported,
              case_github_failures_stop_the_run,
+             case_repeated_stops_open_one_task_and_a_run_that_does_not_stop_resets_the_count,
              case_git_failures_stop_the_run,
              case_state_and_outputs_failures,
              case_another_run_holding_the_lock_exits_0):

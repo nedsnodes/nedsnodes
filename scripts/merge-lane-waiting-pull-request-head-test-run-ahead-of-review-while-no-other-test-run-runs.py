@@ -12,6 +12,7 @@ The seams are flags the tests use; cron passes none, so each takes its default:
   --merge-lane-worktrees-and-outputs-directory  the merge-lanes' own, as their helpers default it
   --runner-lock-file           scripts/run-all-test-suites.py's default lock file, whose run
                                records say which test runs are running
+  --task-list-directory        test-systems-master's task list
 
 A merge-lane starts a pull request's head test run only when it reviews the pull request,
 so while claude is out no head test run starts. This program, which cron starts every 10
@@ -61,7 +62,9 @@ file renamed into place:
           longer waiting are dropped. A missing or unreadable file counts as an empty list.
 
 EXIT. 0 a run ended, whatever its suites did, or there was nothing to do; 4 a step failed,
-as the printed message says.
+as the printed line says. stopped-runs-in-a-row.json in --state-directory counts the runs that
+exited 4 in a row, and any other exit removes it; at the STOPPED_RUNS_IN_A_ROW_BEFORE_TASK-th,
+the run opens a task on test-systems-master's task list, unless one with its subject is open.
 
 SCHEDULE. Installed on ned-box alone by
 nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py, from the table beside
@@ -94,6 +97,9 @@ HEAD_TEST_RUN_RECORDS_UNDER_LOG_STORE = Path("pull-request-head-test-runs") / "n
 RUNNER_TIMEOUT_SECONDS = 3600
 RUNNER_STOP_GRACE_SECONDS = 60
 GIT_TIMEOUT_SECONDS = 300
+# Half an hour of runs, so a passing GitHub or network fault opens no task.
+STOPPED_RUNS_IN_A_ROW_BEFORE_TASK = 3
+STOPPED_TASK_SUBJECT = f"{PROGRAM} stopped {STOPPED_RUNS_IN_A_ROW_BEFORE_TASK} runs in a row"
 
 EXIT_DONE = 0
 EXIT_STEP_FAILED = 4
@@ -110,6 +116,9 @@ common = module_loaded_by_path(
     "merge_lane_pull_request_helpers_common",
     Path(__file__).resolve().with_name("merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 runner = common.run_all_test_suites
+agent_seat_task_list = module_loaded_by_path(
+    "agent_seat_task_list_new_pending_task_write__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
 watcher = module_loaded_by_path(
     "merge_lane_open_prs_watch_and_reviewer_assign",
     Path(__file__).resolve().with_name("merge-lane-open-prs-watch-and-reviewer-assign.py"))
@@ -137,6 +146,8 @@ def parse_arguments(argv):
     parser.add_argument("--merge-lane-worktrees-and-outputs-directory", type=Path,
                         default=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
     parser.add_argument("--runner-lock-file", type=Path, default=runner.DEFAULT_LOCK_FILE)
+    parser.add_argument("--task-list-directory", type=Path,
+                        default=Path.home() / ".claude" / "tasks" / "nedsnodes-test-systems-master-tasks")
     arguments = parser.parse_args(argv)
     for name, value in vars(arguments).items():
         if isinstance(value, Path):
@@ -347,13 +358,48 @@ def one_run(arguments):
     return EXIT_DONE
 
 
+def stopped(arguments, why):
+    """Print why the run stopped; at the STOPPED_RUNS_IN_A_ROW_BEFORE_TASK-th stop in a row, open
+    a task on test-systems-master's task list. Return the exit status."""
+    say(f"stopped: {why}")
+    streak_file = arguments.state_directory / "stopped-runs-in-a-row.json"
+    try:
+        streak = json.loads(streak_file.read_text())
+        streak = {"runs": int(streak["runs"]), "since": str(streak["since"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        streak = {"runs": 0, "since": now_stamp()}
+    streak["runs"] += 1
+    try:
+        streak_file.write_text(json.dumps(streak) + "\n")
+    except OSError as error:
+        say(f"the count of stopped runs in {streak_file} cannot be written ({error}), so no task "
+            f"is opened for repeated stops")
+        return EXIT_STEP_FAILED
+    if streak["runs"] == STOPPED_RUNS_IN_A_ROW_BEFORE_TASK:
+        log = Path.home() / ".claude" / f"{PROGRAM}.log"
+        try:
+            agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+                arguments.task_list_directory, STOPPED_TASK_SUBJECT,
+                f"{PROGRAM}.py, which cron runs every 10 minutes on ned-box, has stopped "
+                f"{streak['runs']} runs in a row since {streak['since']}, so no waiting pull "
+                f"request's head test run has run ahead of its review since then; the merge-lanes' "
+                f"own head test runs are not affected. The last run stopped because: {why}\n"
+                f"Each run's line is in {log}. Find the cause from those lines and fix it; the "
+                f"next run that does not stop resets the count.")
+        except OSError as error:
+            say(f"a task for the repeated stops could not be opened in "
+                f"{arguments.task_list_directory}: {error}")
+    return EXIT_STEP_FAILED
+
+
 def main(argv=None):
     arguments = parse_arguments(argv)
     try:
         arguments.state_directory.mkdir(parents=True, exist_ok=True)
         lock = open(arguments.state_directory / ".lock", "a")
     except OSError as error:
-        say(f"stopped: this program's lock in {arguments.state_directory} cannot be opened: {error}")
+        say(f"stopped: this program's lock in {arguments.state_directory} cannot be opened: "
+            f"{error}")
         return EXIT_STEP_FAILED
     with lock:
         try:
@@ -361,12 +407,11 @@ def main(argv=None):
         except BlockingIOError:
             return EXIT_DONE
         try:
-            return one_run(arguments)
+            code = one_run(arguments)
         except (StepFailed, subprocess.TimeoutExpired, OSError) as error:
-            say(f"stopped: {error}\nNo head test run started in this run; cron starts this "
-                f"program again in 10 minutes. When the same line comes back, tell "
-                f"test-systems-master, quoting it.")
-            return EXIT_STEP_FAILED
+            return stopped(arguments, error)
+        (arguments.state_directory / "stopped-runs-in-a-row.json").unlink(missing_ok=True)
+        return code
 
 
 if __name__ == "__main__":
