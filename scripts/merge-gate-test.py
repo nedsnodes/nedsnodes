@@ -897,6 +897,32 @@ def case_request_for_changes_posted_between_the_reads_without_a_decision_change_
     return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
 
 
+def case_merge_account_draft_review_started_between_the_reads_passes(gate):
+    """The merge account starts a draft review between the gate's first review read and its state read. GitHub
+    returns that PENDING row, which has no submitted_at, to the merge account in the second read only; the
+    pull request is ready, so the gate passes."""
+    routes = base_routes()
+    items = channel_items(Path(routes["reviews:paginated"]["stdout_file"]))
+    draft = {"id": 9000000001, "state": "PENDING", "body": "", "commit_id": BASE_APPROVAL["commit_id"],
+             "user": {"login": "ned-review-merge"}}
+    after = scratch_file("-channel.json", json.dumps(items + [draft]))
+    routes["reviews:paginated"]["after_route_served"] = {"route": "state", "stdout_file": str(after)}
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
+
+
+def case_merge_account_draft_review_open_in_both_reads_passes(gate):
+    """The merge account has a draft review open before the gate starts, so both of the gate's review reads return
+    its PENDING row, which has no submitted_at; the pull request is ready, so the gate passes."""
+    routes = base_routes()
+    items = channel_items(Path(routes["reviews:paginated"]["stdout_file"]))
+    draft = {"id": 9000000001, "state": "PENDING", "body": "", "commit_id": BASE_APPROVAL["commit_id"],
+             "user": {"login": "ned-review-merge"}}
+    routes["reviews:paginated"]["stdout_file"] = str(scratch_file("-channel.json", json.dumps(items + [draft])))
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
+
+
 def case_live_chain_second_approval_by_merge_account(gate):
     """PR 667 as the chain gates it: mac-claude approved, then ned-review-merge,
     and reviewed-since is ned-review-merge's approval."""
@@ -2184,6 +2210,10 @@ CASES = [
      case_body_only_commented_review_posted_between_the_reads_refuses),
     ("E5 a request for changes posted between the gate's reads that the state does not show yet refuses",
      case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses),
+    ("E5 the merge account's draft review started between the gate's reads does not refuse a ready pull request",
+     case_merge_account_draft_review_started_between_the_reads_passes),
+    ("E5 the merge account's draft review open in both of the gate's reads does not refuse a ready pull request",
+     case_merge_account_draft_review_open_in_both_reads_passes),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),
@@ -2387,13 +2417,18 @@ MUTATIONS = [
      [('echo "Run that command with GH_TOKEN', ': "Run that command with GH_TOKEN')],
      [case_a1_pass_control]),
     ("F2 bounded by the pin alone, without the merge account's own latest review",
-     [("'[$approved] + [.[][] | select(.user.login == $merge_account and .submitted_at != null)",
+     [("'[$approved] + [.[][] | select(.user.login == $merge_account)",
        "'[$approved] + [.[][] | select(false)")],
      [case_live_chain_merge_account_opened_the_pull_request]),
     ("F2's bound extended by every account's reviews, not only the merge account's",
-     [("select(.user.login == $merge_account and .submitted_at != null)",
-       "select(.submitted_at != null)")],
+     [("'[$approved] + [.[][] | select(.user.login == $merge_account)",
+       "'[$approved] + [.[][] | select(true)")],
      [case_b1_reviews_beyond_first_page]),
+    ("the merge account's draft review kept in the review channel",
+     [("""reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]'""",
+       """reviews_raw=$(jq -c '[.[] | select(true)]'""")],
+     [case_merge_account_draft_review_open_in_both_reads_passes,
+      case_merge_account_draft_review_started_between_the_reads_passes]),
     ("the review count's boundary moved to at-or-after, so the pin counts as new activity",
      [("select((.submitted_at | fromdateiso8601) > ($since", "select((.submitted_at | fromdateiso8601) >= ($since")],
      [case_a1_pass_control, case_lane_662_merge_accounts_own_approval_is_not_new_activity]),
@@ -2427,7 +2462,7 @@ MUTATIONS = [
      [("$review_at != null and $latest <= $review_at + 1", "$review_at != null")],
      [case_f6_pins_inline_comment_edited_after_since]),
     ("every account's reviews' inline comments read at the review's time",
-     [("select((.id == $approval_id or .user.login == $merge_account)", "select((true)")],
+     [("select(.id == $approval_id or .user.login == $merge_account)", "select(true)")],
      [case_pytorch_114309_another_accounts_review_keeps_its_comments_time]),
     ("the boundary moved to at-or-after",
      [("\n                   > ($since | fromdateiso8601))]",

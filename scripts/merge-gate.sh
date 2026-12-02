@@ -234,6 +234,9 @@ gh_read() { python3 "$GH_READ_COMMAND_PROGRAM" "$@"; }
 read_review_channel() {
 reviews_raw=$(gh_read api "repos/$REPO/pulls/$PR/reviews" --paginate)
 [ $? -eq 0 ] || cannot "could not read the reviews of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
+# A PENDING row is the merge account's own draft, which GitHub shows only to it; it has no submitted_at and is no review yet.
+reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]' <<<"$reviews_raw")
+[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 }
 
 read_latest_approval() {
@@ -252,10 +255,9 @@ approver=$(jq -r '.user.login' <<<"$approval")       || cannot "$APPROVAL_UNPARS
 }
 
 # Sets SINCE, reviewed-since: the later of the pin and the merge account's own latest submitted review.
-# A PENDING review has no submitted_at and is left out.
 read_reviewed_since() {
 SINCE=$(jq -s -r --arg merge_account "$MERGE_ACCOUNT" --arg approved "$approval_at" \
-  '[$approved] + [.[][] | select(.user.login == $merge_account and .submitted_at != null)
+  '[$approved] + [.[][] | select(.user.login == $merge_account)
                           | .submitted_at]
    | max_by(fromdateiso8601)' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -273,8 +275,7 @@ issue_raw=$(gh_read api "repos/$REPO/issues/$PR/comments" --paginate)
 # INLINE COMMENT POSTED WITH THE PIN OR A MERGE-ACCOUNT REVIEW".
 review_submitted_time_by_id_for_inline_comments_read_at_review_time=$(jq -s -c --arg merge_account "$MERGE_ACCOUNT" \
     --argjson approval_id "$approval_id" \
-  '[.[][] | select((.id == $approval_id or .user.login == $merge_account)
-                   and .submitted_at != null)
+  '[.[][] | select(.id == $approval_id or .user.login == $merge_account)
           | {key: (.id | tostring), value: (.submitted_at | fromdateiso8601)}]
    | from_entries' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
@@ -448,8 +449,8 @@ esac
 reviews_raw_read_before_state=$reviews_raw
 read_review_channel
 REVIEW_CHANNEL_FINGERPRINT='[.[][] | [.id, .state, .submitted_at, .body]] | sort'
+# read_latest_approval has already parsed this same input with jq -s, so this parse cannot fail.
 reviews_before_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw_read_before_state")
-[ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 reviews_after_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 [ "$reviews_before_state" = "$reviews_after_state" ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \
