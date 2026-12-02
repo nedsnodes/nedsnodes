@@ -3289,6 +3289,29 @@ check("with warm sudo, a hit is FOUND with the path inside the snapshot and a cp
 check("... and its printed mount may ask for the password, since a warm credential can expire before it runs",
       report.copy_command_may_ask_password, str(report.copy_command_may_ask_password))
 
+# Git's date for another path than the one Time Machine searches only ranks the snapshots: a copy held only in
+# a snapshot newer than that date is still found, while a date for the same path still excludes that snapshot.
+TM_NEWER_DATA_ROOT = TM_MOUNT + "/2026-08-15-152236.backup/Data"
+tm_hit_only_after_git_date = FakeRunner(WARM + [
+    ("sudo -n mount_apfs", (0, "", "")),
+    ("test -e " + TM_NEWER_DATA_ROOT + "/Users/el/elsewhere/x.md", (0, "", "")),
+    ("test -e", (1, "", "")),
+])
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14",
+                                    runner=tm_hit_only_after_git_date, date_ranks_only=True)
+check("with git's date for another path, a copy held only in a snapshot newer than that date is FOUND, the "
+      "newest snapshot before the date searched first and the rest nearest the date first",
+      report.status == FOUND and any("2026-08-15-152236.backup holds" in l for l in report.lines)
+      and [c.split()[-3] for c in tm_hit_only_after_git_date.calls if "mount_apfs" in c]
+      == ["com.apple.TimeMachine.2026-08-13-183101.backup", "com.apple.TimeMachine.2026-08-15-152236.backup",
+          "com.apple.TimeMachine.2026-08-12-202035.backup"],
+      "%s %s %s" % (report.status, report.lines, tm_hit_only_after_git_date.calls))
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14",
+                                    runner=tm_hit_only_after_git_date)
+check("... and with git's date for the path searched, that newer snapshot is left out and the search is NOT FOUND",
+      report.status == NOT_FOUND and not any("2026-08-15" in l for l in report.lines),
+      "%s %s" % (report.status, report.lines))
+
 tm_find_fails = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
     (TM_FIND, (1, "", "find: " + TM_DATA_ROOT + "/Users: No such file or directory\n")),
@@ -5249,7 +5272,7 @@ for raised in ("RuntimeError('a case raised')", "KeyboardInterrupt()"):
 def main_through_symlink_with_other_surfaces_recorded(repo, argv, searched_by=None, time_machine_dates=None):
     """Run main() from repo, as on ned-box, with every surface but git and the git reflog replaced by a NOT FOUND
     recorder, which puts what that surface was asked for in searched_by under its name. time_machine_dates, when
-    given, gets each newest_date_held the Time Machine search is given."""
+    given, gets each newest_date_held the Time Machine search is given, with its date_ranks_only."""
     searched_by = {} if searched_by is None else searched_by
     replaced = {"running_on_ned_box": finder.running_on_ned_box}
     finder.running_on_ned_box = lambda hostname=None: True
@@ -5258,7 +5281,8 @@ def main_through_symlink_with_other_surfaces_recorded(repo, argv, searched_by=No
         def record(wanted, *args, **kwargs):
             searched_by[name] = wanted
             if name == "search_time_machine" and time_machine_dates is not None:
-                time_machine_dates.append(args[0] if args else kwargs.get("newest_date_held"))
+                time_machine_dates.append((args[0] if args else kwargs.get("newest_date_held"),
+                                           kwargs.get("date_ranks_only")))
             return finder.SurfaceReport(name, finder.NOT_FOUND, ["(recorded by the test)"])
         return record
 
@@ -5590,12 +5614,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                                                        dates)
         check("search for %s, whose symlink leads outside --repo, gives every other surface %s, Timeshift that path "
               "alone, and Time Machine the date of the commit that holds out/x.md; the line %s Timeshift among the "
-              "surfaces that search a copy saved before the symlink" % (given, wanted,
+              "surfaces that search a copy saved before the symlink; that date only ranks Time Machine's snapshots"
+              % (given, wanted,
                                                                        "names" if timeshift_named else "leaves out"),
               searched_by == {"search_local_snapshots": wanted, "search_log_store": wanted,
                               "search_transcripts": wanted, "search_timeshift": [wanted],
                               "search_time_machine": wanted}
-              and dates == ["2026-08-10"] and (by_timeshift in text) == timeshift_named
+              and dates == [("2026-08-10", True)] and (by_timeshift in text) == timeshift_named
               and ("searched only by git and the git reflog." in text) != timeshift_named
               and "Timeshift tests" not in text and code == 0,
               "%s %s exit=%s\n%s" % (searched_by, dates, code, text))

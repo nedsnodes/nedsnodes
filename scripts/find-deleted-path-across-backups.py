@@ -383,6 +383,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import datetime
 import hashlib
 import importlib.util
 import inspect
@@ -2381,7 +2382,9 @@ else:
 
 
 def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
-                        runner=run_command, prompt_for_root=False):
+                        runner=run_command, prompt_for_root=False, date_ranks_only=False):
+    """date_ranks_only: newest_date_held is git's date for another path than wanted, so it orders the snapshots
+    searched but excludes none."""
     destination, why_none, lookup_failure = _time_machine_destination(runner)
     if lookup_failure is not None:
         return SurfaceReport("time machine", UNAVAILABLE, [lookup_failure])
@@ -2428,7 +2431,7 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             ["%r is mounted at %s but lists no snapshots" % (name, mount_point)],
         )
 
-    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held)
+    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held, date_ranks_only)
     candidates = eligible[:snapshot_limit]
     can_sudo, _, _ = runner(["sudo", "-n", "true"])
 
@@ -2603,14 +2606,29 @@ def _time_machine_snapshots(device, runner):
     return sorted(names, reverse=True), None
 
 
-def _time_machine_candidates(snapshots, newest_date_held):
-    """Prefer snapshots near the last date git held the file."""
+def _time_machine_candidates(snapshots, newest_date_held, date_ranks_only=False):
+    """Prefer snapshots near the last date git held the file; with date_ranks_only, keep every snapshot, the
+    newest one before that date first and the rest nearest that date first, so the search limit cuts the far
+    ones."""
     if newest_date_held:
         compact = newest_date_held.replace("-", "")
         before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
         if before:
+            if date_ranks_only:
+                held = datetime.datetime.strptime(compact, "%Y%m%d").date()
+                rest = sorted((s for s in snapshots if s != before[0]),
+                              key=lambda s: abs((_snapshot_date(s) - held).days) if _snapshot_date(s) else 10 ** 6)
+                return [before[0]] + rest, True
             return before, True
     return snapshots, False
+
+
+def _snapshot_date(snapshot_name):
+    """Return the snapshot's date, or None when its name holds none."""
+    try:
+        return datetime.datetime.strptime(_snapshot_datestamp(snapshot_name), "%Y%m%d").date()
+    except ValueError:
+        return None
 
 
 def _candidate_line(candidate, dated_by_git):
@@ -2828,7 +2846,7 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
                                   runner, on_ned_box=on_ned_box, exact_path=timeshift_exact_path))
     if "timemachine" not in skip:
         finished(search_time_machine(wanted, newest_date_held, snapshot_limit=time_machine_snapshot_limit, runner=runner,
-                                     prompt_for_root=prompt_for_root))
+                                     prompt_for_root=prompt_for_root, date_ranks_only=git_wanted is not None))
     return reports
 
 
