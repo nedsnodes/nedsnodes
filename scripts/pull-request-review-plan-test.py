@@ -263,6 +263,11 @@ def refusal_has_expected_prefix(result):
     return result.returncode == 1 and result.stderr.startswith("pull-request-review-plan: ")
 
 
+def content_refusal_has_expected_prefix(result):
+    return (result.returncode == review_plan_module.PULL_REQUEST_CONTENT_REFUSAL_EXIT_STATUS
+            and result.stderr.startswith("pull-request-review-plan: "))
+
+
 def run_unit_cases():
     with tempfile.TemporaryDirectory(prefix="pull-request-review-plan-parser-missing-") as directory:
         stand_in = Path(directory) / "markdown-parser-missing-stand-in.py"
@@ -503,17 +508,19 @@ def run_classification_cases(fixture):
             ("quoted with > and naming no file", f"> {request} the example above")]:
         plan = fixture.plan_for_changed_file("docs/review-note.md", fenced_change, description=description)
         check(f"a request line {name} is not refused", plan["tier"] == "no-reviewer-tier", plan)
-    for name, description, expected_text in [
-            ("naming a Markdown file the pull request does not change", f"{request} docs/review-note.md", "does not change"),
-            ("naming a mistyped path", f"{request} docs/reveiw-other-note.md", "does not change"),
-            ("joining two paths with a comma", f"{request} docs/other-note.md,docs/review-note.md", "names no Markdown file"),
-            ("naming a path outside the repository", f"{request} ../other-note.md", "names no Markdown file")]:
+    for name, description, expected_text, expected_exit in [
+            ("naming a Markdown file the pull request does not change", f"{request} docs/review-note.md", "does not change",
+             review_plan_module.PULL_REQUEST_CONTENT_REFUSAL_EXIT_STATUS),
+            ("naming a mistyped path", f"{request} docs/reveiw-other-note.md", "does not change",
+             review_plan_module.PULL_REQUEST_CONTENT_REFUSAL_EXIT_STATUS),
+            ("joining two paths with a comma", f"{request} docs/other-note.md,docs/review-note.md", "names no Markdown file", 1),
+            ("naming a path outside the repository", f"{request} ../other-note.md", "names no Markdown file", 1)]:
         fixture.reset_fixture_to_base()
         fixture.write_fixture_file("docs/other-note.md", "```\nprint('x')\n```\n")
         fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/other-note.md"), description=description)
         refused = fixture.run_review_plan()
-        check(f"a request {name} is refused with exit 1 and says why",
-              refused.returncode == 1 and expected_text in refused.stderr, (refused.returncode, refused.stdout, refused.stderr))
+        check(f"a request {name} is refused with exit {expected_exit} and says why",
+              refused.returncode == expected_exit and expected_text in refused.stderr, (refused.returncode, refused.stdout, refused.stderr))
     fixture.reset_fixture_to_base()
     fixture.write_fixture_file("docs/review-note.md", fenced_change)
     fixture.configure_github_answers(fixture.commit_fixture_changes("change docs/review-note.md"),
@@ -598,7 +605,7 @@ def run_replaces_line_cases(fixture):
         fixture.configure_github_answers(head, description="#replaces 800")
         result = fixture.run_review_plan()
         check("a #replaces line with no full link is refused with what to write",
-              refusal_has_expected_prefix(result) and "has the line `#replaces 800`" in result.stderr, result.stderr)
+              content_refusal_has_expected_prefix(result) and "has the line `#replaces 800`" in result.stderr, result.stderr)
     finally:
         for name in ("pull-request-800.json", "pull-request-700.json", "reviews-800.json", "reviews-700.json"):
             (fixture.control_directory / name).unlink()
@@ -1733,7 +1740,7 @@ def run_architecture_overview_claim_check_cases(fixture):
     blob = fixture.git_command("rev-parse", f"{head}:{FIXTURE_OVERVIEW_PATH}")
     result = fixture.run_review_plan(*flag)
     check("an added overview with no claim-check report is refused, naming the head's 12-character short hash, the overview and the command that checks it",
-          refusal_has_expected_prefix(result) and not result.stdout
+          content_refusal_has_expected_prefix(result) and not result.stdout
           and f"the overview's text at head {head[:12]} shows that no " in result.stderr
           and f"{FIXTURE_OVERVIEW_PATH} (git blob {blob[:12]} at head): looked " in result.stderr
           and "newest report found: none" in result.stderr
@@ -1741,12 +1748,12 @@ def run_architecture_overview_claim_check_cases(fixture):
     write_report("0" * 40, claim_check.OVERVIEW_WRITE_ARCHITECTURE_OVERVIEW_CLAIM_CHECK_RESULT_ALL_CLAIMS_SUPPORTED, "2026-01-01T00-00-00-000000Z")
     result = fixture.run_review_plan(*flag)
     check("a report for another text of the overview does not clear the refusal",
-          refusal_has_expected_prefix(result) and "newest report found: none" in result.stderr, result.stderr)
+          content_refusal_has_expected_prefix(result) and "newest report found: none" in result.stderr, result.stderr)
     write_report(blob, claim_check.OVERVIEW_WRITE_ARCHITECTURE_OVERVIEW_CLAIM_CHECK_RESULT_ALL_CLAIMS_SUPPORTED, "2026-01-01T00-00-00-000000Z")
     write_report(blob, "must-fix claims remain: 1 must-fix, 0 fix-later, 0 nit", "2026-01-02T00-00-00-000000Z")
     result = fixture.run_review_plan(*flag)
     check("the newest report decides, so a later report with a must-fix claim remaining is refused and named",
-          refusal_has_expected_prefix(result) and "whose result is: must-fix claims remain: 1 must-fix" in result.stderr, result.stderr)
+          content_refusal_has_expected_prefix(result) and "whose result is: must-fix claims remain: 1 must-fix" in result.stderr, result.stderr)
     write_report(blob, claim_check.OVERVIEW_WRITE_ARCHITECTURE_OVERVIEW_CLAIM_CHECK_RESULT_NO_MUST_FIX_CLAIM_REMAINS, "2026-01-02T12-00-00-000000Z")
     result = fixture.run_review_plan(*flag)
     check("a newest report showing no must-fix claim remains lets the plan through",
@@ -1754,7 +1761,7 @@ def run_architecture_overview_claim_check_cases(fixture):
     write_report(blob, "malformed: no VERDICT line", "2026-01-02T18-00-00-000000Z")
     result = fixture.run_review_plan(*flag)
     check("a newest report that is malformed is refused",
-          refusal_has_expected_prefix(result) and "whose result is: malformed" in result.stderr, result.stderr)
+          content_refusal_has_expected_prefix(result) and "whose result is: malformed" in result.stderr, result.stderr)
     write_report(blob, claim_check.OVERVIEW_WRITE_ARCHITECTURE_OVERVIEW_CLAIM_CHECK_RESULT_ALL_CLAIMS_SUPPORTED, "2026-01-03T00-00-00-000000Z")
     result = fixture.run_review_plan(*flag)
     check("a newest report showing every claim supported lets the plan through",
@@ -1818,7 +1825,7 @@ def run_architecture_overview_checked_against_commit_cases(fixture):
         return head
 
     def refused_for_checked_against(result, overview_path=FIXTURE_OVERVIEW_PATH):
-        return (refusal_has_expected_prefix(result) and not result.stdout
+        return (content_refusal_has_expected_prefix(result) and not result.stdout
                 and "whose **Checked against:** commit does not hold the code the overview describes" in result.stderr
                 and f"--overview {overview_path}\n" in result.stderr)
 
@@ -2092,9 +2099,84 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
               read_in_repository(["gh", "pr", "view", str(FIXTURE_PULL_REQUEST_NUMBER), "--json", "mergeable"])[0] != 0)
 
 
+def run_next_line_cases():
+    """The NEXT: check and the review-under-way record, run in-process with the list program, the record's
+    directory and the plan's computation stood in for."""
+    module = review_plan_module
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        fake_list = scratch / "fake-list.py"
+        assignments = scratch / "assignments.txt"
+        record = module.next_review.review_under_way_record_path(assignments, "merge-lane-1")
+
+        def plan_as(lane, number, list_source, compute=None):
+            fake_list.write_text(list_source, encoding="utf-8")
+            computed = []
+
+            def compute_stand_in(arguments):
+                computed.append(arguments.pull_request)
+                if compute is not None:
+                    return compute(arguments)
+                return {"state": "OPEN", "head": "b" * 40}
+            arguments = module.build_review_plan_argument_parser().parse_args(
+                ["--pull-request", str(number), "--json"])
+            errors = io.StringIO()
+            with unittest.mock.patch.object(module, "MERGE_LANE_OPEN_PRS_WATCH_AND_REVIEWER_ASSIGN_PROGRAM", fake_list), \
+                    unittest.mock.patch.object(module, "compute_pull_request_review_plan", compute_stand_in), \
+                    unittest.mock.patch.object(module.next_review, "MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE",
+                                               assignments), \
+                    unittest.mock.patch.object(module, "plan_entries_missing_fast_read_command", lambda plan: []), \
+                    unittest.mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": lane}), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                exit_code = module.review_plan_of_one_pull_request_print(arguments, number)
+            return exit_code, errors.getvalue(), computed
+
+        names_5 = "print('merge-lane-1: 1 open pull request(s)')\nprint('NEXT: PR #5')\n"
+        exit_code, errors, computed = plan_as("merge-lane-1", 6, names_5)
+        check("a reviewing lane's plan of a pull request its NEXT: line does not name is refused with exit 1, "
+              "naming the one it does name and the command",
+              exit_code == 1 and computed == [] and "names pull request 5" in errors
+              and "--merge-lane-pr-review-assignments-list-for merge-lane-1" in errors, errors)
+        exit_code, errors, computed = plan_as("merge-lane-1", 6, "print('NEXT: none')\n")
+        check("a plan is refused when the NEXT: line names none",
+              exit_code == 1 and "names no pull request" in errors, errors)
+        exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5)
+        check("a reviewing lane's plan of its NEXT: pull request is computed and recorded as its review under way",
+              exit_code == 0 and computed == [5]
+              and module.next_review.review_under_way_record_read(record)["pull_request"] == 5, errors)
+        record.unlink()
+        exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5,
+                                              compute=lambda arguments: {"state": "MERGED", "head": "b" * 40})
+        check("a merged pull request's plan records no review under way",
+              exit_code == 0 and not record.exists(), errors)
+        exit_code, errors, computed = plan_as("merge-lane-2", 6, names_5)
+        check("an agent-seat that is not a reviewing lane is not checked against a NEXT: line",
+              exit_code == 0 and computed == [6] and not record.exists(), errors)
+        for name, source, expected in (
+                ("exits 1", "import sys\nsys.stderr.write('gh: not logged in\\n')\nsys.exit(1)\n", "exited 1: gh: not logged in"),
+                ("prints no NEXT: line", "print('merge-lane-1: 0 open pull request(s)')\n", "no NEXT: line")):
+            exit_code, errors, computed = plan_as("merge-lane-1", 6, source)
+            check(f"when the list program {name}, the plan is computed without the NEXT: check, and the failure is "
+                  f"printed for merge-lane-2",
+                  exit_code == 0 and computed == [6] and expected in errors and "Send merge-lane-2" in errors, errors)
+        record.unlink()
+
+        def content_refused(arguments):
+            raise module.ReviewPlanPullRequestContentRefusal("rule 4 refuses it")
+        exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5, compute=content_refused)
+        check("a refusal for the pull request's content exits 4 and records no review under way",
+              exit_code == module.PULL_REQUEST_CONTENT_REFUSAL_EXIT_STATUS and "rule 4 refuses it" in errors
+              and not record.exists(), errors)
+        record.mkdir()
+        exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5)
+        check("a review under way that cannot be recorded refuses the plan with exit 1, naming the record",
+              exit_code == 1 and str(record) in errors and "Send merge-lane-2" in errors, errors)
+
+
 def main():
     start_time = time.monotonic()
     run_unit_cases()
+    run_next_line_cases()
     with tempfile.TemporaryDirectory(prefix="pull-request-review-plan-test-") as temporary_directory:
         fixture = ReviewPlanTemporaryRepositoryFixture(Path(temporary_directory))
         run_classification_cases(fixture)
