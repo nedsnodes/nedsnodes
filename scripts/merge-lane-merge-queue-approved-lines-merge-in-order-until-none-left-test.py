@@ -140,7 +140,9 @@ if background is not None and record_option in sys.argv:
             except (OSError, ValueError):
                 return None
         batches = os.path.join(os.path.dirname(state_file), "merge-queue-merge-batches")
-        wait_until(lambda: len(open(state_file + ".merge-calls").read().splitlines())
+        # The details line, not the merge-calls line, is written after the later merge's runs-ended
+        # sample, so this run cannot end inside that sample's window.
+        wait_until(lambda: len(open(state_file + ".merge-call-details").read().splitlines())
                    >= background.get("waits_for_merge_calls", 0)
                    and set(background.get("waits_for_runs_of", [])) <= set(runs_ended())
                    and all(os.path.exists(path) for path in background.get("waits_for_files", []))
@@ -957,6 +959,22 @@ def stopping_cases(scratch):
           "says so instead of saying the stop file now says so",
           exit_code == 1 and "FAILED: the stop file or the stopped notice could not be written"
           in output and "now say so" not in output, f"exit {exit_code}\n{output}")
+
+    case = Case(scratch, "stop-file-unwritable-mid-batch-in-progress-kept", [approved(10, A)],
+                {"10": pr(A)}, merge_outcomes={"10": {"exit": 3, "merged": True}})
+    (case.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME).mkdir()
+    case.outputs.chmod(0o555)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        in_progress_kept = (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+        next_start = case.run("merge-batch-start")[1]
+    finally:
+        case.outputs.chmod(0o755)
+    check("when a merge batch stops after a merge and cannot write the stop file, it keeps the "
+          "in-progress file, so the next start still finds that main is untested",
+          exit_code == 1 and [call[0] for call in case.merge_calls()] == ["10"]
+          and in_progress_kept and next_start.startswith("DIED MID-MERGE: "),
+          f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
 
     case = Case(scratch, "outside-stop-notice-unwritable", [approved(10, A)], {"10": pr(A)})
     (case.outputs / STOP_FILE_NAME).write_text("the GHI-MD edit merge job's merge exited 3\n")

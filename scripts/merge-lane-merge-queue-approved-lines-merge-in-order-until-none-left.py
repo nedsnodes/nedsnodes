@@ -313,6 +313,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         # The in-progress file may be removed only while this is True, since without the lock
         # it may be a running batch's.
         self.holds_merge_batch_lock = False
+        self.stop_file_could_not_be_written = False
 
     # The merge queue file
 
@@ -543,6 +544,7 @@ class MergeQueuePullRequestMergeBatchRunner:
                 kept = self.stop_file.read_text().strip()
         except OSError as error:
             written = False
+            self.stop_file_could_not_be_written = True
             reason += (f"\nThe stop file {self.stop_file} could not be written ({error}), so "
                        f"a later merge-batch-start may merge again: append a HOLD- line for "
                        f"each waiting pull request until main is handled.")
@@ -753,9 +755,10 @@ class MergeQueuePullRequestMergeBatchRunner:
                 raise ReadOrWriteFailed(
                     f"the record {record_file} of an after-merge test run in the background "
                     f"could not be read ({error}), so whether that run passed is unknown. Read "
-                    f"its output, {record_file.with_suffix('.out')}, and handle the run as its "
-                    f"last lines say, then remove the record, which this merge batch does not "
-                    f"read again but the next one does") from None
+                    f"its output, {record_file.with_suffix('.out')}: unless its last lines show "
+                    f"the run passed, main may be failing, so handle it as below. Then delete "
+                    f"the record file, which this merge batch does not read again but the next "
+                    f"one does") from None
             if record["still_going"]:
                 going.append((record_file, record))
             else:
@@ -777,9 +780,10 @@ class MergeQueuePullRequestMergeBatchRunner:
             raise ReadOrWriteFailed(
                 f"the record {record_file} of pull request {record['pull_request']}'s after-merge "
                 f"test run, which has ended, could not be moved into {self.handled_records} "
-                f"({error}). Read the run's output, {record['output_file']}, and handle the run "
-                f"as its last lines say, then remove the record, which this merge batch does not "
-                f"read again but the next one does") from None
+                f"({error}). Read the run's output, {record['output_file']}: unless its last "
+                f"lines show the run passed, main may be failing, so handle it as below. Then "
+                f"delete the record file rather than move it, since this merge batch does not "
+                f"read it again but the next one does") from None
         number, merge_commit = record["pull_request"], record["merge_commit"]
         exit_code = record.get("exit_code")
         author = self.queued_author(number)
@@ -833,8 +837,14 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def in_progress_file_names_the_runs_not_yet_handled(self, merge_starting=None):
         """Write in the in-progress file the merge starting, if any, and the runs not yet
-        handled; remove it when there are neither."""
-        records = [path for path in (sorted(self.records.glob("*.json"))
+        handled; remove it when there are neither.
+
+        After a stop whose stop file could not be written, it is left as it is, since it is
+        then the only stop a later merge-batch-start finds.
+        """
+        if self.stop_file_could_not_be_written and not self.stop_file.exists():
+            return
+        records =[path for path in (sorted(self.records.glob("*.json"))
                                      if self.records.is_dir() else [])
                    if path not in self.records_that_could_not_be_handled]
         lines = [f"pull request {merge_starting}, started {now()}"] if merge_starting else []

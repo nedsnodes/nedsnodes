@@ -1674,7 +1674,8 @@ def main(argv=None, wait=time.sleep):
             if merge_queue_stop_printed(outputs, arguments.pull_request):
                 return EXIT_COULD_NOT_RUN
             if not_passed:
-                print("STOP: not merged: " + "\n".join(not_passed) + "\n"
+                print("STOP: not merged: an after-merge test run in the background did not "
+                      "pass:\n" + "".join(f"- {line}\n" for line in not_passed) + "\n"
                       + merge_lane_2_next_step(outputs, arguments.pull_request))
                 return EXIT_COULD_NOT_RUN
         exit_code = merged_and_main_tested(arguments, wait, lock)
@@ -1695,7 +1696,8 @@ def merge_lane_2_next_step(outputs, pull_request):
                  f"two directories that started the merge batch: its "
                  f"--merge-batches-directory, and --merge-program-outputs-directory "
                  f"{shlex.quote(str(outputs))};\n")
-    return (f"No merge may start until main is handled. If you are merge-lane-2, {start}"
+    return (f"No merge may start until merge-lane-2 resumes the merge queue. If you are "
+            f"merge-lane-2, {start}"
             f"and do what its STOPPED line says, which covers a stop with or without a "
             f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
             f"SendMessage tool, naming pull request {pull_request}.")
@@ -1813,7 +1815,8 @@ def after_merge_test_run_started_in_background(record_file, pull_request, merge_
               f"background: {what_failed}: {error}\n"
               f"This program runs it itself instead, below, and exits 3 even when it passes, so "
               f"that the merge queue stops and the error is seen. If the error names a cause "
-              f"you can fix, fix it; the merge and its test run need nothing more. Otherwise, "
+              f"you can fix, fix it; the merge needs nothing more, and the test run below "
+              f"reports its own result as a run in the background would. Otherwise, "
               f"tell the user this message as printed, from its STOP line, which quotes the "
               f"error, through this line.", flush=True)
         exit_code = steps_from_the_test_run_on()
