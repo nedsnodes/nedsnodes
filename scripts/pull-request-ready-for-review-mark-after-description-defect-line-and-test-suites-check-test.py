@@ -585,6 +585,75 @@ def main():
               "passed on, still passes that line on",
               stop is not None and queued_lines == ["log directory line\n"], (stop, queued_lines))
 
+        # A stop landing while a line waits on the queue, when passing it on blocks, as on a full
+        # stdout pipe: the runner is sent SIGTERM first, so the blocked write cannot keep it
+        # from being stopped.
+        QueueStoppedAtFirstLine.stopped = False
+        terminated = Path(scratch, "terminated")
+        seen_at_pass_on = []
+
+        def pass_on_blocking_until_terminated(line):
+            deadline = time.monotonic() + 5
+            while not terminated.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            seen_at_pass_on.append((line, terminated.exists()))
+
+        program.queue.SimpleQueue = QueueStoppedAtFirstLine
+        stderr_before = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c",
+                     "import os, pathlib, signal, time\n"
+                     "def stop(number, frame):\n"
+                     f"    pathlib.Path({str(terminated)!r}).touch()\n"
+                     "    os._exit(1)\n"
+                     "signal.signal(signal.SIGTERM, stop)\n"
+                     "print('log directory line', flush=True)\n"
+                     "time.sleep(60)\n"],
+                    scratch, pass_on_blocking_until_terminated, STOP_OPENING, RERUN_LINE)
+                stop = None
+            except SystemExit as error:
+                stop = error
+        finally:
+            program.queue.SimpleQueue = saved_queue
+            sys.stderr = stderr_before
+        check("on a stop, the runner is sent SIGTERM before a queued line is passed on, so a "
+              "pass-on that blocks cannot keep the runner from being stopped",
+              stop is not None and seen_at_pass_on == [("log directory line\n", True)],
+              (stop, seen_at_pass_on))
+
+        # A stop landing after a line was taken off the queue, before it was passed on, still
+        # passes it on: it is no longer on the queue for the stop path to find.
+        in_flight_lines = []
+
+        def stopped_before_the_first_line_is_passed_on(line):
+            if not in_flight_lines and not getattr(stopped_before_the_first_line_is_passed_on,
+                                                   "stopped", False):
+                stopped_before_the_first_line_is_passed_on.stopped = True
+                raise SystemExit(128 + signal.SIGTERM)
+            in_flight_lines.append(line)
+
+        stderr_before = sys.stderr
+        sys.stderr = io.StringIO()
+        try:
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c",
+                     "import time\nprint('log directory line', flush=True)\ntime.sleep(60)\n"],
+                    scratch, stopped_before_the_first_line_is_passed_on, STOP_OPENING,
+                    RERUN_LINE)
+                stop = None
+            except SystemExit as error:
+                stop = error
+        finally:
+            sys.stderr = stderr_before
+        check("a stop landing after the runner's first line was taken off the queue, before it "
+              "was passed on, still passes that line on",
+              stop is not None and in_flight_lines == ["log directory line\n"],
+              (stop, in_flight_lines))
+
         # After the runner's last line, a stop signal landing inside Popen.wait can leave its
         # waitpid lock held, so the end of the run is waited for without Popen.wait.
         class PopenWaitRefused(subprocess.Popen):
@@ -799,6 +868,44 @@ def main():
               and f"whose process group is not {os.getpgrp()}, this command's own," in outside_report
               and outside_report.endswith(f"If none is left: {RERUN_LINE}\n"),
               (outcome, outside_killed.returncode, outside_report))
+
+        # A SIGKILL from outside can end the runner after the grace, just before this command's
+        # SIGKILL, which Popen.kill then does not send: the kill report searches for running
+        # process groups too, since this command cannot show its own SIGKILL ended the runner.
+        killed_read, killed_write = os.pipe()
+
+        class KilledFromOutsideJustBeforeTheKill(subprocess.Popen):
+            def kill(self):
+                os.kill(self.pid, signal.SIGKILL)
+                while os.read(killed_read, 1):
+                    pass
+                super().kill()
+
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        try:
+            boundary_process = KilledFromOutsideJustBeforeTheKill(
+                [sys.executable, "-c",
+                 "import signal, time\n"
+                 "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                 "print('ready', flush=True)\n"
+                 "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True,
+                pass_fds=(killed_write,))
+            os.close(killed_write)
+            boundary_process.stdout.readline()
+            outcome = stop_outcome_with_output_reader(boundary_process)
+            boundary_process.stdout.close()
+        finally:
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+            os.close(killed_read)
+        boundary_report = program.test_runner_stop_report(outcome, boundary_process.pid, scratch,
+                                                         STOP_OPENING, RERUN_LINE)
+        check("a runner a SIGKILL from outside ends just before this command's own is reported "
+              "with a search for running process groups, not only suspended ones",
+              outcome == program.TEST_RUNNER_KILLED
+              and "may still be running or suspended" in boundary_report
+              and "STAT begins with T" not in boundary_report
+              and "kill -KILL -- -<its pgid> once" in boundary_report,
+              (outcome, boundary_report))
 
         # A runner still alive after SIGKILL keeps its stdout open, so the reader thread never
         # reaches its end; the stop must not wait for it before the scratch worktree's cleanup.
