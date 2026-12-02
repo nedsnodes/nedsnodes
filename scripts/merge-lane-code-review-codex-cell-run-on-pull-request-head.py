@@ -73,9 +73,9 @@ _common_spec.loader.exec_module(common)
 run_all_test_suites = common.run_all_test_suites
 REPOSITORY = common.REPOSITORY
 _left_running_kill_spec = importlib.util.spec_from_file_location(
-    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
 left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
 _left_running_kill_spec.loader.exec_module(left_running_kill)
 

@@ -135,7 +135,7 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 TRANSCRIPT_READER_FILE = HERE / "search-user-messages-in-transcripts.py"
 GIT_ENVIRONMENT_FILE = (HERE.parent / "nn-systems" / "general-tools"
-                        / "git-redirecting-environment-variables-removal-common.py")
+                        / "git_redirecting_environment_variables_removal__common.py")
 RUN_AGAIN_COMMAND = f"python3 {Path(__file__).resolve()}"
 
 DEFAULT_LOG_STORE = Path("/home/nedlern/nedsnodes-logs")
@@ -256,9 +256,9 @@ END;
 """
 
 _repository_names_spec = importlib.util.spec_from_file_location(
-    "github_repository_name_and_name_before_project_rename_common",
+    "github_repository_name_and_name_before_project_rename__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "github-repository-name-and-name-before-project-rename-common.py")
+    / "github_repository_name_and_name_before_project_rename__common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
 GHI_REFERENCE = re.compile(
@@ -361,7 +361,7 @@ def load_transcript_reader():
 
 transcript_reader = load_transcript_reader()
 _git_environment_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common", GIT_ENVIRONMENT_FILE)
+    "git_redirecting_environment_variables_removal__common", GIT_ENVIRONMENT_FILE)
 git_environment = importlib.util.module_from_spec(_git_environment_spec)
 _git_environment_spec.loader.exec_module(git_environment)
 
@@ -403,11 +403,14 @@ class Repository:
                                           + r")(?![\w-])") if top_level else None)
 
     def path_now(self, path):
-        """The path a path written before the project rename has on origin/main: as written when origin/main holds
-        it, as a file the rename kept under its old name; otherwise under the names the rename gave."""
+        """The path a path written before the project rename, or before the shared modules' snake_case rename, has
+        on origin/main: as written when origin/main holds it, as a file a rename kept under its old name; otherwise
+        under the names the renames gave."""
         if path in self.files:
             return path
-        return convert_file_path_before_project_rename_to_path_after(path)
+        path = convert_file_path_before_project_rename_to_path_after(path)
+        snake_case = shared_module_path_after_snake_case_rename(path)
+        return snake_case if snake_case in self.files else path
 
     def files_named(self, text):
         """The repository files a text names, each as its path on origin/main."""
@@ -436,11 +439,25 @@ class Repository:
 # Transcripts, walk minutes and stored tags written before the project rename name files and directories by their old
 # names, and the project rename left those records as they were.
 _path_names_spec = importlib.util.spec_from_file_location(
-    "project_rename_path_names_before_and_after_common",
-    Path(__file__).resolve().with_name("project-rename-path-names-before-and-after-common.py"))
+    "project_rename_path_names_before_and_after__common",
+    Path(__file__).resolve().with_name("project_rename_path_names_before_and_after__common.py"))
 _path_names = importlib.util.module_from_spec(_path_names_spec)
 _path_names_spec.loader.exec_module(_path_names)
 convert_file_path_before_project_rename_to_path_after = _path_names.convert_file_path_before_project_rename_to_path_after
+
+
+def shared_module_path_after_snake_case_rename(path):
+    """The path a shared module, or its test, got when every <words>-common.py became <words>__common.py and its
+    test <words>-common-test.py became <words>__common__test.py, the double underscore setting the kind off;
+    the single-underscore names <words>_common.py and <words>_common-test.py, which these files held on their
+    pull request's branch before the double underscore was chosen, map the same way. Any other path comes back
+    as it is."""
+    directory, _, name = path.rpartition("/")
+    match = re.fullmatch(r"([a-z0-9][a-z0-9_-]*?)[-_]common(-test)?\.py", name)
+    if not match or "__" in name:
+        return path
+    name = match.group(1).replace("-", "_") + "__common" + ("__test" if match.group(2) else "") + ".py"
+    return f"{directory}/{name}" if directory else name
 
 
 def system_of_path(path):

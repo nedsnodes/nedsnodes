@@ -9,7 +9,7 @@ Two programs run the test suites through the function `run_passing_on_each_outpu
 - that script, which marks a pull request ready for review once its test suites pass; this GHI-MD calls it the ready command;
 - `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py --check`, which checks a fix-round's commit before it is pushed; this GHI-MD calls it the fix-round check.
 
-Both turn SIGTERM and SIGHUP into `SystemExit` with the shared module `nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py`. `run_passing_on_each_output_line` reads the test runner's standard output with `for line in process.stdout`, and stops the runner in the `except BaseException` handler around that loop.
+Both turn SIGTERM and SIGHUP into `SystemExit` with the shared module `nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py`. `run_passing_on_each_output_line` reads the test runner's standard output with `for line in process.stdout`, and stops the runner in the `except BaseException` handler around that loop.
 
 CPython runs a signal handler only between bytecodes of the main thread. When SIGTERM or SIGHUP arrives after the loop has checked for pending signals but before the `read()` system call blocks, the handler is left pending, and the read is not interrupted. The `SystemExit` is raised only when the runner writes its next line to standard output. Until then the program neither stops the runner nor removes its scratch worktree. This GHI-MD calls that stretch of time, from the signal to the runner's next line, the delay.
 

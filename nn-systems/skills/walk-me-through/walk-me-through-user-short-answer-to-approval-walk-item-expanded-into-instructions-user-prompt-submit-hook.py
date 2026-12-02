@@ -37,7 +37,7 @@ and N, like next, is a navigation word the agent reads.
 
 ONLY A PROMPT THE USER TYPED IS AN ANSWER. Before it expands a short answer or
 a bump, the hook asks who wrote the prompt, as the pending-user-alerts hook's
-typed_by_user and agent-session-unattended-by-user-check-common.py decide. In
+typed_by_user and agent_session_unattended_by_user_check__common.py decide. In
 an agent-session he does not attend, or for a prompt that is not his, such as
 another agent-session's message, a background-task notice or a program's
 prompt to a headless agent-session, it prints nothing. When the transcript
@@ -63,7 +63,7 @@ words gets WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WA
 but the lines EVERY MESSAGE HE TYPES IS COPIED, below, adds when copying it fails.
 Both get the line only when he typed the prompt in an agent-session he attends,
 as the pending-user-alerts hook's typed_by_user and
-agent-session-unattended-by-user-check-common.py decide. With no item waiting,
+agent_session_unattended_by_user_check__common.py decide. With no item waiting,
 an empty prompt, or a prompt he did not type, a reply in his own words prints
 nothing. When reading the approval-walk state fails, the reply gets
 WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE and that line, and exit 0.
@@ -229,10 +229,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
-WALK_MINUTES_CHECKOUT_LOOKUP_FILE = HERE / "walk-me-through-top-directory-of-git-checkout-holding-walk-minutes-file-lookup-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
+WALK_MINUTES_CHECKOUT_LOOKUP_FILE = HERE / "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup__common.py"
 CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
-TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
+TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude_code_session_transcript_records_read_backward__common.py"
 EXPLAIN_SKILL = CHECKOUT / ".claude" / "skills" / "explain" / "SKILL.md"
 
 # Longer forms first, so `ao` is not read as `a` and `approve as obvious` not as `approve`.
@@ -399,7 +399,7 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF
     "a successor and a fresh-agent rewriting the item find his words:\n{line}")
 ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
-ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
+ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py"
 # Each answer's lines: (lines while an approval-walk is open, lines while none is).
 MEANINGS = {
     "A": (("{word} means approve: the user agrees with the recommendation of {item}{recommended}. "
@@ -712,7 +712,7 @@ RECOMMENDATION_UNKNOWN_LINE = (
 @functools.cache
 def load_walk_finder():
     spec = importlib.util.spec_from_file_location(
-        "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", WALK_FINDER_FILE)
+        "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common", WALK_FINDER_FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -1211,7 +1211,7 @@ def with_walk_document_references(env, references):
 def item_shown_in_transcript(transcript_path, heading, parser, references):
     """Whether an assistant text block outside a subagent has a line opening with heading. Raise OSError or ValueError
     when the transcript cannot be read."""
-    reader = load_walk_finder().load_module("claude_code_session_transcript_records_read_backward_common",
+    reader = load_walk_finder().load_module("claude_code_session_transcript_records_read_backward__common",
                                             TRANSCRIPT_READER_FILE)
     # A cheap test before the parser runs, since a transcript holds thousands of text blocks. It looks for the
     # heading's first number, not the item's, since a range heading, `Items 10 to 12`, holds no 11.
@@ -1345,7 +1345,7 @@ def user_message_copied_to_walk_minutes(payload):
                 text.format(path=payload.get("transcript_path"), error=repr(transcript_error))
                 for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES]
         top = load_module_by_path(
-            "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common",
+            "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup__common",
             WALK_MINUTES_CHECKOUT_LOOKUP_FILE).top_directory_of_git_checkout_holding_walk_minutes_file_or_none(
                 Path(payload.get("cwd") or os.getcwd()))
         if top is None:
@@ -1444,7 +1444,7 @@ def load_module_by_path(name, path):
 
 
 def agent_session_unattended():
-    attendance = load_module_by_path("agent_session_unattended_by_user_check_common", ATTENDANCE_CHECK_FILE)
+    attendance = load_module_by_path("agent_session_unattended_by_user_check__common", ATTENDANCE_CHECK_FILE)
     return attendance.agent_session_unattended_by_user(os.environ)
 
 

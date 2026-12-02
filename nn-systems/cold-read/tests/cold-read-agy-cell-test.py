@@ -96,7 +96,7 @@ WHAT IS PINNED HERE.
     of this suite masks the real home's credential files.
 
 Each case builds a throwaway git repository holding a copy of the cell
-scripts, as nn-systems/cold-read/tests/cold-read-cell-common-test.py does, and runs the launcher
+scripts, as nn-systems/cold-read/tests/cold_read_cell__common__test.py does, and runs the launcher
 inside it with the stub first on PATH. The stub is driven by
 COLD_READ_AGY_CELL_TEST_STUB_PLAN, a JSON map from model id to what that
 attempt should do.
@@ -133,7 +133,7 @@ _scratch_repository_fixture_spec.loader.exec_module(scratch_repository_fixture)
 
 # The shared cell module, whose own suite pins its wording; the cases here take that wording from it.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell__common", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 
@@ -1242,7 +1242,7 @@ with tempfile.TemporaryDirectory() as scratch:
             "        lambda line: None)\n"
             "except OSError as error:\n"
             "    print(error, signal.getsignal(signal.SIGTERM) is cell_common.exit_on_sigterm)\n"),
-            str(SYSTEM_DIRECTORY / "cold-read-cell-common.py"), mode, str(pid_file)],
+            str(SYSTEM_DIRECTORY / "cold_read_cell__common.py"), mode, str(pid_file)],
             capture_output=True, text=True, check=False, timeout=60)
 
     pid_file = scratch / "sigterm-during-launch-agy-pid"

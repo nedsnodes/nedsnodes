@@ -63,7 +63,7 @@ def path_without_nice_but_dirty_suffix(path):
 
 EXCLUDED_KINDS = (
     ("an nn-test-suite, run by run-all-test-suites.py",
-     lambda path: path.endswith(("-test.py", "-test.sh"))),
+     lambda path: path.endswith(("-test.py", "__test.py", "-test.sh", "__test.sh"))),
     ("a Claude Code hook, run by Claude Code with a JSON payload on stdin",
      lambda path: path_without_nice_but_dirty_suffix(path).endswith("-hook.py")
      or path.startswith(".claude/guard-hooks/")),

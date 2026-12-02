@@ -486,7 +486,7 @@ with tempfile.TemporaryDirectory() as temporary:
     ghi_ask.save_state(seat10 / ghi_ask.STATE_FILE_NAME,
                        {"session_id": "sess-BIG", "closes_since_birth": 0, "recent_matches": []})
     projects_root = root / "projects"
-    project_directory = ghi_ask.claude_code_session_transcript_lookup_and_text_search_common.project_directory_for_seat(seat10, projects_root)
+    project_directory = ghi_ask.claude_code_session_transcript_lookup_and_text_search__common.project_directory_for_seat(seat10, projects_root)
     project_directory.mkdir(parents=True)
     (project_directory / "sess-BIG.jsonl").write_bytes(
         b"x" * (ghi_ask.TRANSCRIPT_SIZE_THRESHOLD_BYTES + 1))
@@ -505,7 +505,7 @@ with tempfile.TemporaryDirectory() as temporary:
     # hook's notice came back in place of the answer. That hook is silent in
     # these sessions now, so this trigger is what bounds them.
     def transcript_at_context_tokens(seat, session_id, tokens):
-        project_directory = ghi_ask.claude_code_session_transcript_lookup_and_text_search_common.project_directory_for_seat(seat, projects_root)
+        project_directory = ghi_ask.claude_code_session_transcript_lookup_and_text_search__common.project_directory_for_seat(seat, projects_root)
         project_directory.mkdir(parents=True, exist_ok=True)
         record = {"type": "assistant", "message": {
             "model": "claude-sonnet-5-5",
@@ -1862,7 +1862,7 @@ def _files_the_ask_script_loads():
         for walked, subdirectories, names in os.walk(_REPOSITORY_ROOT / directory):
             subdirectories[:] = [name for name in subdirectories if name != "__pycache__"]
             for name in names:
-                if name.endswith(".py") and not name.endswith("-test.py"):
+                if name.endswith(".py") and not name.endswith(("-test.py", "__test.py")):
                     by_name.setdefault(name, []).append(Path(walked) / name)
     loaded, waiting = set(), [SCRIPT_PATH.resolve()]
     while waiting:

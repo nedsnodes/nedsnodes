@@ -492,13 +492,13 @@ with tempfile.TemporaryDirectory() as directory:
     (Path(directory) / "-home-someone-agents-alpha" / "five.jsonl").unlink()
 
     paths = sorted(str(path) for path in Path(directory).glob("*/*.jsonl"))
-    real_search = search_module.claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcripts_matching_any_pattern_ignoring_case
-    search_module.claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcripts_matching_any_pattern_ignoring_case = (
+    real_search = search_module.claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcripts_matching_any_pattern_ignoring_case
+    search_module.claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcripts_matching_any_pattern_ignoring_case = (
         lambda *_, **__: ([], ["ripgrep could not search everything: injected failure"]))
     try:
         kept, note = search_module.claude_code_session_transcript_paths_prefilter_on_raw_json(directory, paths, ["beta"], False)
     finally:
-        search_module.claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcripts_matching_any_pattern_ignoring_case = (
+        search_module.claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcripts_matching_any_pattern_ignoring_case = (
             real_search)
     check("a prefilter search that fails reads every transcript, and says why",
           kept == paths and "injected failure" in note and "every transcript was read" in note, (kept, note))

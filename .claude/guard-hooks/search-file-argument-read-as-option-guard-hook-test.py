@@ -99,7 +99,7 @@ try:
     # The shared shell module is really imported, not copied.
     # -----------------------------------------------------------------------
     check("the guard reads commands with the shared shell module",
-          guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader_common"
+          guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader__common"
           and guard.read_simple_commands("grep x *")[0][:2] == ["grep", "x"])
 
     # -----------------------------------------------------------------------

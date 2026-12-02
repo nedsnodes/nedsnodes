@@ -18,7 +18,7 @@ must not drift are pinned:
     walk what-a-cold-read-reviewer-may-read-2026-09-28, "y"); Codex refuses
     the two together. The profile comes from the builder the cold-read Codex
     cell uses, codex_credential_denying_permission_profile_arguments in
-    nn-systems/cold-read/cold-read-cell-common.py;
+    nn-systems/cold-read/cold_read_cell__common.py;
   - the base, as a SHA the caller resolved -- `--base origin/main` drifts
     under a moving remote, so the review's subject is recorded exactly;
   - the output, captured to a file the caller names;
@@ -466,15 +466,15 @@ import subprocess
 import sys
 
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common",
+    "cold_read_cell__common",
     pathlib.Path(__file__).resolve().parent.parent
-    / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+    / "nn-systems" / "cold-read" / "cold_read_cell__common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 _left_running_kill_spec = importlib.util.spec_from_file_location(
-    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
     pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
 left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
 _left_running_kill_spec.loader.exec_module(left_running_kill)
 

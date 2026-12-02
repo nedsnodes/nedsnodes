@@ -137,9 +137,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 _ned_box_home_specification = importlib.util.spec_from_file_location(
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 ned_box_home_path_constants = importlib.util.module_from_spec(_ned_box_home_specification)
 _ned_box_home_specification.loader.exec_module(ned_box_home_path_constants)
 
@@ -147,9 +147,9 @@ PROGRAM = "mac-request-from-ned-box-forced-command"
 REQUEST_VERB = "open-window"
 AGENT_SEAT_WINDOW_VERB = "open-agent-seat-window"
 _agent_seat_name_specification = importlib.util.spec_from_file_location(
-    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check_common",
+    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-seat-name-regular-expression-constant-same-as-launch-claude-ubuntu-check-common.py")
+    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py")
 _agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_specification)
 _agent_seat_name_specification.loader.exec_module(_agent_seat_name)
 AGENT_SEAT_NAME_PATTERN = _agent_seat_name.AGENT_SEAT_NAME_PATTERN

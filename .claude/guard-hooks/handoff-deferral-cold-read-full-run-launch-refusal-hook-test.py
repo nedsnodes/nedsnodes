@@ -23,7 +23,7 @@ HOOK_SCRIPT = Path(__file__).resolve().with_name("handoff-deferral-cold-read-ful
 _spec = importlib.util.spec_from_file_location("handoff_deferral_cold_read_full_run_launch_refusal_hook", HOOK_SCRIPT)
 hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hook)
-markers = hook.handoff_deferred_marker_and_refused_commands_files_common
+markers = hook.handoff_deferred_marker_and_refused_commands_files__common
 
 failures = []
 

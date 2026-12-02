@@ -42,12 +42,12 @@ import sys
 import time
 from pathlib import Path
 
-SHELL_READER_PATH = Path(__file__).resolve().with_name("shell-command-tree-sitter-bash-reader-common.py")
+SHELL_READER_PATH = Path(__file__).resolve().with_name("shell_command_tree_sitter_bash_reader__common.py")
 # Set when the shell reader's file fails to load: main() then gives the failure line for a push.
 shell_reader_load_error = None
 try:
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common", SHELL_READER_PATH)
+        "shell_command_tree_sitter_bash_reader__common", SHELL_READER_PATH)
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
 except Exception as error:  # Any load failure must give the one line, not a crash on every command.
