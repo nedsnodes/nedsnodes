@@ -558,13 +558,18 @@ with contextlib.redirect_stdout(stub_output):
     run_program("--help", program=stubs / "exits-3.py")
     run_program("--help", program=stubs / "exits-0.py")
     check("a case still fails when a run exited 3 and a later run exited 0", True)
+# The suite's exit status comes from failures, not the printed lines, so both are compared.
+stub_failures = failures[failures_before:]
 del failures[failures_before:]
 verdicts = [line.split(": ", 1)[0] for line in stub_output.getvalue().splitlines()]
 check("a run that exits 3 where 0 is expected fails that run and the case's next check, and a later run that "
       "exits 0 neither fails nor clears it",
       verdicts == ["FAIL  --help exits 0", "FAIL  a case whose output matches still fails after its run exited 3",
                    "FAIL  --help exits 0", "PASS  --help exits 0",
-                   "FAIL  a case still fails when a run exited 3 and a later run exited 0"], verdicts)
+                   "FAIL  a case still fails when a run exited 3 and a later run exited 0"]
+      and stub_failures == ["--help exits 0", "a case whose output matches still fails after its run exited 3",
+                            "--help exits 0", "a case still fails when a run exited 3 and a later run exited 0"],
+      (verdicts, stub_failures))
 
 print(f"{len(failures)} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)
