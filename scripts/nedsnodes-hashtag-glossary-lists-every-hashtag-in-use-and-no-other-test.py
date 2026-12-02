@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """docs/nedsnodes-wiki/nedsnodes-hashtag-glossary.md lists every hashtag in use, and no other.
 
-A hashtag is found in either form: closed, `#` and lowercase words joined by underscores and a closing `#`, as in
-`#next_to_present#`; or open, without the closing `#`, which only a hashtag of two or more words can be told by, as in
-`#next_to_present`. A `#` right after a letter, a digit, `/`, `.`, `&`, `;`, `#` or `]` starts no hashtag, and one
-right after `(` starts no open one, so a URL fragment, a link to a heading or a colour is not read as one. An open
-one-word hashtag is found only when it is one of those in use when hashtags came to take two or more words, such as
-`#new`.
+A hashtag is `#` and two or more lowercase words joined by underscores, as in `#next_to_present`, or one of the
+one-word hashtags in use before hashtags took two or more words, such as `#new`, found by name. Either may carry a
+closing `#`, as in `#next_to_present#`, which some older text still holds. A `#` right after a letter, a digit, `/`, `.`, `&`, `;`, `#` or `]` starts no hashtag, and one
+right after `(` starts none without the closing `#`, so a URL fragment, a link to a heading or a colour is not read
+as one.
 
 Fails, naming the hashtag and a file:
   - a hashtag used in a tracked file but not listed, searching every file but the glossary itself, docs/walk/ and
@@ -15,7 +14,7 @@ Fails, naming the hashtag and a file:
   - a hashtag listed but used in no tracked file other than the glossary, searching every one, test files included,
     because a program may write a hashtag it builds from parts, such as `#case_against_` and a rating, that only a
     test spells whole;
-  - a bullet not written `` - `#<name>#` — <definition> ``, a name listed twice, names out of alphabetical order, or a
+  - a bullet not written `` - `#<name>` — <definition> ``, a name listed twice, names out of alphabetical order, or a
     one-word name other than those in use when hashtags came to take two or more words.
 """
 import importlib.util
@@ -41,13 +40,12 @@ TEST_FILE = re.compile(r"(?:^|/)tests?/|-test\.(?:py|sh)$|(?:^|/)[^/]*-test-[^/]
 NOT_A_CLOSED_HASHTAG_START = r"(?<![\w/.&;#\]])"
 NOT_AN_OPEN_HASHTAG_START = r"(?<![\w/.&;#(\]])"
 NAME = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
-CLOSED = re.compile(NOT_A_CLOSED_HASHTAG_START + rf"#({NAME})#")
-OPEN_OF_TWO_OR_MORE_WORDS = re.compile(NOT_AN_OPEN_HASHTAG_START + r"#([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w#<-])")
-BULLET = re.compile(rf"^- `#({NAME})#` — \S")
+BULLET = re.compile(rf"^- `#({NAME})` — \S")
 # The one-word hashtags in use when hashtags came to take two or more words; no other may be one word.
 ONE_WORD_HASHTAGS_KEPT = frozenset({"code", "data", "edit", "new", "prose", "reason", "rejected", "replaces"})
-OPEN_ONE_WORD_KEPT = re.compile(NOT_AN_OPEN_HASHTAG_START + "#(" + "|".join(sorted(ONE_WORD_HASHTAGS_KEPT))
-                                + r")(?![\w#<-])")
+HASHTAG_NAME = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+|" + "|".join(sorted(ONE_WORD_HASHTAGS_KEPT))
+CLOSED = re.compile(NOT_A_CLOSED_HASHTAG_START + rf"#({HASHTAG_NAME})#")
+OPEN = re.compile(NOT_AN_OPEN_HASHTAG_START + rf"#({HASHTAG_NAME})(?![\w#<-])")
 
 
 def listed_names(glossary_text):
@@ -59,20 +57,20 @@ def listed_names(glossary_text):
         bullet = BULLET.match(line)
         if bullet is None:
             problems.append(f"{GLOSSARY}:{number}: the bullet is not written "
-                            "`` - `#<name>#` — <definition> ``; write it so")
+                            "`` - `#<name>` — <definition> ``; write it so")
             continue
         names.append(bullet[1])
         if "_" not in bullet[1] and bullet[1] not in ONE_WORD_HASHTAGS_KEPT:
-            problems.append(f"{GLOSSARY}:{number}: #{bullet[1]}# is one word, and a new hashtag takes two or more "
+            problems.append(f"{GLOSSARY}:{number}: #{bullet[1]} is one word, and a new hashtag takes two or more "
                             "words joined by underscores; name it with more words")
     if not names:
-        problems.append(f"{GLOSSARY} lists no hashtag in the form `` - `#<name>#` — <definition> ``, so nothing "
+        problems.append(f"{GLOSSARY} lists no hashtag in the form `` - `#<name>` — <definition> ``, so nothing "
                         "was checked; list each hashtag in that form")
     for name in sorted({name for name in names if names.count(name) > 1}):
-        problems.append(f"{GLOSSARY} lists #{name}# more than once; keep one bullet")
+        problems.append(f"{GLOSSARY} lists #{name} more than once; keep one bullet")
     for before, after in zip(names, names[1:]):
         if after < before:
-            problems.append(f"{GLOSSARY} lists #{after}# after #{before}#; put the bullets in alphabetical order")
+            problems.append(f"{GLOSSARY} lists #{after} after #{before}; put the bullets in alphabetical order")
     return names, problems
 
 
@@ -80,7 +78,7 @@ def hashtags_used(texts):
     """{name: the first file using it} for every hashtag found in texts, {path: text}, in either form."""
     used = {}
     for path, text in texts.items():
-        for pattern in (CLOSED, OPEN_OF_TWO_OR_MORE_WORDS, OPEN_ONE_WORD_KEPT):
+        for pattern in (CLOSED, OPEN):
             for found in pattern.finditer(text):
                 used.setdefault(found[1], path)
     return used
@@ -101,11 +99,11 @@ def problems_in(texts):
                 if not path.startswith(NOT_SEARCHED_FOR_USES) and not TEST_FILE.search(path)}
     for name, path in sorted(hashtags_used(searched).items()):
         if name not in names:
-            problems.append(f"{path} uses #{name}#, which {GLOSSARY} does not list; add its bullet, with its "
+            problems.append(f"{path} uses #{name}, which {GLOSSARY} does not list; add its bullet, with its "
                             "definition, in the same commit")
     for name in names:
         if not is_used(name, texts):
-            problems.append(f"{GLOSSARY} lists #{name}#, which no other tracked file uses; remove its bullet")
+            problems.append(f"{GLOSSARY} lists #{name}, which no other tracked file uses; remove its bullet")
     return problems
 
 
@@ -130,9 +128,9 @@ def check(label, condition, detail=""):
 
 
 GOOD_GLOSSARY = ("# Hashtag glossary\n\n"
-                 "- `#new#` — a one-word hashtag.\n"
-                 "- `#next_to_present#` — names the waiting item.\n"
-                 "- `#root_cause#` — names the root cause.\n")
+                 "- `#new` — a one-word hashtag.\n"
+                 "- `#next_to_present` — names the waiting item.\n"
+                 "- `#root_cause` — names the root cause.\n")
 GOOD = {GLOSSARY: GOOD_GLOSSARY,
         "docs/a.md": "#next_to_present item 3 of 9\n- **#root_cause#** the cause\n#new text\n"}
 
@@ -150,15 +148,24 @@ check("a glossary listing every hashtag used, open or closed, passes", problems_
       problems_in(GOOD))
 unlisted = problems_in(with_texts({"docs/b.md": "see #branch_conflicts_with_main# here\n"}))
 check("a closed hashtag the glossary does not list fails, naming it and its file",
-      any("docs/b.md uses #branch_conflicts_with_main#" in problem for problem in unlisted), unlisted)
+      any("docs/b.md uses #branch_conflicts_with_main," in problem for problem in unlisted), unlisted)
 unlisted_open = problems_in(with_texts({"docs/b.md": "#approval_walk_paused for lunch\n"}))
 check("an open hashtag of two words the glossary does not list fails",
-      any("#approval_walk_paused#" in problem for problem in unlisted_open), unlisted_open)
+      any("docs/b.md uses #approval_walk_paused," in problem for problem in unlisted_open), unlisted_open)
 not_hashtags = problems_in(with_texts({"docs/b.md": "https://x/pull/1#discussion_r5 [a](#some_heading) #fff a#b_c "
                                                     "#task here #discussion_r<id>\n"}))
 check("a URL fragment, a heading link, a colour, a placeholder and a one-word open mark not kept from before the "
       "two-word rule are not read as hashtags",
       not_hashtags == [], not_hashtags)
+check("a one-word name not kept from before the two-word rule is not read as a hashtag, with or without the "
+      "closing hash", problems_in(with_texts({"docs/b.md": "#task# and #task here\n"})) == [],
+      "a one-word name not kept was read as a hashtag")
+closed_unlisted = problems_in(with_texts({"docs/b.md": "#new_marker_here# x\n"}))
+check("a hashtag of two or more words with the closing hash the glossary does not list fails",
+      any("docs/b.md uses #new_marker_here," in problem for problem in closed_unlisted), closed_unlisted)
+check("a listed hashtag used only with the closing hash counts as used",
+      problems_in(with_texts({"docs/a.md": "#next_to_present# item 3\n#root_cause# x\n#new# text\n"})) == [],
+      "a use with the closing hash did not count")
 check("a hashtag only quoted in walk files, cold-read-records, GHI-MDs or tests is not required to be listed",
       problems_in(with_texts({"docs/walk/w-minutes.md": "#user_alert 3\n",
                               "cold-read-records/r/x.md": "#user_alert# 3\n",
@@ -167,36 +174,36 @@ check("a hashtag only quoted in walk files, cold-read-records, GHI-MDs or tests 
       "a skipped file's hashtag was required")
 in_parentheses = problems_in(with_texts({"docs/b.md": "For example: (#made_up_marker#)\n"}))
 check("a closed hashtag right after `(` the glossary does not list fails",
-      any("docs/b.md uses #made_up_marker#" in problem for problem in in_parentheses), in_parentheses)
+      any("docs/b.md uses #made_up_marker," in problem for problem in in_parentheses), in_parentheses)
 check("a listed hashtag used only closed right after `(` counts as used",
       problems_in(with_texts({"docs/a.md": "#next_to_present item 3\n(#root_cause#) the cause\n#new text\n"})) == [],
       "a closed use after `(` did not count")
-unlisted_kept = problems_in(with_glossary(GOOD_GLOSSARY.replace("- `#new#` — a one-word hashtag.\n", "")))
+unlisted_kept = problems_in(with_glossary(GOOD_GLOSSARY.replace("- `#new` — a one-word hashtag.\n", "")))
 check("a kept one-word hashtag used only open whose bullet is gone fails",
-      any("docs/a.md uses #new#" in problem for problem in unlisted_kept), unlisted_kept)
+      any("docs/a.md uses #new," in problem for problem in unlisted_kept), unlisted_kept)
 unused = problems_in(with_texts({"docs/a.md": "#next_to_present item 3\n#new text\n"}))
-check("a listed hashtag no other file uses fails", any("lists #root_cause#, which no" in problem for problem in unused),
+check("a listed hashtag no other file uses fails", any("lists #root_cause, which no" in problem for problem in unused),
       unused)
 check("a listed hashtag used only in a test file counts as used",
       problems_in(with_texts({"docs/a.md": "#next_to_present item 3\n#new text\n",
                               "scripts/x-test.py": "'#root_cause the cause'\n"})) == [],
       "a use in a test file did not count")
 unused_new = problems_in(with_texts({"docs/a.md": "#next_to_present item 3\n- **#root_cause#** the cause\n"}))
-check("a listed one-word hashtag no file uses fails", any("lists #new#" in problem for problem in unused_new),
+check("a listed one-word hashtag no file uses fails", any("lists #new," in problem for problem in unused_new),
       unused_new)
 check("a one-word name inside a longer hashtag is not a use of it",
-      any("lists #new#" in problem for problem in problems_in(with_texts(
+      any("lists #new," in problem for problem in problems_in(with_texts(
           {"docs/a.md": "#next_to_present item 3\n#root_cause x\n#new_if_d text\n"}))),
       "#new_if_d counted as a use of #new")
-unordered = problems_in(with_glossary(GOOD_GLOSSARY.replace("- `#new#` — a one-word hashtag.\n", "")
-                                      + "- `#new#` — a one-word hashtag.\n"))
+unordered = problems_in(with_glossary(GOOD_GLOSSARY.replace("- `#new` — a one-word hashtag.\n", "")
+                                      + "- `#new` — a one-word hashtag.\n"))
 check("bullets out of alphabetical order fail", any("put the bullets in alphabetical order" in p for p in unordered),
       unordered)
-doubled = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_cause#` — again.\n"))
+doubled = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_cause` — again.\n"))
 check("a name listed twice fails", any("more than once" in p for p in doubled), doubled)
-malformed = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_causes` — no closing hash.\n"))
-check("a bullet not in the listed form fails", any("is not written" in p for p in malformed), malformed)
-one_word = problems_in(with_texts({GLOSSARY: GOOD_GLOSSARY + "- `#task#` — a new one-word hashtag.\n",
+malformed = problems_in(with_glossary(GOOD_GLOSSARY + "- `#root_causes#` — written with the closing hash.\n"))
+check("a bullet written with the closing hash fails", any("is not written" in p for p in malformed), malformed)
+one_word = problems_in(with_texts({GLOSSARY: GOOD_GLOSSARY + "- `#task` — a new one-word hashtag.\n",
                                    "docs/c.md": "#task S1\n"}))
 check("a one-word hashtag not kept from before the two-word rule fails", any("is one word" in p for p in one_word),
       one_word)

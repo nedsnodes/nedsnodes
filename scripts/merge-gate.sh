@@ -191,7 +191,7 @@ command -v jq >/dev/null 2>&1 || cannot "jq is not on PATH. Put jq on PATH, then
 command -v gh >/dev/null 2>&1 || cannot "gh is not on PATH. Put gh on PATH, then rerun the gate." \
   "If gh is not installed on this machine, tell the user this message."
 # The old name is read too: GitHub redirects it, and descriptions written before the rename still link with it.
-REPOSITORY_NAMES_MODULE="$(dirname "${BASH_SOURCE[0]}")/../nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py"
+REPOSITORY_NAMES_MODULE="$(dirname "${BASH_SOURCE[0]}")/../nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py"
 REPOSITORY_NAMES_UNREADABLE="could not read the repository's names, REPOSITORY and OLD_REPOSITORY, from $REPOSITORY_NAMES_MODULE"
 repository_names=$(python3 -c '
 import importlib.util, sys
@@ -375,7 +375,7 @@ if [ -n "$verdict_review" ]; then
        fi
        marks_refused="$MERGE_ACCOUNT's latest review with a verdict, https://github.com/$REPO/pull/$PR#pullrequestreview-$verdict_review_id ($verdict_review_state), lacks the marks scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes: $marks_missing."
        marks_unread="It was posted some other way, such as by hand with gh pr review, so $unread."
-       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, one of must-fix-now, fix-next, fix-in-maintenance or file-for-later: must-fix-now only for a finding that blocks the merge, since the posting program posts a review with a must-fix-now comment as a request for changes and refuses an approval that has one."
+       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or \"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses an approval that has one."
        marks_rerun="run the gate again: scripts/merge-gate.sh $PR $head"
        # The posting program records a review on the --head-commit it is given, so reposting an older
        # commit's verdict on the head would let the stale-approval check below pass unreviewed commits.

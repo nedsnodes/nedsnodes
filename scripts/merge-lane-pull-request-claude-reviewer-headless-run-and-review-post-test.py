@@ -14,7 +14,8 @@ FAKE_CLAUDE_MODE says: valid, null, refusal-no-structured-output, invalid, no-no
 not-object, extra-key, line-below-minimum, line-not-integer,
 comment-body-empty, could-not-review, nonzero, not-json, hang (it writes its
 pid, starts a child that also sleeps, and
-writes the child's pid), leave-child (it starts a sleeping child whose output
+writes the child's pid; each writes a file, claude-slept-out or child-slept-out,
+if its 60 s sleep ends unkilled), leave-child (it starts a sleeping child whose output
 goes to /dev/null, writes the child's pid, and answers validly), or move-head
 (it checks the head worktree out at another commit). Every
 mode first makes a worktree named mac-claude-pr7-mutation, as a reviewer does.
@@ -25,7 +26,9 @@ FAKE_GH_HANGS names it, when it writes its pid to gh-post-started and sleeps.
 A case that sets FAKE_POSTING_SCRIPT_EXIT_STALLS puts a sitecustomize.py on
 PYTHONPATH that makes the posting script, as it exits, write
 posting-script-exiting and sleep 3 s, so a second signal can be sent while the
-program waits for it.
+program waits for it. A case that sets FAKE_TIME_LIMIT_WAITS_FOR_CHILD_PID puts the same
+sitecustomize.py on PYTHONPATH, which makes the program's wait for the reviewer, once it
+reaches the time limit, first wait until the stand-in has written child.pid.
 
 Run: python3 scripts/merge-lane-pull-request-claude-reviewer-headless-run-and-review-post-test.py
 """
@@ -142,9 +145,10 @@ elif mode == "not-json":
     sys.exit(0)
 elif mode == "hang":
     (state / "claude.pid").write_text(str(os.getpid()))
-    child = subprocess.Popen(["sleep", "60"])
+    child = subprocess.Popen(["sh", "-c", 'sleep 60; touch "$0"', str(state / "child-slept-out")])
     (state / "child.pid").write_text(str(child.pid))
     time.sleep(60)
+    (state / "claude-slept-out").write_text("1")
 elif mode == "leave-child":
     child = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
@@ -183,8 +187,8 @@ else:
 '''
 
 # Gated at exit, not at import, because site imports this before sys.argv is set.
-STALLING_SITECUSTOMIZE = r'''
-import atexit, os, sys, time
+SITECUSTOMIZE = r'''
+import atexit, os, subprocess, sys, time
 from pathlib import Path
 def stall():
     if (os.environ.get("FAKE_POSTING_SCRIPT_EXIT_STALLS")
@@ -192,6 +196,19 @@ def stall():
         (Path(os.environ["FAKE_CLAUDE_STATE"]) / "posting-script-exiting").write_text("1")
         time.sleep(3)
 atexit.register(stall)
+# Under load the stand-in can start slower than a short time limit, and the program would
+# kill it before it starts the child whose killing the time-limit case checks.
+communicate = subprocess.Popen.communicate
+def communicate_reaching_the_time_limit_only_once_the_child_runs(self, *arguments, **keywords):
+    try:
+        return communicate(self, *arguments, **keywords)
+    except subprocess.TimeoutExpired:
+        if os.environ.get("FAKE_TIME_LIMIT_WAITS_FOR_CHILD_PID"):
+            child_pid = Path(os.environ["FAKE_CLAUDE_STATE"]) / "child.pid"
+            while not (child_pid.exists() and child_pid.read_text()) and self.poll() is None:
+                time.sleep(0.05)
+        raise
+subprocess.Popen.communicate = communicate_reaching_the_time_limit_only_once_the_child_runs
 '''
 
 failures = []
@@ -280,7 +297,7 @@ class Case:
             (bin_directory / name).chmod(0o755)
         self.site_directory = root / "site"
         self.site_directory.mkdir()
-        (self.site_directory / "sitecustomize.py").write_text(STALLING_SITECUSTOMIZE)
+        (self.site_directory / "sitecustomize.py").write_text(SITECUSTOMIZE)
         self.environment = {**GIT_ENVIRONMENT, "HOME": str(home),
                             "FAKE_CLAUDE_STATE": str(self.state),
                             "GH_TOKEN": "a-token-the-reviewer-must-not-see",
@@ -610,13 +627,14 @@ def main():
               lambda: case.stdout.count("Bash was refused, so nothing ran.") == 1, case.detail)
 
         case = Case(scratch)
-        started = time.monotonic()
-        case.run("hang", "--time-limit-seconds", "2")
-        took = time.monotonic() - started
+        case.run("hang", "--time-limit-seconds", "2", FAKE_TIME_LIMIT_WAITS_FOR_CHILD_PID="1",
+                 PYTHONPATH=str(case.site_directory))
         time.sleep(0.2)
         check("a reviewer past its time limit is killed with its children, posts nothing, "
               "and exits 1",
-              lambda: case.code == 1 and not case.posted() and took < 30
+              lambda: case.code == 1 and not case.posted()
+              and not (case.state / "claude-slept-out").exists()
+              and not (case.state / "child-slept-out").exists()
               and not running(int((case.state / "child.pid").read_text()))
               and "ran past its 2-second limit and was killed" in case.stdout, case.detail)
 

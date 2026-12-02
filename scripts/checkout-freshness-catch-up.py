@@ -133,38 +133,38 @@ import time
 from pathlib import Path, PurePosixPath
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
 # Every Stop hook obeys this rule first: see the module's docstring.
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
 _branch_lock_spec = importlib.util.spec_from_file_location(
-    "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common",
+    "branch_rebase_and_push_per_checkout_mutual_exclusion_lock__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py")
+    / "branch_rebase_and_push_per_checkout_mutual_exclusion_lock__common.py")
 branch_lock = importlib.util.module_from_spec(_branch_lock_spec)
 _branch_lock_spec.loader.exec_module(branch_lock)
 
 _frozen_heads_record_spec = importlib.util.spec_from_file_location(
-    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory_common",
+    "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "pr-fix-round-briefed-frozen-heads-record-write-and-read-in-topic-worktree-own-git-directory-common.py")
+    / "pr_fix_round_briefed_frozen_heads_record_write_and_read_in_topic_worktree_own_git_directory__common.py")
 frozen_heads_record = importlib.util.module_from_spec(_frozen_heads_record_spec)
 _frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 
@@ -173,9 +173,9 @@ _frozen_heads_record_spec.loader.exec_module(frozen_heads_record)
 CATCH_UP_BRANCH_REBASE_AND_PUSH_LOCK_WAIT_SECONDS = 20
 
 _reusable_prompt_rule_spec = importlib.util.spec_from_file_location(
-    "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md_common",
+    "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "reusable-prompt-file-recognized-by-name-ending-and-not-ghi-md-common.py")
+    / "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common.py")
 reusable_prompt_rule = importlib.util.module_from_spec(_reusable_prompt_rule_spec)
 _reusable_prompt_rule_spec.loader.exec_module(reusable_prompt_rule)
 
@@ -560,13 +560,14 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "rebase it onto origin/main. If it was pushed, leave its history and tell the agent-seat "
     "merge-lane-2, with SendMessage, which merge commits it carries. If a listed merge is a "
     "fix-round's merge of origin/main into the frozen-head of the pull request this branch was "
-    "cut from, it belongs to that pull request: leave it, and rebase nothing."
+    "cut from, it belongs to that pull request: leave it, rebase nothing, and do not tell "
+    "merge-lane-2 of it."
 )
 FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
-    "[rule checkout-freshness-frozen-heads-record-unreadable-error] checkout-freshness: the "
-    "fix-round frozen-heads record {record} could not be read ({cause}), "
-    "so the merges on {checkout} were not checked for a merge from main; the rest of the check ran. "
-    "Make the file readable again; `ls -l {record}` shows its owner and mode. "
+    "checkout-freshness: the fix-round frozen-heads record {record}, the list of frozen-heads a "
+    "fix-round brief wrote so that a fix-round's merge of main is not reported, could not be read "
+    "({cause}), so the merges on {checkout} were not checked for a merge from main; the rest of the "
+    "check ran. Make the file readable again; `ls -l {quoted_record}` shows its owner and mode. "
     "This check runs again at the end of the agent's next turn."
 )
 REWRITTEN_HEAD_TEMPLATE = (
@@ -1232,8 +1233,10 @@ def merges_from_main(checkout: Path, git_dir: Path):
     origin/main AND whose two parents merge cleanly, with rename detection and
     without it — the catch-up merge CLAUDE.md bans, because such merges moved
     frozen heads under running reviews. None when git could not list the
-    branch's merges, or when the frozen-heads record in git_dir exists but
-    cannot be read, which is reported to the user. Raises GitCommandFailed when
+    branch's merges, or when the branch has at least one merge in
+    origin/main..HEAD and the frozen-heads record in git_dir exists but cannot
+    be read, which is reported to the user; a branch with no merges in
+    origin/main..HEAD never reads the record. Raises GitCommandFailed when
     git cannot read a merge's second parent, or cannot say whether that parent
     is on origin/main.
 
@@ -1281,12 +1284,14 @@ def merges_from_main(checkout: Path, git_dir: Path):
     merges = run_git(["rev-list", "--merges", "origin/main..HEAD"], checkout, timeout=30)
     if merges.returncode != 0:
         return None
+    if not merges.stdout.split():
+        return []
     try:
         fix_round_frozen_heads = frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all(git_dir)
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
+        record = Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
         report(FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE.format(
-            record=Path(git_dir) / frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME,
-            cause=error, checkout=checkout))
+            record=record, quoted_record=shlex.quote(str(record)), cause=error, checkout=checkout))
         return None
     flagged = []
     for sha in merges.stdout.split():

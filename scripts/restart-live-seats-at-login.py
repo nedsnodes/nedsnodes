@@ -128,9 +128,9 @@ _records_reader_spec = importlib.util.spec_from_file_location(
 records_reader = importlib.util.module_from_spec(_records_reader_spec)
 _records_reader_spec.loader.exec_module(records_reader)
 _tmux_error_pattern_spec = importlib.util.spec_from_file_location(
-    "tmux_target_or_server_does_not_exist_error_pattern_common",
+    "tmux_target_or_server_does_not_exist_error_pattern__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "tmux-target-or-server-does-not-exist-error-pattern-common.py"
+    / "tmux_target_or_server_does_not_exist_error_pattern__common.py"
 )
 tmux_error_pattern = importlib.util.module_from_spec(_tmux_error_pattern_spec)
 _tmux_error_pattern_spec.loader.exec_module(tmux_error_pattern)

@@ -17,7 +17,7 @@ candidate to six readers at once, eighteen calls in all, each a new process
 in its own empty temporary folder, given the name alone: Claude Sonnet 5.5 and
 Opus 5.5 (`claude -p` behind the shared headless prefix, so no connectors, in
 dontAsk mode, with no tools and no settings files, so no CLAUDE.md), Gemini
-gemini-3.8-flash-low and gemini-4-neon-medium (through
+gemini-4-neon-low and gemini-4-neon-medium (through
 nn-systems/general-tools/agy-print-prompt-run-in-empty-home-sandbox.py), and
 gpt-6.1-terra and gpt-6.2-sol (`codex exec`, read-only, ephemeral). Each
 reader answers what the thing does, what else the name could mean, and which
@@ -58,7 +58,7 @@ reader, the newest.
 `per-model-summary` reads a missing log as empty, and fails on any other
 read error.
 
-Exit codes: 0 done; 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py says; 1 the log-store append or read failed, or `verdicts`
+Exit codes: 0 done; 75 when the report is kept but a process Codex left could not be killed, as nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py says; 1 the log-store append or read failed, or `verdicts`
 found no passing candidate, as it does when any of a candidate's readers
 failed; 2 bad
 input (candidates not shorter, a missing or extra verdict, --choose not a
@@ -86,15 +86,15 @@ PROGRAM = "new-name-full-medium-short-candidates-checked-by-name-only-model-read
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 AGY_RUNNER = REPO_ROOT / "nn-systems" / "general-tools" / "agy-print-prompt-run-in-empty-home-sandbox.py"
 _command_line_prefix_spec = importlib.util.spec_from_file_location(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 command_line_prefix = importlib.util.module_from_spec(_command_line_prefix_spec)
 _command_line_prefix_spec.loader.exec_module(command_line_prefix)
 _left_running_kill_spec = importlib.util.spec_from_file_location(
-    "codex_run_processes_left_running_kill_by_environment_marker_common",
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "codex-run-processes-left-running-kill-by-environment-marker-common.py")
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
 left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
 _left_running_kill_spec.loader.exec_module(left_running_kill)
 LOG_STORE_HOSTNAME = "ned-box"
@@ -110,7 +110,7 @@ ERROR_LINE_CHARACTERS = 300
 READERS = (
     ("claude", "claude-sonnet-5-5", "medium"),
     ("claude", "claude-opus-5-5", "medium"),
-    ("agy", "gemini-3.8-flash-low", None),
+    ("agy", "gemini-4-neon-low", None),
     ("agy", "gemini-4-neon-medium", None),
     ("codex", "gpt-6.1-terra", "medium"),
     ("codex", "gpt-6.2-sol", "medium"),

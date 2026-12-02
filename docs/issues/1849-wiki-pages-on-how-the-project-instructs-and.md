@@ -32,10 +32,24 @@ Related GHIs: GHI [Save each lesson where agents meet it at the moment it applie
 
 When the user says his rewrite of the techniques page is done, an agent-session on the Mac, which can reach the uncommitted rewrite, does this:
 
-1. Commit the techniques page as he left it, as its own commit on the drafts branch. Then revise the page from his rewrite, and apply the ruled wording above wherever his rewrite still uses the old words. Rebase the branch on main and run `scripts/dangling-path-citation-check.py docs/drafts/*.md` in the checkout, then fix each citation it reports to name the file's current path, or remove the citation. On 2026-10-22, before the rebase, it reported eight citations, of which these will remain after it: the inventory's two citations of `nn-systems/general-tools/markdown-commonmark-parser-install-if-missing-common.py`, which main no longer has (main has `nn-systems/general-tools/markdown-commonmark-parser-with-tables-common.py`), and the hooks page's `.codex/hooks.json` and `.agents/hooks.json`, which name files the project has never had. The rest name files main gained after the branch was cut.
+1. Commit the techniques page as he left it, as its own commit on the drafts branch. Then revise the page from his rewrite, and apply the ruled wording above wherever his rewrite still uses the old words. Rebase the branch on main and run `scripts/dangling-path-citation-check.py docs/drafts/*.md` in the checkout, then fix each citation it reports to name the file's current path, or remove the citation. On 2026-10-22, before the rebase, it reported eight citations, of which these will remain after it: the inventory's two citations of `nn-systems/general-tools/markdown-commonmark-parser-install-if-missing-common.py`, which main no longer has (main has `nn-systems/general-tools/markdown_commonmark_parser_with_tables__common.py`), and the hooks page's `.codex/hooks.json` and `.agents/hooks.json`, which name files the project has never had. The rest name files main gained after the branch was cut.
 2. Revise walk item 1 to match, re-plan the later items where his rewrite changes them, and give the techniques page and its companion page on hooks their cold-read-full-run with the /cold-read skill, which includes triaging its findings and revising the pages.
 3. Resume the approval-walk at item 1. Before the pages' pull request opens, remove `instruction-file-guard-refusal-texts-proposed-draft.md` from the branch; walk items 7 and 8 decide where its texts go.
 
 ## Waiting for the user
 
 The user approved the first two changes the 2026-10-22 review of this text made: an agent-session on the Mac does the next action, and the techniques page is committed as he left it before anyone revises it. He set the other four aside until the work resumes; each is in the text above, unruled: the ruled wording applies only wherever his rewrite still uses the old words; each reported citation is fixed or removed; the cold-read-full-run goes through the /cold-read skill, triage included; and `instruction-file-guard-refusal-texts-proposed-draft.md` is removed before the pull request. Put them to him before step 1 of the next action. They are items 3 to 6 of the approval-walk `cold-read-research-open-items-2026-10-22`, whose walk-document is in `docs/walk/` of the Mac checkout `/Users/el/agents/cold-read-research`.
+
+## Provisional additions (not yet vetted by the user)
+
+**Task #297 of agent-seat cold-read-research: When the techniques-guide work (GHI 1849) resumes: check the drafts' uses of detect-inform-correct (agent-control-techniques-inventory-draft.md, the lesson-placement draft) against the glossary entry PR 1864 changed (program undoes when it safely can; else tells the agent how to undo)**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    From Approval file SHA matching, 2026-10-23: PR "glossary: detect-inform-correct says when the program undoes and when the agent does" (https://github.com/nedschorus/nedschorus/pull/1864) merged 95fc1042.
+
+**Task #313 of agent-seat cold-read-research: When the techniques-page work (GHI 1849) resumes: apply three of the user's recovered words**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    (1) Name the shared parsers, pointing to GHI 1123's page of reusable components (user 2026-10-12T03:26:08Z, reboot-test transcript e845aed2 on ned-box; reboot-test's move-mechanical-agent-chores minutes line 29). (2) Enforcement ladder: show his objection 2026-10-11T20:33:55Z ("doesn't make much sense ... not really a ladder") beside his 2026-10-15 item 15 approval (PR 1454) and ask which stands. (3) The "Good and working beats perfect" heading contradicts his 2026-10-21T05:36:07Z objection ("Good beating perfect doesn't actually make sense..."); fix it.

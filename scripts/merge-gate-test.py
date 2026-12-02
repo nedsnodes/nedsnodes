@@ -146,10 +146,10 @@ DESCRIPTION_DEFECT_LINE_READER = Path(__file__).with_name(
 NO_SANDBOX_SUITES_PROGRAM = Path(__file__).with_name("no-sandbox-test-suites-run-on-main-in-a-quiet-gap.py")
 FAILED_SUITES_RECORD_PROGRAM = Path(__file__).with_name("merge-lane-failed-after-merge-test-suites-on-main-record.py")
 VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH = Path(__file__).resolve().with_name("merge-gate-approval-or-changes-request-review-has-review-posting-program-marks-check.py")
-GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py")
-GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py")
+GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py")
 GH_READ_COMMAND_PROGRAM = Path("nn-systems/general-tools/gh-read-command-run-once-more-on-http-502-or-504.py")
-REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
+REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py")
 FIXTURES = Path(__file__).with_name("merge-gate-test-captured-github-responses")
 BASH = shutil.which("bash")
 TEST_TOKEN = "merge-gate-test-token-not-a-credential"
@@ -1717,7 +1717,7 @@ def case_repository_names_module_failing_stops_the_gate(gate):
     run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
     return could_not_run_before_gh(
         run, "GATE COULD NOT RUN: could not read the repository's names, REPOSITORY and OLD_REPOSITORY, from ",
-        "github-repository-name-and-name-before-project-rename-common.py; python3's error is just above this line.\n"
+        "github_repository_name_and_name_before_project_rename__common.py; python3's error is just above this line.\n"
         "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
 
 
@@ -1726,7 +1726,7 @@ def case_repository_names_module_printing_one_name_stops_the_gate(gate):
         gate, 'REPOSITORY = "nedsnodes/nedsnodes"\nOLD_REPOSITORY = ""\n')
     run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
     return could_not_run_before_gh(
-        run, "github-repository-name-and-name-before-project-rename-common.py: it printed "
+        run, "github_repository_name_and_name_before_project_rename__common.py: it printed "
         "`nedsnodes/nedsnodes `, not two names separated by a space.\n"
         "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
 
@@ -2015,9 +2015,9 @@ def case_marks_hand_typed_approval_refused(gate):
         "non-blocking findings to send the author after the merge.\n",
         "\nPost it with: python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py "
         f"--pull-request 3881 --head-commit {approval['commit_id']} --github-account ned-review-merge <review file>\n",
-        "\nGive each inline comment the finding_category merge-lane-2 judges it to have, one of must-fix-now, "
-        "fix-next, fix-in-maintenance or file-for-later: must-fix-now only for a finding that blocks the merge, "
-        "since the posting program posts a review with a must-fix-now comment as a request for changes and refuses "
+        "\nGive each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or "
+        "\"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the "
+        "merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses "
         "an approval that has one. A comment posted by hand carries no category on GitHub, so decide each one; keep "
         "the verdict that review gave.\n",
         "\nLeave the unmarked review at https://github.com/nedsnodes/nedsnodes/pull/3881#pullrequestreview-5950181743 "

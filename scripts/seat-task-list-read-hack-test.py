@@ -378,9 +378,10 @@ with tempfile.TemporaryDirectory() as root:
         output, message, code = run_and_code(["--seat", "list-a", "--task", "1", "--store", str(store)])
     finally:
         (store / "list-a").chmod(0o755)
-    check("--seat with --task names a task list directory that cannot be listed and exits 1",
+    check("--seat with --task names a task list directory that cannot be listed and refuses",
           code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
-          and reader.unreadable_files_notice(["list-a"]) in output + message
+          and "No task 1 among the readable tasks in" in message
+          and reader.unreadable_files_notice(["list-a"]) in message
           and "Unlistable" not in output, (code, output, message))
 
 with tempfile.TemporaryDirectory() as root:
@@ -1183,23 +1184,36 @@ for option in ("--seats", "--every-task-list"):
               and "No task lists." not in link_out,
               (link_code, link_out, link_message))
 
-# tar sends a second hard link as a link member and a symlink as the link alone,
-# so a copied task list kept only its plain task files and said nothing.
-def a_tar_with_a_linked_task_file(link_type, link_name, target):
+OTHER_BOX_LIST = "nedsnodes-cold-read-research-tasks"
+
+
+def a_tar_with_link_members(links, plain_task=None, other_list_links=()):
+    """Return a task store tar holding BOX_LIST's task 1 and then each (name, type, target).
+
+    other_list_links go into a second list, OTHER_BOX_LIST, which holds no plain task."""
+    plain_task = task(1, "Plain task") if plain_task is None else plain_task
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
         archive.addfile(directory_member("."))
         archive.addfile(directory_member(f"./{BOX_LIST}"))
-        payload = json.dumps(task(1, "Plain task")).encode("utf-8")
+        payload = json.dumps(plain_task).encode("utf-8")
         info = tarfile.TarInfo(f"./{BOX_LIST}/1.json")
         info.size = len(payload)
         archive.addfile(info, io.BytesIO(payload))
-        link = tarfile.TarInfo(f"./{BOX_LIST}/{link_name}")
-        link.type = link_type
-        link.linkname = target
-        archive.addfile(link)
+        if other_list_links:
+            archive.addfile(directory_member(f"./{OTHER_BOX_LIST}"))
+        for list_name, members in ((BOX_LIST, links),
+                                   (OTHER_BOX_LIST, other_list_links)):
+            for name, link_type, target in members:
+                link = tarfile.TarInfo(f"./{list_name}/{name}")
+                link.type = link_type
+                link.linkname = target
+                archive.addfile(link)
     return buffer.getvalue()
 
+
+# tar sends a second hard link as a link member and a symlink as the link alone,
+# so a copied task list kept only its plain task files and said nothing.
 
 for option in ("--seats", "--every-task-list"):
     for label, link_type, link_name, target, total, named, code in (
@@ -1223,8 +1237,8 @@ for option in ("--seats", "--every-task-list"):
             with pretending_the_host_is("Edwards-MacBook-Air.local"):
                 linked_out, linked_message, linked_code = run_and_code(
                     [option, "--store", str(store), "--machine", "ned-box"],
-                    runner=a_runner_returning(stdout=a_tar_with_a_linked_task_file(
-                        link_type, link_name, target)))
+                    runner=a_runner_returning(stdout=a_tar_with_link_members(
+                        [(link_name, link_type, target)])))
         said = linked_out + linked_message
         counted = (f"{total} total" in linked_out if option == "--seats"
                    else f"{total} of {total} task(s)" in linked_out)
@@ -1235,23 +1249,6 @@ for option in ("--seats", "--every-task-list"):
               linked_code == code and counted and notice,
               (linked_code, linked_out, linked_message))
 
-
-def a_tar_with_link_members(links):
-    """Return a task store tar holding BOX_LIST's task 1 and then each (name, type, target)."""
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        archive.addfile(directory_member("."))
-        archive.addfile(directory_member(f"./{BOX_LIST}"))
-        payload = json.dumps(task(1, "Plain task")).encode("utf-8")
-        info = tarfile.TarInfo(f"./{BOX_LIST}/1.json")
-        info.size = len(payload)
-        archive.addfile(info, io.BytesIO(payload))
-        for name, link_type, target in links:
-            link = tarfile.TarInfo(f"./{BOX_LIST}/{name}")
-            link.type = link_type
-            link.linkname = target
-            archive.addfile(link)
-    return buffer.getvalue()
 
 
 # tarfile's extractfile() follows a hard link's target when that target is a symlink,
@@ -1297,21 +1294,54 @@ for label, links, total, named, code in (
 # --seat and --seat --task leave through other paths than --seats; the notice must survive both.
 for arguments, shown in ((["--seat", "merge-lane-2"], "Plain task"),
                          (["--seat", "merge-lane-2", "--task", "2"], None)):
+    # The plain task carries no id, so a copy of it written as 2.json would be task 2.
+    plain_task_with_no_id = {key: value for key, value in task(1, "Plain task").items()
+                             if key != "id"}
     with tempfile.TemporaryDirectory() as root:
         store = build_store(root, {})
         with pretending_the_host_is("Edwards-MacBook-Air.local"):
             one_out, one_message, one_code = run_and_code(
                 arguments + ["--store", str(store), "--machine", "ned-box"],
-                runner=a_runner_returning(
-                    stdout=a_tar_with_link_members(HARD_LINK_TO_A_SYMLINK)))
+                runner=a_runner_returning(stdout=a_tar_with_link_members(
+                    HARD_LINK_TO_A_SYMLINK, plain_task=plain_task_with_no_id)))
     said = one_out + one_message
+    shows_what_it_should = (
+        shown in one_out and said.count("Plain task") == 1 if shown
+        else "Plain task" not in said
+        and "No task 2 among the readable tasks" in one_message)
     check(f"{' '.join(arguments)} names a copied hard link to a symlink as not "
           f"read, and shows no other file's task in its place",
           one_code == reader.EXIT_SOMETHING_COULD_NOT_BE_READ
-          and HARD_LINK_TO_A_SYMLINK_SAYS in said
-          and (shown is None or shown in one_out)
-          and said.count("Plain task") <= 1,
+          and HARD_LINK_TO_A_SYMLINK_SAYS in said and shows_what_it_should,
           (one_code, one_out, one_message))
+
+# A copied task file that was not read belongs to its own list: reading another
+# list must not report it, and reading every list names it under its own.
+SYMLINK_IN_THE_OTHER_LIST_SAYS = (f"./{OTHER_BOX_LIST}/2.json in ned-box's task "
+                                  f"store, ~/.claude/tasks, is a symlink to "
+                                  f"/elsewhere/2.json, so it was not read")
+for arguments, code, named in (
+        (["--seat", "merge-lane-2"], reader.EXIT_EVERYTHING_ASKED_FOR_WAS_READ, False),
+        (["--seat", "cold-read-research"], reader.EXIT_SOMETHING_COULD_NOT_BE_READ, True),
+        (["--seats"], reader.EXIT_SOMETHING_COULD_NOT_BE_READ, True)):
+    with tempfile.TemporaryDirectory() as root:
+        store = build_store(root, {})
+        with pretending_the_host_is("Edwards-MacBook-Air.local"):
+            other_out, other_message, other_code = run_and_code(
+                arguments + ["--store", str(store), "--machine", "ned-box"],
+                runner=a_runner_returning(stdout=a_tar_with_link_members(
+                    [], other_list_links=[
+                        ("2.json", tarfile.SYMTYPE, "/elsewhere/2.json")])))
+    said = other_out + other_message
+    under_its_own_list = (
+        said.index(SYMLINK_IN_THE_OTHER_LIST_SAYS) > said.index(OTHER_BOX_LIST)
+        if arguments == ["--seats"] else True)
+    check(f"{' '.join(arguments)} reports a copied symlinked task file only with "
+          f"its own list",
+          other_code == code
+          and (SYMLINK_IN_THE_OTHER_LIST_SAYS in said) == named
+          and "This answer is incomplete" not in said and under_its_own_list,
+          (other_code, other_out, other_message))
 
 # --- nothing is written outside the directory this run made ----------------
 

@@ -62,9 +62,9 @@ def load_module_by_path(name, path):
 
 HOOK_MODULE = load_module_by_path("walk_me_through_short_answer_hook_under_test", HOOK_SCRIPT)
 ATTENDANCE_CHECK = load_module_by_path(
-    "agent_session_unattended_by_user_check_common",
-    CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
-SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_SETTLED_ON_NON_RECOMMENDED_OPTION_LINE", "<the hook has no such line>")
+    "agent_session_unattended_by_user_check__common",
+    CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py")
+SETTLED_LINE = getattr(HOOK_MODULE, "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE", "<the hook has no such line>")
 
 # The hook must call no model, so the fake records each call and fails.
 FAKE_CLAUDE = """#!/usr/bin/env python3
@@ -2409,7 +2409,7 @@ def test_items_headings_with_words_group_and_amendment_headings_stay_in_their_it
 
 
 def load_walk_finder_for_test():
-    path = HOOK_SCRIPT.parent / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+    path = HOOK_SCRIPT.parent / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
     spec = importlib.util.spec_from_file_location("walk_finder_for_short_answer_hook_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -2494,7 +2494,7 @@ MENTIONS_OF_ANOTHER_ITEM = {
     "a bold label in a nested list": "- Context.\n  - **Item 6: nested.** Recommendation: nested.",
 }
 FINDER_MODULE_FILE = (HOOK_SCRIPT.parent
-                      / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+                      / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 
 
 def test_no_mention_of_another_item_is_read_as_an_opening_in_any_place_an_opening_is_read():
@@ -2607,7 +2607,7 @@ def test_bump_on_an_open_walk_runs_check_bump_with_the_title_and_without_a_walk_
           result.returncode == 0 and result.stdout == "", f"exit {result.returncode}, stdout {result.stdout!r}")
 
 
-OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-settled-on-non-recommended-option] "
+OWN_WORDS_RULE_OPENING = "[rule walk-me-through-hook-instruction-to-agent-rewrite-approval-walk-item-when-discussion-found-better-way] "
 APPROVED_SENTENCE = (
     "When the discussion of an item finds a better way than its recommendation, whether its alternative or an "
     "idea the item does not name, rewrite the item's recommendation as that way, its alternative as the old "
@@ -2832,6 +2832,37 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
           result.returncode == 0 and len(lines) == 7 and "could not tell who wrote this prompt" in lines[5]
           and "AttributeError" in lines[5] and lines[6] == SETTLED_LINE,
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_task_notice_whose_newest_record_has_a_null_text_block_is_not_copied_as_his_words():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.transcript((case.walk / f"{WALK_NAME}.md").read_text())
+    with open(transcript, "a", encoding="utf-8") as records:
+        records.write(json.dumps({"type": "user", "turnOrigin": "task-notification",
+                                  "message": {"role": "user", "content": [{"type": "text", "text": None}]}}) + "\n")
+    minutes = (case.walk / f"{WALK_NAME}-minutes.md").read_text()
+    result = case.run("<task-notification>a task ended</task-notification>", transcript_path=transcript)
+    check("a task notice whose newest record holds a null text block prints nothing and copies nothing",
+          result.returncode == 0 and result.stdout == "" and (case.walk / f"{WALK_NAME}-minutes.md").read_text() == minutes,
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+
+
+def test_a_failure_before_the_prompts_author_is_known_gives_no_copy_instructions():
+    case = Case(next_to_present="item 4 of 9")
+    saved = HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended
+
+    def author_read_fails(payload):
+        raise RuntimeError("author read broke")
+    HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error = author_read_fails
+    HOOK_MODULE.agent_session_unattended = lambda: False
+    try:
+        lines = HOOK_MODULE.user_message_copied_to_walk_minutes({"prompt": "take the other option",
+                                                                 "cwd": str(case.checkout)})
+    finally:
+        HOOK_MODULE.prompt_typed_by_user_and_transcript_read_error, HOOK_MODULE.agent_session_unattended = saved
+    check("a failure before the prompt's author is known says so and tells the agent to add nothing",
+          len(lines) == 1 and "failed while finding out whether the user typed it" in lines[0]
+          and "author read broke" in lines[0] and "Add nothing to the walk-minutes" in lines[0], repr(lines))
 
 
 def test_settled_line_a_newest_turn_origin_record_with_no_message_is_no_match_not_a_failed_read():
@@ -3269,8 +3300,6 @@ def test_every_typed_message_copies_a_bare_answer_with_the_walk_document_missing
 def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_check_programs_close_step():
     rulings_store = load_module_by_path("standing_user_rulings_store_for_copy_test", CHECKOUT / "scripts" / (
         "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write.py"))
-    conversion = load_module_by_path("walk_minutes_conversion_hack_for_copy_test", HOOK_SCRIPT.parent / (
-        "walk-me-through-open-walk-minutes-hand-written-decision-lines-to-program-lines-one-time-conversion-hack.py"))
     check_program = load_module_by_path("walk_check_program_for_bare_answer_copy_test", CHECK_PROGRAM_FILE)
     parser = COPY_WALK_FINDER.markdown_parser()
     for prompt in ("a", "approved", "I approve", "d", "disapproved", "z", "next"):
@@ -3286,8 +3315,6 @@ def test_every_typed_message_copied_as_a_bare_answer_decides_nothing_until_the_c
         check(f"the copied {prompt!r} is no answer line", check_program.ANSWER_LINE.match(line) is None, line)
         check(f"the copied {prompt!r} is no user-ruling in the standing store",
               rulings_store.walk_minutes_said_at(line) is None, line)
-        check(f"the copied {prompt!r} is no line the one-time conversion reads as an item",
-              conversion.RECORDED_ITEMS.match(line) is None, line)
     case = CopyCase()
     (case.walk / "poem.md").write_text(COPY_WALK_DOCUMENT + "\n#case_against weak: nothing argues against it.\n")
     case.run("a")
@@ -3422,7 +3449,7 @@ def hook_copy_beside_walk_finder_that_cannot_load():
     return [sys.executable, str(skill / HOOK_SCRIPT.name)]
 
 
-WALK_FINDER_FILE_NAME = "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE_NAME = "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 
 
 def test_every_typed_message_copy_with_a_walk_finder_that_cannot_load_warns_only_where_walk_minutes_exist():

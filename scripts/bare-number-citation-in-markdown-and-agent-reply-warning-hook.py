@@ -32,7 +32,7 @@ matches. Not scanned: fenced code blocks, a block quote's included, inline
 code spans, a whole Markdown link `[text](target "title")` (its text included:
 a link is already a citation that can be opened), a bare URL, and a line a
 program reads: one that starts with `supports-issues:` or `issue-marker:`, or
-is, whole, one of the answer lines ghi-guide-agent-ask.py prints
+is, whole, one of the answer lines ghi-guide-ask.py prints
 (`verdict: related #<n>,#<m>`, `read #<n>, #<m>`). A fence opened inside a
 block quote closes where the block quote ends. A skipped span is blanked to a
 barrier character no match can cross, so `PR [title](url) 2 hours` is not read
@@ -118,9 +118,9 @@ import tempfile
 from pathlib import Path
 
 _repository_names_spec = importlib.util.spec_from_file_location(
-    "github_repository_name_and_name_before_project_rename_common",
+    "github_repository_name_and_name_before_project_rename__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "github-repository-name-and-name-before-project-rename-common.py")
+    / "github_repository_name_and_name_before_project_rename__common.py")
 repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(repository_names)
 
@@ -147,7 +147,7 @@ BARE_REFERENCE_PATTERN = re.compile(
     re.IGNORECASE)
 FENCE_PATTERN = re.compile(r"^\s*(?:>\s?)*\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})")
 ISSUE_NUMBER_LIST = r"#\d+(?:[ \t]*,[ \t]*#\d+)*"
-# ghi-guide-agent-ask.py tags each closed issue in a reading list with "(closed <date>)" after its number.
+# ghi-guide-ask.py tags each closed issue in a reading list with "(closed <date>)" after its number.
 READING_LIST_ENTRY = r"#\d+(?:[ \t]*\(closed[ \t]+\d{4}-\d{2}-\d{2}\))?"
 READING_LIST = READING_LIST_ENTRY + r"(?:[ \t]*,[ \t]*" + READING_LIST_ENTRY + r")*"
 # Its two answer shapes count only as whole lines, so a sentence that starts "Read #<n> before ..." is still read.
@@ -620,9 +620,9 @@ def hook_output(event_name: str, text: str) -> str:
 def _load_edited_file_path_within_checkout_root_and_git_check_ignore():
     """Return the shared checkout and git-tracking helpers, loaded by path; raises when they will not load."""
     specification = importlib.util.spec_from_file_location(
-        "edited_file_path_within_checkout_root_and_git_check_ignore_common",
+        "edited_file_path_within_checkout_root_and_git_check_ignore__common",
         Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-        / "edited-file-path-within-checkout-root-and-git-check-ignore-common.py")
+        / "edited_file_path_within_checkout_root_and_git_check_ignore__common.py")
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -631,9 +631,9 @@ def _load_edited_file_path_within_checkout_root_and_git_check_ignore():
 def _load_agent_session_unattended_by_user_check():
     """Return the shared check of whether a user attends the agent-session, loaded by path."""
     specification = importlib.util.spec_from_file_location(
-        "agent_session_unattended_by_user_check_common",
+        "agent_session_unattended_by_user_check__common",
         Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-        / "agent-session-unattended-by-user-check-common.py")
+        / "agent_session_unattended_by_user_check__common.py")
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -695,8 +695,8 @@ COMPACT_BOUNDARY_SUBTYPE = "compact_boundary"
 @functools.lru_cache(maxsize=None)
 def _load_claude_code_session_transcript_records_read_backward_common():
     specification = importlib.util.spec_from_file_location(
-        "claude_code_session_transcript_records_read_backward_common",
-        Path(__file__).resolve().with_name("claude-code-session-transcript-records-read-backward-common.py"))
+        "claude_code_session_transcript_records_read_backward__common",
+        Path(__file__).resolve().with_name("claude_code_session_transcript_records_read_backward__common.py"))
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -845,9 +845,9 @@ def previous_reply_note(payload: dict, environment):
 
 def _load_failed_command_next_step_lines():
     specification = importlib.util.spec_from_file_location(
-        "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+        "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
         Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-        / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+        / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module

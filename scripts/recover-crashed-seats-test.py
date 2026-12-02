@@ -3053,10 +3053,17 @@ with tempfile.TemporaryDirectory() as temporary:
     stub_directory = root / "r21-stubs"
     stub_directory.mkdir()
     capture_path = root / "r21-tmux-capture.txt"
+    # has-session finds the seat once new-session has run: the launcher checks
+    # the session is absent before a detached launch and present after it.
+    session_created_marker = root / "r21-tmux-session-created"
     (stub_directory / "tmux").write_text(
         '#!/bin/sh\n'
         'for argument in "$@"; do\n'
-        '  case "$argument" in (has-session) echo "can\'t find session" >&2; exit 1;; esac\n'
+        '  case "$argument" in\n'
+        f'    (has-session) [ -e "{session_created_marker}" ] && exit 0;'
+        ' echo "can\'t find session" >&2; exit 1;;\n'
+        f'    (new-session) : > "{session_created_marker}";;\n'
+        '  esac\n'
         'done\n'
         f'printf \'%s\\n\' "$@" >> "{capture_path}"\n'
         'exit 0\n', encoding="utf-8")
@@ -3070,9 +3077,15 @@ with tempfile.TemporaryDirectory() as temporary:
     saved_path_env = os.environ["PATH"]
     saved_home_env = os.environ.get("HOME")
     saved_agents_root_env = os.environ.get("NEDSNODES_AGENTS_ROOT")
+    real_launcher_path = recovery.launcher_path
     try:
         os.environ["PATH"] = f"{stub_directory}:/usr/bin:/bin:/usr/sbin:/sbin"
         os.environ["HOME"] = str(sandbox_home)
+        # Off macOS launcher_path() is None and launch_seat bypasses the
+        # launcher, so without this no ned-box run checks its detached path.
+        recovery.launcher_path = lambda: (
+            recovery.durable_checkout
+            / recovery.LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT)
         report = recovery.recover_seat(workspace.name, workspace.agents_root,
                                        workspace.handoffs, workspace.projects,
                                        False, False)
@@ -3097,6 +3110,7 @@ with tempfile.TemporaryDirectory() as temporary:
         attached_capture = (capture_path.read_text(encoding="utf-8")
                             if capture_path.is_file() else "")
     finally:
+        recovery.launcher_path = real_launcher_path
         os.environ["PATH"] = saved_path_env
         if saved_home_env is None:
             os.environ.pop("HOME", None)

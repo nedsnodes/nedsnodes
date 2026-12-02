@@ -30,7 +30,7 @@ Each invocation, under a lock that keeps two from overlapping:
    decide whether to message it, and write the message, except that an open
    pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
    task, except while a running subagent's or background command's description opening, as
-   nn-systems/general-tools/claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py
+   nn-systems/general-tools/claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common.py
    reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
    command whose verdict gives a `timeout_ends_at` not yet reached, since such work ends by itself, nor of a background command, subagent or workflow a rule 5 message
    has already named, since the sweep asks once about each; when something runs and all of it is
@@ -164,20 +164,20 @@ _SCRIPTS = Path(__file__).resolve().parent
 verdicts_print = _load("agent_seat_idle_sweep_verdicts_print",
                        _SCRIPTS / "agent-seat-idle-sweep-verdicts-print.py")
 fields = verdicts_print.fields
-user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
                     _SCRIPTS.parent / "nn-systems" / "general-tools"
-                    / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 agent_seat_task_list = _load(
-    "agent_seat_task_list_new_pending_task_write_common",
-    _SCRIPTS.parent / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    "agent_seat_task_list_new_pending_task_write__common",
+    _SCRIPTS.parent / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
 headless_command_line = _load(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 description_opening = _load(
-    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse_common",
+    "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common",
     _SCRIPTS.parent / "nn-systems" / "general-tools"
-    / "claude-code-subagent-or-background-command-description-prefix-naming-task-ids-and-approval-walk-item-numbers-parse-common.py")
+    / "claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common.py")
 
 LOG_FILE = (Path.home() / "nedsnodes-logs" / "agent-seat-idle-sweep"
             / "agent-seat-idle-sweep-messages-sent-and-verdicts.jsonl")

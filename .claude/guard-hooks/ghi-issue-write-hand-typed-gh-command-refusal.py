@@ -92,15 +92,15 @@ WHAT IT CANNOT SEE, so nobody mistakes a choice for an oversight:
 - The GHI write tool's own `gh` calls are subprocesses, below the Bash tool,
   so this hook never sees them; running the tool is `python3
   scripts/ghi-issue-write.py ...`, whose program is python3.
-- ghi-guide-agent's headless sessions run with `--setting-sources user`
-  (`scripts/ghi-guide-agent-ask.py`), so this project's hooks do not load there, and
+- ghi-guide's headless sessions run with `--setting-sources user`
+  (`scripts/ghi-guide-ask.py`), so this project's hooks do not load there, and
   its link-repair edits are untouched.
 - A `gh` behind `ssh`, `sh -c`, `eval`, or in a heredoc body is not
   recognised; one behind a wrapper the shared shell module knows, such as
   `env`, `timeout` or `command`, is.
 - A gh alias the user defined is not expanded.
 
-Commands are read with nn-systems/general-tools/shell-command-tree-sitter-bash-reader-common.py,
+Commands are read with nn-systems/general-tools/shell_command_tree_sitter_bash_reader__common.py,
 the project's shared shell module on tree-sitter-bash, as the other Bash guards
 read them: one reader, reviewed once.
 """
@@ -113,8 +113,8 @@ import sys
 from pathlib import Path
 
 _crash_notice_spec = importlib.util.spec_from_file_location(
-    "guard_hook_crash_fail_open_with_notice_common",
-    Path(__file__).resolve().parent / "guard-hook-crash-fail-open-with-notice-common.py")
+    "guard_hook_crash_fail_open_with_notice__common",
+    Path(__file__).resolve().parent / "guard_hook_crash_fail_open_with_notice__common.py")
 _crash_notice = importlib.util.module_from_spec(_crash_notice_spec)
 _crash_notice_spec.loader.exec_module(_crash_notice)
 
@@ -122,14 +122,14 @@ _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 with _crash_notice.guard_hook_crash_fail_open_with_notice_context_manager(
         __file__, __name__ == "__main__"):
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common",
-        _REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell-command-tree-sitter-bash-reader-common.py")
+        "shell_command_tree_sitter_bash_reader__common",
+        _REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell_command_tree_sitter_bash_reader__common.py")
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
     _repository_names_spec = importlib.util.spec_from_file_location(
-        "github_repository_name_and_name_before_project_rename_common",
+        "github_repository_name_and_name_before_project_rename__common",
         _REPOSITORY_ROOT / "nn-systems" / "general-tools"
-        / "github-repository-name-and-name-before-project-rename-common.py")
+        / "github_repository_name_and_name_before_project_rename__common.py")
     repository_names = importlib.util.module_from_spec(_repository_names_spec)
     _repository_names_spec.loader.exec_module(repository_names)
 is_program = shell_reader.is_program

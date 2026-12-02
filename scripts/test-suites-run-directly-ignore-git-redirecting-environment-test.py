@@ -85,7 +85,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNNER_PATH = "scripts/run-all-test-suites.py"
 FIXTURE_PATH = "scripts/git-redirecting-environment-removal-test-fixture.py"
 # The fixture reads the list from this module, as the runner does.
-REMOVAL_MODULE_PATH = "nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py"
+REMOVAL_MODULE_PATH = "nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py"
 FILES_READ_AT_LOAD_LISTER_PATH = "scripts/python-program-repository-files-loaded-at-import-lister-test-fixture.py"
 REMOVAL_CALL = "remove_git_redirecting_environment_variables_from_this_process()"
 
@@ -126,21 +126,21 @@ SUITES_RUN_WITH_GIT_DIR = {
     "scripts/dangling-path-citation-check-test.py": (
         "scripts/dangling-path-citation-check.py", "scripts/md-drift-lint.py",
         "scripts/branch-leaves-no-citations-of-removed-paths-test.py",
-        "scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py",
-        "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py",
-        "nn-systems/general-tools/failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py",
-        "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py"),
+        "scripts/architecture_overview_path_template_and_checked_against_commit_reader__common.py",
+        "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py",
+        "nn-systems/general-tools/failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py",
+        "nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py"),
 }
 SUITE_RUN_WITH_EVERY_VARIABLE = "scripts/code-review-codex-cell-test.py"
 FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
     "scripts/code-review-codex-cell.py",
     "docs/agents/pr-reviewer-instructions.md",
-    "nn-systems/cold-read/cold-read-cell-common.py",
-    "nn-systems/cold-read/cold-read-record-names-common.py",
-    "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
-    "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py",
-    "nn-systems/general-tools/codex-run-processes-left-running-kill-by-environment-marker-common.py",
-    "nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py",
+    "nn-systems/cold-read/cold_read_cell__common.py",
+    "nn-systems/cold-read/cold_read_record_names__common.py",
+    "nn-systems/general-tools/ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
+    "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py",
+    "nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py",
+    "nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py",
 )
 
 # Where each variable points, relative to the named repository's top
@@ -233,7 +233,7 @@ def every_path_and_its_bytes(directory):
 
 
 def tracked_suites_and_fixtures():
-    listed = own_git(REPO_ROOT, "ls-files", "-z", "--", "*-test.py", "*-test-fixture.py")
+    listed = own_git(REPO_ROOT, "ls-files", "-z", "--", "*-test.py", "*__test.py", "*-test-fixture.py")
     if listed.returncode != 0:
         raise RuntimeError(f"git ls-files in {REPO_ROOT}: {listed.stderr.strip()}")
     return [path for path in listed.stdout.split("\0") if path]

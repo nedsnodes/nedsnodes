@@ -26,7 +26,7 @@ from pathlib import Path
 # one this program compares it with name the same repository.
 _repository_names_spec = importlib.util.spec_from_file_location(
     "repository_names", Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "github-repository-name-and-name-before-project-rename-common.py")
+    / "github_repository_name_and_name_before_project_rename__common.py")
 _repository_names = importlib.util.module_from_spec(_repository_names_spec)
 _repository_names_spec.loader.exec_module(_repository_names)
 REPOSITORY = _repository_names.REPOSITORY
@@ -43,9 +43,9 @@ _runner_spec = importlib.util.spec_from_file_location(
 run_all_test_suites = importlib.util.module_from_spec(_runner_spec)
 _runner_spec.loader.exec_module(run_all_test_suites)
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
@@ -80,10 +80,12 @@ def commit_full_sha_or_none(directory, value):
     Raise git_output.GitCommandFailed when git cannot read the object, the object is not a commit,
     or git fails in any other way.
     """
-    # Trace output goes to standard error, where it would be read as git's error.
+    # Trace output goes to standard error, where it would be read as git's error. Removing the
+    # GIT_TRACE2* variables is not enough: a trace2 target in git's global or system config then applies.
     environment = {name: setting for name, setting
                    in run_all_test_suites.environment_without_git_redirecting_variables().items()
                    if not name.startswith("GIT_TRACE")}
+    environment.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
     arguments = ["rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"]
     completed = subprocess.run(["git", "-C", str(directory), *arguments], capture_output=True, text=True,
                                stdin=subprocess.DEVNULL, env=environment)
