@@ -20,6 +20,7 @@ repository at its own path before any case writes to it.
 import importlib.util
 import json
 import os
+import posixpath
 import shlex
 import shutil
 import subprocess
@@ -849,28 +850,71 @@ with tempfile.TemporaryDirectory() as temporary_directory:
 REPOSITORY_ROOT = HOOK_PATH.resolve().parents[1]
 
 
+PROJECT_PREFIX = "$CLAUDE_PROJECT_DIR/"
+REGISTERED_HOOK_PATH = f"{PROJECT_PREFIX}scripts/{HOOK_PATH.name}"
+
+
+def scripts_a_command_runs(command):
+    """The script each simple command in a hook command runs, as the shell reads it: a python interpreter's script
+    operand, or else the command word, resolved against an earlier `cd`. A path that is only an argument, as in
+    `test -f <path>`, is not run."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    simple_commands = [[]]
+    for token in lexer:
+        if set(token) <= set(lexer.punctuation_chars):
+            simple_commands.append([])
+        else:
+            simple_commands[-1].append(token)
+    directory = None
+    scripts = []
+    for words in simple_commands:
+        while words and "=" in words[0] and not words[0].startswith(("-", "$", "/")):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "cd":
+            directory = words[1] if len(words) > 1 else None
+            continue
+        if posixpath.basename(words[0]).startswith("python"):
+            if any(word in ("-m", "-c") for word in words[1:]):
+                continue
+            operands = [word for word in words[1:] if not word.startswith("-")]
+            if not operands:
+                continue
+            script = operands[0]
+        else:
+            script = words[0]
+        if directory is not None and not script.startswith(("/", "$")):
+            script = posixpath.normpath(posixpath.join(directory, script))
+        scripts.append(script)
+    return scripts
+
+
 def timeouts_of_registrations_running_the_hook(settings):
-    """The timeout of each hook registration whose command runs this hook: the first project path in the
-    command, as the shell splits it, is the hook's own, so a command that only passes its path as an argument
-    does not count."""
-    project_prefix = "$CLAUDE_PROJECT_DIR/"
+    """The timeout of each hook registration whose command runs this hook."""
     timeouts = []
     for groups in settings["hooks"].values():
         for group in groups:
             for hook_entry in group["hooks"]:
-                words = shlex.split(hook_entry.get("command", ""))
-                script = next((word for word in words if word.startswith(project_prefix)), None)
-                if script == f"{project_prefix}scripts/{HOOK_PATH.name}":
+                if REGISTERED_HOOK_PATH in scripts_a_command_runs(hook_entry.get("command", "")):
                     timeouts.append(hook_entry.get("timeout"))
     return timeouts
 
 
-argument_only_settings = {"hooks": {"PostToolUse": [{"hooks": [{
-    "command": f'python3 "$CLAUDE_PROJECT_DIR"/scripts/other-hook.py "$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name}',
-    "timeout": 999}]}]}}
-check("a hook that only passes this hook's path as an argument is not counted as running it",
-      timeouts_of_registrations_running_the_hook(argument_only_settings) == [],
-      timeouts_of_registrations_running_the_hook(argument_only_settings))
+for case_name, command, expected in (
+        ("a hook that only passes this hook's path as an argument is not counted as running it",
+         f'python3 "$CLAUDE_PROJECT_DIR"/scripts/other-hook.py "$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name}', []),
+        ("a command that only tests that this hook's file exists is not counted as running it",
+         f'test -f "$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name}', []),
+        ("a command that changes into scripts/ and then runs this hook is counted",
+         f'cd "$CLAUDE_PROJECT_DIR"/scripts && python3 {HOOK_PATH.name}', [999]),
+        ("a test of this hook's file followed by a run of it is counted",
+         f'test -f "$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name} && python3 -B '
+         f'"$CLAUDE_PROJECT_DIR"/scripts/{HOOK_PATH.name}', [999])):
+    found = timeouts_of_registrations_running_the_hook(
+        {"hooks": {"PostToolUse": [{"hooks": [{"command": command, "timeout": 999}]}]}})
+    check(case_name, found == expected, (command, found))
 registered_timeouts = timeouts_of_registrations_running_the_hook(
     json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")))
 check("the hook is registered, with a timeout longer than two installs of the Markdown parser's libraries",
