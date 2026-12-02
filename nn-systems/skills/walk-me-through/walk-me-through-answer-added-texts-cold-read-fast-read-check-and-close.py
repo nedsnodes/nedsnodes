@@ -1477,9 +1477,9 @@ NEW_TEXT_PAIR_MARK_LINE = load_walk_finder().NEW_TEXT_PAIR_MARK_LINE
 # refused, whatever its form.
 NEW_TEXT_PAIR_MARK_WORD = re.compile(r"#new(?:_if_d)?_(?:start|end)(?![A-Za-z])\w*")
 # Fenced code may show the words in an example, so there only a line that opens with one, after any list or quotation
-# marker and a part's opening, is refused.
+# markers and a part's opening in any order, is refused.
 NEW_TEXT_PAIR_MARK_OPENING_FENCED_LINE = re.compile(
-    rf"^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*)*(?:Part\s+\d+\.\s*)?({NEW_TEXT_PAIR_MARK_WORD.pattern})")
+    rf"^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*|Part\s+\d+\.\s*)*({NEW_TEXT_PAIR_MARK_WORD.pattern})")
 # A marked text ends above the first of these lines, because this program reads each on its own; a line opening
 # with any other hashtag, such as a prose `#root_cause`, is part of the text.
 MARKER_LINES_READ_ON_THEIR_OWN = (load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN,
@@ -2470,18 +2470,29 @@ def code_lines_and_fenced_lines(tokens):
 
 @functools.cache
 def code_span_recording_parser():
-    """Return (a Markdown parser, the list it adds the (text parsed, start, end) of each code span to)."""
-    from markdown_it.rules_inline import backtick
+    """Return (a Markdown parser, the list it adds the (start, end) of each code span to, as positions in the text
+    the parser was given)."""
+    from markdown_it.rules_inline import backtick, image
     parser, spans = load_walk_finder().markdown_parser(), []
+    # An image's alternative text is parsed as a text of its own, so its positions are offset by where it starts.
+    offsets = [0]
 
     def backtick_recording_code_spans(state, silent):
         start, token_count = state.pos, len(state.tokens)
         matched = backtick(state, silent)
         if len(state.tokens) > token_count and state.tokens[-1].type == "code_inline":
-            spans.append((state.src, start, state.pos))
+            spans.append((offsets[-1] + start, offsets[-1] + state.pos))
         return matched
 
+    def image_recording_alternative_text_offset(state, silent):
+        offsets.append(offsets[-1] + state.pos + 2)
+        try:
+            return image(state, silent)
+        finally:
+            offsets.pop()
+
     parser.inline.ruler.at("backticks", backtick_recording_code_spans)
+    parser.inline.ruler.at("image", image_recording_alternative_text_offset)
     return parser, spans
 
 
@@ -2493,21 +2504,22 @@ def text_with_code_spans_masked(text, tokens):
     walk_finder = load_walk_finder()
     parser, spans = code_span_recording_parser()
     lines = text.split("\n")
+    # Each table cell is a token of its own on the row's line, so each is looked for after the cells before it.
+    searched_from = {}
     for token in tokens:
         if token.type != "inline" or token.map is None or "`" not in token.content:
             continue
         spans.clear()
         parser.parseInline(token.content)
         content = list(token.content)
-        for source, start, end in spans:
-            # An image's alternative text is parsed as a text of its own, whose positions are not the paragraph's.
-            if source == token.content:
-                content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
+        for start, end in spans:
+            content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
         for number, (written, hidden) in enumerate(zip(token.content.split("\n"), "".join(content).split("\n")),
                                                    start=token.map[0]):
-            column = lines[number].find(written)
+            column = lines[number].find(written, searched_from.get(number, 0))
             if column >= 0:
                 lines[number] = lines[number][:column] + hidden + lines[number][column + len(written):]
+                searched_from[number] = column + len(written)
             else:
                 lines[number] = walk_finder.CODE_SPAN.sub(" ", lines[number])
     return "\n".join(lines)
