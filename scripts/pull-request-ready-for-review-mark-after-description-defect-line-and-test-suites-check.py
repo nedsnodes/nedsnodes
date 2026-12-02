@@ -287,7 +287,9 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     arrives; return its exit status. If anything stops this first, stop the command too: with
     SIGTERM, on which the test runner kills its suites, its further output read and dropped so
     that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
-    runner may then have left a suite's process group stopped, or may not have ended at all. A
+    runner may then have left a suite's process group stopped, or may not have ended at all. Its
+    output is read only once its reader has started: a stop before that leaves nothing reading,
+    so a runner that fills the pipe as it stops is killed after the grace, and the report says so. A
     stop signal is acted on within STOP_SIGNAL_LONGEST_WAIT_SECONDS, while the runner prints
     nothing."""
     process = reader = None
