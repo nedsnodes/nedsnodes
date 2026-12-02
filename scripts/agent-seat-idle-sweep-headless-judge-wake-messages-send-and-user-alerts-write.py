@@ -1277,8 +1277,11 @@ class Sweep:
                               ACCOUNT_NOTICE, started_at, uuid.uuid4().hex)
             limit = verdicts[seat].get(fields.USAGE_LIMIT)
             # A notice with no successful send to the agent-seat is no wake: the limit wake itself
-            # follows in this run when the limit's account was recorded before the change; a limit
-            # first seen in this run or later has the new account and waits for its reset time.
+            # follows when the limit's recorded account, the one its verdict read when code first
+            # saw the limit, differs from the account now logged in; a verdict read before the
+            # change records the old account even in this run. The wake waits for a later run
+            # when this notice's send started a usage-limit pause, since handle_seat then returns
+            # before usage_limit.
             if (verdicts[seat].get(fields.RULE) == 1 and limit
                     and send_to_seat_succeeded(outcome, refs, seat)):
                 self.record({"event": "limit_wake", "agent_seat": seat,
