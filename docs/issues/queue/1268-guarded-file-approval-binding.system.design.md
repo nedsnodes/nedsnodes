@@ -73,7 +73,7 @@ Approved: item 6, and the direction of the whole-diff link and the rename rule (
 
 On the same call's PostToolUse, the afterward hook approves the new version only when the guard-handoff-record exists, its starting version was approved (way 2 stays), and the file holds the record's resulting blob id, unless that is `any`. Otherwise it asks, as for any unapproved change. It stops counting a successful Edit, Write or NotebookEdit as approved by itself.
 
-`--approve` uses an approval line instead of the marker's words alone. The hook's message prints the command that appends one naming the path, the version this checkout held before the change and the asked-about version, so the line names exactly the change the hook asked about. `--approve` accepts only a line matching its path and asked-about blob id, and marks that line used, so it approves one change once. The rule that an obvious-fix or pre-approved-change approval counts only when written before the hook first saw the version compares the time written in the line, not the marker file's modification time; open decision 1 asks whether that rule stays. The user's quoted words are still checked against the transcripts, as he ruled on 2026-10-03, by the GHI-MD's quotation check.
+`--approve` uses an approval line instead of the marker's words alone. The hook's message prints the command that appends one naming the path, the version this checkout held before the change and the asked-about version, so the line names exactly the change the hook asked about. `--approve` accepts only a line matching its path and asked-about blob id, and marks that line used, so it approves one change once. The rule that an obvious-fix or pre-approved-change approval counts only when written before the hook first saw the version compares the time written in the line, not the marker file's modification time; open decision 1 asks whether that rule stays. The user ruled on 2026-10-03 that his quoted words are checked against the transcripts; that is the GHI-MD's quotation check, which is not built and is its own piece of work under the GHI-MD's § Next action, outside this design's order of work.
 
 When the diff is longer than `DIFF_MAX_LINES` or `DIFF_MAX_CHARACTERS`, the hook writes the whole diff to `differences/<newest approved blob id>-<asked-about blob id>.diff` in its machine's directory of the store, and its message links it as `file:///Volumes/nedhome/nedsnodes-logs/guarded-file-versions-and-approvals/<machine>/differences/<file name>`, the form the user opens on his Mac, for the agent to give the user. When that file cannot be written, the message says so.
 
@@ -124,7 +124,7 @@ The count. A Python scan of `nedlern@ned-box:/home/nedlern/nedsnodes-logs/agent-
 | `git apply` | 4 | no |
 | the Edit tool (two of them resolving a merge conflict in `.claude/settings.json`) | 3 | not a shell command |
 
-None came from a redirect, `tee`, `mv` or `cp`. So the shell-write-guard as approved on 2026-10-21 would have stopped 4 of the 24 before they ran; a check of every Bash command whose text names a guarded-file's path would have stopped 13. From 2026-11-28 to 2026-12-01 the same scan found four more: a `sed -i` of two agent-seats' `CLAUDE.local.md` (merge-lane-2, 2026-11-30), inline Python (a ned-box-helper subagent, 2026-11-28), an Edit seen first by a subagent's hook run (2026-11-30), and a hand-resolved merge commit (a reboot-test subagent, 2026-12-01).
+None came from a redirect, `tee`, `mv` or `cp`. So the shell-write-guard as approved on 2026-10-21 would have stopped 4 of the 24 before they ran; a check of every Bash command whose text names a guarded-file's path would have stopped 13. From 2026-11-28 to 2026-12-01 the same scan found four more: a `sed -i` of two agent-seats' `CLAUDE.local.md` (merge-lane-2, 2026-11-30), inline Python (a ned-box-helper subagent, 2026-11-28), an Edit by the dispatching agent-session whose version a subagent's hook run saw first (2026-11-30), and a merge with a hand-resolved conflict, whose version the hook first saw after the merge commit (a reboot-test subagent, 2026-12-01; which command wrote the resolution was not traced).
 
 The real case, 2026-11-27: a forked subagent of agent-seat fleet-restart-at-login, working from a brief typed by hand, changed `docs/nedsnodes-wiki/nedsnodes-handoff-architecture-overview.md` and a hook test with shell commands. Its dispatcher judged both pre-approved-changes, wrote the marker afterwards, and was refused twice; the user then approved both as item 14 of 15 of approval-walk `fleet-restart-at-login-handoff-design-and-ghi-940-waiting-items-approval-walk-2026-11-26`, after four cold-read-fast-reads of the item. The GHI-MD's provisional addition of 2026-11-28 gives the transcript records.
 
@@ -136,7 +136,7 @@ What this design does about it depends on open decisions 1 and 2. Under item 6 a
 - No program checks that a change matches the user's words; the path and blob ids only narrow what an approval can match.
 - A shell command's line has the resulting field `any`, so it binds the path and the starting version, not what the command writes; the shell-write-guard's design approves the command's result only when the version before it was approved (user-ruled 2026-10-21, item 12 of approval-walk `shell-write-to-guarded-file-guard-design-draft-2026-10-20-2`).
 - A line names a relative path, so it matches a byte-identical file at that path in another checkout.
-- `--approve` with a printed line proves that the agent ran the command the hook printed, not that the user saw the diff or typed the words; the GHI-MD's quotation check covers his words.
+- `--approve` with a printed line proves that the agent ran the command the hook printed, not that the user saw the diff or typed the words; the GHI-MD's quotation check, not yet built, would cover his words.
 - Guarded-files under `~/.claude/` other than `CLAUDE.md` and `settings.json` stay unwatched.
 - A line spent on a call that a later PreToolUse hook refuses is lost, and the agent appends a new one.
 - A rename within one directory that changes what a file does, such as `notes.md` renamed to `SKILL.md` in a skill's directory, is approved by the rename rule.
@@ -171,7 +171,7 @@ Tests on main that pin today's behaviour change with this design: those of the s
 
 ## Order of work
 
-Pending, open decision 7. Each build-slice is its own pull request.
+Pending, open decisions 7 and 8. Each build-slice is its own pull request.
 
 1. The count of guarded-file versions on `main` with no approval record (§ 6).
 2. The store keyed by relative path and read across machines, the four absolute paths, the carried-over records, and the merge-tree rule.
@@ -193,7 +193,8 @@ Each goes to the user in this design's approval-walk before the build-slice that
 4. **Whether `--approve` also checks the line's starting blob id**, the second of the GHI-MD's two questions: item 6's first sentence has the line name it, its second matches only the path and asked-about blob id.
 5. **Item 23: an approval line records the agent-session id and message id of the user's answer**, and the quotation check reads that one message. A cold-read-fast-read of this design proposed going further: the appending program takes those two ids, copies the user's words from the transcript itself, and refuses when that message is not a user message written after the refusal, so that the agent never retypes his words.
 6. **Item 26: the user's quoted words approve a version through `--approve` only if he typed them after the hook first saw it.**
-7. **The pending parts of this design**: every part that a section's opening line marks Pending, and the order of work.
+7. **When the shell-write-guard is built, and what it catches.** The user approved its design on 2026-10-20 and 2026-10-21 (walk-minutes of approval-walk `shell-write-to-guarded-file-guard-design-draft-2026-10-20-2`), so whether to have it is decided. Open: whether it is built before the approval binding, on today's marker, rather than as build-slice 7; and whether it also refuses any Bash command whose text names a guarded-file's path, which would have stopped 13 of the 24 refusals of § Shell-made changes instead of 4. Item 2 of approval-walk `fleet-restart-at-login-narrow-announced-action-rule-open-points-approval-walk-2026-11-28`, "Have the instruction-file guard ask for the approval marker before a Bash command that writes a guarded file", moved here unanswered on 2026-11-28.
+8. **The pending parts of this design**: every part that a section's opening line marks Pending, and the order of work.
 
 ## Deferred-decisions
 
