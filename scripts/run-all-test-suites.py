@@ -51,7 +51,8 @@ Usage:
                 and the checkout for the rest of its rules.
                 Given more than once, a suite runs only when the
                 comparison with every COMMIT selects it, except that
-                every suite runs when a file of FILES_OF_THIS_PROGRAM
+                every suite runs when a file of
+                TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT
                 differs from the first COMMIT, since a head test run
                 runs main's copy, and one in
                 SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or
@@ -696,7 +697,8 @@ SKIPPED_CASE_LINE_THIS_MACHINE_CANNOT_RUN = re.compile(
 FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT = []
 
 
-def file_this_program_loads_or_runs_from_its_own_checkout(relative_path):
+def file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        relative_path):
     """The path of relative_path in this program's own checkout, which every suite then runs
     under: selection treats a change to it as a change to this program."""
     FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT.append(relative_path)
@@ -706,7 +708,8 @@ def file_this_program_loads_or_runs_from_its_own_checkout(relative_path):
 def module_this_program_loads_from_its_own_checkout(name, relative_path):
     """The module at relative_path in this program's own checkout, loaded under name."""
     specification = importlib.util.spec_from_file_location(
-        name, file_this_program_loads_or_runs_from_its_own_checkout(relative_path))
+        name, file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+            relative_path))
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -938,8 +941,9 @@ TEST_SUITE_NICE_INCREMENT = 10
 # Short, because a suite binds AF_UNIX sockets under its TMPDIR and macOS caps a socket path at
 # 104 bytes; mkdtemp adds 8 characters to it.
 SUITE_OUTSIDE_NN_TEST_SANDBOX_TEMPORARY_DIRECTORY_PREFIX = "rts-"
-ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH = file_this_program_loads_or_runs_from_its_own_checkout(
-    "scripts/run-all-test-suites-one-suite-child-subreaper-launcher.py")
+ONE_SUITE_CHILD_SUBREAPER_LAUNCHER_PATH = (
+    file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        "scripts/run-all-test-suites-one-suite-child-subreaper-launcher.py"))
 MACHINE_READINGS_INTERVAL_SECONDS = 1
 MACHINE_CPU_AND_MEMORY_READINGS_FILE_NAME = "machine-cpu-and-memory-readings.tsv"
 TEST_SUITE_RESOURCE_USE_FILE_NAME = "test-suite-resource-use.tsv"
@@ -1057,12 +1061,15 @@ FILES_ONLY_STRACE_SAW_FILE_SUFFIX = ".files-only-strace-saw.json"
 # for the machine's lock and its own length, so one missed scheduled run is reported.
 FILES_ONLY_STRACE_SAW_LIST_MAXIMUM_AGE_HOURS_BEFORE_NOTICE = 36
 # Loaded only when asked for: test suites copy this runner into scratch trees without it.
-TEST_SUITE_VERDICT_LINE_MODULE_PATH = file_this_program_loads_or_runs_from_its_own_checkout(
-    "nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py")
-FILES_OF_THIS_PROGRAM = (PROGRAM, *FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT)
+TEST_SUITE_VERDICT_LINE_MODULE_PATH = (
+    file_this_program_loads_or_runs_from_its_own_checkout_added_to_their_list_and_its_path_returned(
+        "nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py"))
+TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT = (
+    PROGRAM, *FILES_THIS_PROGRAM_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT)
 # The runner, hooks and settings can affect every suite or session a suite starts.
 EVERY_SUITE_RUNS_WHEN_THESE_CHANGE = (
-    *FILES_OF_THIS_PROGRAM, ".claude/guard-hooks/", ".claude/settings.json")
+    *TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT, ".claude/guard-hooks/",
+    ".claude/settings.json")
 # Object-store content reads evade recorders; only metadata-only commands belong here.
 # status is excluded because stale timestamps can make it read working files. A log call given
 # any option but those GIT_LOG_OPTIONS_READING_NO_FILE_CONTENTS allows reads file contents, as
@@ -5193,7 +5200,7 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
     """[(suite, selected, why)] for every suite, in order: suites_selected_since's answer for
     each of commits, with differs[i] for commits[i], and a suite selected only when the
     comparison with every commit selects it, except that every suite is selected when a file of
-    FILES_OF_THIS_PROGRAM differs from the first commit, and a suite in
+    TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT differs from the first commit, and a suite in
     SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the
     first commit alone."""
     def selected_since(commit, differ):
@@ -5204,7 +5211,8 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
     first = selected_since(commits[0], differs[0])
     if len(commits) == 1:
         return first
-    if any(path in differs[0] for path in FILES_OF_THIS_PROGRAM):
+    if any(path in differs[0]
+           for path in TEST_RUNNER_AND_FILES_IT_LOADS_OR_RUNS_FROM_ITS_OWN_CHECKOUT):
         # A pull request head test run runs main's copy of this program, never the pull
         # request's, so no suite has run under a changed copy before the after-merge test run.
         # The later comparisons are not made, so a later commit they could not read stops
